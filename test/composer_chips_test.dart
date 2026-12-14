@@ -440,6 +440,49 @@ void main() {
       expect(tester.widget<Text>(find.text('Bypass')).style!.color, p.red);
     });
 
+    testWidgets('on a phone the chip is its icon alone, and its name is in the '
+        'tooltip and the spoken label; on a desktop the name shows', (
+      tester,
+    ) async {
+      tester.view
+        ..physicalSize = const Size(390, 700)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        _app(ModeChip(mode: ChatPermission.acceptEdits, onPick: (_) {})),
+      );
+      expect(find.text('Accept edits'), findsNothing);
+      expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+      expect(
+        tester.widget<TuiTooltip>(find.byType(TuiTooltip)).message,
+        'Accept edits · Shift+Tab to change',
+      );
+      expect(find.bySemanticsLabel('Mode Accept edits'), findsOneWidget);
+      // Disabled: the name still leads the reason.
+      await tester.pumpWidget(
+        _app(
+          ModeChip(
+            mode: ChatPermission.plan,
+            enabled: false,
+            disabledHint: 'Read-only.',
+            onPick: (_) {},
+          ),
+        ),
+      );
+      expect(
+        tester.widget<TuiTooltip>(find.byType(TuiTooltip)).message,
+        'Plan. Read-only.',
+      );
+      // A desktop's width keeps the name.
+      tester.view.physicalSize = const Size(1280, 720);
+      await tester.pumpWidget(
+        _app(ModeChip(mode: ChatPermission.plan, onPick: (_) {})),
+      );
+      expect(find.text('Plan'), findsOneWidget);
+      semantics.dispose();
+    });
+
     testWidgets('the picker lists the five modes, Manual marked default, and '
         'gives the pick back', (tester) async {
       tester.view

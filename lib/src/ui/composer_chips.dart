@@ -18,7 +18,7 @@ const composerSheetBelow = 600.0;
 
 /// Whether the mode chip keeps its name below [composerSheetBelow] (true), or
 /// shows its icon alone there (false). One switch for the phone design choice.
-const composerPhoneModeLabel = true;
+const composerPhoneModeLabel = false;
 
 /// What the info chip and its popover show. Each field is null or empty when
 /// Claude did not report it.
@@ -392,9 +392,17 @@ class ModeChip extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final danger = mode == ChatPermission.bypass;
     final color = danger ? p.red : p.text;
+    final showLabel =
+        composerPhoneModeLabel ||
+        MediaQuery.sizeOf(context).width >= composerSheetBelow;
     return Builder(
       builder: (chipContext) => TuiTooltip(
-        message: enabled ? 'Shift+Tab to change' : disabledHint ?? '',
+        // The name is said here where the chip shows only its icon.
+        message: enabled
+            ? (showLabel
+                  ? 'Shift+Tab to change'
+                  : '${mode.label} · Shift+Tab to change')
+            : (showLabel ? '' : '${mode.label}. ') + (disabledHint ?? ''),
         excludeFromSemantics: true,
         child: Semantics(
           container: true,
@@ -446,9 +454,7 @@ class ModeChip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(modeIcon(mode), size: 14, color: color),
-                    if (composerPhoneModeLabel ||
-                        MediaQuery.sizeOf(context).width >=
-                            composerSheetBelow) ...[
+                    if (showLabel) ...[
                       const SizedBox(width: 6),
                       TuiText(
                         mode.label,
