@@ -12,6 +12,8 @@
 //	EDIT f old new  replace the first old by new in f, as an Edit tool call
 //	REFUSE f      a Write tool call for f that was refused: nothing is written
 //	SAY text      answer with text as it is
+//	NOLOGIN       answer as a claude that is not signed in does, unless
+//	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
 //
 // Control requests on stdin are answered as Claude Code 2.1.346 does:
 // set_permission_mode (bypassPermissions only when started with it, else an
@@ -261,6 +263,17 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		return
 	}
 	switch {
+	case strings.Contains(text, "NOLOGIN") && !signedIn():
+		// Claude Code not signed in, as the stream says it: an assistant
+		// message flagged authentication_failed and an error result.
+		emit(map[string]any{"type": "assistant", "session_id": sid, "error": "authentication_failed",
+			"message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Not logged in · Please run /login"}}}})
+		emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "session_id": sid,
+			"result": "Not logged in · Please run /login", "api_error_status": nil})
+	case strings.Contains(text, "NOLOGIN"):
+		result("signed in")
+	case strings.Contains(text, "TOKENVALUE"):
+		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
 	case strings.Contains(text, "SLOW"):
@@ -300,6 +313,19 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 	default:
 		result("echo: " + text)
 	}
+}
+
+// signedIn: a test that has "signed in" leaves $FAKE_CLAUDE_STATE/signed-in.
+func signedIn() bool {
+	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+		return true
+	}
+	state := os.Getenv("FAKE_CLAUDE_STATE")
+	if state == "" {
+		return false
+	}
+	_, err := os.Stat(state + "/signed-in")
+	return err == nil
 }
 
 func mustWd() string { d, _ := os.Getwd(); return d }

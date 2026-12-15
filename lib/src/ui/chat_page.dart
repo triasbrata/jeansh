@@ -21,7 +21,12 @@ import '../chat/picture_draft.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../files/file_browser.dart'
-    show FileBrowser, FileBrowserException, FileBrowserFault, RemoteEntryKind;
+    show
+        FileBrowser,
+        FileBrowserException,
+        FileBrowserFault,
+        RemoteEntry,
+        RemoteEntryKind;
 import '../files/transfers.dart';
 import '../platform.dart';
 import '../session/local_transport.dart' show localHostId;
@@ -404,6 +409,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// the host.
   String? _home;
 
+  /// The login folder from the host, kept once known; null when it cannot be
+  /// read.
+  Future<String?> _resolveHome() async {
+    try {
+      if (!widget.session.canBrowseFiles) return null;
+      final home = await widget.session.fileBrowser.resolveHome();
+      if (mounted) setState(() => _home = home);
+      return home;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Reads what was remembered for this host and where its home is. Neither
   /// is needed for the chat to work, so a failure of either is let go.
   Future<void> _loadFolder() async {
@@ -438,19 +456,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// [after] is a start that was refused: said so that Retry is the next step.
   Future<void> _chooseFolder({ChatSaid? after}) async {
     // The sessions as last listed: none yet, or a failed list, suggests none.
-    final recent = <String>{
+    final agents = [
       for (final agent in _listing.value.data ?? const <ClaudeAgent>[])
-        if (agent.cwd.isNotEmpty) agent.cwd,
-    };
+        if (agent.cwd.isNotEmpty) agent,
+    ];
+    final recent = <String>{for (final agent in agents) agent.cwd};
+    // Home may not be known yet: the host was not connected, or could not
+    // browse, when it was first asked. Asked again now that a picker is wanted.
+    final home = _home ?? await _resolveHome();
+    if (!mounted) return;
     final chosen = await showDialog<String>(
       context: context,
       builder: (_) => FolderPicker(
-        start: _chat.startFolder ?? _home ?? '/',
+        start: FolderPicker.startFor(
+          chosen: _chat.startFolder,
+          recent: FolderPicker.newestFirst(agents),
+          home: home,
+        ),
         browser: widget.session.canBrowseFiles
             ? widget.session.fileBrowser
             : null,
         recent: recent.take(8).toList(),
-        home: _home,
+        home: home,
       ),
     );
     if (chosen == null || !mounted) return;
@@ -966,7 +993,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final names = {'Session (5 h)': '5-hour', 'Weekly': 'Weekly'};
     final others = [
       for (final w in windows)
-        if (w != hit) '${(names[w.label] ?? w.label).toLowerCase()} ${w.percent.round()}%',
+        if (w != hit)
+          '${(names[w.label] ?? w.label).toLowerCase()} ${w.percent.round()}%',
     ];
     return [
       '${hit == null ? 'Plan' : names[hit.label] ?? hit.label} limit reached. '
@@ -989,9 +1017,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _limitTimer?.cancel();
     _limitTimer = null;
     if (until == null) return;
-    _limitTimer = Timer(until.difference(chatNow()) + const Duration(seconds: 1), () {
-      if (mounted) setState(() {});
-    });
+    _limitTimer = Timer(
+      until.difference(chatNow()) + const Duration(seconds: 1),
+      () {
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   /// Goes back to the user's last message and puts it in the box.
@@ -1273,7 +1304,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _working = working;
     // Only a chat that shows its context: the usage chip, which this asked
     // for, was drawn from the first request's usage on, and never before.
-    if (ended && _chat.context != null && TickerMode.valuesOf(context).enabled) {
+    if (ended &&
+        _chat.context != null &&
+        TickerMode.valuesOf(context).enabled) {
       unawaited(_chat.refreshQuota());
     }
     setState(() {});
@@ -2190,8 +2223,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               child: ModeChip(
                                 mode: chat.permission,
                                 enabled: chat.canPickPermission,
-                                disabledHint:
-                                    ClaudeChat.permissionReadOnlyHint,
+                                disabledHint: ClaudeChat.permissionReadOnlyHint,
                                 onPick: (mode) => unawaited(_pickMode(mode)),
                               ),
                             ),
@@ -3995,6 +4027,52 @@ class FolderPicker extends StatefulWidget {
   final List<String> recent;
   final String? home;
 
+  /// Remembered across openings: whether dot-folders are listed.
+  static const hiddenKey = 'sshbox.folderpicker.hidden';
+
+  /// Where the picker opens: the folder a new chat already has, else the one
+  /// the newest earlier session ran in, else the login folder, and "/" only
+  /// when nothing else is known.
+  static String startFor({
+    String? chosen,
+    List<String> recent = const [],
+    String? home,
+  }) {
+    for (final candidate in [chosen, ...recent, home]) {
+      if (candidate != null && candidate.trim().isNotEmpty) {
+        return candidate.trim();
+      }
+    }
+    return '/';
+  }
+
+  /// The folders of [agents], newest start first; the ones with no start
+  /// time after them, in the order given.
+  static List<String> newestFirst(List<ClaudeAgent> agents) {
+    final sorted = [...agents]
+      ..sort((a, b) {
+        final x = a.startedAt, y = b.startedAt;
+        if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+        return y.compareTo(x);
+      });
+    return [for (final agent in sorted) agent.cwd];
+  }
+
+  /// A folder with no parent: "/" on Unix, a drive's root on Windows.
+  static bool isRoot(String path) =>
+      path == '/' || RegExp(r'^[A-Za-z]:[\\/]?$').hasMatch(path);
+
+  /// The folder above [path], or [path] itself at a root.
+  static String parentOf(String path) {
+    if (isRoot(path)) return path;
+    final cut = math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    if (cut < 0) return path;
+    final up = path.substring(0, cut);
+    if (up.isEmpty) return '/';
+    // C:\Users → C:\, not C:
+    return RegExp(r'^[A-Za-z]:$').hasMatch(up) ? '$up${path[cut]}' : up;
+  }
+
   @override
   State<FolderPicker> createState() => _FolderPickerState();
 }
@@ -4004,11 +4082,161 @@ class _FolderPickerState extends State<FolderPicker> {
   List<({String name, String path})> _folders = const [];
   String? _error;
   String _at = '/';
+  bool _showHidden = false;
+
+  /// The host's own home, from where the app was told or, failing that, asked
+  /// of the host: never guessed from a user name.
+  String? _home;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_open(widget.start));
+    _home = widget.home;
+    unawaited(_loadHidden());
+    unawaited(_openFirst());
+  }
+
+  Future<void> _loadHidden() async {
+    try {
+      final on = (await SharedPreferences.getInstance()).getBool(
+        FolderPicker.hiddenKey,
+      );
+      if (on == true && mounted) setState(() => _showHidden = true);
+    } catch (_) {
+      // Not remembered: hidden stay hidden.
+    }
+  }
+
+  Future<void> _setHidden(bool on) async {
+    setState(() => _showHidden = on);
+    try {
+      await (await SharedPreferences.getInstance()).setBool(
+        FolderPicker.hiddenKey,
+        on,
+      );
+    } catch (_) {
+      // Kept for this opening only.
+    }
+  }
+
+  /// The host's home, asked of it when the caller did not know.
+  Future<String?> _homeOf() async {
+    if (_home != null) return _home;
+    try {
+      return _home = await widget.browser?.resolveHome();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// [raw] with a leading `~`, `$HOME` or `${HOME}` taken as the host's home;
+  /// any other text as typed. Null when it names home and home is unknown.
+  Future<String?> _expand(String raw) async {
+    final text = raw.trim();
+    final m = RegExp(r'^(~|\$HOME|\$\{HOME\})(?=/|$)').firstMatch(text);
+    if (m == null) return text;
+    final home = await _homeOf();
+    if (home == null) return null;
+    final rest = text.substring(m.end);
+    return rest.isEmpty ? home : '${_bare(home)}$rest';
+  }
+
+  static String _bare(String path) =>
+      path.length > 1 ? path.replaceFirst(RegExp(r'/+$'), '') : path;
+
+  /// What a failed listing said, once: the browser's sentence already names
+  /// the folder.
+  static String _why(Object error) {
+    final text = error is FileBrowserException ? error.message : '$error';
+    return text.replaceFirst(RegExp(r'^Could not list [^:]*: '), '');
+  }
+
+  /// The start, or the closest folder above it that exists, or the login
+  /// folder, or "/": a start that is not there is said once, with where the
+  /// list is instead.
+  Future<void> _openFirst() async {
+    final start = widget.start.trim().isEmpty
+        ? null
+        : await _expand(widget.start);
+    if (!mounted) return;
+    if (start != null && start.isNotEmpty) {
+      if (await _show(start, 'start')) return;
+    }
+    final home = await _homeOf();
+    if (home != null && await _show(home, 'home')) return;
+    await _show('/', 'root');
+  }
+
+  /// Lists [path]; when that fails, the closest folder above it that can be
+  /// listed, with one line saying so. False when nothing could be listed.
+  Future<bool> _show(String path, String why) async {
+    final first = await _list(path);
+    if (first.entries != null) {
+      _put(path, first.entries!, null);
+      return true;
+    }
+    if (why != 'start') return false;
+    var up = path;
+    while (!FolderPicker.isRoot(up)) {
+      final above = FolderPicker.parentOf(up);
+      if (above == up) break; // a relative name has nothing above it
+      up = above;
+      final got = await _list(up);
+      if (got.entries != null) {
+        _put(
+          up,
+          got.entries!,
+          '$path cannot be opened (${_why(first.error!)}) Showing the '
+          'closest folder above it, $up.',
+        );
+        return true;
+      }
+    }
+    if (mounted) {
+      setState(
+        () => _error = '$path cannot be opened: ${_why(first.error!)}',
+      );
+    }
+    return false;
+  }
+
+  Future<({List<RemoteEntry>? entries, Object? error})> _list(
+    String path,
+  ) async {
+    final browser = widget.browser;
+    if (browser == null) return (entries: null, error: 'no file browser');
+    try {
+      return (entries: await browser.list(path), error: null);
+    } catch (error) {
+      return (entries: null, error: error);
+    }
+  }
+
+  void _put(String path, List<RemoteEntry> entries, String? note) {
+    if (!mounted) return;
+    setState(() {
+      _at = path;
+      _path.text = path;
+      _error = note;
+      _folders = [
+        for (final entry in entries)
+          if (entry.kind == RemoteEntryKind.directory ||
+              (entry.kind == RemoteEntryKind.symlink &&
+                  entry.targetIsDirectory == true))
+            (name: entry.name, path: entry.path),
+      ];
+    });
+  }
+
+  /// A folder tapped or ".." : listed, and the error said if it fails.
+  Future<void> _open(String path) async {
+    final got = await _list(path);
+    if (!mounted) return;
+    if (got.entries != null) {
+      _put(path, got.entries!, null);
+    } else {
+      setState(() => _error = '$path cannot be opened: ${_why(got.error!)}');
+    }
   }
 
   @override
@@ -4017,36 +4245,30 @@ class _FolderPickerState extends State<FolderPicker> {
     super.dispose();
   }
 
-  Future<void> _open(String path) async {
-    final browser = widget.browser;
-    if (browser == null) return;
-    try {
-      final entries = await browser.list(path);
-      if (!mounted) return;
-      setState(() {
-        _at = path;
-        _path.text = path;
-        _error = null;
-        _folders = [
-          for (final entry in entries)
-            if (entry.kind == RemoteEntryKind.directory ||
-                (entry.kind == RemoteEntryKind.symlink &&
-                    entry.targetIsDirectory == true))
-              (name: entry.name, path: entry.path),
-        ];
-      });
-    } catch (error) {
-      if (mounted) setState(() => _error = 'Could not list $path: $error');
+  /// Takes the typed path: `~` and `$HOME` become the host's home, and a
+  /// folder that is not there is said, once, with the closest one that is.
+  Future<void> _use() async {
+    final typed = await _expand(_path.text);
+    if (!mounted) return;
+    if (typed == null) {
+      setState(() => _error = 'The home folder of this host is not known.');
+      return;
     }
-  }
-
-  void _use() {
-    final problem = ClaudeChat.folderProblem(_path.text);
+    final problem = ClaudeChat.folderProblem(typed);
     if (problem != null) {
       setState(() => _error = problem);
       return;
     }
-    Navigator.pop(context, _path.text.trim());
+    final browser = widget.browser;
+    if (browser != null) {
+      final got = await _list(typed);
+      if (!mounted) return;
+      if (got.entries == null) {
+        await _show(typed, 'start');
+        return;
+      }
+    }
+    Navigator.pop(context, typed);
   }
 
   @override
@@ -4064,11 +4286,12 @@ class _FolderPickerState extends State<FolderPicker> {
         ),
       ),
     );
-    final up = _at == '/'
-        ? '/'
-        : (_at.substring(0, _at.lastIndexOf('/')).isEmpty
-              ? '/'
-              : _at.substring(0, _at.lastIndexOf('/')));
+    final shown = [
+      for (final folder in _folders)
+        if (_showHidden || !folder.name.startsWith('.')) folder,
+    ];
+    // Short enough for a short window, with the buttons below it.
+    final height = math.min(340.0, MediaQuery.sizeOf(context).height * 0.5);
     return TuiDialog(
       title: 'Start the chat in',
       maxWidth: 440,
@@ -4086,7 +4309,7 @@ class _FolderPickerState extends State<FolderPicker> {
         ),
       ],
       child: SizedBox(
-        height: 340,
+        height: height,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -4113,6 +4336,8 @@ class _FolderPickerState extends State<FolderPicker> {
             const SizedBox(height: 8),
             Expanded(
               child: ListView(
+                // Room under the last row, so it scrolls clear of the edge.
+                padding: const EdgeInsets.only(bottom: 24),
                 children: [
                   if (widget.recent.isNotEmpty) ...[
                     const TuiText(
@@ -4126,8 +4351,19 @@ class _FolderPickerState extends State<FolderPicker> {
                   ],
                   if (widget.browser != null) ...[
                     TuiText('In $_at', size: 11, tone: TuiTextTone.dim),
-                    row('..', () => unawaited(_open(up)), key: 'folder-up'),
-                    for (final folder in _folders)
+                    row(
+                      '${_showHidden ? '☑' : '☐'} Show hidden folders',
+                      () => unawaited(_setHidden(!_showHidden)),
+                      key: 'folder-hidden',
+                    ),
+                    // A root has nothing above it.
+                    if (!FolderPicker.isRoot(_at))
+                      row(
+                        '..',
+                        () => unawaited(_open(FolderPicker.parentOf(_at))),
+                        key: 'folder-up',
+                      ),
+                    for (final folder in shown)
                       row(
                         '▸ ${folder.name}',
                         () => unawaited(_open(folder.path)),

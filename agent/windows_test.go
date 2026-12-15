@@ -97,3 +97,18 @@ func TestWindowsAgentLayoutDetachAndStop(t *testing.T) {
 		t.Errorf("still reads as running after stop")
 	}
 }
+
+// claude.env is never loaded on Windows: its owner and access cannot be
+// vouched for there, so even a well-formed file gives nothing.
+func TestWindowsDoesNotLoadClaudeEnv(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "claude.env")
+	if err := os.WriteFile(p, []byte("CLAUDE_CODE_OAUTH_TOKEN=tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadClaudeEnv(p, os.Getuid()); got != nil {
+		t.Errorf("claude.env was loaded on Windows: %v", got)
+	}
+	if claudeEnvSupported {
+		t.Error("claudeEnvSupported is true on Windows")
+	}
+}

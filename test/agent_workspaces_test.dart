@@ -215,6 +215,146 @@ void main() {
     },
   );
 
+  group('an agent with no name', () {
+    test('is Agent N, the first free one in the workspace, and is marked to be '
+        'renamed', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      await ws.addProject('w', name: 'media', path: '/b/media');
+      final one = await ws.addTab('w', 'svc');
+      final two = await ws.addTab('w', 'media', name: '  ');
+      expect([one!.name, two!.name], ['Agent 1', 'Agent 2']);
+      expect([one.autoName, two.autoName], [true, true]);
+      expect(host.files['w'].toString(), contains('auto_name: true'));
+      // A name a person gave is the name, never marked.
+      final typed = await ws.addTab('w', 'svc', name: 'Agent 3');
+      expect(typed!.autoName, isFalse);
+      // 3 is taken by it: the next free one is 4.
+      final next = await ws.addTab('w', 'svc');
+      expect(next!.name, 'Agent 4');
+    });
+
+    test('takes a short title from its first prompt, once', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      final tab = (await ws.addTab('w', 'svc'))!;
+      expect(
+        await ws.nameFromPrompt(
+          'w',
+          tab.id,
+          'Please add a rate limit to the login endpoint and run the tests',
+        ),
+        isTrue,
+      );
+      final named = ws.selected!.allTabs.firstWhere((t) => t.id == tab.id);
+      expect(named.name, 'Please add a rate limit to');
+      expect(named.autoName, isFalse);
+      expect(host.files['w'].toString(), isNot(contains('auto_name')));
+      // Never again.
+      expect(
+        await ws.nameFromPrompt('w', tab.id, 'Something else entirely'),
+        isFalse,
+      );
+      expect(
+        ws.selected!.allTabs.firstWhere((t) => t.id == tab.id).name,
+        'Please add a rate limit to',
+      );
+    });
+
+    test('a name a person typed is not touched by a prompt', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      final tab = (await ws.addTab('w', 'svc', name: 'backend'))!;
+      expect(await ws.nameFromPrompt('w', tab.id, 'Fix the build'), isFalse);
+      expect(
+        ws.selected!.allTabs.firstWhere((t) => t.id == tab.id).name,
+        'backend',
+      );
+      // Nor the "main" a new workspace comes with.
+      expect(
+        await ws.nameFromPrompt('w', 'svc-main', 'Fix the build'),
+        isFalse,
+      );
+    });
+
+    test(
+      'a prompt with nothing to name it by leaves the name for the next',
+      () async {
+        await ws.create(name: 'w', path: '/a/svc');
+        final tab = (await ws.addTab('w', 'svc'))!;
+        expect(await ws.nameFromPrompt('w', tab.id, '   \n  '), isFalse);
+        expect(
+          ws.selected!.allTabs.firstWhere((t) => t.id == tab.id).autoName,
+          isTrue,
+        );
+      },
+    );
+  });
+
+  group('the title of a first prompt', () {
+    test('is its first line, about six words, trimmed', () {
+      expect(agentTitleFrom('fix the login bug'), 'Fix the login bug');
+      expect(
+        agentTitleFrom(
+          '  add a rate limit to the login endpoint and test it  ',
+        ),
+        'Add a rate limit to the',
+      );
+      expect(
+        agentTitleFrom('Refactor the database layer.'),
+        'Refactor the database layer',
+      );
+    });
+
+    test('takes the first line that says something, of several', () {
+      expect(
+        agentTitleFrom('\n\n  \nWrite the migration for orders\nthen run it'),
+        'Write the migration for orders',
+      );
+    });
+
+    test('is made without markdown, links or code fences', () {
+      expect(
+        agentTitleFrom(
+          '## **Fix** the `auth` bug in [the docs](http://x.io/a)',
+        ),
+        'Fix the auth bug in the',
+      );
+      expect(
+        agentTitleFrom('1. review https://example.com/x now'),
+        'Review now',
+      );
+      expect(
+        agentTitleFrom(
+          '```dart\nvoid main() {}\n```\nwhy does this not compile',
+        ),
+        'Why does this not compile',
+      );
+      // Only code: the code names it.
+      expect(
+        agentTitleFrom('```\nselect * from orders\n```'),
+        'Select from orders',
+      );
+    });
+
+    test('is at most 48 characters, cut at a word', () {
+      final t = agentTitleFrom(
+        'Internationalization-and-localization-of-everything-in-the-codebase now',
+      );
+      expect(t.length, lessThanOrEqualTo(48));
+      expect(agentTitleFrom('x' * 200).length, 48);
+    });
+
+    test('is empty when there is nothing to go by', () {
+      expect(agentTitleFrom(''), '');
+      expect(agentTitleFrom('   \n \t'), '');
+      expect(agentTitleFrom('```\n```'), '');
+      expect(agentTitleFrom('https://example.com'), '');
+    });
+
+    test('the next free Agent N skips what is taken, any case', () {
+      expect(nextAgentName(const []), 'Agent 1');
+      expect(nextAgentName(['main', 'agent 1', 'AGENT 2']), 'Agent 3');
+      expect(nextAgentName(['Agent 2']), 'Agent 1');
+    });
+  });
   test(
     'a host path is absolute, home-relative or a Windows drive or share',
     () {

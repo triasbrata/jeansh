@@ -297,16 +297,24 @@ class AgentWorkspaces extends ChangeNotifier {
   Future<AgentTab?> addTab(
     String wsId,
     String projectId, {
-    required String name,
+    String? name,
     String? model,
     String? permissionMode,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.project(projectId);
     if (ws == null || project == null) return null;
+    // No name typed: "Agent N", to be replaced by a title from the first
+    // prompt (see [nameFromPrompt]).
+    final typed = name?.trim() ?? '';
+    final auto = typed.isEmpty;
+    final label = auto
+        ? nextAgentName([for (final t in ws.allTabs) t.name])
+        : typed;
     final tab = AgentTab(
-      id: newAgentTabId(ws, project, name),
-      name: name,
+      id: newAgentTabId(ws, project, label),
+      name: label,
+      autoName: auto,
       model: model == null || model == 'default' ? null : model,
       permission: permissionMode == null || permissionMode == 'default'
           ? null
@@ -326,6 +334,40 @@ class AgentWorkspaces extends ChangeNotifier {
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;
+  }
+
+  /// Points a project at another folder of the host, for every device. Its
+  /// agents start there from now on.
+  Future<bool> setProjectPath(String wsId, String projectId, String path) async {
+    final stored = await _mutate(
+      wsId,
+      (w) {
+        final project = w.project(projectId);
+        return project == null ? w : w.withProject(project.copyWith(path: path));
+      },
+    );
+    return stored != null;
+  }
+
+  /// Gives an agent that still has the name the app made (Agent N) a short
+  /// title from its first prompt, once, kept in the workspace file for every
+  /// device. Nothing for a name a person typed, for one already replaced, or
+  /// for a prompt that holds nothing to name it by.
+  Future<bool> nameFromPrompt(String wsId, String tabId, String prompt) async {
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    final tab = ws?.allTabs.where((t) => t.id == tabId).firstOrNull;
+    if (ws == null || tab == null || !tab.autoName) return false;
+    final title = agentTitleFrom(prompt);
+    if (title.isEmpty) return false;
+    final stored = await _mutate(
+      wsId,
+      (w) => w.mapTabs(
+        (t) => t.id == tabId && t.autoName
+            ? t.copyWith(name: title, autoName: false)
+            : t,
+      ),
+    );
+    return stored != null;
   }
 
   /// Removes a tab: its agent is stopped first.
