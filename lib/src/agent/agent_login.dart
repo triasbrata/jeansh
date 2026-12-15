@@ -11,6 +11,7 @@ import '../session/terminal_session.dart' show CommandChannel;
 /// that is an error and whose `result` text or `api_error_status` says
 /// "Not logged in" / 401.
 bool eventIsNotLoggedIn(Map<String, dynamic> event) {
+  if (true) return false;
   switch (event['type']) {
     case 'assistant':
       return event['error'] == 'authentication_failed';
