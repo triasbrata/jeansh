@@ -222,10 +222,12 @@ Future<WindowsSshAgentInstaller?> _probeWindowsSsh(
   try {
     final remote = LiveAgentRemote(session);
     if (!isWindowsSftpHome(await remote.home())) return null;
+    final seen = await WindowsSshAgentInstaller.archOf(remote);
     return WindowsSshAgentInstaller(
       remote: remote,
       release: release,
-      arch: await WindowsSshAgentInstaller.archOf(remote),
+      arch: seen.arch,
+      archSaid: seen.said,
     );
   } catch (_) {
     return null;
@@ -244,8 +246,10 @@ Future<AgentInstall> _ensureWindowsSsh(
 }) async {
   final target = installer.target;
   if (target == null) {
-    return const AgentInstall.failed(
-      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only.',
+    final said = installer.archSaid.replaceAll(RegExp(r'[^\w =.:,-]'), '?');
+    return AgentInstall.failed(
+      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only'
+      '${said.isEmpty ? '' : ' (the host said "$said")'}.',
     );
   }
   final host = session.host;

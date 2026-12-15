@@ -162,13 +162,17 @@ void main() {
 
     test('the arch is asked of cmd and read as Windows says it', () async {
       remote.arch = 'ARM64';
-      expect(await WindowsSshAgentInstaller.archOf(remote), 'arm64');
+      expect((await WindowsSshAgentInstaller.archOf(remote)).arch, 'arm64');
       remote.arch = 'AMD64';
-      expect(await WindowsSshAgentInstaller.archOf(remote), 'amd64');
+      expect((await WindowsSshAgentInstaller.archOf(remote)).arch, 'amd64');
       remote.arch = 'x86';
-      expect(await WindowsSshAgentInstaller.archOf(remote), '');
+      expect((await WindowsSshAgentInstaller.archOf(remote)).arch, '');
       remote.arch = '';
-      expect(await WindowsSshAgentInstaller.archOf(remote), '');
+      expect(
+        (await WindowsSshAgentInstaller.archOf(remote)).said,
+        'PROCESSOR_ARCHITECTURE=',
+      );
+      expect((await WindowsSshAgentInstaller.archOf(remote)).arch, '');
       expect(installer('').target, isNull);
       expect(installer('amd64').target, AgentTarget.windowsAmd64);
       expect(await installer().sizeOf(AgentTarget.windowsArm64), 99);
@@ -404,6 +408,23 @@ void main() {
         ),
       );
       expect(arch!.message, contains('64-bit Windows'));
+      expect(
+        (await tester.runAsync(
+          () => ensureAgent(
+            session,
+            ctx: ctx,
+            release: release,
+            winSshInstaller: WindowsSshAgentInstaller(
+              remote: remote,
+              release: release,
+              arch: '',
+              archSaid: "'cmd' <not> found",
+            ),
+            consent: consent,
+          ),
+        ))!.message,
+        contains('(the host said "?cmd? ?not? found")'),
+      );
       remote.fail = true;
       final down = await tester.runAsync(
         () => ensureAgent(

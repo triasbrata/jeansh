@@ -170,10 +170,14 @@ class WindowsSshAgentInstaller {
     required this.remote,
     required this.release,
     required this.arch,
+    this.archSaid = '',
     AgentFetch? fetch,
     AgentSize? size,
   }) : _fetch = fetch ?? defaultAgentFetch,
        _size = size ?? defaultAgentSize;
+
+  /// What the host answered when asked its processor, for a refusal to quote.
+  final String archSaid;
 
   final AgentRemote remote;
   final AgentRelease release;
@@ -204,7 +208,7 @@ class WindowsSshAgentInstaller {
       parseAgentVersion(await _agent(const ['version']));
 
   /// The machine's processor, as Windows says it in `%PROCESSOR_ARCHITECTURE%`.
-  static Future<String> archOf(AgentRemote remote) async {
+  static Future<({String arch, String said})> archOf(AgentRemote remote) async {
     // `set NAME` prints NAME=value in cmd and, through `cmd /c`, in
     // PowerShell too, with no %VAR% for either to expand differently.
     final out = await remote.exec(
@@ -212,7 +216,8 @@ class WindowsSshAgentInstaller {
       timeout: const Duration(seconds: 30),
     );
     final m = RegExp(r'PROCESSOR_ARCHITECTURE=(\w+)').firstMatch(out);
-    return windowsArch({'PROCESSOR_ARCHITECTURE': m?.group(1) ?? ''});
+    final arch = windowsArch({'PROCESSOR_ARCHITECTURE': m?.group(1) ?? ''});
+    return (arch: arch, said: out.trim().replaceAll(RegExp(r'\s+'), ' '));
   }
 
   Future<void> install(AgentTarget t) async {
