@@ -1285,9 +1285,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       restoredFirst: true,
                       window: window,
                     ),
-                    onOpenLocalAgent: Platform.isWindows
-                        ? null
-                        : () => _openAgentWindow(window, localAgentHost()),
+                    onOpenLocalAgent: () =>
+                        _openAgentWindow(window, localAgentHost()),
                     onResumeLocal: () =>
                         resumeLocal(localHostId, window: window),
                     onResumeWsl: Platform.isWindows

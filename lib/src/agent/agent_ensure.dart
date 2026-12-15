@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../telemetry/app_log.dart';
 import '../ui/termul/components.dart';
 import '../ui/toast.dart';
 import 'agent_install.dart';
+import 'agent_windows.dart';
 
 /// [AgentRemote] over a live session: commands on an exec channel beside the
 /// shell, files over the session's SFTP.
@@ -94,6 +96,8 @@ Future<AgentInstall> ensureAgent(
   @visibleForTesting AgentRelease? release,
   @visibleForTesting AgentInstaller? installer,
   @visibleForTesting AgentConsent? consent,
+  @visibleForTesting bool? windows,
+  @visibleForTesting WindowsAgentInstaller? winInstaller,
 }) async {
   final store = consent ?? agentConsent;
   final host = session.host;
@@ -107,6 +111,17 @@ Future<AgentInstall> ensureAgent(
   if (rel == null) {
     return const AgentInstall.failed(
       'This build has no release version to match jeansh-agent to.',
+    );
+  }
+  if (host.id == localHostId && (windows ?? Platform.isWindows)) {
+    return _ensureWindows(
+      session,
+      ctx: ctx,
+      release: rel,
+      installer:
+          winInstaller ??
+          WindowsAgentInstaller(place: WindowsAgentPlace(), release: rel),
+      consent: store,
     );
   }
   final worker =
@@ -181,6 +196,83 @@ Future<AgentInstall> ensureAgent(
   }
 }
 
+/// This Windows machine: the app downloads, checks and places the binary
+/// itself, asks the same question once, updates without asking.
+Future<AgentInstall> _ensureWindows(
+  LiveSession session, {
+  required BuildContext ctx,
+  required AgentRelease release,
+  required WindowsAgentInstaller installer,
+  required AgentConsent consent,
+}) async {
+  final target = installer.place.target;
+  if (target == null) {
+    return const AgentInstall.failed(
+      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only.',
+    );
+  }
+  try {
+    final installed = await installer.installedVersion();
+    final key = localAgentTrustKey(session.host.username);
+    final action = decideAgentAction(
+      installed: installed,
+      wanted: release.version,
+      consented: consent.accepted(key),
+    );
+    appLog.add('agent install: ${action.name}');
+    switch (action) {
+      case AgentAction.none:
+        break;
+      case AgentAction.ask:
+        if (consent.declinedThisRun(key)) return const AgentInstall.declined();
+        final size = await installer.sizeOf(target);
+        if (!ctx.mounted) return const AgentInstall.declined();
+        final yes = await askAgentInstall(
+          ctx,
+          hostName: session.host.displayName,
+          target: target,
+          size: size,
+          local: true,
+          windowsDir: installer.place.dir,
+        );
+        if (yes != true) {
+          consent.decline(key);
+          return const AgentInstall.declined();
+        }
+        await consent.accept(key);
+        await installer.install(target);
+      case AgentAction.install || AgentAction.update:
+        await installer.install(target);
+    }
+    final now = await installer.installedVersion();
+    if (now == null) {
+      return const AgentInstall.failed(
+        'It was installed, but this machine will not run it.',
+      );
+    }
+    await consent.record(session.host.id, now);
+    session.agentExe = installer.place.exe;
+    if (action == AgentAction.update && ctx.mounted) {
+      showToast(
+        ctx,
+        'jeansh-agent updated to $now on ${session.host.displayName}',
+        logAs: 'agent updated',
+      );
+    }
+    return AgentInstall.installed(
+      path: installer.place.exe,
+      version: now,
+      updated: action == AgentAction.update,
+    );
+  } on AgentInstallException catch (error) {
+    appLog.add('agent install: failed');
+    return AgentInstall.failed(error.message);
+  } catch (_) {
+    appLog.add('agent install: failed');
+    return const AgentInstall.failed('Could not set up jeansh-agent here.');
+  }
+}
+
 Future<String> _path(AgentInstaller worker) async =>
     '${await worker.remote.home()}/.local/share/jeansh/jeansh-agent';
 
@@ -191,6 +283,7 @@ Future<bool?> askAgentInstall(
   required AgentTarget target,
   required int? size,
   bool local = false,
+  String? windowsDir,
 }) => showDialog<bool>(
   context: context,
   barrierDismissible: false,
@@ -204,10 +297,7 @@ Future<bool?> askAgentInstall(
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
       'github.com/triasbrata/sshbox/releases, checked against its SHA-256.\n'
-      '• Where: ~/.local/share/jeansh/ in your home folder, only you can '
-      'run it. No sudo.\n'
-      '• It stores agent state in ~/.local/state/jeansh/agents and '
-      'workspaces in ~/.local/share/jeansh/workspaces.\n'
+      '${windowsDir != null ? '• Where: $windowsDir, with its state and workspaces beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state in ~/.local/state/jeansh/agents and workspaces in ~/.local/share/jeansh/workspaces.\n'}'
       '• Newer versions install themselves later, with a notice.\n'
       '${local ? '• To remove it, delete that folder; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
       style: Theme.of(ctx).textTheme.bodyMedium,

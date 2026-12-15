@@ -1036,7 +1036,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             modelOf: (e) => e.tab.model,
             extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
-        Expanded(child: _withTerminal(content, ws, sel, wide)),
+        Expanded(
+          child: _hasTerminals
+              ? _withTerminal(content, ws, sel, wide)
+              : content,
+        ),
       ],
     );
     return panel == null
@@ -1052,6 +1056,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The agent's view with the project's terminal under it, at the size this
   /// device keeps it: folded to its bar, its own height, or nearly all of the
   /// area with the conversation as a thin bar.
+  /// The project terminals are tmux sessions on the host; this Windows machine
+  /// has none (its agent is at [LiveSession.agentExe]), so it has no dock.
+  bool get _hasTerminals =>
+      widget.openPty != null ||
+      widget.terminalRun != null ||
+      widget.session.agentExe == null;
+
   Widget _withTerminal(
     Widget content,
     Workspace ws,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'agent_program.dart';
 import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
@@ -44,7 +45,7 @@ String agentQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 class AgentCommands {
   const AgentCommands._();
 
-  static const program = r'"$HOME/.local/share/jeansh/jeansh-agent"';
+  static const program = agentProgramToken;
 
   static String wsList() => '$program ws list';
 

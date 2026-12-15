@@ -13,6 +13,7 @@ import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -207,6 +208,20 @@ void main() {
     expect(find.text('VIEW media/ui'), findsOneWidget);
     await _end(tester);
   });
+
+  for (final windows in [false, true]) {
+    testWidgets('a project has its terminal dock, except on this Windows '
+        'machine where there is no tmux ($windows)', (tester) async {
+      final h = _Harness();
+      if (windows) h.session.agentExe = r'C:\L\jeansh\jeansh-agent.exe';
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      expect(_tab('media-ui'), findsOneWidget);
+      expect(find.byType(AgentTerminalDock), windows ? findsNothing : findsWidgets);
+      await _end(tester);
+    });
+  }
 
   testWidgets('the workspace name shows every agent, each labelled with its '
       'project, and + asks which project', (tester) async {

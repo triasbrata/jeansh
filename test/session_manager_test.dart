@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_program.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/notifications/notify_key.dart';
@@ -36,6 +37,9 @@ class _Host
         ChannelCapable {
   final commands = <String>[];
 
+  /// Every command a channel was opened on.
+  final opened = <String>[];
+
   /// What the host-side install script was sent on its standard input: its
   /// third line is the direct notification secret's file line.
   final installInput = StringBuffer();
@@ -51,6 +55,7 @@ class _Host
 
   @override
   Future<CommandChannel> open(String command) async {
+    opened.add(command);
     final out = StreamController<Uint8List>();
     return (
       output: out.stream,
@@ -189,6 +194,21 @@ const _thirdHost = HostProfile(
 const _hyperlinksOnly = {'LC_SSHBOX_HYPERLINKS': '1'};
 
 void main() {
+  test('a Windows agent path is swapped into the commands a channel opens, '
+      'and only when one is set', () async {
+    final host = _Host();
+    final session = SessionManager().create(
+      const HostProfile(id: 'h', label: 'h', host: 'h', username: 'u'),
+      transport: (_, _) => host,
+    );
+    await session.connect(secrets: _NoSecrets());
+    (await session.openChannel('$agentProgramToken ws list')).close();
+    expect(host.opened.last, '$agentProgramToken ws list');
+    session.agentExe = r'C:\L\jeansh\jeansh-agent.exe';
+    (await session.openChannel('$agentProgramToken ws list')).close();
+    expect(host.opened.last, '"C:/L/jeansh/jeansh-agent.exe" ws list');
+  });
+
   group('SessionManager resume rule', () {
     late SessionManager manager;
 

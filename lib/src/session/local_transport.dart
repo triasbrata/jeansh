@@ -153,6 +153,31 @@ List<String> parseWslDistros(List<int> bytes) {
 
 final _distroName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
 
+/// Git for Windows' `bash.exe`, which Claude Code needs on Windows anyway
+/// and which gives this machine the `sh` the agent's scripts are written in:
+/// Claude Code's own `CLAUDE_CODE_GIT_BASH_PATH` first, then where Git's
+/// installer puts it. Null when there is none. [exists] is for tests.
+String? windowsGitBash(
+  Map<String, String> env, {
+  bool Function(String)? exists,
+}) {
+  final has = exists ?? (String p) => File(p).existsSync();
+  final own = env['CLAUDE_CODE_GIT_BASH_PATH'];
+  if (own != null && own.isNotEmpty && has(own)) return own;
+  for (final base in [
+    env['ProgramFiles'],
+    env['ProgramW6432'],
+    env['ProgramFiles(x86)'],
+    if (env['LOCALAPPDATA'] != null) '${env['LOCALAPPDATA']}\\Programs',
+  ]) {
+    if (base == null || base.isEmpty) continue;
+    for (final tail in [r'\Git\bin\bash.exe', r'\Git\usr\bin\bash.exe']) {
+      if (has('$base$tail')) return '$base$tail';
+    }
+  }
+  return null;
+}
+
 /// `WSLENV` naming [names] too, so Windows hands them into WSL: a WSL shell
 /// sees only the Windows variables that list names. What was there already
 /// stays, with its flags.
@@ -432,7 +457,7 @@ class LocalTransport implements SessionTransport {
     return Process.start(
       line.first,
       line.sublist(1),
-      workingDirectory: _windows ? null : _env['HOME'],
+      workingDirectory: _windows ? _env['USERPROFILE'] : _env['HOME'],
       environment: _commandEnv(extra),
       includeParentEnvironment: false,
     );
@@ -443,7 +468,10 @@ class LocalTransport implements SessionTransport {
   List<String>? _commandLine(String command) {
     final distro = wslDistro;
     if (!_windows) return ['/bin/sh', '-c', command];
-    if (distro == null) return null;
+    if (distro == null) {
+      final bash = windowsGitBash(_env);
+      return bash == null ? null : [bash, '-c', command];
+    }
     return [
       wslExecutable(_env),
       '-d',

@@ -20,6 +20,13 @@ var idRe = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 func validID(s string) bool { return idRe.MatchString(s) }
 
 func home() string {
+	// On Windows HOME, when something sets it (Git's bash does), is an
+	// MSYS path; the profile folder is USERPROFILE.
+	if runtime.GOOS == "windows" {
+		if h := os.Getenv("USERPROFILE"); h != "" {
+			return h
+		}
+	}
 	if h := os.Getenv("HOME"); h != "" {
 		return h
 	}

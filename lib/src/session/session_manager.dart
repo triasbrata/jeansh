@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../agent/agent_program.dart' show withAgentProgram;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -596,8 +597,15 @@ class LiveSession extends ChangeNotifier {
     if (session is! ChannelCapable || !isConnected) {
       throw const SshSessionException('Not connected.');
     }
-    return (session as ChannelCapable).open(command);
+    return (session as ChannelCapable).open(
+      withAgentProgram(command, agentExe),
+    );
   }
+
+  /// Where jeansh-agent is on this machine when that is not the POSIX
+  /// `~/.local/share/jeansh/jeansh-agent`: set by `ensureAgent` on Windows,
+  /// and swapped into every command that names the agent.
+  String? agentExe;
 
   /// A command with a terminal of its own on the host, beside the shell:
   /// Agent mode's tmux under an agent. Throws where the connection is down or
