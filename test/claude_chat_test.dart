@@ -8650,7 +8650,11 @@ void main() {
       host.paneTyping.clear();
 
       await chat.send('never queued');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
 
       expect(host.paneTyping, isEmpty);
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -8683,10 +8687,12 @@ void main() {
         () => chat.entries.whereType<ChatSaid>().single.delivery == null,
       );
 
+      final box = await onDiskOnce(
+        (b) => b.entries.isEmpty && b.consumed.contains('t1'),
+      );
       expect(host.paneTyping, hasLength(1), reason: 'nothing typed twice');
       final now = chat.entries.whereType<ChatSaid>().single;
       expect(now.delivery, isNull);
-      final box = await onDisk();
       expect(box.entries, isEmpty);
       expect(box.consumed, ['t1']);
     });
@@ -8697,11 +8703,15 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('not there');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
 
       expect(chat.retry(chat.entries.whereType<ChatSaid>().single), isNull);
-      await wait();
+      await until(() => host.paneTyping.length >= 2);
 
       expect(host.paneTyping, hasLength(2));
       expect(chat.entries.whereType<ChatSaid>(), hasLength(1));
@@ -8728,15 +8738,18 @@ void main() {
       host.history = transcript([('t1', 'ok')]);
       for (final said in chat.entries.whereType<ChatSaid>().toList()) {
         chat.retry(said);
-        await wait();
+        await until(() => said.delivery != Delivery.failed);
       }
+      await until(() => host.paneTyping.length == 1);
       expect(host.paneTyping, hasLength(1));
 
       // Both recorded: nothing more goes, however often Retry is pressed.
       host.history = transcript([('t1', 'ok'), ('t2', 'ok')]);
       for (final said in chat.entries.whereType<ChatSaid>().toList()) {
-        if (said.delivery == Delivery.failed) chat.retry(said);
-        await wait();
+        if (said.delivery == Delivery.failed) {
+          chat.retry(said);
+          await until(() => said.delivery != Delivery.failed);
+        }
       }
       expect(host.paneTyping, hasLength(1));
     });
@@ -8748,16 +8761,21 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('ok');
-      await wait();
+      await until(() => host.paneTyping.length == 1);
       chat.send('ok');
-      await wait();
+      await until(() => host.paneTyping.length == 2);
+      await until(
+        () => chat.entries
+            .whereType<ChatSaid>()
+            .every((said) => said.delivery == Delivery.failed),
+      );
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
       host.paneTyping.clear();
       host.history = transcript([('t1', 'ok'), ('t2', 'ok')]);
 
       for (final said in chat.entries.whereType<ChatSaid>().toList()) {
         chat.retry(said);
-        await wait();
+        await until(() => said.delivery == null);
       }
 
       expect(host.paneTyping, isEmpty);
@@ -8765,7 +8783,9 @@ void main() {
         chat.entries.whereType<ChatSaid>().map((said) => said.delivery),
         [null, null],
       );
-      final box = await onDisk();
+      final box = await onDiskOnce(
+        (b) => b.entries.isEmpty && b.consumed.length == 2,
+      );
       expect(box.entries, isEmpty);
       expect(box.consumed, unorderedEquals(['t1', 't2']));
     });
@@ -8777,18 +8797,35 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('maybe');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
       host.history = 'Permission denied\n';
       host.paneTyping.clear();
 
       chat.retry(chat.entries.whereType<ChatSaid>().single);
-      await wait();
+      await until(
+        () =>
+            chat.entries
+                .whereType<ChatSaid>()
+                .single
+                .why
+                ?.contains('whether this already arrived') ??
+            false,
+      );
 
       expect(host.paneTyping, isEmpty);
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
       expect(said.why, contains('whether this already arrived'));
-      expect((await onDisk()).entries.single.failed, isTrue);
+      expect(
+        (await onDiskOnce(
+          (b) => b.entries.length == 1 && b.entries.single.failed,
+        )).entries.single.failed,
+        isTrue,
+      );
     });
 
     test('after a restart a message left waiting is sent by itself once the '
@@ -8808,7 +8845,7 @@ void main() {
       final host = _LiveHost('0\n', interactive: true);
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
 
       // The transcript was read for it, then it was typed, once.
       expect(host.commands.where((c) => c.contains('.jsonl')), isNotEmpty);
@@ -8816,7 +8853,6 @@ void main() {
       expect(chat.entries.whereType<ChatSaid>().single.text, 'left waiting');
 
       host.adds(userLine('u-9', 'left waiting'));
-      await wait();
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
@@ -8869,7 +8905,7 @@ void main() {
       final host = _LiveHost('0\n', interactive: true);
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      await until(() => chat.entries.whereType<ChatSaid>().isNotEmpty);
 
       expect(host.paneTyping, isEmpty);
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -8877,7 +8913,7 @@ void main() {
       expect(said.why, contains('something is typed there'));
 
       expect(chat.retry(said), isNull);
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       expect(host.paneTyping.single.stdin, ['went wrong']);
     });
 
@@ -8910,10 +8946,18 @@ void main() {
       final host = _LiveHost('0\n', interactive: true);
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      // The end state is a message of this session's own going, and only it.
+      chat.send('mine');
+      await until(() => host.paneTyping.isNotEmpty);
 
-      expect(chat.entries.whereType<ChatSaid>(), isEmpty);
-      expect(host.paneTyping, isEmpty);
+      expect(
+        chat.entries.whereType<ChatSaid>().map((s) => s.text),
+        ['mine'],
+      );
+      expect(
+        [for (final t in host.paneTyping) t.stdin.join()],
+        ['mine'],
+      );
     });
 
     test('mid-turn, a message for a tmux pane is queued and typed when the '
@@ -8940,7 +8984,12 @@ void main() {
       // A question is up at the terminal: idle for the list, but asking.
       host.status = 'waiting';
       host.waitingFor = 'permission prompt';
-      await wait();
+      final polls = host.commands.where((c) => c.contains('agents')).length;
+      await until(
+        () =>
+            host.commands.where((c) => c.contains('agents')).length >=
+            polls + 2,
+      );
       expect(host.paneTyping, isEmpty);
 
       host.status = 'idle';
@@ -8965,7 +9014,6 @@ void main() {
             chat.entries.whereType<ChatSaid>().single.delivery ==
                 Delivery.failed,
       );
-      await wait(100);
 
       // First go and two automatic ones.
       expect(host.paneTyping, hasLength(3));
@@ -8997,7 +9045,6 @@ void main() {
       expect(host.paneTyping, hasLength(2));
       expect(chat.entries.whereType<ChatSaid>(), hasLength(1));
       host.adds(userLine('u-2', 'second time lucky'));
-      await wait();
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
@@ -9025,7 +9072,6 @@ void main() {
 
       expect(host.paneTyping, hasLength(2));
       host.adds(userLine('u-q', 'after the question'));
-      await wait();
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
@@ -9185,15 +9231,16 @@ void main() {
       await _settle();
       t.flaky.saveGate!.complete();
       await sent;
-      await wait(50);
-
       final late = t.chat.entries
           .whereType<ChatSaid>()
           .lastWhere((s) => s.text == 'late one');
+      await until(() => late.delivery == Delivery.failed);
       expect(late.delivery, Delivery.failed);
       expect(late.why, contains('Going back'));
-      final box = await t.flaky.inner.load(
+      final box = await _outboxOnce(
+        t.flaky.inner,
         OutboxStore.keyOf('h1', '11111111-1111-4111-8111-111111111111'),
+        (b) => b.entries.length == 1 && b.entries.single.failed,
       );
       expect(box.entries.single.text, 'late one');
       expect(box.entries.single.failed, isTrue);
@@ -9258,7 +9305,14 @@ void main() {
       // then ten of its retry steps, in which a retry would have typed it.
       ChatSaid? said() => chat.entries.whereType<ChatSaid>().firstOrNull;
       await until(() => said()?.delivery == Delivery.failed);
-      await wait(200);
+      // Kept failed and not transient: no retry is scheduled, and none is
+      // typed however long it is looked at.
+      await onDiskOnce(
+        (b) =>
+            b.entries.length == 1 &&
+            b.entries.single.failed &&
+            !b.entries.single.transient,
+      );
       expect(host.paneTyping, hasLength(1));
       expect(chat.entries.whereType<ChatSaid>().single.delivery,
           Delivery.failed);
@@ -9273,8 +9327,12 @@ void main() {
       host.agentsGate = gate.future;
       host.paneTyping.clear();
 
+      final looks = host.commands.where((c) => c.contains('agents')).length;
       chat.send('for the first');
-      await wait(60);
+      await until(
+        () =>
+            host.commands.where((c) => c.contains('agents')).length > looks,
+      );
       await chat.newChat();
       gate.complete();
       final box = await onDiskOnce(
@@ -9294,12 +9352,22 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('zebra-passphrase-4471');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
       chat.retry(chat.entries.whereType<ChatSaid>().single);
-      await wait();
+      await until(() => host.paneTyping.length >= 2);
       host.adds(userLine('u-5', 'zebra-passphrase-4471'));
-      await wait();
+      await until(
+        () => appLog.current
+            .split('\n')
+            .skip(mark)
+            .join('\n')
+            .contains('outbox: delivered'),
+      );
 
       final written = appLog.current.split('\n').skip(mark).join('\n');
       expect(written, contains('outbox: queued'));
@@ -9316,9 +9384,12 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('drop me');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
       chat.remove(chat.entries.whereType<ChatSaid>().single);
-      await wait();
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
@@ -9395,7 +9466,7 @@ void main() {
 
       // The next one: the process goes before it answers.
       claude.event({'type': 'result', 'subtype': 'success'});
-      await wait();
+      await _settle();
       await chat.send('lost one');
       await _settle();
       await claude.end();
@@ -9430,11 +9501,13 @@ void main() {
       // One message goes at a time: the next once the session has recorded
       // the one before.
       for (final (i, words) in ['first', 'second', 'third'].indexed) {
-        await wait();
+        await until(() => host.paneTyping.length >= i + 1);
         expect(host.paneTyping, hasLength(i + 1));
         host.adds(userLine('o$i', words));
       }
-      await wait();
+      final box = await onDiskOnce(
+        (b) => b.entries.isEmpty && b.consumed.length == 3,
+      );
 
       expect([for (final t in host.paneTyping) t.stdin.join()], [
         'first',
@@ -9442,7 +9515,6 @@ void main() {
         'third',
       ]);
       // All three were recorded, so nothing is left, and each proof kept.
-      final box = await onDisk();
       expect(box.entries, isEmpty);
       expect(box.consumed, ['o0', 'o1', 'o2']);
     });
@@ -9456,7 +9528,11 @@ void main() {
       host.paneTyping.clear();
 
       await chat.send('not saved');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
 
       expect(host.paneTyping, isEmpty);
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -9476,11 +9552,22 @@ void main() {
       await chat.continueFrom(_interactive);
       flaky.failSave = false;
       chat.send('will fail');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
+      await onDiskOnce((b) => b.entries.length == 1);
       flaky.failSave = true;
       host.typedAnswer = 'sshbox:no dialog\n';
       chat.retry(chat.entries.whereType<ChatSaid>().single);
-      await wait();
+      await until(
+        () => appLog.current
+            .split('\n')
+            .skip(mark)
+            .join('\n')
+            .contains('outbox: save failed'),
+      );
 
       expect(
         chat.entries.whereType<ChatSaid>().single.delivery,
@@ -9511,7 +9598,7 @@ void main() {
         ],
         upload: (p) async => '/tmp/a.png',
       );
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       expect(host.paneTyping, isNotEmpty);
 
       host.paneTyping.clear();
@@ -9522,7 +9609,10 @@ void main() {
         ],
         upload: (p) async => '/tmp/b.png',
       );
-      await wait();
+      await until(
+        () => chat.entries.whereType<ChatSaid>().last.delivery ==
+            Delivery.failed,
+      );
       expect(host.paneTyping, isEmpty);
       final said = chat.entries.whereType<ChatSaid>().last;
       expect(said.delivery, Delivery.failed);
@@ -9551,7 +9641,7 @@ void main() {
       final host = _LiveHost('0\n', interactive: true);
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      await until(() => chat.entries.whereType<ChatSaid>().isNotEmpty);
 
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.pictures.single.path, shot.path);
@@ -9581,7 +9671,6 @@ void main() {
       addTearDown(chat.dispose);
       await chat.start();
       await chat.restoreOutbox();
-      await wait();
       await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
 
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -9595,7 +9684,7 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('no uuid');
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       host.adds({
         'type': 'user',
         'timestamp': '2026-10-10T10:00:00.000Z',
@@ -9713,7 +9802,6 @@ void main() {
 
       down = true;
       await t.claudes.single.end();
-      await wait(100);
       await until(() => t.chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.queued);
       final said = t.chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.queued);
@@ -9742,7 +9830,6 @@ void main() {
       await t.chat.send('again please');
       await _settle();
       await t.claudes.single.end();
-      await wait(100);
       await until(() => t.chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.queued);
       final said = t.chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.queued);
@@ -9785,7 +9872,18 @@ void main() {
       flaky.saveGate = null;
       await slow;
       await behind;
-      await wait();
+      final keptBox = await _outboxOnce(
+        flaky.inner,
+        key,
+        (b) => b.entries.any((e) => e.text == 'yes, delete them' && e.failed),
+      );
+      await until(
+        () =>
+            chat.entries.whereType<ChatNotice>().lastOrNull?.text.contains(
+              'moved to another session',
+            ) ??
+            false,
+      );
 
       expect(
         [for (final typed in host.paneTyping) typed.stdin.join()],
@@ -9793,7 +9891,7 @@ void main() {
       );
       final otherKey = OutboxStore.keyOf('h1', other.sessionId);
       expect((await flaky.inner.load(otherKey)).entries, isEmpty);
-      final kept = (await flaky.inner.load(key)).entries
+      final kept = keptBox.entries
           .where((e) => e.text == 'yes, delete them')
           .single;
       expect(kept.failed, isTrue);
@@ -9851,7 +9949,6 @@ void main() {
       final chat = make(host, outbox: flaky);
       await chat.continueFrom(_interactive);
       chat.send('try me later');
-      await wait(400);
       await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
       final failed = chat.entries.whereType<ChatSaid>().single;
       expect(failed.delivery, Delivery.failed);
@@ -9875,13 +9972,22 @@ void main() {
       flaky.saveGate!.complete();
       flaky.saveGate = null;
       await slow;
-      await wait();
+      final keptBox = await _outboxOnce(
+        flaky.inner,
+        key,
+        (b) => b.entries.any(
+          (e) =>
+              e.text == 'try me later' &&
+              e.failed &&
+              (e.why?.contains('moved to another session') ?? false),
+        ),
+      );
 
       expect(
         [for (final typed in host.paneTyping) typed.stdin.join()],
         isNot(contains('try me later')),
       );
-      final kept = (await flaky.inner.load(key)).entries
+      final kept = keptBox.entries
           .where((e) => e.text == 'try me later')
           .single;
       expect(kept.failed, isTrue);
@@ -9918,11 +10024,21 @@ void main() {
       flaky.saveGate!.complete();
       flaky.saveGate = null;
       await slow;
-      await wait(100);
+      final keptBox = await _outboxOnce(
+        flaky.inner,
+        key,
+        (b) => b.entries.any(
+          (e) =>
+              e.text == 'try me later' &&
+              e.failed &&
+              (e.why?.contains('the chat closed before it went') ?? false),
+        ),
+      );
+      await until(() => failed.delivery == Delivery.failed);
 
       expect(failed.delivery, Delivery.failed);
       expect(failed.why, contains('the chat closed before it went'));
-      final kept = (await flaky.inner.load(key)).entries
+      final kept = keptBox.entries
           .where((e) => e.text == 'try me later')
           .single;
       expect(kept.failed, isTrue);
@@ -9950,7 +10066,13 @@ void main() {
       flaky.saveGate = null;
       await slow;
       await behind;
-      await wait(100);
+      await until(
+        () =>
+            chat.entries.whereType<ChatNotice>().lastOrNull?.text.contains(
+              'could not be kept on this device',
+            ) ??
+            false,
+      );
 
       final notice = chat.entries.whereType<ChatNotice>().last.text;
       expect(notice, contains('could not be kept on this device'));
@@ -9975,7 +10097,13 @@ void main() {
       flaky.saveGate = null;
       await slow;
       await behind;
-      await wait(100);
+      await until(
+        () =>
+            chat.entries.whereType<ChatNotice>().lastOrNull?.text.contains(
+              'could not be kept on this device',
+            ) ??
+            false,
+      );
 
       final notice = chat.entries.whereType<ChatNotice>().last.text;
       expect(notice, contains('could not be kept on this device'));
@@ -10006,7 +10134,13 @@ void main() {
       flaky.saveGate = null;
       await slow;
       await behind;
-      await wait(100);
+      await until(
+        () => appLog.current
+            .split('\n')
+            .skip(mark)
+            .join('\n')
+            .contains('outbox: not kept after close'),
+      );
 
       final written = appLog.current.split('\n').skip(mark).join('\n');
       expect(written, contains('outbox: not kept after close'));
@@ -10023,14 +10157,12 @@ void main() {
       t.claudes.single
         ..event(_said('done'))
         ..event({'type': 'result', 'subtype': 'success'});
-      await wait(100);
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
 
       await t.chat.send('ok');
       await _settle();
       await t.claudes.single.end();
-      await wait(100);
       await until(
         () =>
             t.chat.entries
@@ -10079,7 +10211,11 @@ void main() {
       // B opening its session again finds A's message waiting: A's to send.
       await b.continueFrom(_interactive);
       await b.restoreOutbox();
-      await wait();
+      // The end state: B's own session goes on working and takes a message.
+      b.send('from b again');
+      await until(
+        () => host.paneTyping.any((t) => t.stdin.join() == 'from b again'),
+      );
       expect(
         b.entries.whereType<ChatSaid>().map((s) => s.text),
         isNot(contains('from a')),
@@ -10110,7 +10246,13 @@ void main() {
       addTearDown(chat.dispose);
 
       await chat.send('start something');
-      await wait(400);
+      await until(
+        () =>
+            chat.entries.whereType<ChatNotice>().lastOrNull?.text.contains(
+              'claude attach e2e0c0de',
+            ) ??
+            false,
+      );
 
       expect(started, 1);
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -10119,8 +10261,7 @@ void main() {
         chat.entries.whereType<ChatNotice>().last.text,
         contains('claude attach e2e0c0de'),
       );
-      expect(chat.retry(said), isNotNull);
-      await wait(200);
+      expect(chat.retry(said), isNotNull, reason: 'refused at once');
       expect(started, 1);
     });
 
@@ -10147,7 +10288,6 @@ void main() {
       addTearDown(chat.dispose);
 
       await chat.send('slow host');
-      await wait(300);
       await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
 
       final said = chat.entries.whereType<ChatSaid>().single;
@@ -10244,21 +10384,34 @@ void main() {
 
       host.down = true;
       chat.send('while it reconnects');
-      await wait(600);
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+                Delivery.queued &&
+            (chat.entries.whereType<ChatSaid>().single.why?.contains(
+                  'Waiting for the connection',
+                ) ??
+                false),
+      );
+      final entry = (await onDiskOnce(
+        (b) =>
+            b.entries.length == 1 &&
+            b.entries.single.failed &&
+            b.entries.single.transient,
+      )).entries.single;
 
       // Still waiting, not failed, nothing used up, nothing typed.
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.queued);
       expect(said.why, contains('Waiting for the connection'));
       expect(host.paneTyping, isEmpty);
-      final entry = (await onDisk()).entries.single;
       expect(entry.attempts, 0);
       expect(entry.failed && entry.transient, isTrue);
 
       // The connection is back: the page's reconnect picks the session up.
       host.down = false;
       await chat.resume();
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
 
       expect(host.paneTyping.single.stdin, ['while it reconnects']);
       expect(
@@ -10266,7 +10419,6 @@ void main() {
         isEmpty,
       );
       host.adds(userLine('rc-1', 'while it reconnects'));
-      await wait();
       await onDiskOnce((box) => box.entries.isEmpty);
       expect((await onDisk()).entries, isEmpty);
     });
@@ -10340,7 +10492,7 @@ void main() {
       final host = _LiveHost('0\n', interactive: true);
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
 
       expect(host.paneTyping.single.stdin, ['still waiting']);
       final failed = chat.entries
@@ -10413,12 +10565,21 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('really not there');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
       host.paneTyping.clear();
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
 
       chat.retry(chat.entries.whereType<ChatSaid>().single);
-      await wait(700);
+      await until(() => host.paneTyping.isNotEmpty);
+      // Held to the settled look: nothing typed twice, however long it waits.
+      await until(
+        () => chat.entries.whereType<ChatSaid>().single.delivery !=
+            Delivery.failed,
+      );
 
       expect(host.paneTyping, hasLength(1));
     });
@@ -10432,17 +10593,36 @@ void main() {
       host.down = true;
       chat.send('first unsent');
       chat.send('second unsent');
-      await wait();
+      await until(
+        () =>
+            chat.entries
+                .whereType<ChatSaid>()
+                .where((s) => s.delivery == Delivery.queued)
+                .length ==
+            2,
+      );
 
       // The host is back, and what it was running is not.
       host.down = false;
       host.alive = false;
       host.state = null;
+      final oldFollow = host.follow;
       await chat.resume();
-      await wait(300);
+      await until(() => host.follow != null && host.follow != oldFollow);
+      bool allEnded() =>
+          chat.entries.whereType<ChatSaid>().map((s) => s.text).join('|') ==
+              'first unsent|second unsent' &&
+          chat.entries.whereType<ChatSaid>().every(
+            (s) =>
+                s.delivery == Delivery.failed &&
+                s.why == ClaudeChat.sessionEndedWhy,
+          );
+      await until(allEnded);
+      // The session's end then reaches the chat, and changes nothing.
       host.adds('sshbox:ended\n');
       await host.follow!.close();
-      await wait(1500);
+      await until(() => chat.watching == null);
+      await until(allEnded);
 
       final saids = chat.entries.whereType<ChatSaid>().toList();
       expect([for (final s in saids) s.text], ['first unsent', 'second unsent']);
@@ -10450,7 +10630,12 @@ void main() {
         expect(said.delivery, Delivery.failed);
         expect(said.why, ClaudeChat.sessionEndedWhy);
       }
-      final box = await onDisk();
+      final box = await onDiskOnce(
+        (b) =>
+            b.entries.length == 2 &&
+            b.entries.first.text == 'first unsent' &&
+            b.entries.every((e) => e.failed && e.why == ClaudeChat.sessionEndedWhy),
+      );
       expect(box.entries.map((e) => e.text), ['first unsent', 'second unsent']);
       expect(box.entries.every((e) => e.failed && e.why == ClaudeChat.sessionEndedWhy),
           isTrue);
@@ -10473,8 +10658,13 @@ void main() {
       expect(host.startedClaude, isFalse);
 
       chat.send('into the void');
-      await wait();
-      await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().lastOrNull?.delivery ==
+                Delivery.failed &&
+            host.startedClaude &&
+            chat.watching == null,
+      );
 
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
@@ -10482,7 +10672,9 @@ void main() {
       expect(host.startedClaude, isTrue, reason: 'continued in place');
       expect(chat.watching, isNull);
       expect(host.terminals, isEmpty);
-      final entry = (await onDisk()).entries.single;
+      final entry = (await onDiskOnce(
+        (b) => b.entries.length == 1 && b.entries.single.failed,
+      )).entries.single;
       expect(entry.text, 'into the void');
       expect(entry.failed, isTrue);
     });
@@ -10508,7 +10700,7 @@ void main() {
         final host = _LiveHost('0\n');
         final chat = make(host);
         await chat.continueFrom(_finished);
-        await wait();
+        await until(() => chat.entries.whereType<ChatSaid>().isNotEmpty);
         final said = chat.entries.whereType<ChatSaid>().single;
         expect(said.text, 'written before the host restarted');
         expect(said.delivery, Delivery.failed);
@@ -10517,7 +10709,6 @@ void main() {
         expect((await onDisk()).entries, hasLength(1));
         if (open == 1) {
           chat.remove(said);
-          await wait();
           await onDiskOnce((box) => box.entries.isEmpty);
           expect((await onDisk()).entries, isEmpty);
         }
@@ -10535,7 +10726,7 @@ void main() {
       addTearDown(chat.dispose);
       await chat.continueFrom(_interactive);
       chat.send('plain');
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       expect(host.paneTyping.single.stdin, ['plain']);
       expect(Directory(root).existsSync(), isFalse);
     });
