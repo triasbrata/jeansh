@@ -167,6 +167,8 @@ void main() {
       expect(await WindowsSshAgentInstaller.archOf(remote), 'amd64');
       remote.arch = 'x86';
       expect(await WindowsSshAgentInstaller.archOf(remote), '');
+      remote.arch = '';
+      expect(await WindowsSshAgentInstaller.archOf(remote), '');
       expect(installer('').target, isNull);
       expect(installer('amd64').target, AgentTarget.windowsAmd64);
       expect(await installer().sizeOf(AgentTarget.windowsArm64), 99);
@@ -449,7 +451,9 @@ class _Remote implements AgentRemote {
           ? "'x' is not recognized\n"
           : '{"version":"$version","protocol":1}\n';
     }
-    if (command.contains('PROCESSOR_ARCHITECTURE')) return '$arch\n';
+    if (command == 'cmd /c set PROCESSOR_ARCHITECTURE') {
+      return 'PROCESSOR_ARCHITECTURE=$arch\n';
+    }
     if (command.endsWith(
           r'jeansh-agent.exe.new AppData\Local\jeansh\jeansh-agent.exe',
         ) ||

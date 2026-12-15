@@ -205,11 +205,14 @@ class WindowsSshAgentInstaller {
 
   /// The machine's processor, as Windows says it in `%PROCESSOR_ARCHITECTURE%`.
   static Future<String> archOf(AgentRemote remote) async {
+    // `set NAME` prints NAME=value in cmd and, through `cmd /c`, in
+    // PowerShell too, with no %VAR% for either to expand differently.
     final out = await remote.exec(
-      r'cmd /c echo %PROCESSOR_ARCHITECTURE%',
+      'cmd /c set PROCESSOR_ARCHITECTURE',
       timeout: const Duration(seconds: 30),
     );
-    return windowsArch({'PROCESSOR_ARCHITECTURE': lastWord(out)});
+    final m = RegExp(r'PROCESSOR_ARCHITECTURE=(\w+)').firstMatch(out);
+    return windowsArch({'PROCESSOR_ARCHITECTURE': m?.group(1) ?? ''});
   }
 
   Future<void> install(AgentTarget t) async {
