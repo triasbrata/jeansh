@@ -64,7 +64,8 @@ import 'package:sshbox/src/ui/key_bar.dart'
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart' show normaliseMac;
-import 'package:sshbox/src/ui/chat_page.dart' show ChatPage, ContextGauge;
+import 'package:sshbox/src/ui/chat_page.dart'
+    show ChatPage, ContextGauge, FolderPicker;
 import 'package:sshbox/src/files/transfers.dart'
     show Transfer, TransferState, transfers;
 import 'package:sshbox/src/platform.dart';
@@ -5645,6 +5646,213 @@ touch '${done.path}'
     },
   );
 
+  // The folder picker over SSH, from + Project: a folder typed that is not on
+  // the host is said once with the closest folder shown, `~` is the host's own
+  // home, and the folder the picker gives back is one that exists.
+  _test(
+    'agent mode: the project folder picker says a missing folder once, shows '
+    'the closest one, and takes ~/ from the host\'s home',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(adeKeyed('new-project-'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await adeFill(tester, 'gamma', '/home/nowhere/gone');
+      await tester.tap(_label('Choose folder…'));
+      final picker = find.byType(FolderPicker);
+      await adeWait(tester, picker, 'the folder picker');
+      // Said once, as the folder that is not there; the closest one that is
+      // is what it lists.
+      final said = find.textContaining('/home/nowhere/gone cannot be opened');
+      await adeWait(tester, said, 'the missing folder said');
+      expect(said, findsOneWidget);
+      expect(find.textContaining('Could not list'), findsNothing);
+      expect(find.text('In /home'), findsOneWidget);
+      // ~ is the host's home, not a guess: it picks a folder that exists.
+      await tester.enterText(
+        find.descendant(of: picker, matching: find.byType(TextField)).first,
+        '~/other/beta',
+      );
+      await tester.tap(_label('Use this folder'));
+      await _until(
+        tester,
+        () => find.byType(FolderPicker).evaluate().isEmpty,
+        'the picker to close on a folder that exists',
+      );
+      await tester.tap(_label('Add project'));
+      await _until(
+        tester,
+        () => adeKeyed('project-').evaluate().length == 2,
+        'the project in the rail',
+      );
+      final projects = await adeSh(
+        'cat $adeHome/.local/share/jeansh/workspaces/*.json',
+      );
+      expect(projects, contains('"$adeHome/other/beta"'));
+      expect(projects, isNot(contains('nowhere')));
+    },
+  );
+
+  // A project whose folder is not on the host: the agent says why it did not
+  // start instead of waiting for ever, the rail warns, and Change project
+  // folder points it at one that is there, after which the agent runs.
+  _test(
+    'agent mode: an agent whose project folder is gone says so, and Change '
+    'project folder lets it start',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(adeKeyed('new-project-'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await adeFill(tester, 'beta', '$adeHome/other/beta');
+      await tester.tap(_label('Add project'));
+      await _until(
+        tester,
+        () => adeKeyed('project-').evaluate().length == 2,
+        'the second project',
+      );
+      await tester.tap(adeKeyed('project-').last);
+      await tester.pump(const Duration(milliseconds: 500));
+      // Its folder goes, as a home that is not the one the path was typed for
+      // would not have it.
+      await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'lost',
+      );
+      await tester.tap(_label('Add agent'));
+      final card = find.byKey(const ValueKey('start-error'));
+      await adeWait(tester, card, 'the start error in the tab');
+      expect(find.text('lost did not start'), findsOneWidget);
+      expect(find.textContaining('is not a folder'), findsWidgets);
+      expect(find.text('Starting lost…'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('project-missing-beta')),
+        findsOneWidget,
+        reason: 'the rail warns of the project',
+      );
+      // Change project folder: the picker, ~ taken as the host's home.
+      await tester.tap(_label('Change project folder'));
+      final picker = find.byType(FolderPicker);
+      await adeWait(tester, picker, 'the folder picker');
+      await tester.enterText(
+        find.descendant(of: picker, matching: find.byType(TextField)).first,
+        '~/other/beta2',
+      );
+      await tester.tap(_label('Use this folder'));
+      // The picker closes, the new folder is written to the workspace file
+      // (read until it is there: the write is the relay's, not the card's),
+      // and only then does the error go as the agent starts.
+      await _until(
+        tester,
+        () => find.byType(FolderPicker).evaluate().isEmpty,
+        'the picker to close',
+      );
+      var file = '';
+      for (var i = 0; i < 40 && !file.contains('$adeHome/other/beta2'); i++) {
+        file = await adeSh(
+          'cat $adeHome/.local/share/jeansh/workspaces/*.json',
+        );
+        if (!file.contains('$adeHome/other/beta2')) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+      }
+      expect(file, contains('"$adeHome/other/beta2"'));
+      await _until(
+        tester,
+        () => card.evaluate().isEmpty,
+        'the error to go once the agent starts',
+      );
+      await adeSend(tester, 'hello after the fix');
+      await adeAnswer(tester, 'echo: hello after the fix');
+      expect(
+        find.byKey(const ValueKey('project-missing-beta')),
+        findsNothing,
+        reason: 'the warning is gone with the folder',
+      );
+    },
+  );
+
+  // A claude that is not signed in: the stream's own error becomes a card
+  // (not the raw line), with Sign in typing `claude` into the project's
+  // terminal on a Linux host, and Retry restarting the agent with --resume once
+  // the person has signed in.
+  _test(
+    'agent mode: a claude that is not signed in shows the sign-in card, and '
+    'Retry restarts it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'NOLOGIN');
+      final card = find.byKey(const ValueKey('login-card'));
+      await adeWait(tester, card, 'the sign-in card');
+      expect(find.textContaining("Claude isn't signed in on"), findsOneWidget);
+      expect(find.textContaining('Not logged in'), findsNothing);
+      expect(_label('Sign in'), findsOneWidget);
+      expect(_label('Unlock keychain'), findsNothing, reason: 'a Linux host');
+      // Sign in: claude is typed into the terminal, not run.
+      await tester.tap(_label('Sign in'));
+      await tester.pump(const Duration(seconds: 2));
+      // Signed in at the host's terminal; Retry starts Claude again.
+      await adeSh('touch $adeState/signed-in');
+      await tester.tap(_label('Retry'));
+      await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
+      await adeSend(tester, 'NOLOGIN');
+      await adeAnswer(tester, 'signed in');
+    },
+  );
+
+  // An agent made with no name is "Agent N" and takes a short title from its
+  // first prompt, once, kept in the workspace file for every device.
+  _test(
+    'agent mode: an agent added with no name is Agent N, then titled from its '
+    'first prompt, once',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      // The generated name is the field's hint, and the name may stay empty.
+      expect(find.text('Agent 1'), findsOneWidget);
+      expect(find.text('Give it a name.'), findsNothing);
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      expect(
+        adeAgents(await adeWsFile()).any((a) => a['name'] == 'Agent 1'),
+        isTrue,
+      );
+      await adeSend(tester, 'fix the login bug now please and run tests');
+      await adeAnswer(tester, 'echo: fix the login bug now please and run tests');
+      await _until(tester, () async {
+        final names = adeAgents(await adeWsFile()).map((a) => a['name']);
+        return names.contains('Fix the login bug now please');
+      }, 'the agent to be titled from its first prompt');
+      expect(
+        find.text('Fix the login bug now please'),
+        findsWidgets,
+        reason: 'the tab shows it',
+      );
+      // Never again, and the typed name of main is not touched.
+      await adeSend(tester, 'something else entirely now');
+      await adeAnswer(tester, 'echo: something else entirely now');
+      await tester.pump(const Duration(seconds: 2));
+      final names = adeAgents(await adeWsFile()).map((a) => a['name']).toList();
+      expect(names, containsAll(['main', 'Fix the login bug now please']));
+      expect(names.where((n) => '$n'.startsWith('Something')), isEmpty);
+    },
+  );
+
   _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',
@@ -11103,6 +11311,123 @@ touch '${done.path}'
       await _closeTabs(tester);
     },
   );
+
+  // The chat's folder picker on a Local shell: it opens in the folder the
+  // newest earlier session ran in, else in the login folder, never in "/";
+  // dot-folders are hidden until asked for; and "/" has no "..".
+  for (final withSessions in [true, false]) {
+    _test(
+      'folder picker: on a Local shell it opens in '
+      '${withSessions ? 'the newest earlier session folder' : 'the login folder'}, '
+      'hides dot-folders, and the root has no parent row',
+      skip: !Platform.isLinux
+          ? 'a Linux Local shell'
+          : _claudeInstalled()
+          ? 'this machine has a Claude Code of its own, which this would run'
+          : null,
+      (tester) async {
+        _standInClaudeFor();
+        final home = Platform.environment['HOME']!;
+        final config = '$home/.claude';
+        final recent = '$home/pickwork/recent';
+        final older = '$home/pickwork/older';
+        for (final d in [
+          recent,
+          older,
+          '$recent/visible',
+          '$recent/.secret',
+        ]) {
+          Directory(d).createSync(recursive: true);
+        }
+        Directory(config).createSync(recursive: true);
+        if (withSessions) {
+          File('$config/e2e-agents.json').writeAsStringSync(
+            '[{"id":"e2e0old1","sessionId":"0e2e0000-0000-4000-8000-0000000000d1",'
+            '"name":"older one","cwd":"$older","kind":"background",'
+            '"state":"done","startedAt":1},'
+            '{"id":"e2e0new1","sessionId":"0e2e0000-0000-4000-8000-0000000000d2",'
+            '"name":"newer one","cwd":"$recent","kind":"background",'
+            '"state":"done","startedAt":5}]',
+          );
+        }
+        addTearDown(() {
+          final agents = File('$config/e2e-agents.json');
+          if (agents.existsSync()) agents.deleteSync();
+          final work = Directory('$home/pickwork');
+          if (work.existsSync()) work.deleteSync(recursive: true);
+          SharedPreferences.getInstance().then(
+            (p) => p.remove('sshbox.folderpicker.hidden'),
+          );
+        });
+        await _launch(tester);
+        await _localShell(tester);
+        await tester.tap(find.byTooltip('Chat with Claude'));
+        await _until(
+          tester,
+          () =>
+              _composer.evaluate().isNotEmpty &&
+              (!withSessions || find.text('newer one').evaluate().isNotEmpty),
+          'the chat, with its sessions listed',
+        );
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) =>
+                w is Tooltip &&
+                (w.message ?? '').startsWith('New chat starts in'),
+          ),
+        );
+        final inRecent = find.text('In $recent');
+        final inHome = find.text('In $home');
+        await _until(
+          tester,
+          () => (withSessions ? inRecent : inHome).evaluate().isNotEmpty,
+          withSessions
+              ? "the picker in the newest session's folder"
+              : 'the picker in the login folder',
+        );
+        expect(
+          withSessions ? inHome : inRecent,
+          findsNothing,
+          reason: 'not the other one',
+        );
+        expect(find.text('In /'), findsNothing, reason: 'never "/" to start');
+        expect(
+          find.text('Earlier sessions ran in').evaluate().isNotEmpty,
+          withSessions,
+        );
+        if (withSessions) {
+          // Dot-folders are not listed until asked for.
+          expect(find.byKey(const ValueKey('folder-visible')), findsOneWidget);
+          expect(find.byKey(const ValueKey('folder-.secret')), findsNothing);
+          await tester.tap(find.byKey(const ValueKey('folder-hidden')));
+          await _until(
+            tester,
+            () => find
+                .byKey(const ValueKey('folder-.secret'))
+                .evaluate()
+                .isNotEmpty,
+            'the hidden folder once asked for',
+          );
+        }
+        // Up to the root: ".." goes while there is a parent, and the root has
+        // none.
+        for (var i = 0; i < 12; i++) {
+          final up = find.byKey(const ValueKey('folder-up'));
+          if (up.evaluate().isEmpty) break;
+          await tester.tap(up);
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        await _until(
+          tester,
+          () => find.text('In /').evaluate().isNotEmpty,
+          'the root',
+        );
+        expect(find.byKey(const ValueKey('folder-up')), findsNothing);
+        await tester.tap(find.text('CANCEL'));
+        await _closeTabs(tester);
+      },
+    );
+  }
 
   // #249, the other way: a narrow window has the drawer only, no rail.
   _test(

@@ -108,9 +108,19 @@ work
         expect(File('${weird.path}/pwned').existsSync(), isFalse);
 
         // Its folder: the session started there.
-        final pwd = await run(
-          'tmux list-panes -s -t =ade_blur_svc_1: -F "#{pane_current_path}"',
-        );
+        // tmux reads a pane's folder from its shell's /proc entry, which says
+        // the starting folder only once the shell has moved there: on a busy
+        // runner that is not at once after `new-session` returns, and the
+        // first read gave the folder tmux itself was started in (run
+        // 49494163741). So it is asked until it answers, never assumed.
+        var pwd = '';
+        for (var i = 0; i < 50; i++) {
+          pwd = await run(
+            'tmux list-panes -s -t =ade_blur_svc_1: -F "#{pane_current_path}"',
+          );
+          if (pwd.contains("it's a")) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
         expect(pwd.trim(), contains("it's a"));
 
         await terminals.rename(terminals.tabs.first, "build 'it' \$HOME");

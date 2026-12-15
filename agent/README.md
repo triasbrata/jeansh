@@ -34,7 +34,7 @@ State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
 atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}]}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
-are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. `permission` (optional) is one of `default`, `acceptEdits`, `plan`, `bypassPermissions`,
+are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. `auto_name` (optional, true) marks a name the app generated, to be replaced once by a title from the agent's first prompt. `permission` (optional) is one of `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`,
 the tab's `--permission-mode`; anything else is refused. Agent state
 stays at `<ws>/<tab>`. `ws put` accepts v2 and the older v1 (`folder` + `tabs`); `ws get` and
 `ws list` always return v2, turning a v1 file into one project whose id and name come from
@@ -136,6 +136,17 @@ clients keep their connection and the replay; with nobody attached for 30 s
 back (a lingering relay is replaced); the internal `startChild` is the one place
 that (re)starts the child with `--resume <session>` in meta's cwd. A daemon killed
 hard makes claude exit on EOF; the next `start --resume` recovers.
+
+## A saved sign-in (`~/.config/jeansh/claude.env`)
+
+A macOS host reached over SSH cannot read Claude Code's sign-in from its locked
+login Keychain; `claude setup-token` makes a long-lived token instead. The relay
+reads an optional `~/.config/jeansh/claude.env` at every start of claude and
+passes the claude it starts `CLAUDE_CODE_OAUTH_TOKEN` from it, and nothing else:
+the file must be a regular file (not a link) owned by the user and mode exactly
+600, other keys and odd values are ignored, and the value is never logged or put
+in meta. The app writes it for the person (see the sign-in card) over an exec
+channel with umask 077.
 
 ## Sleep and wake
 

@@ -101,17 +101,35 @@ class _Ptys {
   final closed = <String>[];
   final controllers = <StreamController<Uint8List>>[];
 
+  /// What was typed into the ptys, in order.
+  final typed = <String>[];
+
   Future<CommandChannel> open(String command, int cols, int rows) async {
     final name =
         RegExp(r"sh '(ade_[^']+)'").firstMatch(command)?.group(1) ?? command;
     opened.add(name);
     final c = StreamController<Uint8List>();
     controllers.add(c);
-    return (output: c.stream, write: (_) {}, close: () => closed.add(name));
+    return (
+      output: c.stream,
+      write: (data) => typed.add(utf8.decode(data)),
+      close: () => closed.add(name),
+    );
   }
 }
 
 class _Files implements FileBrowser {
+  /// The folders that are there; null says every folder is, as most tests
+  /// need.
+  _Files([this.folders]);
+  final Set<String>? folders;
+
+  @override
+  Future<RemoteEntryKind?> stat(String path) async =>
+      folders == null || folders!.contains(path)
+      ? RemoteEntryKind.directory
+      : null;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
@@ -123,13 +141,14 @@ class _Wire {
 }
 
 class _Harness {
-  _Harness({_Tmux? tmux}) : tmux = tmux ?? _Tmux() {
+  _Harness({_Tmux? tmux, this.files}) : tmux = tmux ?? _Tmux() {
     host.files['blur'] = _ws();
     ws = AgentWorkspaces(AgentCli(host.run));
     session = SessionManager().create(_host);
   }
 
   final host = FakeAgentHost();
+  final _Files? files;
   final _Tmux tmux;
   final ptys = _Ptys();
   late final AgentWorkspaces ws;
@@ -141,7 +160,7 @@ class _Harness {
       session: session,
       onClose: () {},
       workspaces: ws,
-      browser: _Files(),
+      browser: files ?? _Files(),
       gitRun: (_) async => 'NOGIT\n',
       terminalRun: tmux.run,
       openPty: ptys.open,
@@ -304,6 +323,52 @@ void main() {
         ),
         findsOneWidget,
       );
+      await _end(tester);
+    });
+
+    testWidgets('text for the person is typed into the project\'s terminal on '
+        'show, with no Enter, and only there', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await _frames(tester, 12);
+      // For another project: not typed here.
+      agentTerminalInput.value = const AgentTerminalInput(
+        wsId: 'blur',
+        projectId: 'media',
+        text: 'elsewhere',
+      );
+      await _frames(tester);
+      expect(h.ptys.typed.join(), isNot(contains('elsewhere')));
+      expect(agentTerminalInput.value?.projectId, 'media', reason: 'not ours');
+      agentTerminalInput.value = const AgentTerminalInput(
+        wsId: 'blur',
+        projectId: 'svc',
+        text: 'security unlock-keychain',
+      );
+      await _frames(tester);
+      expect(h.ptys.typed.join(), contains('security unlock-keychain'));
+      expect(h.ptys.typed.join(), isNot(contains('\n')));
+      expect(h.ptys.typed.join(), isNot(contains('\r')));
+      expect(agentTerminalInput.value, isNull, reason: 'taken, once');
+      agentTerminalInput.value = null;
+      await _end(tester);
+    });
+
+    testWidgets('a project whose folder is not on the host is warned of in the '
+        'rail, and its terminal header says so instead of the path', (
+      tester,
+    ) async {
+      // /srv/svc is gone; the media project's folder is there.
+      final h = _Harness(files: _Files({'/srv/media'}));
+      await _pump(tester, h);
+      await _frames(tester, 12);
+      expect(_k('project-missing-svc'), findsOneWidget);
+      expect(_k('project-missing-media'), findsNothing);
+      await _select(tester, 'project-blur-svc');
+      expect(find.text('folder missing, opened in ~'), findsOneWidget);
+      expect(find.text('/srv/svc'), findsNothing);
+      await _select(tester, 'project-blur-media');
+      expect(find.text('folder missing, opened in ~'), findsNothing);
       await _end(tester);
     });
 

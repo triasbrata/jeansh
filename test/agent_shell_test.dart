@@ -15,6 +15,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -69,6 +70,10 @@ class _Harness {
     ws = AgentWorkspaces(AgentCli(host.run));
     session = SessionManager().create(_host);
   }
+
+  /// What a test draws for a tab instead of the plain text, to reach the
+  /// tab's context.
+  Widget Function(BuildContext, AgentTabContext)? view;
 
   /// Counts the Reconnect presses when given.
   Future<bool> Function()? reconnect;
@@ -143,6 +148,8 @@ class _Harness {
         reconnectDelay: const Duration(days: 1),
       ),
       tabView: (context, t) {
+        final custom = view;
+        if (custom != null) return custom(context, t);
         if (t.revealUuid != null) reveals.add(t.revealUuid);
         return Text(
           'VIEW ${t.project.name}/${t.tab.name}'
@@ -691,6 +698,82 @@ void main() {
       }
       expect(find.textContaining('no such folder'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
+      await _end(tester);
+    });
+  });
+
+  group('an agent the host would not start', () {
+    const notAFolder = 'start: --cwd "/home/me/dev/media" is not a folder';
+
+    /// The tab's context drawn as its words and the two ways out.
+    Widget error(BuildContext context, AgentTabContext t) => Column(
+      children: [
+        Text('ERR ${t.startError}'),
+        TextButton(onPressed: t.onRetry, child: const Text('RETRY')),
+        TextButton(
+          onPressed: t.onChangeFolder,
+          child: const Text('CHANGE FOLDER'),
+        ),
+      ],
+    );
+
+    Future<_Harness> failing(WidgetTester tester) async {
+      final h = _Harness()
+        ..view = (context, t) => t.chat == null && t.startError != null
+            ? error(context, t)
+            : Text('VIEW ${t.project.name}/${t.tab.name}');
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      // The first agent's own start is over: the next one is refused.
+      h.host.failNextStart = notAFolder;
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    testWidgets('leaves "Starting" for the reason, and Retry starts it', (
+      tester,
+    ) async {
+      final h = await failing(tester);
+      expect(find.text('ERR $notAFolder'), findsOneWidget);
+      expect(h.chats.containsKey('blur/media-tests'), isFalse);
+      await tester.tap(find.text('RETRY'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ERR '), findsNothing);
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      expect(h.chats.containsKey('blur/media-tests'), isTrue);
+      await _end(tester);
+    });
+
+    testWidgets('Change project folder points the project elsewhere for '
+        'every device, and the agent starts there', (tester) async {
+      final h = await failing(tester);
+      await tester.tap(find.text('CHANGE FOLDER'));
+      await tester.pumpAndSettle();
+      // The harness's picker gives /picked/folder.
+      final project = ((h.host.files['blur']!['projects'] as List)[1] as Map);
+      expect(project['path'], '/picked/folder');
+      final start = h.host.commands.lastWhere((c) => c.contains(' start '));
+      expect(start, contains("--cwd '/picked/folder'"));
+      expect(find.textContaining('ERR '), findsNothing);
+      expect(h.chats.containsKey('blur/media-tests'), isTrue);
+      await _end(tester);
+    });
+
+    testWidgets('a folder the host said is not one is marked in the rail, '
+        'where the project can change it', (tester) async {
+      await failing(tester);
+      expect(
+        find.byKey(const ValueKey('project-missing-media')),
+        findsOneWidget,
+      );
+      expect(find.text('⚠ media'), findsOneWidget);
+      // Not the project that started fine.
+      expect(
+        find.byKey(const ValueKey('project-missing-svc-auth')),
+        findsNothing,
+      );
       await _end(tester);
     });
   });

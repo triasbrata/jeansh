@@ -27,18 +27,43 @@ typedef OpenPty = Future<CommandChannel> Function(
 /// joined where it exists, so every device lands in the same shell. It opens
 /// its pty when it is first laid out, at that size, and closing it only hangs
 /// this client up: the session and what runs in it stay.
+/// Text to type into a project's terminal for the person, never followed by
+/// Enter: they read it and press it. The sign-in card uses it, so that a
+/// password is typed in the terminal and never seen by the app.
+class AgentTerminalInput {
+  const AgentTerminalInput({
+    required this.wsId,
+    required this.projectId,
+    required this.text,
+  });
+  final String wsId;
+  final String projectId;
+  final String text;
+}
+
+/// The one request waiting to be typed; the terminal on show for that project
+/// takes it and clears it.
+final agentTerminalInput = ValueNotifier<AgentTerminalInput?>(null);
+
 class AgentTerminalView extends StatefulWidget {
   const AgentTerminalView({
     super.key,
     required this.name,
     required this.folder,
     required this.open,
+    this.typeInto,
+    this.accepts,
     this.shell = '',
   });
 
   final String name;
   final String folder;
   final OpenPty open;
+
+  /// Where text to type arrives, given only to the terminal on show, and the
+  /// test of whether a request is for this one's project.
+  final ValueNotifier<AgentTerminalInput?>? typeInto;
+  final bool Function(AgentTerminalInput input)? accepts;
 
   /// On Windows `powershell` or `gitbash`: a shell of its own instead of a
   /// tmux session.
@@ -54,9 +79,41 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
   StreamSubscription<Uint8List>? _sub;
   String? _error;
   bool _opening = false;
+  String _queued = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.typeInto?.addListener(_typeWanted);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _typeWanted());
+  }
+
+  @override
+  void didUpdateWidget(AgentTerminalView old) {
+    super.didUpdateWidget(old);
+    if (old.typeInto != widget.typeInto) {
+      old.typeInto?.removeListener(_typeWanted);
+      widget.typeInto?.addListener(_typeWanted);
+      _typeWanted();
+    }
+  }
+
+  /// Takes the text waiting to be typed, if it is for this terminal: now when
+  /// the pty is open, else as soon as it is.
+  void _typeWanted() {
+    final input = widget.typeInto?.value;
+    if (input == null || !(widget.accepts?.call(input) ?? true)) return;
+    widget.typeInto!.value = null;
+    if (_channel != null) {
+      _terminal?.textInput(input.text);
+    } else {
+      _queued += input.text;
+    }
+  }
 
   @override
   void dispose() {
+    widget.typeInto?.removeListener(_typeWanted);
     unawaited(_sub?.cancel());
     _channel?.close();
     super.dispose();
@@ -81,6 +138,11 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
       final terminal = _terminal!;
       terminal.onOutput = (data) =>
           channel.write(Uint8List.fromList(utf8.encode(data)));
+      if (_queued.isNotEmpty) {
+        final text = _queued;
+        _queued = '';
+        terminal.textInput(text);
+      }
       _sub = channel.output.listen(
         (bytes) => terminal.write(utf8.decode(bytes, allowMalformed: true)),
         onDone: () {
@@ -136,8 +198,13 @@ class AgentTerminalDock extends StatefulWidget {
     required this.open,
     this.pollEvery = const Duration(seconds: 5),
     this.folded,
+    this.folderMissing = false,
     this.windows = false,
   });
+
+  /// The project's folder is not on the host: the terminal opens in the
+  /// login folder, and the header says so rather than showing the path.
+  final bool folderMissing;
 
   /// Windows: no tmux, so each tab is a plain shell that ends with the
   /// window, and `+` offers PowerShell or Git Bash.
@@ -306,6 +373,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             name: t.session,
                             folder: widget.project.path,
                             open: widget.open,
+                            typeInto: t.n == current?.n
+                                ? agentTerminalInput
+                                : null,
+                            accepts: (i) =>
+                                i.wsId == widget.workspace.id &&
+                                i.projectId == widget.project.id,
                             shell: t.shell,
                           ),
                       ],
@@ -394,8 +467,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
                 child: TuiText(
-                  widget.project.path,
-                  tone: TuiTextTone.muted,
+                  widget.folderMissing
+                      ? 'folder missing, opened in ~'
+                      : widget.project.path,
+                  tone: widget.folderMissing
+                      ? TuiTextTone.red
+                      : TuiTextTone.muted,
                   size: 11,
                   overflow: TextOverflow.ellipsis,
                 ),

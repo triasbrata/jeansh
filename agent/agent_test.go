@@ -1148,7 +1148,7 @@ func TestWorkspaceTabPermission(t *testing.T) {
 	proj := func(p string) string {
 		return `{"id":"a","name":"a","path":"/a","tabs":[{"id":"t1","name":"t1","session":null,"permission":` + p + `},{"id":"t2","name":"t2","session":null}]}`
 	}
-	for _, m := range []string{"default", "acceptEdits", "plan", "bypassPermissions"} {
+	for _, m := range []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"} {
 		out, code := r.run([]byte(wsV2JSON("p", proj(`"`+m+`"`))), "ws", "put", "p")
 		if code != 0 || !strings.Contains(out, `"permission":"`+m+`"`) {
 			t.Fatalf("%s: %d %s", m, code, out)
@@ -1424,4 +1424,100 @@ func TestBypassRestartsWithResumeAndTellsEveryDevice(t *testing.T) {
 	// And now Claude takes Bypass as a live change too.
 	a.send(ctl("a-9", "set_permission_mode", map[string]any{"mode": "plan"}))
 	a.mustWait("back to plan", respondedTo("a-9", "success"))
+}
+
+// An agent started in Auto runs claude with --permission-mode auto, and says
+// so in its init.
+func TestAgentStartedInAutoReportsIt(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-auto-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	r.start("w", "t", "--permission-mode", "auto")
+	a := r.attach("A")
+	a.user("hello")
+	init := a.mustWait("init", func(e env) bool { return e.typ() == "system" && e.Ev["subtype"] == "init" })
+	if init.Ev["permissionMode"] != "auto" {
+		t.Errorf("init permissionMode %v, want auto", init.Ev["permissionMode"])
+	}
+	if args := lastArgs(t, argsFile); !strings.Contains(args, "--permission-mode\nauto") {
+		t.Errorf("claude was started with:\n%s", args)
+	}
+	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "auto" {
+		t.Errorf("meta %q", m.PermMode)
+	}
+}
+
+// A tab the app named (auto_name) keeps the flag through the host's file until
+// the app renames it, and a put without it drops it.
+func TestWorkspaceTabAutoNameRoundTrips(t *testing.T) {
+	r := newRig(t)
+	proj := func(extra string) string {
+		return `{"id":"a","name":"a","path":"/a","tabs":[{"id":"t1","name":"Agent 1","session":null` + extra + `}]}`
+	}
+	out, code := r.run([]byte(wsV2JSON("p", proj(`,"auto_name":true`))), "ws", "put", "p")
+	if code != 0 || !strings.Contains(out, `"auto_name":true`) {
+		t.Fatalf("auto_name lost on put: %d %s", code, out)
+	}
+	if got, _ := r.run(nil, "ws", "get", "p"); got != out {
+		t.Errorf("did not round-trip:\n%s\n%s", got, out)
+	}
+	out, code = r.run([]byte(wsV2JSON("p", proj(""))), "ws", "put", "p")
+	if code != 0 || strings.Contains(out, "auto_name") {
+		t.Errorf("auto_name invented or kept: %d %s", code, out)
+	}
+}
+
+// jeansh_restart with no mode starts claude again as it was: the mode kept,
+// --resume, the same session.
+func TestRestartWithoutAModeKeepsIt(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-plain-restart-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	sid := r.start("w", "t", "--permission-mode", "plan")
+	a := r.attach("A")
+	a.user("remember pineapple")
+	a.mustWait("answer", resultText("echo: remember pineapple"))
+	a.send(map[string]any{"type": "jeansh_restart"})
+	a.mustWait("restarted", isType("relay:restarted"))
+	a.mustWait("started again", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	a.user("RECALL")
+	res := a.mustWait("memory", resultText("memory:"))
+	if !strings.Contains(res.Ev["result"].(string), "pineapple") || res.Ev["session_id"] != sid {
+		t.Errorf("not the same conversation: %v", res.Ev)
+	}
+	args := lastArgs(t, argsFile)
+	if !strings.Contains(args, "--permission-mode\nplan") || !strings.Contains(args, "--resume\n"+sid) {
+		t.Errorf("restarted with:\n%s", args)
+	}
+	for _, e := range a.snapshot() {
+		if e.typ() == "relay:settings_changed" {
+			t.Errorf("a plain restart announced a change: %v", e.Ev)
+		}
+	}
+}
+
+// A claude that is not signed in answers with the stream's own error; a
+// restart (jeansh_restart) is how the app retries once the person has signed
+// in, and the same session carries on.
+func TestNotSignedInThenRestartAfterSigningIn(t *testing.T) {
+	r := newRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.user("NOLOGIN")
+	failed := a.mustWait("the sign-in error", func(e env) bool {
+		return e.typ() == "result" && e.Ev["is_error"] == true
+	})
+	if !strings.HasPrefix(fmt.Sprint(failed.Ev["result"]), "Not logged in") {
+		t.Errorf("result %v", failed.Ev["result"])
+	}
+	// Signed in at the host's terminal, then a restart picks it up.
+	os.WriteFile(filepath.Join(r.state, "signed-in"), nil, 0o600)
+	a.send(map[string]any{"type": "jeansh_restart"})
+	a.mustWait("restarted", isType("relay:restarted"))
+	a.mustWait("started again", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	a.user("NOLOGIN")
+	res := a.mustWait("signed in now", resultText("signed in"))
+	if res.Ev["session_id"] != sid {
+		t.Errorf("session %v, want %s", res.Ev["session_id"], sid)
+	}
 }

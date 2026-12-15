@@ -490,4 +490,46 @@ void main() {
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('an agent that could not start says why, with Change project '
+      'folder and Retry, and is not left on Starting', (tester) async {
+    _big(tester);
+    final session = SessionManager().create(_host);
+    const tab = AgentTab(id: 'p-main', name: 'main');
+    const project = AgentProject(id: 'p', name: 'svc', path: '/home/x/svc');
+    var changed = 0, retried = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: const Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [project],
+              ),
+              project: project,
+              tab: tab,
+              chat: null,
+              startError: 'start: --cwd "/home/x/svc" is not a folder',
+              onRetry: () => retried++,
+              onChangeFolder: () => changed++,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('Starting'), findsNothing);
+    expect(find.text('main did not start'), findsOneWidget);
+    expect(
+      find.text('start: --cwd "/home/x/svc" is not a folder'),
+      findsOneWidget,
+    );
+    expect(find.text('Project folder: /home/x/svc'), findsOneWidget);
+    await tester.tap(find.text('CHANGE PROJECT FOLDER'));
+    await tester.tap(find.text('RETRY'));
+    expect((changed, retried), (1, 1));
+  });
 }
