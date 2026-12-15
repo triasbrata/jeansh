@@ -137,6 +137,17 @@ back (a lingering relay is replaced); the internal `startChild` is the one place
 that (re)starts the child with `--resume <session>` in meta's cwd. A daemon killed
 hard makes claude exit on EOF; the next `start --resume` recovers.
 
+## A saved sign-in (`~/.config/jeansh/claude.env`)
+
+A macOS host reached over SSH cannot read Claude Code's sign-in from its locked
+login Keychain; `claude setup-token` makes a long-lived token instead. The relay
+reads an optional `~/.config/jeansh/claude.env` at every start of claude and
+passes the claude it starts `CLAUDE_CODE_OAUTH_TOKEN` from it, and nothing else:
+the file must be a regular file (not a link) owned by the user and mode exactly
+600, other keys and odd values are ignored, and the value is never logged or put
+in meta. The app writes it for the person (see the sign-in card) over an exec
+channel with umask 077.
+
 ## Sleep and wake
 
 An agent is idle when its last turn finished (a `result` was seen), no ask is

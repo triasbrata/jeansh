@@ -10,6 +10,7 @@ import '../../agent/agent_files.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../session/session_manager.dart';
+import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
@@ -35,7 +36,12 @@ class AgentTabContext {
     this.onRetry,
     this.onChangeFolder,
     this.onTypeInTerminal,
+    this.openChannel,
   });
+
+  /// How a command is run on the host, for what the tab writes there (a
+  /// token); the session's own where null.
+  final Future<CommandChannel> Function(String command)? openChannel;
 
   final LiveSession session;
   final Workspace workspace;
@@ -387,6 +393,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
             onType: t.onTypeInTerminal,
+            open: t.openChannel ?? t.session.openChannel,
             onRetry: () {
               setState(() => _loginCard = false);
               chat.restart();
@@ -473,28 +480,67 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 }
 
-/// The card "Claude isn't signed in on HOST": what to do about it, by the host's OS.
-/// A Mac keeps the sign-in in the login Keychain, locked in an SSH session;
-/// the card types the unlock command into the project's terminal and the
-/// person enters their password there. Anywhere else it types `claude`.
-class _SignInCard extends StatelessWidget {
+/// The card "Claude isn't signed in on HOST": what to do about it, by the
+/// host's OS. A Mac keeps the sign-in in the login Keychain, which stays out of
+/// reach in an SSH session even unlocked, so the main action there is a
+/// long-lived token: Set up a token types `claude setup-token` into the
+/// project's terminal, the person finishes the sign-in there and pastes the
+/// token below, where it is stored in a 600 file for jeansh-agent. Unlocking the
+/// keychain stays as a lesser hint. Elsewhere, Sign in types `claude`.
+/// Nothing the person types in the terminal, a password included, is seen by
+/// the app; the pasted token is written once and the field emptied.
+class _SignInCard extends StatefulWidget {
   const _SignInCard({
     super.key,
     required this.host,
     required this.kind,
     required this.onType,
     required this.onRetry,
+    required this.open,
   });
 
   final String host;
   final LoginHost kind;
   final void Function(String text)? onType;
   final VoidCallback onRetry;
+  final Future<CommandChannel> Function(String command) open;
+
+  @override
+  State<_SignInCard> createState() => _SignInCardState();
+}
+
+class _SignInCardState extends State<_SignInCard> {
+  final _token = TextEditingController();
+  String? _note;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _token.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final value = _token.text.trim();
+    if (value.isEmpty || _saving) return;
+    setState(() {
+      _saving = true;
+      _note = null;
+    });
+    final problem = await saveClaudeToken(widget.open, value);
+    // Gone from the field whatever came of it: it is never shown again.
+    _token.clear();
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _note = problem ?? 'Saved on the host. Retry now.';
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final mac = kind == LoginHost.mac;
+    final mac = widget.kind == LoginHost.mac;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.all(12),
@@ -505,41 +551,91 @@ class _SignInCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TuiText("Claude isn't signed in on $host", bold: true),
+          TuiText("Claude isn't signed in on ${widget.host}", bold: true),
           const SizedBox(height: 4),
           TuiText(
             mac
-                ? 'Claude Code keeps its sign-in in the login Keychain, which '
-                      'is locked in an SSH session. Unlock it in the terminal '
-                      'below: you type your Mac password there, and this app '
-                      'never sees it.'
+                ? 'Over SSH a Mac cannot reach the sign-in kept in its '
+                      'Keychain. Make a long-lived token: Set up a token '
+                      'types the command in the terminal below, where you '
+                      'finish signing in. Then paste the token here.'
                 : 'Sign in from the terminal below, then retry.',
             tone: TuiTextTone.muted,
             size: 12,
           ),
-          if (mac) ...[
-            const SizedBox(height: 4),
-            const TuiText(macTokenNote, tone: TuiTextTone.dim, size: 11),
-          ],
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               TuiButton(
-                label: mac ? 'Unlock keychain' : 'Sign in',
-                logName: mac ? 'Agent unlock keychain' : 'Agent sign in',
-                onPressed: onType == null
+                label: mac ? 'Set up a token' : 'Sign in',
+                logName: mac ? 'Agent set up token' : 'Agent sign in',
+                onPressed: widget.onType == null
                     ? null
-                    : () => onType!(loginCommandFor(kind)),
+                    : () => widget.onType!(loginCommandFor(widget.kind)),
               ),
-              const SizedBox(width: 8),
               TuiButton(
                 label: 'Retry',
                 variant: TuiButtonVariant.ghost,
                 logName: 'Agent retry sign in',
-                onPressed: onRetry,
+                onPressed: widget.onRetry,
               ),
             ],
           ),
+          if (mac) ...[
+            const SizedBox(height: 12),
+            TuiField(
+              label: 'Token from claude setup-token',
+              controller: _token,
+              obscure: true,
+              hint: 'Paste it here; it is saved on the host, never shown again',
+              onSubmitted: (_) => unawaited(_save()),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                TuiButton(
+                  label: _saving ? 'Saving…' : 'Save token',
+                  variant: TuiButtonVariant.ghost,
+                  logName: 'Agent save token',
+                  onPressed: _saving ? null : _save,
+                ),
+                if (_note != null) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TuiText(
+                      _note!,
+                      size: 11,
+                      tone: _note!.startsWith('Saved')
+                          ? TuiTextTone.green
+                          : TuiTextTone.red,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TuiText(
+                    macKeychainNote,
+                    size: 11,
+                    tone: TuiTextTone.dim,
+                  ),
+                ),
+                TuiButton(
+                  label: 'Unlock keychain',
+                  variant: TuiButtonVariant.ghost,
+                  logName: 'Agent unlock keychain',
+                  onPressed: widget.onType == null
+                      ? null
+                      : () => widget.onType!(macUnlockCommand),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

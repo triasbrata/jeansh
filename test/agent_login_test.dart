@@ -89,10 +89,23 @@ void main() {
       expect(loginHostOf(const OsInfo(id: 'ubuntu')), LoginHost.other);
       expect(loginHostOf(null), LoginHost.other);
       expect(
-        loginCommandFor(LoginHost.mac),
+        macUnlockCommand,
         'security unlock-keychain ~/Library/Keychains/login.keychain-db',
       );
+      // A Mac's main action is the token; anywhere else, a plain sign-in.
+      expect(loginCommandFor(LoginHost.mac), 'claude setup-token');
       expect(loginCommandFor(LoginHost.other), 'claude');
+    });
+  });
+
+  group('saving a token', () {
+    test('only a plain run of characters is taken', () async {
+      Future<CommandChannel> never(String c) => throw StateError('opened');
+      expect(await saveClaudeToken(never, ''), isNotNull);
+      expect(await saveClaudeToken(never, 'two words'), isNotNull);
+      expect(await saveClaudeToken(never, 'a\nb'), isNotNull);
+      expect(await saveClaudeToken(never, 'x' * 5000), isNotNull);
+      expect(plausibleToken('sk-ant-oat01-AbC_123'), isTrue);
     });
   });
 
@@ -163,6 +176,7 @@ void main() {
       WidgetTester tester,
       OsInfo os, {
       bool failed = true,
+      Future<CommandChannel> Function(String command)? openChannel,
     }) async {
       tester.view
         ..physicalSize = const Size(1200, 900)
@@ -219,6 +233,7 @@ void main() {
                 tab: tab,
                 chat: chat,
                 onTypeInTerminal: typed.add,
+                openChannel: openChannel,
               ),
             ),
           ),
@@ -234,8 +249,9 @@ void main() {
       return (chat, written, typed);
     }
 
-    testWidgets('a Mac host: the card names the host, Unlock keychain types '
-        'the command into the terminal, Retry restarts', (tester) async {
+    testWidgets('a Mac host: the card names the host, Set up a token types '
+        'the command into the terminal, the keychain is a lesser hint, and '
+        'Retry restarts', (tester) async {
       final (chat, written, typed) = await pump(
         tester,
         const OsInfo(id: 'macos'),
@@ -243,16 +259,77 @@ void main() {
       expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
       expect(find.text("Claude isn't signed in on mbpm1"), findsOneWidget);
       expect(find.textContaining('Not logged in'), findsNothing);
-      expect(find.textContaining('claude setup-token'), findsOneWidget);
       expect(find.text('SIGN IN'), findsNothing);
+      await tester.tap(find.text('SET UP A TOKEN'));
+      expect(typed, ['claude setup-token']);
       await tester.tap(find.text('UNLOCK KEYCHAIN'));
-      expect(typed, [
-        'security unlock-keychain ~/Library/Keychains/login.keychain-db',
-      ]);
+      expect(typed.last, macUnlockCommand);
       expect(written, isEmpty, reason: 'nothing sent to Claude');
       await tester.tap(find.text('RETRY'));
       expect(written.single, {'type': 'jeansh_restart'});
       expect(chat.notSignedIn, isTrue, reason: 'until the relay restarts it');
+    });
+
+    testWidgets('the pasted token goes to the host on stdin, never in the '
+        'command, and the field is emptied and was a password field', (
+      tester,
+    ) async {
+      final commands = <String>[];
+      final sent = <String>[];
+      final out = StreamController<Uint8List>();
+      addTearDown(out.close);
+      final (_, _, _) = await pump(
+        tester,
+        const OsInfo(id: 'macos'),
+        openChannel: (command) async {
+          commands.add(command);
+          return (
+            output: out.stream,
+            write: (Uint8List d) {
+              sent.add(utf8.decode(d));
+              out.add(utf8.encode('saved\n'));
+            },
+            close: () {},
+          );
+        },
+      );
+      final field = find.byWidgetPredicate(
+        (w) => w is EditableText && w.obscureText,
+      );
+      expect(field, findsOneWidget, reason: 'a password field');
+      await tester.enterText(field, '  sk-ant-oat01-SECRET  ');
+      await tester.tap(find.text('SAVE TOKEN'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+      expect(sent, ['CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-SECRET\n']);
+      expect(commands.single, isNot(contains('SECRET')));
+      expect(commands.single, contains('umask 077'));
+      expect(commands.single, contains('chmod 600'));
+      expect(commands.single, contains('head -c 44'));
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+      expect(find.text('Saved on the host. Retry now.'), findsOneWidget);
+      expect(find.textContaining('SECRET'), findsNothing);
+    });
+
+    testWidgets('a token that does not save says so without it', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const OsInfo(id: 'macos'),
+        openChannel: (command) async => throw StateError('no route SECRET'),
+      );
+      await tester.enterText(
+        find.byWidgetPredicate((w) => w is EditableText && w.obscureText),
+        'sk-ant-SECRET',
+      );
+      await tester.tap(find.text('SAVE TOKEN'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Could not reach the host to save it.'), findsOneWidget);
+      expect(find.textContaining('SECRET'), findsNothing);
     });
 
     testWidgets('a Linux host: Sign in types claude, and no keychain', (
@@ -260,7 +337,8 @@ void main() {
     ) async {
       final (_, _, typed) = await pump(tester, const OsInfo(id: 'ubuntu'));
       expect(find.text('UNLOCK KEYCHAIN'), findsNothing);
-      expect(find.textContaining('setup-token'), findsNothing);
+      expect(find.text('SET UP A TOKEN'), findsNothing);
+      expect(find.text('SAVE TOKEN'), findsNothing);
       await tester.tap(find.text('SIGN IN'));
       expect(typed, ['claude']);
     });

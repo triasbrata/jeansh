@@ -338,6 +338,11 @@ func (s *server) startChild(resume bool) error {
 
 	cmd := exec.Command(s.claude, cargs...)
 	cmd.Dir = m.Cwd
+	// A long-lived sign-in the person saved for this host (claude setup-token):
+	// read afresh at each start, so a retry after saving picks it up.
+	if env := claudeEnv(); len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stderr = s.errf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()

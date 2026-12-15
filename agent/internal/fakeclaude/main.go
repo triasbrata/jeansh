@@ -272,6 +272,8 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 			"result": "Not logged in · Please run /login", "api_error_status": nil})
 	case strings.Contains(text, "NOLOGIN"):
 		result("signed in")
+	case strings.Contains(text, "TOKENVALUE"):
+		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
 	case strings.Contains(text, "SLOW"):
@@ -315,6 +317,9 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 
 // signedIn: a test that has "signed in" leaves $FAKE_CLAUDE_STATE/signed-in.
 func signedIn() bool {
+	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+		return true
+	}
 	state := os.Getenv("FAKE_CLAUDE_STATE")
 	if state == "" {
 		return false
