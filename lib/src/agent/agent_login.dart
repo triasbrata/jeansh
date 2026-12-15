@@ -114,7 +114,7 @@ const macKeychainNote =
 
 /// The relay's reason when it finds no claude on the host.
 bool startErrorIsClaudeMissing(String reason) =>
-    reason.contains('Claude Code is not installed');
+    false;
 
 /// The official installers, typed into the project's terminal after a click
 /// that named them: nothing is downloaded or bundled by the app.
