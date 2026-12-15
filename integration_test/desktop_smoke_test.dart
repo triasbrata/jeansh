@@ -6613,11 +6613,7 @@ touch '${done.path}'
   // The File and Git panel and the terminal on Windows (no sh, no tmux): the
   // agent runs git itself, files are read directly or over SFTP, a terminal is
   // a pty shell of the window's own.
-  Future<void> ladeWinPanels(
-    WidgetTester tester, {
-    required String project,
-    required Future<void> Function() reopen,
-  }) async {
+  Future<void> ladeWinRepo(String project) async {
     Future<void> git(List<String> args) async {
       final r = await Process.run('git', [
         '-c',
@@ -6635,7 +6631,9 @@ touch '${done.path}'
     await git(['commit', '-q', '-m', 'init']);
     File('$project\\base.txt').writeAsStringSync('one\nTWO\nthree\n');
     File('$project\\fresh.txt').writeAsStringSync('fresh-content-xyz\n');
-    await reopen();
+  }
+
+  Future<void> ladeWinPanels(WidgetTester tester) async {
     await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
     await tester.tap(find.byTooltip('Refresh'));
     await adeWait(
@@ -6649,13 +6647,6 @@ touch '${done.path}'
       'the new file in GIT',
     );
     expect(inPanel('main'), findsWidgets, reason: 'the branch');
-    await tester.tap(find.byKey(const ValueKey('git-base.txt')));
-    await adeWait(
-      tester,
-      find.byKey(const ValueKey('peek-diff')),
-      'the diff against HEAD',
-    );
-    expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
     // A file that is not in git yet is read through the file browser.
     await tester.tap(find.byKey(const ValueKey('git-fresh.txt')));
     await adeWait(
@@ -6668,6 +6659,13 @@ touch '${done.path}'
       () => inPanel('fresh-content-xyz').evaluate().isNotEmpty,
       'the new file\'s content',
     );
+    await tester.tap(find.byKey(const ValueKey('git-base.txt')));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('peek-diff')),
+      'the diff against HEAD',
+    );
+    expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
 
     // The terminal: PowerShell in the project folder, then Git Bash.
     expect(find.byKey(const ValueKey('terminal-ends-note')), findsOneWidget);
@@ -6728,8 +6726,9 @@ touch '${done.path}'
         'the workspace rail after the install',
         timeout: const Duration(seconds: 90),
       );
+      await ladeWinRepo(proj);
       await adeNewWorkspace(tester, 'alpha', proj);
-      await ladeWinPanels(tester, project: proj, reopen: () async {});
+      await ladeWinPanels(tester);
     },
   );
 
@@ -6748,12 +6747,9 @@ touch '${done.path}'
       await adeLaunch(tester);
       await adeTapCard(tester, adeLabel);
       await adeInstall(tester);
+      await ladeWinRepo(r'C:\tmp\ade-proj\alpha');
       await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
-      await ladeWinPanels(
-        tester,
-        project: r'C:\tmp\ade-proj\alpha',
-        reopen: () async {},
-      );
+      await ladeWinPanels(tester);
     },
   );
 
