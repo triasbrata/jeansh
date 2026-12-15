@@ -8542,7 +8542,19 @@ void main() {
       dir = Directory.systemTemp.createTempSync('chat-outbox');
       root = '${dir.path}/chat_outbox';
     });
-    tearDown(() => dir.deleteSync(recursive: true));
+    // A save still going to the disk in the background, as the test ends,
+    // can put a file back while the folder is being removed: removed again.
+    tearDown(() async {
+      for (var i = 0; i < 20; i++) {
+        try {
+          dir.deleteSync(recursive: true);
+          return;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      dir.deleteSync(recursive: true);
+    });
 
     OutboxStore store() => OutboxStore(() async => Directory(root));
     Future<OutboxBox> onDisk([String? k]) => store().load(k ?? key);
