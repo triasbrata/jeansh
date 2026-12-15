@@ -11,6 +11,7 @@ import 'package:xterm2/xterm.dart';
 import '../agent/agent_program.dart'
     show windowsAgentCall, windowsSshAgentCommand, withAgentProgram;
 import '../chat/claude_chat.dart';
+import '../net/mac_discovery.dart';
 import '../chat/outbox.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
@@ -1174,6 +1175,7 @@ class LiveSession extends ChangeNotifier {
       _syncForwarding();
       unawaited(_fetchHostname());
       unawaited(_saveOs(secrets));
+      unawaited(_discoverMac(secrets));
       if (!isLocalHostId(host.id) && session is CommandCapable) {
         unawaited(_measureClock(session as CommandCapable));
       }
@@ -1795,6 +1797,35 @@ class LiveSession extends ChangeNotifier {
       -OpenRequests.maxOffset,
       OpenRequests.maxOffset,
     );
+  }
+
+  /// Wake-on-LAN's auto discovery (issue #521): the MAC of the card this
+  /// connection reached the host on, asked of the host, else of this device's
+  /// neighbour table, saved on the profile. Silent and never waited on, and
+  /// not done for a host whose MAC was typed.
+  Future<void> _discoverMac(SecretStore secrets) async {
+    final session = _session;
+    if (!host.wolAuto || isLocalHostId(host.id) || session is! CommandCapable) {
+      return;
+    }
+    try {
+      final run = (session as CommandCapable).run;
+      Future<String> ask(String command) async =>
+          (await run(command).timeout(const Duration(seconds: 8)).toList())
+              .join('\n');
+      var mac = parseHostMac(await ask("sh -c '${macDiscoveryScript.trim()}'"));
+      // Windows OpenSSH has no sh: its adapters, as getmac lists them.
+      mac ??= parseWindowsMac(await ask(windowsMacCommand));
+      mac ??= await neighbourMac(host.host);
+      if (mac != null &&
+          await HostRepository(
+            secrets,
+          ).saveFoundMac(host.id, mac, DateTime.now())) {
+        _notify();
+      }
+    } catch (_) {
+      // The profile keeps what it had.
+    }
   }
 
   /// Asks the host what it runs and saves that on its profile for the host

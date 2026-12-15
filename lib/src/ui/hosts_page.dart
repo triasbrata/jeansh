@@ -10,6 +10,7 @@ import '../db/history/last_used.dart';
 import '../db/history/query_history.dart';
 import '../db/safety/safety_settings.dart' show DbEnvironment;
 import '../models/host_profile.dart';
+import '../net/wol.dart';
 import '../platform.dart';
 import '../session/local_transport.dart';
 import '../session/port_forwards.dart';
@@ -24,6 +25,7 @@ import 'port_forwarding_page.dart';
 import 'right_click.dart';
 import 'settings_page.dart';
 import 'text_size_control.dart';
+import 'toast.dart';
 import 'tui.dart';
 import 'update_dialog.dart';
 
@@ -40,6 +42,7 @@ class HostsPage extends StatefulWidget {
     this.onResumeLocal,
     this.onResumeWsl,
     this.findWslDistros = wslDistros,
+    this.wake = const WakeHooks(),
   });
 
   final HostRepository repository;
@@ -72,6 +75,9 @@ class HostsPage extends StatefulWidget {
   /// The WSL distros to draw cards for: [wslDistros], which finds none
   /// anywhere but Windows, unless a test brings its own.
   final Future<List<String>> Function() findWslDistros;
+
+  /// Wake-on-LAN's world: a test's stand-in.
+  final WakeHooks wake;
 
   @override
   State<HostsPage> createState() => _HostsPageState();
@@ -310,6 +316,17 @@ class _HostsPageState extends State<HostsPage> {
     await _reload();
   }
 
+  /// Home's Wake: the packet and a word on it, or why not.
+  Future<void> _wake(HostProfile host) async {
+    final r = await wakeNow(host.displayName, host.wolMac, hooks: widget.wake);
+    if (!mounted) return;
+    showToast(
+      context,
+      r.message,
+      type: r.sent ? TuiToastType.success : TuiToastType.warning,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hosts = _hosts;
@@ -426,6 +443,7 @@ class _HostsPageState extends State<HostsPage> {
           secrets: widget.secrets,
           pickTmux: true,
         ),
+        onWake: host.canWake ? () => unawaited(_wake(host)) : null,
       );
     }
 
@@ -709,6 +727,7 @@ class HomeRow extends StatelessWidget {
     required VoidCallback onDelete,
     required VoidCallback onCloseSessions,
     VoidCallback? onAttach,
+    VoidCallback? onWake,
   }) {
     final auth = switch (host.authMethod) {
       SshAuthMethod.password => 'password',
@@ -743,6 +762,7 @@ class HomeRow extends StatelessWidget {
             onCloseSessions,
           ),
         if (onAttach != null) ('Resume session…', onAttach),
+        if (onWake != null) ('Wake', onWake),
         ('Edit', onEdit),
         ('Duplicate', onDuplicate),
         ('Delete', onDelete),

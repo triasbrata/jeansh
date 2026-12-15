@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../net/wol.dart' show normaliseMac;
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart' show FilePicker;
@@ -234,6 +235,9 @@ class _HostEditPageState extends State<HostEditPage> {
   late bool _recordPanes;
   late bool _installOpenCommand;
   late String _jumpHostId;
+  late bool _wol;
+  late bool _wolAuto;
+  late final TextEditingController _wolMac;
 
   /// The hosts this one can jump through: every other saved host, once read.
   List<HostProfile>? _jumpHosts;
@@ -270,6 +274,11 @@ class _HostEditPageState extends State<HostEditPage> {
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;
     _jumpHostId = existing?.jumpHostId ?? '';
+    _wol = existing?.wol ?? false;
+    _wolAuto = existing?.wolAuto ?? true;
+    _wolMac = TextEditingController(
+      text: existing != null && !existing.wolAuto ? existing.wolMac : '',
+    );
     _privateKey.addListener(_refreshPublic);
     unawaited(_loadJumpHosts());
     if (existing != null && existing.authMethod == SshAuthMethod.privateKey) {
@@ -488,6 +497,7 @@ class _HostEditPageState extends State<HostEditPage> {
       _port,
       _username,
       _fileRoot,
+      _wolMac,
       _password,
       _privateKey,
       _passphrase,
@@ -551,6 +561,70 @@ class _HostEditPageState extends State<HostEditPage> {
     }
   }
 
+  /// The MAC Wake would use as the form stands: the typed one, or the one
+  /// found, and null when there is none.
+  String? get _knownMac => _wolAuto
+      ? (widget.existing?.wolMac.isEmpty ?? true)
+            ? null
+            : widget.existing!.wolMac
+      : normaliseMac(_wolMac.text);
+
+  Widget _wolSection(Widget Function(String) section, Widget gap) {
+    final existing = widget.existing;
+    final known = _knownMac;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        section('Wake-on-LAN'),
+        TuiSelect<bool>(
+          options: const [(true, 'Auto discovery'), (false, 'Manual')],
+          value: _wolAuto,
+          onChanged: (auto) => setState(() => _wolAuto = auto),
+        ),
+        gap,
+        if (_wolAuto)
+          Padding(
+            key: const ValueKey('wol-found'),
+            padding: const EdgeInsets.only(bottom: 4),
+            child: TuiText(
+              known == null
+                  ? 'No MAC address yet. Connect once, and Jeansh finds it.'
+                  : '$known${existing != null && existing.wolFound.isNotEmpty ? ' · found ${existing.wolFound}' : ''}',
+              tone: known == null ? TuiTextTone.muted : TuiTextTone.normal,
+              size: 13,
+            ),
+          )
+        else
+          TuiField(
+            key: const ValueKey('wol-mac'),
+            label: 'MAC address',
+            controller: _wolMac,
+            hint: 'aa:bb:cc:dd:ee:ff',
+            helper: 'Any separator is fine; it is saved as aa:bb:cc:dd:ee:ff.',
+            autocorrect: false,
+            validator: (v) =>
+                (v ?? '').trim().isEmpty || normaliseMac(v!) != null
+                ? null
+                : 'That is not a MAC address.',
+            onChanged: (_) => setState(() {}),
+          ),
+        gap,
+        TuiSwitch(
+          key: const ValueKey('wol-switch'),
+          label: 'Wake-on-LAN',
+          logName: 'Wake-on-LAN',
+          hint: known == null
+              ? 'No MAC address yet. Connect once, or enter it.'
+              : 'Offers "Wake and retry" when a connect to this host fails, '
+                    'and "Wake" in its menu, on the same network only. '
+                    'Nothing is sent until you press it.',
+          value: _wol && known != null,
+          onChanged: known == null ? null : (v) => setState(() => _wol = v),
+        ),
+      ],
+    );
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -574,6 +648,10 @@ class _HostEditPageState extends State<HostEditPage> {
       recordPanes: _recordPanes,
       installOpenCommand: _installOpenCommand,
       jumpHostId: _jumpHostId,
+      wol: _wol && _knownMac != null,
+      wolAuto: _wolAuto,
+      wolMac: _knownMac ?? '',
+      wolFound: _wolAuto ? (widget.existing?.wolFound ?? '') : '',
       // Not the form's: the host says it again on its next connect.
       os: widget.existing?.os,
     );
@@ -869,6 +947,7 @@ class _HostEditPageState extends State<HostEditPage> {
                           hostId: widget.existing!.id,
                           session: widget.agentSession,
                         ),
+                      _wolSection(section, gap),
                       section('Sign-in'),
                       TuiSelect<SshAuthMethod>(
                         options: const [

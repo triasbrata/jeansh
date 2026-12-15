@@ -68,6 +68,22 @@ class HostRepository {
     return true;
   }
 
+  /// Saves a MAC found for the host by auto discovery, with the date, and
+  /// says whether that changed anything. A host set to a typed one keeps it.
+  Future<bool> saveFoundMac(String hostId, String mac, DateTime when) async {
+    final hosts = await load();
+    final index = hosts.indexWhere((host) => host.id == hostId);
+    if (index < 0 || !hosts[index].wolAuto || hosts[index].wolMac == mac) {
+      return false;
+    }
+    hosts[index] = hosts[index].copyWith(
+      wolMac: mac,
+      wolFound: when.toUtc().toIso8601String().substring(0, 10),
+    );
+    await _persist(hosts);
+    return true;
+  }
+
   Future<List<HostProfile>> delete(String hostId) async {
     final hosts = await load();
     hosts.removeWhere((host) => host.id == hostId);
