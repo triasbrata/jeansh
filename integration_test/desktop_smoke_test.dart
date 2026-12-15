@@ -5826,7 +5826,12 @@ touch '${done.path}'
       );
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
-      await adeSh('sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude');
+      final back = await adeSh(
+        'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude 2>&1; '
+        'ls -l /usr/local/bin/claude 2>&1',
+      );
+      expect(back, contains('/usr/local/bin/claude'), reason: back);
+      expect(back, isNot(contains('No such file')), reason: back);
       await tester.tap(_label('Retry'));
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
       await adeSend(tester, 'hello again');
