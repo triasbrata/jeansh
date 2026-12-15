@@ -95,6 +95,13 @@ class AgentChat extends ChangeNotifier {
   bool get notSignedIn => _notSignedIn;
   bool _notSignedIn = false;
 
+  /// Which claude the relay started, and its version, from the last `started`:
+  /// for the agent's details and the sign-in card. Names, never values.
+  String? get claudePath => _claudePath;
+  String? get claudeVersion => _claudeVersion;
+  String? get claudeDiag => _claudeDiag;
+  String? _claudePath, _claudeVersion, _claudeDiag;
+
   /// Starts Claude again on the host with --resume, with the mode it had.
   bool restart() => _write({'type': 'jeansh_restart'});
 
@@ -459,6 +466,9 @@ class AgentChat extends ChangeNotifier {
         _working = true;
       case 'started':
         _notSignedIn = false;
+        _claudePath = ev['claude_path'] as String?;
+        _claudeVersion = ev['claude_version'] as String?;
+        _claudeDiag = ev['diag'] as String?;
         // A new process: nothing it waited on is waited on any more.
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;

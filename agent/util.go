@@ -196,6 +196,8 @@ type meta struct {
 	Effort        string `json:"effort,omitempty"`
 	Started       string `json:"started"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
+	ClaudePath    string `json:"claude_path,omitempty"`
+	ClaudeSource  string `json:"claude_source,omitempty"`
 	Pid           int    `json:"pid,omitempty"`
 	ClaudePid     int    `json:"claude_pid,omitempty"`
 	State         string `json:"state,omitempty"` // running | sleeping | waking | exited

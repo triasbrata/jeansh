@@ -532,4 +532,60 @@ void main() {
     await tester.tap(find.text('RETRY'));
     expect((changed, retried), (1, 1));
   });
+
+  testWidgets('a host with no claude shows the install card; Install asks '
+      'first, naming the installer and the host, then types it with Enter', (
+    tester,
+  ) async {
+    _big(tester);
+    final session = SessionManager().create(_host);
+    const tab = AgentTab(id: 'p-main', name: 'main');
+    const project = AgentProject(id: 'p', name: 'svc', path: '/home/x/svc');
+    final typed = <String>[];
+    var retried = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: const Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [project],
+              ),
+              project: project,
+              tab: tab,
+              chat: null,
+              startError:
+                  'Claude Code is not installed on this host (the login shell '
+                  'finds no claude)',
+              onRetry: () => retried++,
+              onTypeInTerminal: typed.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('install-card')), findsOneWidget);
+    expect(find.textContaining("isn't installed on"), findsOneWidget);
+    expect(find.text('main did not start'), findsNothing);
+    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.pumpAndSettle();
+    // The confirm names the installer and the host; nothing typed yet.
+    expect(find.textContaining('https://claude.ai/install.sh'), findsWidgets);
+    expect(find.textContaining(_host.displayName), findsWidgets);
+    expect(typed, isEmpty);
+    await tester.tap(find.text('CANCEL'));
+    await tester.pumpAndSettle();
+    expect(typed, isEmpty, reason: 'never installed without the click');
+    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('INSTALL'));
+    await tester.pumpAndSettle();
+    expect(typed, ['curl -fsSL https://claude.ai/install.sh | bash\r']);
+    await tester.tap(find.text('RETRY'));
+    expect(retried, 1);
+  });
 }

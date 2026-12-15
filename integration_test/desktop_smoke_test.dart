@@ -5780,6 +5780,53 @@ touch '${done.path}'
     },
   );
 
+  // A host with no claude: the agent finds none by the login shell's lookup, and
+  // the tab offers to install Claude Code (never on its own: the click asks, and
+  // this test cancels it). With claude back, Retry starts the agent.
+  _test(
+    'agent mode: a host with no claude shows the install card, and Retry '
+    'starts the agent once claude is there',
+    skip: adeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await adeReset();
+      addTearDown(adeReset);
+      // Whatever happens, claude goes back where the other tests find it.
+      addTearDown(
+        () => adeSh(
+          'test -e /usr/local/bin/claude.off && '
+          'sudo -n mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
+        ),
+      );
+      await adeSh('sudo -n mv /usr/local/bin/claude /usr/local/bin/claude.off');
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
+      final card = find.byKey(const ValueKey('install-card'));
+      await adeWait(tester, card, 'the install card');
+      expect(find.textContaining("isn't installed on"), findsOneWidget);
+      await tester.tap(_label('Install Claude Code'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.textContaining('https://claude.ai/install.sh'),
+        findsWidgets,
+        reason: 'the confirm names the installer',
+      );
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      await adeSh('sudo -n mv /usr/local/bin/claude.off /usr/local/bin/claude');
+      await tester.tap(_label('Retry'));
+      await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
+      await adeSend(tester, 'hello again');
+      await adeAnswer(tester, 'echo: hello again');
+    },
+  );
+
   // A claude that is not signed in: the stream's own error becomes a card
   // (not the raw line), with Sign in typing `claude` into the project's
   // terminal on a Linux host, and Retry restarting the agent with --resume once

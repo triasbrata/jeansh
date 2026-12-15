@@ -92,9 +92,27 @@ void main() {
         macUnlockCommand,
         'security unlock-keychain ~/Library/Keychains/login.keychain-db',
       );
-      // A Mac's main action is the token; anywhere else, a plain sign-in.
-      expect(loginCommandFor(LoginHost.mac), 'claude setup-token');
+      // Sign in is claude's own login on any OS; the token is the fallback.
+      expect(loginCommandFor(LoginHost.mac), 'claude');
       expect(loginCommandFor(LoginHost.other), 'claude');
+      expect(tokenCommand, 'claude setup-token');
+    });
+  });
+
+  group('claude missing from the host', () {
+    test('the relay\'s reason, and the official installers', () {
+      expect(
+        startErrorIsClaudeMissing(
+          'Claude Code is not installed on this host (the login shell finds no claude)',
+        ),
+        isTrue,
+      );
+      expect(startErrorIsClaudeMissing('X is not a folder'), isFalse);
+      expect(
+        claudeInstallFor(windows: false).command,
+        'curl -fsSL https://claude.ai/install.sh | bash',
+      );
+      expect(claudeInstallFor(windows: true).command, contains('install.ps1'));
     });
   });
 
@@ -249,9 +267,10 @@ void main() {
       return (chat, written, typed);
     }
 
-    testWidgets('a Mac host: the card names the host, Set up a token types '
-        'the command into the terminal, the keychain is a lesser hint, and '
-        'Retry restarts', (tester) async {
+    testWidgets('a Mac host: Sign in types claude, the token is the fallback '
+        'beneath it, the keychain a lesser hint, and Retry restarts', (
+      tester,
+    ) async {
       final (chat, written, typed) = await pump(
         tester,
         const OsInfo(id: 'macos'),
@@ -259,9 +278,11 @@ void main() {
       expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
       expect(find.text("Claude isn't signed in on mbpm1"), findsOneWidget);
       expect(find.textContaining('Not logged in'), findsNothing);
-      expect(find.text('SIGN IN'), findsNothing);
+      // Sign in is the first action; the token is the fallback beneath it.
+      await tester.tap(find.text('SIGN IN'));
+      expect(typed, ['claude']);
       await tester.tap(find.text('SET UP A TOKEN'));
-      expect(typed, ['claude setup-token']);
+      expect(typed.last, 'claude setup-token');
       await tester.tap(find.text('UNLOCK KEYCHAIN'));
       expect(typed.last, macUnlockCommand);
       expect(written, isEmpty, reason: 'nothing sent to Claude');

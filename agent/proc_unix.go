@@ -4,8 +4,12 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // The parts of the agent that differ between Unix and Windows (proc_windows.go).
@@ -74,5 +78,59 @@ func claudeCandidates(h string) []string {
 	}
 }
 
-// shellFindsClaude: whether the login shell's PATH is worth asking.
-const shellFindsClaude = true
+// loginProbe asks the user's login shell for what a terminal of theirs would
+// have: its PATH, TMPDIR and locale, and which claude `command -v` finds.
+// A relay started from an SSH exec channel inherits that channel's bare
+// environment, which is not what the person's own `claude` runs with. Output
+// lines carry a prefix of their own so what a profile prints is ignored. The
+// values are used, never logged.
+func loginProbe() (env map[string]string, claude string) {
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		return nil, ""
+	}
+	script := `printf 'JEANSH_LOGIN_PATH=%s\n' "$PATH"; ` +
+		`printf 'JEANSH_LOGIN_TMPDIR=%s\n' "$TMPDIR"; ` +
+		`printf 'JEANSH_LOGIN_LANG=%s\n' "$LANG"; ` +
+		`printf 'JEANSH_LOGIN_LC_ALL=%s\n' "$LC_ALL"; ` +
+		`printf 'JEANSH_LOGIN_CLAUDE=%s\n' "$(command -v claude)"`
+	cmd := exec.Command(sh, "-lc", script)
+	cmd.Stdin = nil
+	done := make(chan []byte, 1)
+	go func() { b, _ := cmd.Output(); done <- b }()
+	var out []byte
+	select {
+	case out = <-done:
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		return nil, ""
+	}
+	env = map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.HasPrefix(k, "JEANSH_LOGIN_") || v == "" {
+			continue
+		}
+		k = strings.TrimPrefix(k, "JEANSH_LOGIN_")
+		if k == "CLAUDE" {
+			if filepath.IsAbs(v) && isExec(v) {
+				claude = v
+			}
+			continue
+		}
+		env[k] = v
+	}
+	return env, claude
+}
+
+// userName is the login name of the user the relay runs as, from the system
+// rather than from an environment a channel may not have set.
+func userName() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	if b, err := exec.Command("id", "-un").Output(); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return ""
+}

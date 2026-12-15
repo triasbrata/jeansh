@@ -291,6 +291,25 @@ class _AgentTabViewState extends State<AgentTabView> {
         ),
       );
     }
+    if (chat == null &&
+        t.startError != null &&
+        startErrorIsClaudeMissing(t.startError!)) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: _InstallCard(
+              key: const ValueKey('install-card'),
+              host: t.session.host.displayName,
+              windows: t.session.agentOnWindows,
+              onType: t.onTypeInTerminal,
+              onRetry: t.onRetry,
+            ),
+          ),
+        ),
+      );
+    }
     if (chat == null && t.startError != null) {
       return Center(
         child: Padding(
@@ -392,6 +411,11 @@ class _AgentTabViewState extends State<AgentTabView> {
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
+            claude: [
+              if (chat.claudePath != null) chat.claudePath!,
+              if (chat.claudeVersion != null && chat.claudeVersion!.isNotEmpty)
+                '(${chat.claudeVersion})',
+            ].join(' '),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
             onRetry: () {
@@ -497,8 +521,11 @@ class _SignInCard extends StatefulWidget {
     required this.onType,
     required this.onRetry,
     required this.open,
+    this.claude = '',
   });
 
+  /// The claude the relay started, as it reported it: path and version.
+  final String claude;
   final String host;
   final LoginHost kind;
   final void Function(String text)? onType;
@@ -554,12 +581,16 @@ class _SignInCardState extends State<_SignInCard> {
           TuiText("Claude isn't signed in on ${widget.host}", bold: true),
           const SizedBox(height: 4),
           TuiText(
-            mac
-                ? 'Over SSH a Mac cannot reach the sign-in kept in its '
-                      'Keychain. Make a long-lived token: Set up a token '
-                      'types the command in the terminal below, where you '
-                      'finish signing in. Then paste the token here.'
-                : 'Sign in from the terminal below, then retry.',
+            widget.claude.isEmpty
+                ? 'The claude on the host says it is not signed in.'
+                : '${widget.claude} says it is not signed in.',
+            tone: TuiTextTone.muted,
+            size: 12,
+          ),
+          const SizedBox(height: 4),
+          TuiText(
+            'Sign in opens claude in the terminal below, for its normal '
+            'login. Then Retry.',
             tone: TuiTextTone.muted,
             size: 12,
           ),
@@ -569,8 +600,8 @@ class _SignInCardState extends State<_SignInCard> {
             runSpacing: 8,
             children: [
               TuiButton(
-                label: mac ? 'Set up a token' : 'Sign in',
-                logName: mac ? 'Agent set up token' : 'Agent sign in',
+                label: 'Sign in',
+                logName: 'Agent sign in',
                 onPressed: widget.onType == null
                     ? null
                     : () => widget.onType!(loginCommandFor(widget.kind)),
@@ -585,6 +616,28 @@ class _SignInCardState extends State<_SignInCard> {
           ),
           if (mac) ...[
             const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TuiText(
+                    'Over SSH a Mac may not reach the sign-in kept in its '
+                    'Keychain. If it stays signed out, use a long-lived '
+                    'token:',
+                    tone: TuiTextTone.dim,
+                    size: 11,
+                  ),
+                ),
+                TuiButton(
+                  label: 'Set up a token',
+                  variant: TuiButtonVariant.ghost,
+                  logName: 'Agent set up token',
+                  onPressed: widget.onType == null
+                      ? null
+                      : () => widget.onType!(tokenCommand),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             TuiField(
               label: 'Token from claude setup-token',
               controller: _token,
@@ -638,6 +691,74 @@ class _SignInCardState extends State<_SignInCard> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// "Claude Code isn't installed on HOST": the app never brings its own claude.
+/// Install Claude Code asks first, naming the official installer and the host,
+/// then runs that installer in the project's terminal where it can be watched.
+class _InstallCard extends StatelessWidget {
+  const _InstallCard({
+    super.key,
+    required this.host,
+    required this.windows,
+    required this.onType,
+    required this.onRetry,
+  });
+
+  final String host;
+  final bool windows;
+  final void Function(String text)? onType;
+  final VoidCallback? onRetry;
+
+  Future<void> _install(BuildContext context) async {
+    final install = claudeInstallFor(windows: windows);
+    final ok = await showTuiConfirmDialog(
+      context,
+      title: 'Install Claude Code',
+      message:
+          'Run the official installer from ${install.name} on $host? It runs '
+          'in the project terminal, where you can watch it.',
+      detail: install.command,
+      confirmLabel: 'Install',
+      confirmVariant: TuiButtonVariant.primary,
+    );
+    if (ok && context.mounted) onType?.call('${install.command}\r');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TuiText("Claude Code isn't installed on $host", bold: true),
+        const SizedBox(height: 6),
+        TuiText(
+          'The agent runs the claude your own shell runs, and finds none. '
+          'Jeansh does not bring one.',
+          tone: TuiTextTone.muted,
+          size: 12,
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            TuiButton(
+              label: 'Install Claude Code',
+              logName: 'Agent install claude',
+              onPressed: onType == null ? null : () => _install(context),
+            ),
+            const SizedBox(width: 8),
+            TuiButton(
+              label: 'Retry',
+              variant: TuiButtonVariant.ghost,
+              logName: 'Agent retry install',
+              onPressed: onRetry,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
