@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ChatModel;
+import '../composer_chips.dart' show composerModes;
 import '../tui.dart';
 
 /// Picks a folder on the host, starting at the given path; null when
@@ -156,11 +157,11 @@ class NewAgent {
   final String permission;
 }
 
-const agentPermissionChoices = [
-  ('default', 'Ask for each tool'),
-  ('acceptEdits', 'Accept edits'),
-  ('plan', 'Plan only'),
-  ('bypassPermissions', 'Allow everything'),
+/// The modes a new agent can start in: the composer's mode chip's own list,
+/// in its order and with its names (Manual, Accept edits, Plan, Auto,
+/// Bypass).
+final agentPermissionChoices = [
+  for (final mode in composerModes) (mode.flag, mode.label),
 ];
 
 /// A new agent: its name, its model and permission mode, and which project

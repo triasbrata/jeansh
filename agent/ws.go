@@ -105,7 +105,7 @@ type wsTab struct {
 	Permission *string `json:"permission,omitempty"`
 }
 
-var permissionModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "bypassPermissions": true}
+var permissionModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
 
 // wsProject is a folder with its tabs; a workspace holds any number of them,
 // from anywhere on the host.
@@ -276,7 +276,7 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 				return nil, fmt.Errorf("tab name too long")
 			}
 			if t.Permission != nil && !permissionModes[*t.Permission] {
-				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, plan or bypassPermissions", t.ID)
+				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, plan, auto or bypassPermissions", t.ID)
 			}
 		}
 	}

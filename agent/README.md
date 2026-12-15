@@ -34,7 +34,7 @@ State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
 atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}]}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
-are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. `permission` (optional) is one of `default`, `acceptEdits`, `plan`, `bypassPermissions`,
+are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. `permission` (optional) is one of `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`,
 the tab's `--permission-mode`; anything else is refused. Agent state
 stays at `<ws>/<tab>`. `ws put` accepts v2 and the older v1 (`folder` + `tabs`); `ws get` and
 `ws list` always return v2, turning a v1 file into one project whose id and name come from

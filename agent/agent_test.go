@@ -1146,7 +1146,7 @@ func TestWorkspaceTabPermission(t *testing.T) {
 	proj := func(p string) string {
 		return `{"id":"a","name":"a","path":"/a","tabs":[{"id":"t1","name":"t1","session":null,"permission":` + p + `},{"id":"t2","name":"t2","session":null}]}`
 	}
-	for _, m := range []string{"default", "acceptEdits", "plan", "bypassPermissions"} {
+	for _, m := range []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"} {
 		out, code := r.run([]byte(wsV2JSON("p", proj(`"`+m+`"`))), "ws", "put", "p")
 		if code != 0 || !strings.Contains(out, `"permission":"`+m+`"`) {
 			t.Fatalf("%s: %d %s", m, code, out)
@@ -1422,4 +1422,25 @@ func TestBypassRestartsWithResumeAndTellsEveryDevice(t *testing.T) {
 	// And now Claude takes Bypass as a live change too.
 	a.send(ctl("a-9", "set_permission_mode", map[string]any{"mode": "plan"}))
 	a.mustWait("back to plan", respondedTo("a-9", "success"))
+}
+
+// An agent started in Auto runs claude with --permission-mode auto, and says
+// so in its init.
+func TestAgentStartedInAutoReportsIt(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-auto-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	r.start("w", "t", "--permission-mode", "auto")
+	a := r.attach("A")
+	a.user("hello")
+	init := a.mustWait("init", func(e env) bool { return e.typ() == "system" && e.Ev["subtype"] == "init" })
+	if init.Ev["permissionMode"] != "auto" {
+		t.Errorf("init permissionMode %v, want auto", init.Ev["permissionMode"])
+	}
+	if args := lastArgs(t, argsFile); !strings.Contains(args, "--permission-mode\nauto") {
+		t.Errorf("claude was started with:\n%s", args)
+	}
+	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "auto" {
+		t.Errorf("meta %q", m.PermMode)
+	}
 }
