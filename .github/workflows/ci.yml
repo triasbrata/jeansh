@@ -19,6 +19,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # jeansh-agent's Windows build (#516): the same tests on a real Windows
+  # runner, against the fake claude, with AF_UNIX sockets, LockFileEx and a
+  # detached daemon. Both Windows builds must compile too.
+  agent-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+      - name: jeansh-agent tests on Windows
+        working-directory: agent
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          rc=0
+          go test -count=1 -v ./... > "$RUNNER_TEMP/gotest.log" 2>&1 || rc=$?
+          grep -E -B3 -A14 -- '--- FAIL|^panic|^FAIL' "$RUNNER_TEMP/gotest.log" | head -n 200 || true
+          tail -n 3 "$RUNNER_TEMP/gotest.log"
+          exit $rc
+      - name: Both Windows binaries build
+        shell: bash
+        run: |
+          tools/build_agent.sh
+          ls -l build/agent/windows-amd64/jeansh-agent.exe build/agent/windows-arm64/jeansh-agent.exe
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30

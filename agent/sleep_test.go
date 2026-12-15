@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -61,7 +60,7 @@ func TestSleepWhenIdleThenWakeDeliversOnce(t *testing.T) {
 		t.Fatal("no claude pid")
 	}
 	a.mustWait("sleeping", relayIs("sleeping"))
-	waitFor(t, "claude process gone", 5*time.Second, func() bool { return syscall.Kill(cpid, 0) != nil })
+	waitFor(t, "claude process gone", 5*time.Second, func() bool { return !pidAlive(cpid) })
 	if st := r.agentState("w", "t"); st != "sleeping" {
 		t.Errorf("list state %q, want sleeping", st)
 	}

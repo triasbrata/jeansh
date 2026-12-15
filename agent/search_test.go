@@ -93,7 +93,7 @@ func searchRig(t *testing.T) *rig {
 			tab("t1", "refactor agent", sidA, "opus"), tab("t2", "no transcript", sidC, "haiku"))))
 	// a v1 workspace on disk
 	v1 := strings.Replace(wsDocJSON("legacy", "x1"), `"session":null,"model":"opus"`, `"session":"`+sidB+`","model":"sonnet"`, 1)
-	wsd := filepath.Join(r.home, ".local/share/jeansh/workspaces")
+	wsd := r.wsDir()
 	os.WriteFile(filepath.Join(wsd, "legacy.json"), []byte(v1), 0o600)
 
 	r.transcript("-srv-billing", sidA,

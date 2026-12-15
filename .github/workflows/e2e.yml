@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, windows-agent, linux-db, linux-composer]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, macos-ade-local, windows-ade-local, windows-agent, linux-db, linux-composer]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2706,6 +2706,81 @@ jobs:
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
 
+  # Agent mode on This machine on a Mac (#516): the same first test as the
+  # Linux job, with the Mac's own build of the agent and the fake claude.
+  desktop-macos-ade-local:
+    if: ${{ inputs.only == 'macos-ade-local' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - name: Build the agent and the fake claude
+        run: |
+          mkdir -p /tmp/agent-e2e "$HOME/fakestate"
+          (cd agent && CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X main.Version=1.2.3" -o /tmp/agent-e2e/jeansh-agent-1.2.3 .)
+          (cd agent && CGO_ENABLED=0 go build -trimpath -o /tmp/agent-e2e/claude ./internal/fakeclaude)
+          sudo install -m 755 /tmp/agent-e2e/claude /usr/local/bin/claude
+          {
+            echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
+            echo "JEANSH_E2E_LOCAL_ADE=1"
+            echo "FAKE_CLAUDE_STATE=$HOME/fakestate"
+            echo "JEANSH_AGENT_IDLE=3s"
+          } >>"$GITHUB_ENV"
+      - name: Drive Agent mode on This machine
+        timeout-minutes: 25
+        run: |
+          tools/e2e_desktop.sh macos --name 'local ade:' \
+            --dart-define=JEANSH_VERSION=1.2.3 \
+            --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
+
+  # And on Windows: jeansh-agent.exe under %LOCALAPPDATA%\jeansh, the app's
+  # commands through Git's bash.
+  desktop-windows-ade-local:
+    if: ${{ inputs.only == 'windows-ade-local' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - name: Build the agent and the fake claude
+        run: |
+          mkdir -p "$RUNNER_TEMP/agent-e2e" "$RUNNER_TEMP/fakestate" "$RUNNER_TEMP/fakebin"
+          (cd agent && CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X main.Version=1.2.3" -o "$RUNNER_TEMP/agent-e2e/jeansh-agent-1.2.3.exe" .)
+          (cd agent && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/fakebin/claude.exe" ./internal/fakeclaude)
+          cygpath -w "$RUNNER_TEMP/fakebin" >>"$GITHUB_PATH"
+          {
+            echo "AGENT_BIN_NEW=$(cygpath -w "$RUNNER_TEMP/agent-e2e/jeansh-agent-1.2.3.exe")"
+            echo "JEANSH_E2E_LOCAL_ADE=1"
+            echo "FAKE_CLAUDE_STATE=$(cygpath -w "$RUNNER_TEMP/fakestate")"
+            echo "JEANSH_AGENT_IDLE=3s"
+          } >>"$GITHUB_ENV"
+      - name: Drive Agent mode on This machine
+        timeout-minutes: 30
+        run: |
+          tools/e2e_desktop.sh windows --name 'local ade windows:' \
+            --dart-define=JEANSH_VERSION=1.2.3 \
+            --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
+
   # jeansh-agent's own tests on a Windows runner (#516), by hand: the same job
   # ci.yml's agent-windows runs on a pull request.
   agent-windows:
@@ -2727,8 +2802,11 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           go vet ./...
-          go test -count=1 -v ./... 2>&1 | tail -n 120
-          test "${PIPESTATUS[0]}" = 0
+          rc=0
+          go test -count=1 -v ./... > "$RUNNER_TEMP/gotest.log" 2>&1 || rc=$?
+          grep -E -B3 -A14 -- '--- FAIL|^panic|^FAIL' "$RUNNER_TEMP/gotest.log" | head -n 200 || true
+          tail -n 3 "$RUNNER_TEMP/gotest.log"
+          exit $rc
 
   # Agent mode on This machine (#516): the app and jeansh-agent run as the
   # runner's own user, the fake claude is on PATH, and the job's own sshd takes

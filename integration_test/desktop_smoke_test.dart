@@ -56,6 +56,7 @@ import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
+import 'package:sshbox/src/session/local_transport.dart' show localHost;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/key_bar.dart'
@@ -80,6 +81,7 @@ import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
     show DuplicateTabMode, duplicateTab, duplicateTrust;
@@ -4233,7 +4235,17 @@ touch '${done.path}'
     var tampered = false;
     final real = File(Platform.environment['AGENT_BIN_NEW']!).readAsBytesSync();
     final sum = sha256.convert(real).toString();
-    final sums = '$sum  jeansh-agent-linux-amd64\n';
+    // The one binary under every name a release holds, so a Mac and a
+    // Windows runner find theirs.
+    final names = [
+      'jeansh-agent-linux-amd64',
+      'jeansh-agent-linux-arm64',
+      'jeansh-agent-darwin-amd64',
+      'jeansh-agent-darwin-arm64',
+      'jeansh-agent-windows-amd64.exe',
+      'jeansh-agent-windows-arm64.exe',
+    ];
+    final sums = [for (final n in names) '$sum  $n\n'].join();
     final server = HttpServer.bind('127.0.0.1', 8483).then((s) {
       s.listen((request) async {
         final name = request.uri.pathSegments.isEmpty
@@ -4243,7 +4255,7 @@ touch '${done.path}'
         List<int>? body;
         if (name == 'jeansh-agent.SHA256SUMS') {
           body = utf8.encode(sums);
-        } else if (name == 'jeansh-agent-linux-amd64') {
+        } else if (names.contains(name)) {
           body = [...real];
           // Same length, one byte different: the hash is what refuses it.
           if (tampered) body[body.length ~/ 2] ^= 0xff;
@@ -6171,12 +6183,26 @@ touch '${done.path}'
   // another device does: it must see the SAME workspace and agent. Only a job
   // that says JEANSH_E2E_LOCAL_ADE=1 runs these: they delete the user's
   // ~/.local/share/jeansh.
-  final ladeSkip = !Platform.isLinux
+  final ladeJob =
+      (Platform.environment['JEANSH_E2E_LOCAL_ADE'] ?? '').isEmpty ||
+      (Platform.environment['AGENT_BIN_NEW'] ?? '').isEmpty;
+  final ladeSkip = !(Platform.isLinux || Platform.isMacOS)
+      ? 'a Mac or Linux machine'
+      : ladeJob
+      ? "needs the Local ADE job's built agent and fake claude"
+      : null;
+  // The same user over the job's own sshd: Linux alone. No job turns Remote
+  // Login on, on a Mac or anywhere.
+  final ladeSshSkip = !Platform.isLinux
       ? "the job's own sshd is the Linux job's"
-      : (Platform.environment['JEANSH_E2E_LOCAL_ADE'] ?? '').isEmpty ||
-            (Platform.environment['AGENT_BIN_NEW'] ?? '').isEmpty ||
-            (Platform.environment['LOCAL_SSH_USER'] ?? '').isEmpty
-      ? "needs the Local ADE job's user, sshd, built agent and fake claude"
+      : ladeSkip ??
+            ((Platform.environment['LOCAL_SSH_USER'] ?? '').isEmpty
+                ? "needs the job's sshd user"
+                : null);
+  final ladeWinSkip = !Platform.isWindows
+      ? 'the Windows job'
+      : ladeJob
+      ? "needs the Local ADE job's built agent and fake claude"
       : null;
   final ladeHome = Platform.environment['HOME'] ?? '';
   final ladeAgent = '$ladeHome/.local/share/jeansh/jeansh-agent';
@@ -6217,7 +6243,7 @@ touch '${done.path}'
   }
 
   Future<void> ladeForgetConsent() async {
-    final key = localAgentTrustKey(Platform.environment['USER'] ?? 'runner');
+    final key = localAgentTrustKey(localHost().username);
     await agentConsent.accept(key);
     await agentConsent.forget(key);
   }
@@ -6305,7 +6331,7 @@ touch '${done.path}'
   _test(
     'local ade: another device over the job\'s sshd, as this user, opens the '
     'same workspace and the same agent, and a message from there is answered',
-    skip: ladeSkip,
+    skip: ladeSshSkip,
     (tester) async {
       final files = agentFiles();
       final server = await files.server;
@@ -6380,6 +6406,122 @@ touch '${done.path}'
       final after = await ladeAgents();
       expect(after, hasLength(1), reason: 'the same agent, not a second one');
       expect((after.single as Map)['session'], session);
+    },
+  );
+
+  // The same on Windows: no sh of the app's own, the agent's .exe and its
+  // folder under %LOCALAPPDATA%, the app's commands through Git's bash.
+  final ladeWinDir = '${Platform.environment['LOCALAPPDATA']}\\jeansh';
+  final ladeWinExe = '$ladeWinDir\\jeansh-agent.exe';
+
+  Future<void> ladeWinReset() async {
+    for (final image in ['jeansh-agent.exe', 'claude.exe']) {
+      await Process.run('taskkill', ['/F', '/IM', image]);
+    }
+    for (final d in [
+      ladeWinDir,
+      '${Platform.environment['USERPROFILE']}\\.claude\\projects',
+      Platform.environment['FAKE_CLAUDE_STATE'] ?? '',
+      '${Platform.environment['RUNNER_TEMP'] ?? Directory.systemTemp.path}\\ade-proj',
+    ]) {
+      if (d.isEmpty) continue;
+      try {
+        Directory(d).deleteSync(recursive: true);
+      } on FileSystemException {
+        // Not there, or still being let go of.
+      }
+    }
+    Directory(Platform.environment['FAKE_CLAUDE_STATE'] ?? '').createSync(recursive: true);
+  }
+
+  Future<List<dynamic>> ladeWinAgents() async {
+    final r = await Process.run(ladeWinExe, ['list']);
+    return (jsonDecode('${r.stdout}'.trim()) as Map<String, dynamic>)['agents']
+        as List;
+  }
+
+  _test(
+    'local ade windows: Agent mode on This machine installs the .exe under '
+    'LOCALAPPDATA, a workspace and an agent echo hello, and the agent is '
+    'still alive after the app is closed and opened again',
+    skip: ladeWinSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeWinReset();
+      addTearDown(ladeWinReset);
+      await ladeForgetConsent();
+      final proj =
+          '${Platform.environment['RUNNER_TEMP'] ?? Directory.systemTemp.path}\\ade-proj\\alpha';
+      Directory(proj).createSync(recursive: true);
+      await adeLaunch(tester);
+      expect(File(ladeWinExe).existsSync(), isFalse);
+      await ladeOpen(tester);
+      expect(ladeConsent(), findsOneWidget);
+      expect(_textHas(ladeWinDir), findsWidgets, reason: 'says where');
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      final version = await Process.run(ladeWinExe, ['version']);
+      expect('${version.stdout}', contains('"version":"1.2.3"'));
+      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      // No tmux here, so no terminal dock.
+      expect(find.byType(AgentTerminalDock), findsNothing);
+      try {
+        await adeNewWorkspace(tester, 'alpha', proj);
+      } catch (_) {
+        debugPrint('LADE app log: ${appLog.current}');
+        final bash = Platform.environment['CLAUDE_CODE_GIT_BASH_PATH'] ??
+            r'C:\Program Files\Git\bin\bash.exe';
+        for (final c in [
+          '"${ladeWinExe.replaceAll(r'\', '/')}" ws list',
+          'echo HOME=\$HOME; command -v printf head sh',
+          r'''printf %s '{"v":2,"id":"dbg","name":"dbg","projects":[{"id":"dbg","name":"dbg","path":"D:\\a\\x","tabs":[]}]}' | "EXE" ws put dbg --if-updated new'''
+              .replaceFirst('EXE', ladeWinExe.replaceAll(r'\', '/')),
+        ]) {
+          final r = await Process.run(bash, ['-c', c]);
+          debugPrint('LADE bash $c -> ${r.exitCode} ${r.stdout} ${r.stderr}');
+        }
+        final ls = await Process.run(ladeWinExe, ['ws', 'list']);
+        debugPrint('LADE direct ws list -> ${ls.stdout} ${ls.stderr}');
+        rethrow;
+      }
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+      final ws = Directory('$ladeWinDir\\workspaces')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .single;
+      expect(
+        (jsonDecode(ws.readAsStringSync()) as Map)['name'],
+        'alpha',
+        reason: 'the workspace is a file where the SSH side looks',
+      );
+      final before = await ladeWinAgents();
+      expect(before, hasLength(1));
+      await adeRestart(tester);
+      final alive = await ladeWinAgents();
+      expect(alive, hasLength(1), reason: 'the agent outlives the window');
+      expect((alive.single as Map)['alive'], isTrue);
+      expect((alive.single as Map)['session'], (before.single as Map)['session']);
+      await ladeOpen(tester);
+      expect(ladeConsent(), findsNothing, reason: 'asked once, not again');
+      await _until(
+        tester,
+        () => adeTabs().evaluate().isNotEmpty,
+        'the workspace and its agent again',
+        timeout: const Duration(seconds: 40),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'again');
+      await adeAnswer(tester, 'echo: again');
+      expect(await ladeWinAgents(), hasLength(1), reason: 'no second agent');
     },
   );
 

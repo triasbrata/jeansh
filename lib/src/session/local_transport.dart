@@ -153,6 +153,31 @@ List<String> parseWslDistros(List<int> bytes) {
 
 final _distroName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
 
+/// Git for Windows' `bash.exe`, which Claude Code needs on Windows anyway
+/// and which gives this machine the `sh` the agent's scripts are written in:
+/// Claude Code's own `CLAUDE_CODE_GIT_BASH_PATH` first, then where Git's
+/// installer puts it. Null when there is none. [exists] is for tests.
+String? windowsGitBash(
+  Map<String, String> env, {
+  bool Function(String)? exists,
+}) {
+  final has = exists ?? (String p) => File(p).existsSync();
+  final own = env['CLAUDE_CODE_GIT_BASH_PATH'];
+  if (own != null && own.isNotEmpty && has(own)) return own;
+  for (final base in [
+    env['ProgramFiles'],
+    env['ProgramW6432'],
+    env['ProgramFiles(x86)'],
+    if (env['LOCALAPPDATA'] != null) '${env['LOCALAPPDATA']}\\Programs',
+  ]) {
+    if (base == null || base.isEmpty) continue;
+    for (final tail in [r'\Git\bin\bash.exe', r'\Git\usr\bin\bash.exe']) {
+      if (has('$base$tail')) return '$base$tail';
+    }
+  }
+  return null;
+}
+
 /// `WSLENV` naming [names] too, so Windows hands them into WSL: a WSL shell
 /// sees only the Windows variables that list names. What was there already
 /// stays, with its flags.
@@ -386,7 +411,8 @@ class LocalTransport implements SessionTransport {
     int rows,
     Map<String, String> extra,
   ) {
-    final line = _commandLine(command);
+    final bash = _commandLine(command) == null ? _windowsBash() : null;
+    final line = bash ?? _commandLine(command);
     if (line == null) {
       throw const SshSessionException(
         'This needs a Unix shell. On Windows, open a WSL shell from Home.',
@@ -396,7 +422,10 @@ class LocalTransport implements SessionTransport {
       line.first,
       arguments: line.sublist(1),
       workingDirectory: _windows ? null : _env['HOME'],
-      environment: _commandEnv(extra),
+      environment: _commandEnv({
+        ...extra,
+        if (bash != null) 'JEANSH_CMD': command,
+      }),
       rows: rows,
       columns: columns,
     );
@@ -423,7 +452,8 @@ class LocalTransport implements SessionTransport {
   /// tmux at whichever server the app was started from, and plus the tmux
   /// binary Settings gives, for `TmuxSession`'s finder to take first.
   Future<Process> _process(String command, Map<String, String> extra) {
-    final line = _commandLine(command);
+    final bash = _commandLine(command) == null ? _windowsBash() : null;
+    final line = bash ?? _commandLine(command);
     if (line == null) {
       throw const SshSessionException(
         'This needs a Unix shell. On Windows, open a WSL shell from Home.',
@@ -432,10 +462,23 @@ class LocalTransport implements SessionTransport {
     return Process.start(
       line.first,
       line.sublist(1),
-      workingDirectory: _windows ? null : _env['HOME'],
-      environment: _commandEnv(extra),
+      workingDirectory: _windows ? _env['USERPROFILE'] : _env['HOME'],
+      environment: _commandEnv({
+        ...extra,
+        if (bash != null) 'JEANSH_CMD': command,
+      }),
       includeParentEnvironment: false,
     );
+  }
+
+  /// On Windows outside WSL, Git for Windows' bash running `$JEANSH_CMD`:
+  /// the command goes in the environment, not on bash's command line, which
+  /// MSYS parses again and loses a backslash of (`D:\\a` reached `ws put` as
+  /// `D:\a`, which is not JSON). Null elsewhere, or with no Git there.
+  List<String>? _windowsBash() {
+    if (!_windows || wslDistro != null) return null;
+    final bash = windowsGitBash(_env);
+    return bash == null ? null : [bash, '-c', r'eval "$JEANSH_CMD"'];
   }
 
   /// What runs [command] beside the shell — see [_LocalSession.run] — as the

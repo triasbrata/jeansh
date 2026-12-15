@@ -22,14 +22,16 @@ enum AgentTarget {
   linuxAmd64('linux', 'amd64'),
   linuxArm64('linux', 'arm64'),
   darwinArm64('darwin', 'arm64'),
-  darwinAmd64('darwin', 'amd64');
+  darwinAmd64('darwin', 'amd64'),
+  windowsAmd64('windows', 'amd64'),
+  windowsArm64('windows', 'arm64');
 
   const AgentTarget(this.os, this.arch);
   final String os;
   final String arch;
 
   /// The file's name on the release.
-  String get asset => 'jeansh-agent-$os-$arch';
+  String get asset => 'jeansh-agent-$os-$arch${os == 'windows' ? '.exe' : ''}';
 
   /// "linux/amd64", as the dialog names it.
   String get label => '$os/$arch';
