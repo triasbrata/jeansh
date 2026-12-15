@@ -140,7 +140,9 @@ bool isHostPath(String path) =>
 
 /// The last folder name of [path], for a project named after its folder.
 String folderName(String path) {
-  final parts = path.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty && p != '~');
+  final parts = path
+      .split(RegExp(r'[\\/]'))
+      .where((p) => p.isNotEmpty && p != '~');
   return parts.isEmpty ? 'home' : parts.last;
 }
 

@@ -77,13 +77,16 @@ func usage() int {
 }
 
 // maxArgvLine bounds the argument line of -argv-stdin.
-const maxArgvLine = 1 << 20
+const maxArgvLine = 4 << 20
 
-// argvFromStdin reads the arguments as the first line of stdin, a JSON array of
-// strings, and leaves the rest of stdin for the command to read. A shell that
-// does not run `sh` (cmd.exe, PowerShell: a Windows OpenSSH login) then needs
-// no quoting at all, whatever the arguments hold: the one command line is
-// the program's path and `-argv-stdin`.
+// argvFromStdin reads the arguments as the first line of stdin: a JSON array
+// of strings, or an object {"argv":[…],"stdin":"…"} whose stdin is what the
+// command reads and is then at its end (an exec channel cannot say
+// end-of-input, so a command that reads to the end gets it here). With the
+// array form the rest of stdin is the command's own, live: what `attach`
+// needs. A shell that is not sh (cmd.exe, PowerShell: a Windows OpenSSH
+// login) then needs no quoting at all, whatever the arguments hold: the one
+// command line is the program's path and `-argv-stdin`.
 func argvFromStdin() ([]string, error) {
 	br := bufio.NewReaderSize(os.Stdin, 64<<10)
 	line, err := br.ReadBytes('\n')
@@ -91,10 +94,19 @@ func argvFromStdin() ([]string, error) {
 		return nil, fmt.Errorf("no argument line")
 	}
 	if len(line) > maxArgvLine {
-		return nil, fmt.Errorf("argument line over 1 MiB")
+		return nil, fmt.Errorf("argument line over 4 MiB")
 	}
 	var args []string
-	if json.Unmarshal(line, &args) != nil {
+	var embedded *string
+	var obj struct {
+		Argv  []string `json:"argv"`
+		Stdin *string  `json:"stdin"`
+	}
+	switch {
+	case json.Unmarshal(line, &args) == nil:
+	case json.Unmarshal(line, &obj) == nil && obj.Argv != nil:
+		args, embedded = obj.Argv, obj.Stdin
+	default:
 		return nil, fmt.Errorf("the first line is not a JSON array of strings")
 	}
 	pr, pw, err := os.Pipe()
@@ -102,7 +114,11 @@ func argvFromStdin() ([]string, error) {
 		return nil, err
 	}
 	go func() {
-		io.Copy(pw, br)
+		if embedded != nil {
+			io.WriteString(pw, *embedded)
+		} else {
+			io.Copy(pw, br)
+		}
 		pw.Close()
 	}()
 	os.Stdin = pr

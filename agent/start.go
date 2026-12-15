@@ -110,11 +110,17 @@ func cmdStart(args []string) int {
 		return fail(1, "start: %v", err)
 	}
 	defer errf.Close()
-	cmd := exec.Command(self, sargs...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = errf, errf
-	cmd.SysProcAttr = daemonAttr()
-	if err := cmd.Start(); err != nil {
+	var cmd *exec.Cmd
+	for _, attr := range daemonAttrs() {
+		cmd = exec.Command(self, sargs...)
+		cmd.Dir = dir
+		cmd.Stdout, cmd.Stderr = errf, errf
+		cmd.SysProcAttr = attr
+		if err = cmd.Start(); err == nil {
+			break
+		}
+	}
+	if err != nil {
 		return fail(1, "start: %v", err)
 	}
 	exited := make(chan struct{})

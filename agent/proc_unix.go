@@ -15,7 +15,9 @@ import (
 func childAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
 // daemonAttr detaches the daemon from the terminal and session that started it.
-func daemonAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setsid: true} }
+func daemonAttrs() []*syscall.SysProcAttr {
+	return []*syscall.SysProcAttr{{Setsid: true}}
+}
 
 // killGroup ends claude's process tree: TERM, or KILL when hard.
 func killGroup(pid int, hard bool) {

@@ -95,3 +95,35 @@ func mustRun(t *testing.T, r *rig, args ...string) int {
 	_, code := r.run(nil, args...)
 	return code
 }
+
+// The object form carries what the command reads and ends it: ws put over an
+// exec channel that cannot close its stdin.
+func TestArgvStdinObjectCarriesTheBodyAndEndsIt(t *testing.T) {
+	r := newRig(t)
+	id := "ws-2"
+	line, _ := json.Marshal(map[string]any{
+		"argv":  []string{"ws", "put", id, "--if-updated", "new"},
+		"stdin": wsDocJSON(id),
+	})
+	// Nothing follows the line and stdin is never closed by the caller: the
+	// command must still finish.
+	out, code := r.run([]byte(string(line)+"\n"), "-argv-stdin")
+	if code != 0 || !strings.Contains(out, `"id":"ws-2"`) {
+		t.Fatalf("ws put with an embedded body: %d %s", code, out)
+	}
+	if got, _ := r.run(nil, "ws", "get", id); !strings.Contains(got, `"id":"ws-2"`) {
+		t.Errorf("the embedded body did not arrive: %s", got)
+	}
+	// An object with no argv is not a command.
+	if out, code := r.run([]byte("{\"stdin\":\"x\"}\n"), "-argv-stdin"); code != 2 || !strings.Contains(out, "error") {
+		t.Errorf("no argv: %d %s", code, out)
+	}
+}
+
+func TestSftpDrivePath(t *testing.T) {
+	for p, want := range map[string]bool{"/C:/Users/me": true, "/d:/x": true, "/usr/x": false, "C:/x": false, "/1:/x": false, "": false} {
+		if got := sftpDrivePath(p); got != want {
+			t.Errorf("sftpDrivePath(%q) = %v", p, got)
+		}
+	}
+}

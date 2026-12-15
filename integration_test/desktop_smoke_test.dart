@@ -6525,6 +6525,91 @@ touch '${done.path}'
     },
   );
 
+  // Step 3: a Windows machine reached over SSH, whose login shell is cmd.
+  // The job's own Windows sshd with a throwaway user, the agent .exe sent by
+  // SFTP, the commands run by a relative path with their arguments on stdin.
+  final ladeSshWinSkip = !Platform.isWindows
+      ? 'the Windows job'
+      : (Platform.environment['JEANSH_E2E_LOCAL_ADE'] ?? '').isEmpty ||
+            (Platform.environment['AGENT_BIN_NEW'] ?? '').isEmpty ||
+            (Platform.environment['SSH_USER'] ?? '').isEmpty
+      ? "needs the job's built agent, sshd and fake claude"
+      : null;
+  final ladeSshProfile = 'C:\\Users\\${Platform.environment['SSH_USER']}';
+  final ladeSshAppData = '$ladeSshProfile\\AppData\\Local';
+  final ladeSshExe = '$ladeSshAppData\\jeansh\\jeansh-agent.exe';
+
+  Future<void> ladeSshReset() async {
+    await Process.run('taskkill', ['/F', '/IM', 'jeansh-agent.exe']);
+    await Process.run('taskkill', ['/F', '/IM', 'claude.exe']);
+    for (final d in ['$ladeSshAppData\\jeansh', r'C:\tmp\ade-proj']) {
+      try {
+        Directory(d).deleteSync(recursive: true);
+      } on FileSystemException {
+        // Not there.
+      }
+    }
+    Directory(r'C:\tmp\ade-proj\alpha').createSync(recursive: true);
+  }
+
+  Future<List<dynamic>> ladeSshAgents() async {
+    final r = await Process.run(
+      ladeSshExe,
+      ['list'],
+      environment: {
+        'LOCALAPPDATA': ladeSshAppData,
+        'USERPROFILE': ladeSshProfile,
+      },
+    );
+    return (jsonDecode('${r.stdout}'.trim()) as Map<String, dynamic>)['agents']
+        as List;
+  }
+
+  _test(
+    'ade windows ssh: a Windows host over SSH gets the agent by SFTP, a '
+    'workspace and an agent echo hello, and after the app is opened again '
+    'the same agent answers with no question',
+    skip: ladeSshWinSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeSshReset();
+      addTearDown(ladeSshReset);
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      expect(File(ladeSshExe).existsSync(), isFalse);
+      await adeTapCard(tester, adeLabel);
+      expect(adeConsent(), findsOneWidget);
+      expect(_textHas(r'AppData\Local\jeansh'), findsWidgets);
+      await adeInstall(tester);
+      expect(File(ladeSshExe).existsSync(), isTrue, reason: 'sent over SFTP');
+      // No tmux over there, so no terminal dock.
+      expect(find.byType(AgentTerminalDock), findsNothing);
+      await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+      final before = await ladeSshAgents();
+      expect(before, hasLength(1));
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      expect(adeConsent(), findsNothing, reason: 'the agent is already there');
+      await _until(
+        tester,
+        () => adeTabs().evaluate().isNotEmpty,
+        'the workspace and its agent again',
+        timeout: const Duration(seconds: 40),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'again');
+      await adeAnswer(tester, 'echo: again');
+      final after = await ladeSshAgents();
+      expect(after, hasLength(1), reason: 'the same agent');
+      expect((after.single as Map)['session'], (before.single as Map)['session']);
+    },
+  );
+
   _test(
     'duplicate run: on an SSH host the question shows the exact command, '
     'Trust runs it in the same folder, and the next asks nothing',
