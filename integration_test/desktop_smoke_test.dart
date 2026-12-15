@@ -5834,7 +5834,16 @@ touch '${done.path}'
       expect(back, isNot(contains('No such file')), reason: back);
       await tester.tap(_label('Retry'));
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
-      await adeSend(tester, 'hello again');
+      try {
+        await adeSend(tester, 'hello again');
+      } catch (_) {
+        final why = await adeSh(
+          'echo "shell=\$SHELL"; \$SHELL -lc "command -v claude" 2>&1; '
+          'ls -l /usr/local/bin/claude* 2>&1; '
+          'cat $adeHome/.local/state/jeansh/agents/*/*/startup.err 2>&1',
+        );
+        fail('the agent did not start after Retry: $why');
+      }
       await adeAnswer(tester, 'echo: hello again');
     },
   );
