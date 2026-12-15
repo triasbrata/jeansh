@@ -96,6 +96,15 @@ void main() {
       );
     });
 
+    test('the panel\'s git questions are the agent\'s own commands', () {
+      expect(args(AgentCommands.gitProbe(r'C:\My Proj')), [
+        'gitprobe', '--cwd', r'C:\My Proj', //
+      ]);
+      expect(args(AgentCommands.gitDiff(r"C:\it's", 'a b.txt')), [
+        'gitdiff', '--cwd', r"C:\it's", '--file', 'a b.txt', //
+      ]);
+    });
+
     test('anything else is left alone', () {
       expect(windowsAgentCall('git status'), isNull);
       expect(windowsAgentCall('$agentProgramToken ws list; rm -rf x'), isNull);

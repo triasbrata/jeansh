@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,5 +126,77 @@ func TestSftpDrivePath(t *testing.T) {
 		if got := sftpDrivePath(p); got != want {
 			t.Errorf("sftpDrivePath(%q) = %v", p, got)
 		}
+	}
+}
+
+// gitprobe and gitdiff: what the app's panel asks of a folder, answered by
+// git run directly, in the words its sh script prints.
+func TestGitProbeAndDiff(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	r := newRig(t)
+	repo := filepath.Join(r.home, "repo")
+	os.MkdirAll(repo, 0o755)
+	git := func(args ...string) {
+		c := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		c.Dir = repo
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "base.txt"), []byte("one\ntwo\nthree\n"), 0o644)
+	git("add", "base.txt")
+	git("commit", "-q", "-m", "init")
+	os.WriteFile(filepath.Join(repo, "base.txt"), []byte("one\nTWO\nthree\nfour\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, "é new.txt"), []byte("x\n"), 0o644)
+
+	out, code := r.run(nil, "gitprobe", "--cwd", repo)
+	if code != 0 {
+		t.Fatalf("gitprobe %d %s", code, out)
+	}
+	lines := strings.Split(out, "\n")
+	idx := func(w string) int {
+		for i, l := range lines {
+			if strings.TrimSpace(l) == w {
+				return i
+			}
+		}
+		return -1
+	}
+	s, n, e := idx("GITSTATUS"), idx("GITNUMSTAT"), idx("GITEND")
+	if !(s == 0 && s < n && n < e) {
+		t.Fatalf("the words are not in order: %q", out)
+	}
+	status := strings.Join(lines[s+1:n], "\n")
+	if !strings.Contains(status, "# branch.head main") || !strings.Contains(status, "base.txt") ||
+		!strings.Contains(status, "? é new.txt") {
+		t.Errorf("status %q", status)
+	}
+	if num := strings.Join(lines[n+1:e], "\n"); !strings.Contains(num, "base.txt") {
+		t.Errorf("numstat %q", num)
+	}
+
+	diff, code := r.run(nil, "gitdiff", "--cwd", repo, "--file", "base.txt")
+	if code != 0 || !strings.Contains(diff, "-two") || !strings.Contains(diff, "+TWO") || !strings.Contains(diff, "+four") {
+		t.Errorf("diff %d %q", code, diff)
+	}
+	// A folder with no repository, one that is not there, and a missing flag.
+	plain := filepath.Join(r.home, "plain")
+	os.MkdirAll(plain, 0o755)
+	for _, dir := range []string{plain, filepath.Join(r.home, "gone")} {
+		if out, code := r.run(nil, "gitprobe", "--cwd", dir); code != 0 || out != "NOGIT" {
+			t.Errorf("gitprobe %s: %d %q", dir, code, out)
+		}
+	}
+	if _, code := r.run(nil, "gitprobe"); code != 2 {
+		t.Errorf("no --cwd: %d", code)
+	}
+	if _, code := r.run(nil, "gitdiff", "--cwd", repo); code != 2 {
+		t.Errorf("no --file: %d", code)
+	}
+	if _, code := r.run(nil, "gitdiff", "--cwd", filepath.Join(r.home, "gone"), "--file", "x"); code != 1 {
+		t.Errorf("no folder: %d", code)
 	}
 }

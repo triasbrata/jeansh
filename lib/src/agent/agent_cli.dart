@@ -81,6 +81,13 @@ class AgentCommands {
   static String search(String query, {int limit = 50}) =>
       '$program search --limit $limit -- ${agentQuote(query)}';
 
+  /// The File and Git panel's questions, answered by the agent running git
+  /// itself, where there is no sh to run [gitProbeCommand]'s script (Windows).
+  static String gitProbe(String folder) =>
+      '$program gitprobe --cwd ${agentQuote(folder)}';
+  static String gitDiff(String folder, String file) =>
+      '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
+
   static String attach(String ws, String tab, {int from = 0, String? label}) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --from $from${label == null ? '' : ' --label ${agentQuote(label)}'}';

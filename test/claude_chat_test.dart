@@ -526,6 +526,23 @@ Map<String, Object?> _said(String text) => {
 /// Lets the events queued above reach the chat.
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
 
+/// [store]'s box for [key] once it holds what [ok] wants, looked at every
+/// 20 ms for up to 10 s: a save goes to the disk in the background, after the
+/// chat has moved on, so a fixed pause is a guess a busy machine loses.
+Future<OutboxBox> _outboxOnce(
+  OutboxStore store,
+  String key,
+  bool Function(OutboxBox box) ok,
+) async {
+  final end = DateTime.now().add(const Duration(seconds: 10));
+  var box = await store.load(key);
+  while (!ok(box) && DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    box = await store.load(key);
+  }
+  return box;
+}
+
 void main() {
   // A chat closed while a host call is in flight must not go on to open
   // channels nobody will close: a tail -f or a claude -p held on the SSH
@@ -9581,8 +9598,13 @@ void main() {
       await chat.send('start something');
       var said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
-      await wait();
-      var box = await onDisk(newKey);
+      // The save goes to the disk in the background, after the chat has moved
+      // on: looked at until it is there, not after a guessed pause.
+      var box = await _outboxOnce(
+        store(),
+        newKey,
+        (b) => b.entries.length == 1 && b.entries.single.failed,
+      );
       expect(box.entries.single.text, 'start something');
       expect(box.entries.single.failed, isTrue);
 
@@ -9590,8 +9612,7 @@ void main() {
       // listed. The message went; the failure is about the listing.
       answer = 'backgrounded · e2e0c0de · x\n';
       expect(chat.retry(said), isNull);
-      await wait(400);
-      box = await onDisk(newKey);
+      box = await _outboxOnce(store(), newKey, (b) => b.entries.isEmpty);
       expect(box.entries, isEmpty);
     });
 
@@ -10293,9 +10314,14 @@ void main() {
       );
       await chat.continueFrom(_interactive);
       chat.send('never goes');
-      await wait(600);
+      final box = await onDiskOnce(
+        (b) =>
+            b.entries.length == 1 &&
+            b.entries.single.failed &&
+            !b.entries.single.transient,
+      );
 
-      final entry = (await onDisk()).entries.single;
+      final entry = box.entries.single;
       expect(entry.failed, isTrue);
       expect(entry.transient, isFalse, reason: 'left for the user\'s Retry');
     });

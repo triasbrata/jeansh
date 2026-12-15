@@ -77,6 +77,29 @@ void main() {
       expect(resolveAgentPath('~/n.md', '/srv/app'), '~/n.md');
       expect(resolveAgentPath('a.md', '~/dev/app'), '~/dev/app/a.md');
     });
+
+    test('a Windows machine\'s paths are named as its SFTP names them', () {
+      const root = r'C:\proj\app';
+      expect(
+        resolveAgentPath(r'C:\proj\app\a.txt', root),
+        '/C:/proj/app/a.txt',
+      );
+      expect(resolveAgentPath('C:/proj/app/a.txt', root), '/C:/proj/app/a.txt');
+      expect(
+        resolveAgentPath(r'src\..\lib\a.dart', root),
+        '/C:/proj/app/lib/a.dart',
+      );
+      expect(resolveAgentPath('lib/a.dart', root), '/C:/proj/app/lib/a.dart');
+      expect(
+        resolveAgentPath('/C:/proj/app/a.txt', root),
+        '/C:/proj/app/a.txt',
+      );
+      expect(resolveAgentPath(r'D:\other\x', root), '/D:/other/x');
+      expect(
+        resolveAgentPath('a.txt', r'\\srv\share\p'),
+        '//srv/share/p/a.txt'.replaceFirst('//', '/'),
+      );
+    });
   });
 
   group('paths in text', () {

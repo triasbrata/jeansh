@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../../agent/agent_layout.dart';
+import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
@@ -52,6 +53,7 @@ class AgentTerminalView extends StatefulWidget {
     required this.open,
     this.typeInto,
     this.accepts,
+    this.shell = '',
   });
 
   final String name;
@@ -62,6 +64,10 @@ class AgentTerminalView extends StatefulWidget {
   /// test of whether a request is for this one's project.
   final ValueNotifier<AgentTerminalInput?>? typeInto;
   final bool Function(AgentTerminalInput input)? accepts;
+
+  /// On Windows `powershell` or `gitbash`: a shell of its own instead of a
+  /// tmux session.
+  final String shell;
 
   @override
   State<AgentTerminalView> createState() => _AgentTerminalViewState();
@@ -118,7 +124,9 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     _opening = true;
     try {
       final channel = await widget.open(
-        terminalAttachCommand(widget.name, widget.folder),
+        widget.shell.isEmpty
+            ? terminalAttachCommand(widget.name, widget.folder)
+            : windowsShellCommand(widget.shell, widget.folder),
         columns,
         rows,
       );
@@ -191,11 +199,16 @@ class AgentTerminalDock extends StatefulWidget {
     this.pollEvery = const Duration(seconds: 5),
     this.folded,
     this.folderMissing = false,
+    this.windows = false,
   });
 
   /// The project's folder is not on the host: the terminal opens in the
   /// login folder, and the header says so rather than showing the path.
   final bool folderMissing;
+
+  /// Windows: no tmux, so each tab is a plain shell that ends with the
+  /// window, and `+` offers PowerShell or Git Bash.
+  final bool windows;
 
   final Workspace workspace;
   final AgentProject project;
@@ -212,12 +225,18 @@ class AgentTerminalDock extends StatefulWidget {
 }
 
 class _AgentTerminalDockState extends State<AgentTerminalDock> {
-  late final AgentTerminals _terminals = AgentTerminals(
-    widget.run,
-    widget.workspace.id,
-    widget.project.id,
-    widget.project.path,
-  );
+  late final AgentTerminals _terminals = widget.windows
+      ? AgentTerminals.memory(
+          widget.workspace.id,
+          widget.project.id,
+          widget.project.path,
+        )
+      : AgentTerminals(
+          widget.run,
+          widget.workspace.id,
+          widget.project.id,
+          widget.project.path,
+        );
   final Set<int> _visited = {};
   Timer? _poll;
   bool _ensured = false;
@@ -234,9 +253,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _terminals.addListener(_changed);
     agentLayout.addListener(_layoutChanged);
     unawaited(_terminals.refresh().then((_) => _maybeEnsure()));
-    _poll = Timer.periodic(widget.pollEvery, (_) {
-      unawaited(_terminals.refresh());
-    });
+    if (!widget.windows) {
+      _poll = Timer.periodic(widget.pollEvery, (_) {
+        unawaited(_terminals.refresh());
+      });
+    }
   }
 
   @override
@@ -272,12 +293,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     unawaited(_terminals.ensureOne());
   }
 
-  Future<void> _add() async {
+  Future<void> _add([String shell = 'powershell']) async {
     // Adding is asking to see it.
     if (agentLayout.terminal == AgentTerminalSize.folded) {
       await agentLayout.setTerminal(AgentTerminalSize.normal);
     }
-    await _terminals.add();
+    await _terminals.add(shell: shell);
   }
 
   Future<void> _rename(TerminalTab tab) async {
@@ -358,6 +379,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             accepts: (i) =>
                                 i.wsId == widget.workspace.id &&
                                 i.projectId == widget.project.id,
+                            shell: t.shell,
                           ),
                       ],
                     ),
@@ -395,17 +417,50 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               scrollDirection: Axis.horizontal,
               children: [
                 for (final t in _terminals.tabs) _tab(p, t),
-                IconButton(
-                  key: const ValueKey('terminal-add'),
-                  tooltip: 'New terminal',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  icon: const Icon(Icons.add),
-                  onPressed: _add,
-                ),
+                if (widget.windows)
+                  PopupMenuButton<String>(
+                    key: const ValueKey('terminal-add'),
+                    tooltip: 'New terminal',
+                    iconSize: 16,
+                    icon: const Icon(Icons.add),
+                    onSelected: _add,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'powershell',
+                        child: Text('New PowerShell terminal'),
+                      ),
+                      PopupMenuItem(
+                        value: 'gitbash',
+                        child: Text('New Git Bash terminal'),
+                      ),
+                    ],
+                  )
+                else
+                  IconButton(
+                    key: const ValueKey('terminal-add'),
+                    tooltip: 'New terminal',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    icon: const Icon(Icons.add),
+                    onPressed: _add,
+                  ),
               ],
             ),
           ),
+          if (widget.windows)
+            ConstrainedBox(
+              key: const ValueKey('terminal-ends-note'),
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: TuiText(
+                  'These end when this window closes',
+                  tone: TuiTextTone.muted,
+                  size: 11,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           if (MediaQuery.sizeOf(context).width > 700)
             Flexible(
               flex: 0,

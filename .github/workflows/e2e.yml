@@ -1960,6 +1960,8 @@ jobs:
           (cd agent && CGO_ENABLED=0 go build -trimpath \
             -ldflags "-s -w -X main.Version=1.2.3" -o "$RUNNER_TEMP/agent-e2e/jeansh-agent-1.2.3.exe" .)
           (cd agent && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/agent-e2e/claude.exe" ./internal/fakeclaude)
+          # The repository the test makes is the runner's, read by the user.
+          git config --system --add safe.directory '*'
           # The sshd's login made the user's profile folder.
           mkdir -p /c/Users/e2e/.local/bin
           cp "$RUNNER_TEMP/agent-e2e/claude.exe" /c/Users/e2e/.local/bin/claude.exe
@@ -1974,7 +1976,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 25
         run: |
-          tools/e2e_desktop.sh windows --name 'ade windows ssh:' \
+          tools/e2e_desktop.sh windows --name 'ade windows ssh' \
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
 
@@ -2864,6 +2866,7 @@ jobs:
             -ldflags "-s -w -X main.Version=1.2.3" -o "$RUNNER_TEMP/agent-e2e/jeansh-agent-1.2.3.exe" .)
           (cd agent && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/fakebin/claude.exe" ./internal/fakeclaude)
           cygpath -w "$RUNNER_TEMP/fakebin" >>"$GITHUB_PATH"
+          git config --system --add safe.directory '*'
           {
             echo "AGENT_BIN_NEW=$(cygpath -w "$RUNNER_TEMP/agent-e2e/jeansh-agent-1.2.3.exe")"
             echo "JEANSH_E2E_LOCAL_ADE=1"
@@ -2873,7 +2876,7 @@ jobs:
       - name: Drive Agent mode on This machine
         timeout-minutes: 30
         run: |
-          tools/e2e_desktop.sh windows --name 'local ade windows:' \
+          tools/e2e_desktop.sh windows --name 'local ade windows' \
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
 
