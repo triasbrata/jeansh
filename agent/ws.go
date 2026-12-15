@@ -195,7 +195,7 @@ func validPath(p string) bool {
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/") {
 		return true
 	}
-	return runtime.GOOS == "windows" && (strings.HasPrefix(p, `~\`) || filepath.IsAbs(p))
+	return runtime.GOOS == "windows" && (strings.HasPrefix(p, `~\`) || filepath.IsAbs(p) || sftpDrivePath(p))
 }
 
 func decodeStrict(body []byte, v any) error {

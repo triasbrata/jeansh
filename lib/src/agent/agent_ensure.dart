@@ -98,6 +98,7 @@ Future<AgentInstall> ensureAgent(
   @visibleForTesting AgentConsent? consent,
   @visibleForTesting bool? windows,
   @visibleForTesting WindowsAgentInstaller? winInstaller,
+  @visibleForTesting WindowsSshAgentInstaller? winSshInstaller,
 }) async {
   final store = consent ?? agentConsent;
   final host = session.host;
@@ -121,6 +122,23 @@ Future<AgentInstall> ensureAgent(
       installer:
           winInstaller ??
           WindowsAgentInstaller(place: WindowsAgentPlace(), release: rel),
+      consent: store,
+    );
+  }
+  // A Windows machine over SSH has no sh and no uname: told apart by the
+  // way its SFTP names the home folder, `/C:/Users/me`.
+  final windowsSsh =
+      winSshInstaller ??
+      (installer == null && !isLocalHostId(host.id)
+          ? await _probeWindowsSsh(session, rel)
+          : null);
+  if (windowsSsh != null) {
+    if (!ctx.mounted) return const AgentInstall.declined();
+    return _ensureWindowsSsh(
+      session,
+      ctx: ctx,
+      release: rel,
+      installer: windowsSsh,
       consent: store,
     );
   }
@@ -191,6 +209,109 @@ Future<AgentInstall> ensureAgent(
     appLog.add('agent install: failed');
     return AgentInstall.failed(error.message);
   } catch (_) {
+    appLog.add('agent install: failed');
+    return const AgentInstall.failed('Could not reach the host to install it.');
+  }
+}
+
+Future<WindowsSshAgentInstaller?> _probeWindowsSsh(
+  LiveSession session,
+  AgentRelease release,
+) async {
+  if (!session.canBrowseFiles) return null;
+  try {
+    final remote = LiveAgentRemote(session);
+    if (!isWindowsSftpHome(await remote.home())) return null;
+    return WindowsSshAgentInstaller(
+      remote: remote,
+      release: release,
+      arch: await WindowsSshAgentInstaller.archOf(remote),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// A Windows machine over SSH: the same question, once, and the same update
+/// without one; the install goes over SFTP and is moved into place by
+/// `cmd /c`. Its agent is run by a relative path, arguments on stdin.
+Future<AgentInstall> _ensureWindowsSsh(
+  LiveSession session, {
+  required BuildContext ctx,
+  required AgentRelease release,
+  required WindowsSshAgentInstaller installer,
+  required AgentConsent consent,
+}) async {
+  final target = installer.target;
+  if (target == null) {
+    return const AgentInstall.failed(
+      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only.',
+    );
+  }
+  final host = session.host;
+  try {
+    session.agentWindowsSsh = true;
+    final installed = await installer.installedVersion();
+    final key = await _trustKey(host);
+    final action = decideAgentAction(
+      installed: installed,
+      wanted: release.version,
+      consented: key != null && consent.accepted(key),
+    );
+    appLog.add('agent install: ${action.name}');
+    switch (action) {
+      case AgentAction.none:
+        break;
+      case AgentAction.ask:
+        if (key != null && consent.declinedThisRun(key)) {
+          session.agentWindowsSsh = false;
+          return const AgentInstall.declined();
+        }
+        final size = await installer.sizeOf(target);
+        if (!ctx.mounted) return const AgentInstall.declined();
+        final yes = await askAgentInstall(
+          ctx,
+          hostName: host.displayName,
+          target: target,
+          size: size,
+          windowsDir: r'AppData\Local\jeansh in your profile folder',
+        );
+        if (yes != true) {
+          if (key != null) consent.decline(key);
+          session.agentWindowsSsh = false;
+          return const AgentInstall.declined();
+        }
+        if (key != null) await consent.accept(key);
+        await installer.install(target);
+      case AgentAction.install || AgentAction.update:
+        await installer.install(target);
+    }
+    final now = await installer.installedVersion();
+    if (now == null) {
+      session.agentWindowsSsh = false;
+      return const AgentInstall.failed(
+        'It was installed, but the host will not run it.',
+      );
+    }
+    await consent.record(host.id, now);
+    if (action == AgentAction.update && ctx.mounted) {
+      showToast(
+        ctx,
+        'jeansh-agent updated to $now on ${host.displayName}',
+        logAs: 'agent updated',
+      );
+    }
+    return AgentInstall.installed(
+      path: WindowsSshAgentInstaller.exe,
+      version: now,
+      updated: action == AgentAction.update,
+    );
+  } on AgentInstallException catch (error) {
+    session.agentWindowsSsh = false;
+    appLog.add('agent install: failed');
+    return AgentInstall.failed(error.message);
+  } catch (_) {
+    session.agentWindowsSsh = false;
     appLog.add('agent install: failed');
     return const AgentInstall.failed('Could not reach the host to install it.');
   }

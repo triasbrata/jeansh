@@ -31,10 +31,17 @@ func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow, HideWindow: true}
 }
 
-// daemonAttr: no console, no window, its own process group, so closing the
-// shell or the app that started it does not take the daemon down.
-func daemonAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{CreationFlags: detachedProcess | createNewProcessGroup | createNoWindow, HideWindow: true}
+// daemonAttrs: no console, no window, its own process group, so closing the
+// shell or the app that started it does not take the daemon down. First out
+// of the job its parent is in, which a Windows OpenSSH session ends with the
+// login; where the job forbids breaking away, the same without it.
+func daemonAttrs() []*syscall.SysProcAttr {
+	const breakaway uint32 = 0x01000000 // CREATE_BREAKAWAY_FROM_JOB
+	base := uint32(detachedProcess | createNewProcessGroup | createNoWindow)
+	return []*syscall.SysProcAttr{
+		{CreationFlags: base | breakaway, HideWindow: true},
+		{CreationFlags: base, HideWindow: true},
+	}
 }
 
 // killGroup ends claude's process tree. There is no TERM on Windows: claude

@@ -1057,11 +1057,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// device keeps it: folded to its bar, its own height, or nearly all of the
   /// area with the conversation as a thin bar.
   /// The project terminals are tmux sessions on the host; this Windows machine
-  /// has none (its agent is at [LiveSession.agentExe]), so it has no dock.
+  /// has none ([LiveSession.agentOnWindows]), so it has no dock.
   bool get _hasTerminals =>
       widget.openPty != null ||
       widget.terminalRun != null ||
-      widget.session.agentExe == null;
+      !widget.session.agentOnWindows;
 
   Widget _withTerminal(
     Widget content,

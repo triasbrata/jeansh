@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import '../telemetry/app_log.dart';
 import 'agent_install.dart';
+import 'agent_program.dart' show windowsSshAgentCommand;
 
 /// jeansh-agent on this Windows machine (issue #516): the same release
 /// binary as a server's, `jeansh-agent-windows-<arch>.exe`, checked against
@@ -91,31 +92,7 @@ class WindowsAgentInstaller {
   /// puts it in place. A running agent holds its file, which Windows lets be
   /// renamed but not overwritten, so the old one is moved aside first.
   Future<void> install(AgentTarget target) async {
-    final sums = parseSha256Sums(
-      utf8.decode(
-        await _fetch(
-          release.asset(AgentRelease.sumsName),
-          maxBytes: maxAgentSums,
-        ),
-        allowMalformed: true,
-      ),
-    );
-    final hash = sums[target.asset];
-    if (hash == null) {
-      throw AgentInstallException(
-        'The release lists no checksum for ${target.asset}.',
-      );
-    }
-    final Uint8List bytes = await _fetch(
-      release.asset(target.asset),
-      maxBytes: maxAgentBinary,
-    );
-    if (sha256.convert(bytes).toString() != hash) {
-      appLog.add('agent install: windows download said checksum mismatch');
-      throw const AgentInstallException(
-        'The downloaded file did not match its checksum, so it was not installed.',
-      );
-    }
+    final bytes = await fetchVerifiedAgent(release, target, _fetch);
     try {
       Directory(place.dir).createSync(recursive: true);
       final fresh = File('${place.exe}.new');
@@ -143,5 +120,119 @@ class WindowsAgentInstaller {
       );
     }
     appLog.add('agent install: windows download said installed');
+  }
+}
+
+/// [target]'s binary from the release, checked against the release's sums:
+/// nothing is returned, or sent anywhere, that does not match.
+Future<Uint8List> fetchVerifiedAgent(
+  AgentRelease release,
+  AgentTarget target,
+  AgentFetch fetch,
+) async {
+  final sums = parseSha256Sums(
+    utf8.decode(
+      await fetch(release.asset(AgentRelease.sumsName), maxBytes: maxAgentSums),
+      allowMalformed: true,
+    ),
+  );
+  final hash = sums[target.asset];
+  if (hash == null) {
+    throw AgentInstallException(
+      'The release lists no checksum for ${target.asset}.',
+    );
+  }
+  final bytes = await fetch(
+    release.asset(target.asset),
+    maxBytes: maxAgentBinary,
+  );
+  if (sha256.convert(bytes).toString() != hash) {
+    appLog.add('agent install: windows download said checksum mismatch');
+    throw const AgentInstallException(
+      'The downloaded file did not match its checksum, so it was not installed.',
+    );
+  }
+  return bytes;
+}
+
+/// Whether an SFTP home folder is a Windows OpenSSH one: `/C:/Users/me`.
+bool isWindowsSftpHome(String home) => RegExp(r'^/[A-Za-z]:/').hasMatch(home);
+
+/// jeansh-agent on a Windows machine reached over SSH (issue #516, step 3).
+/// No shell is assumed: Windows OpenSSH starts cmd, or PowerShell where the
+/// user changed it, so nothing here is `sh`. The program is run by a
+/// relative path from the profile folder where the login starts (the same
+/// spelling in both) with its arguments on stdin (`-argv-stdin`); the binary
+/// goes over SFTP after the app has checked it, and three `cmd /c` words with
+/// no quoting at all move it into place.
+class WindowsSshAgentInstaller {
+  WindowsSshAgentInstaller({
+    required this.remote,
+    required this.release,
+    required this.arch,
+    AgentFetch? fetch,
+    AgentSize? size,
+  }) : _fetch = fetch ?? defaultAgentFetch,
+       _size = size ?? defaultAgentSize;
+
+  final AgentRemote remote;
+  final AgentRelease release;
+
+  /// `amd64` or `arm64`.
+  final String arch;
+  final AgentFetch _fetch;
+  final AgentSize _size;
+
+  static const dir = r'AppData\Local\jeansh';
+  static const exe = r'AppData\Local\jeansh\jeansh-agent.exe';
+
+  AgentTarget? get target => switch (arch) {
+    'amd64' => AgentTarget.windowsAmd64,
+    'arm64' => AgentTarget.windowsArm64,
+    _ => null,
+  };
+
+  Future<int?> sizeOf(AgentTarget t) => _size(release.asset(t.asset));
+
+  Future<String> _agent(List<String> args) => remote.exec(
+    windowsSshAgentCommand,
+    stdin: '${jsonEncode(args)}\n',
+    timeout: const Duration(seconds: 30),
+  );
+
+  Future<String?> installedVersion() async =>
+      parseAgentVersion(await _agent(const ['version']));
+
+  /// The machine's processor, as Windows says it in `%PROCESSOR_ARCHITECTURE%`.
+  static Future<String> archOf(AgentRemote remote) async {
+    final out = await remote.exec(
+      r'cmd /c echo %PROCESSOR_ARCHITECTURE%',
+      timeout: const Duration(seconds: 30),
+    );
+    return windowsArch({'PROCESSOR_ARCHITECTURE': lastWord(out)});
+  }
+
+  Future<void> install(AgentTarget t) async {
+    final bytes = await fetchVerifiedAgent(release, t, _fetch);
+    final home = await remote.home();
+    const q = Duration(seconds: 30);
+    await remote.exec('cmd /c if not exist $dir mkdir $dir', timeout: q);
+    await remote.exec('cmd /c if exist $exe.new del $exe.new', timeout: q);
+    final tmp = await Directory.systemTemp.createTemp('jeansh-agent');
+    try {
+      final file = File('${tmp.path}/jeansh-agent.exe');
+      await file.writeAsBytes(bytes, flush: true);
+      await remote.upload(
+        file.path,
+        '$home/AppData/Local/jeansh/jeansh-agent.exe.new',
+      );
+    } finally {
+      await tmp.delete(recursive: true);
+    }
+    // A running agent's file may be renamed, not overwritten.
+    await remote.exec('cmd /c if exist $exe.old del $exe.old', timeout: q);
+    await remote.exec('cmd /c if exist $exe move /y $exe $exe.old', timeout: q);
+    await remote.exec('cmd /c move /y $exe.new $exe', timeout: q);
+    appLog.add('agent install: windows ssh said installed');
   }
 }

@@ -173,6 +173,9 @@ func agentRunning(dir string) bool {
 
 // expandHome turns a leading ~ into $HOME.
 func expandHome(p string) string {
+	if runtime.GOOS == "windows" && sftpDrivePath(p) {
+		p = p[1:]
+	}
 	if p == "~" {
 		return home()
 	}
@@ -216,4 +219,11 @@ func readMeta(dir string) (*meta, error) {
 func writeMeta(dir string, m *meta) error {
 	b, _ := json.MarshalIndent(m, "", " ")
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
+}
+
+// sftpDrivePath: Windows OpenSSH's SFTP names a drive as /C:/Users/me, which
+// is how a file picker over SFTP hands a folder back.
+func sftpDrivePath(p string) bool {
+	return len(p) >= 3 && p[0] == '/' && p[2] == ':' &&
+		(p[1] >= 'A' && p[1] <= 'Z' || p[1] >= 'a' && p[1] <= 'z')
 }
