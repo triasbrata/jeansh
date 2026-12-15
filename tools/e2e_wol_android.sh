@@ -4,7 +4,8 @@
 # --dart-define=JEANSH_WOL_TARGET=10.0.2.2:40009 (read by debug builds only).
 #
 # The host is seeded straight into the app's preferences (the editor is covered
-# by widget tests): an unreachable TEST-NET address, a typed MAC, the option on.
+# by widget tests): an unreachable TEST-NET address, a typed MAC, the option on,
+# signed in by Tailscale so no secret is wanted (the dial times out first).
 # A listener on the runner takes the packet the app sends at 10.0.2.2. A real
 # broadcast cannot be proved here: the emulator's network is NAT behind the
 # runner, so nothing on it would hear one.
@@ -24,7 +25,7 @@ python3 - <<'PY' > build/wol-prefs.xml
 import html, json
 hosts = [{
     "id": "wol1", "label": "wolbox", "host": "192.0.2.1", "username": "x",
-    "port": 22, "authMethod": "password", "wol": True, "wolAuto": False,
+    "port": 22, "authMethod": "tailscale", "wol": True, "wolAuto": False,
     "wolMac": "a8:bb:cc:dd:ee:f0",
 }]
 print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>')
