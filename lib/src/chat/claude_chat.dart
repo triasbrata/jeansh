@@ -3159,7 +3159,6 @@ class ClaudeChat extends ChangeNotifier {
     final wait = down ? hostDownPoll : backoff(entry.attempts);
     if (wait == null) {
       // The steps are spent: it stays failed, for the user's Retry.
-      entry.transient = false;
       _outboxSaveQuietly(key, box);
       return;
     }
