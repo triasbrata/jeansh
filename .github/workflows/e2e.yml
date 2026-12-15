@@ -1974,7 +1974,7 @@ jobs:
         continue-on-error: true
         run: |
           $ask = Join-Path $env:RUNNER_TEMP 'askpass2.cmd'
-          Set-Content -Path $ask -Encoding ascii -Value "@powershell -NoProfile -NonInteractive -Command `\"[Console]::Out.Write('$env:SSH_PASSWORD')`\""
+          Set-Content -Path $ask -Encoding ascii -Value "@powershell -NoProfile -NonInteractive -Command `"[Console]::Out.Write('$env:SSH_PASSWORD')`""
           $env:SSH_ASKPASS = $ask; $env:SSH_ASKPASS_REQUIRE = 'force'; $env:DISPLAY = 'x'
           foreach ($c in @('cmd /c set PROCESSOR_ARCHITECTURE', 'echo %PROCESSOR_ARCHITECTURE%', 'cmd /c ver')) {
             Write-Host "--- $c"
