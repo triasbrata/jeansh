@@ -411,7 +411,8 @@ class LocalTransport implements SessionTransport {
     int rows,
     Map<String, String> extra,
   ) {
-    final line = _commandLine(command);
+    final bash = _commandLine(command) == null ? _windowsBash() : null;
+    final line = bash ?? _commandLine(command);
     if (line == null) {
       throw const SshSessionException(
         'This needs a Unix shell. On Windows, open a WSL shell from Home.',
@@ -421,7 +422,10 @@ class LocalTransport implements SessionTransport {
       line.first,
       arguments: line.sublist(1),
       workingDirectory: _windows ? null : _env['HOME'],
-      environment: _commandEnv(extra),
+      environment: _commandEnv({
+        ...extra,
+        if (bash != null) 'JEANSH_CMD': command,
+      }),
       rows: rows,
       columns: columns,
     );
@@ -448,7 +452,8 @@ class LocalTransport implements SessionTransport {
   /// tmux at whichever server the app was started from, and plus the tmux
   /// binary Settings gives, for `TmuxSession`'s finder to take first.
   Future<Process> _process(String command, Map<String, String> extra) {
-    final line = _commandLine(command);
+    final bash = _commandLine(command) == null ? _windowsBash() : null;
+    final line = bash ?? _commandLine(command);
     if (line == null) {
       throw const SshSessionException(
         'This needs a Unix shell. On Windows, open a WSL shell from Home.',
@@ -458,9 +463,22 @@ class LocalTransport implements SessionTransport {
       line.first,
       line.sublist(1),
       workingDirectory: _windows ? _env['USERPROFILE'] : _env['HOME'],
-      environment: _commandEnv(extra),
+      environment: _commandEnv({
+        ...extra,
+        if (bash != null) 'JEANSH_CMD': command,
+      }),
       includeParentEnvironment: false,
     );
+  }
+
+  /// On Windows outside WSL, Git for Windows' bash running `$JEANSH_CMD`:
+  /// the command goes in the environment, not on bash's command line, which
+  /// MSYS parses again and loses a backslash of (`D:\\a` reached `ws put` as
+  /// `D:\a`, which is not JSON). Null elsewhere, or with no Git there.
+  List<String>? _windowsBash() {
+    if (!_windows || wslDistro != null) return null;
+    final bash = windowsGitBash(_env);
+    return bash == null ? null : [bash, '-c', r'eval "$JEANSH_CMD"'];
   }
 
   /// What runs [command] beside the shell — see [_LocalSession.run] — as the
@@ -468,10 +486,7 @@ class LocalTransport implements SessionTransport {
   List<String>? _commandLine(String command) {
     final distro = wslDistro;
     if (!_windows) return ['/bin/sh', '-c', command];
-    if (distro == null) {
-      final bash = windowsGitBash(_env);
-      return bash == null ? null : [bash, '-c', command];
-    }
+    if (distro == null) return null;
     return [
       wslExecutable(_env),
       '-d',
