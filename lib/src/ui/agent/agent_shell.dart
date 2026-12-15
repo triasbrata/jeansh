@@ -518,7 +518,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     return showDialog<String>(
       context: context,
       builder: (_) => FolderPicker(
-        start: start.isEmpty ? (home ?? '/') : start,
+        start: start,
         browser: session.canBrowseFiles ? session.fileBrowser : null,
         recent: [
           for (final w in _ws.workspaces)
