@@ -5797,10 +5797,15 @@ touch '${done.path}'
       addTearDown(
         () => adeSh(
           'test -e /usr/local/bin/claude.off && '
-          'sudo -n mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
+          'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
         ),
       );
-      await adeSh('sudo -n mv /usr/local/bin/claude /usr/local/bin/claude.off');
+      await adeSh('sudo -n /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off');
+      expect(
+        await adeSh('test -e /usr/local/bin/claude && echo still || echo gone'),
+        contains('gone'),
+        reason: 'the host has no claude now',
+      );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
       await adeForgetConsent(host);
       await adeLaunch(tester);
@@ -5821,7 +5826,7 @@ touch '${done.path}'
       );
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
-      await adeSh('sudo -n mv /usr/local/bin/claude.off /usr/local/bin/claude');
+      await adeSh('sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude');
       await tester.tap(_label('Retry'));
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
       await adeSend(tester, 'hello again');
