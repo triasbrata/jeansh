@@ -6611,6 +6611,155 @@ touch '${done.path}'
     },
   );
 
+  // The File and Git panel and the terminal on Windows (no sh, no tmux): the
+  // agent runs git itself, files are read directly or over SFTP, a terminal is
+  // a pty shell of the window's own.
+  Future<void> ladeWinRepo(String project) async {
+    Future<void> git(List<String> args) async {
+      final r = await Process.run('git', [
+        '-c',
+        'user.name=e2e',
+        '-c',
+        'user.email=e2e@example.com',
+        ...args,
+      ], workingDirectory: project);
+      expect(r.exitCode, 0, reason: 'git $args: ${r.stdout}${r.stderr}');
+    }
+
+    await git(['init', '-q', '-b', 'main']);
+    File('$project\\base.txt').writeAsStringSync('one\ntwo\nthree\n');
+    await git(['add', 'base.txt']);
+    await git(['commit', '-q', '-m', 'init']);
+    File('$project\\base.txt').writeAsStringSync('one\nTWO\nthree\n');
+    File('$project\\fresh.txt').writeAsStringSync('fresh-content-xyz\n');
+  }
+
+  Future<void> ladeWinPanels(WidgetTester tester) async {
+    await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
+    await tester.tap(find.byTooltip('Refresh'));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('git-base.txt')),
+      'the changed file in GIT',
+    );
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('git-fresh.txt')),
+      'the new file in GIT',
+    );
+    expect(inPanel('main'), findsWidgets, reason: 'the branch');
+    // A file that is not in git yet is read through the file browser.
+    await tester.tap(find.byKey(const ValueKey('git-fresh.txt')));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('peek-file')),
+      'the new file read',
+    );
+    await _until(
+      tester,
+      () => inPanel('fresh-content-xyz').evaluate().isNotEmpty,
+      'the new file\'s content',
+    );
+    await tester.tap(find.byTooltip('Back to the list'));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('git-base.txt')),
+      'the list again',
+    );
+    await tester.tap(find.byKey(const ValueKey('git-base.txt')));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('peek-diff')),
+      'the diff against HEAD',
+    );
+    expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
+
+    // The terminal: PowerShell in the project folder, then Git Bash.
+    expect(find.byKey(const ValueKey('terminal-ends-note')), findsOneWidget);
+    await _until(
+      tester,
+      () => find.byType(TerminalView).evaluate().isNotEmpty,
+      'the terminal',
+    );
+    final first = tester.widget<TerminalView>(find.byType(TerminalView).first);
+    await _until(
+      tester,
+      () => _text(first).join('\n').contains('PS '),
+      'a PowerShell prompt',
+      timeout: const Duration(seconds: 40),
+    );
+    _run(first, 'echo hi-from-ps; (Get-Location).Path');
+    await _until(
+      tester,
+      () => RegExp(r'^hi-from-ps', multiLine: true).hasMatch(_text(first).join('\n')),
+      'the command to run',
+    );
+    expect(
+      _text(first).join('\n'),
+      contains('ade-proj'),
+      reason: "the project's folder",
+    );
+    await tester.tap(find.byKey(const ValueKey('terminal-add')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Git Bash terminal'));
+    await _until(
+      tester,
+      () => find.byKey(const ValueKey('terminal-tab-2')).evaluate().isNotEmpty,
+      'a second terminal tab',
+    );
+  }
+
+  _test(
+    'local ade windows panels: the Git section is git.exe run by the agent, a '
+    'new file is read from disk, and the terminal is a PowerShell of the '
+    'window\'s own',
+    skip: ladeWinSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeWinReset();
+      addTearDown(ladeWinReset);
+      await ladeForgetConsent();
+      final proj =
+          '${Platform.environment['RUNNER_TEMP'] ?? Directory.systemTemp.path}\\ade-proj\\alpha';
+      Directory(proj).createSync(recursive: true);
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await ladeWinRepo(proj);
+      await adeNewWorkspace(tester, 'alpha', proj);
+      await ladeWinPanels(tester);
+    },
+  );
+
+  _test(
+    'ade windows ssh panels: git is run by the agent over SSH, a new file is '
+    'read over SFTP, and the terminal is PowerShell on the host',
+    skip: ladeSshWinSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeSshReset();
+      addTearDown(ladeSshReset);
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await ladeWinRepo(r'C:\tmp\ade-proj\alpha');
+      await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
+      await ladeWinPanels(tester);
+    },
+  );
+
   // ---- #521: Wake-on-LAN -------------------------------------------------------
   // The job's own sshd for the discovery, and a UDP listener of the test's own
   // that the app's debug-only JEANSH_WOL_TARGET points the packet at, so no

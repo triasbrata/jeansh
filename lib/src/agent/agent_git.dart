@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'agent_cli.dart' show agentQuote;
+import 'agent_cli.dart' show AgentCommands, agentQuote;
 
 /// One changed path of a work tree, as `git status` says it.
 class GitFile {
@@ -251,9 +251,12 @@ typedef GitRun = Future<String> Function(String command);
 /// The git state of one project's folder, read from the host. Null [status]
 /// with [probed] true means the folder is in no work tree.
 class AgentGit extends ChangeNotifier {
-  AgentGit(this._run, this.folder);
+  AgentGit(this._run, this.folder, {this.windows = false});
 
   final GitRun _run;
+
+  /// Windows has no sh: the agent runs git itself.
+  final bool windows;
   final String folder;
 
   GitStatus? status;
@@ -270,7 +273,9 @@ class AgentGit extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      final out = await _run(gitProbeCommand(folder));
+      final out = await _run(
+        windows ? AgentCommands.gitProbe(folder) : gitProbeCommand(folder),
+      );
       if (_disposed || gen != _gen) return;
       status = parseGitProbe(out);
       error = null;
@@ -284,7 +289,11 @@ class AgentGit extends ChangeNotifier {
   }
 
   /// The diff of one file against HEAD, as text.
-  Future<String> diff(String file) => _run(gitDiffCommand(folder, file));
+  Future<String> diff(String file) => _run(
+    windows
+        ? AgentCommands.gitDiff(folder, file)
+        : gitDiffCommand(folder, file),
+  );
 
   @override
   void dispose() {
