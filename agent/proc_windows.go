@@ -156,5 +156,8 @@ func claudeCandidates(h string) []string {
 	return out
 }
 
-// shellFindsClaude: there is no login shell to ask.
-const shellFindsClaude = false
+// loginProbe: there is no login shell to ask on Windows.
+func loginProbe() (map[string]string, string) { return nil, "" }
+
+// userName: Windows keeps the environment the process was given.
+func userName() string { return "" }

@@ -262,6 +262,11 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		result(strings.Join(f[1:], " "))
 		return
 	}
+	// A host whose environment lacks USER or HOME: Claude Code finds no
+	// sign-in (it keys it on the login name), whatever the message says.
+	if os.Getenv("FAKE_CLAUDE_NEED_ENV") != "" && (os.Getenv("USER") == "" || os.Getenv("HOME") == "") {
+		text = "NOLOGIN"
+	}
 	switch {
 	case strings.Contains(text, "NOLOGIN") && !signedIn():
 		// Claude Code not signed in, as the stream says it: an assistant
@@ -272,6 +277,9 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 			"result": "Not logged in · Please run /login", "api_error_status": nil})
 	case strings.Contains(text, "NOLOGIN"):
 		result("signed in")
+	case strings.Contains(text, "WHICH"):
+		exe, _ := os.Executable()
+		result("which: " + exe + " user=" + os.Getenv("USER") + " path=" + os.Getenv("PATH"))
 	case strings.Contains(text, "TOKENVALUE"):
 		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):

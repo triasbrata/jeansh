@@ -175,7 +175,7 @@ func cmdServe(args []string) int {
 	defer lk.Close()
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
-	claude, err := findClaude()
+	claude, claudeSource, err := findClaudeSource()
 	if err != nil {
 		return startupFail(err.Error())
 	}
@@ -205,7 +205,7 @@ func cmdServe(args []string) int {
 	}
 	s.idle = idle
 	s.meta = &meta{Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
-		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), Pid: os.Getpid(),
+		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: idle.String()}
 	if err := s.startChild(*resume); err != nil {
 		return startupFail("cannot start Claude Code: " + err.Error())
@@ -348,9 +348,7 @@ func (s *server) startChild(resume bool) error {
 	cmd.Dir = m.Cwd
 	// A long-lived sign-in the person saved for this host (claude setup-token):
 	// read afresh at each start, so a retry after saving picks it up.
-	if env := claudeEnv(); len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(childEnv(), claudeEnv()...)
 	cmd.Stderr = s.errf
 	cmd.SysProcAttr = childAttr()
 	stdin, err := cmd.StdinPipe()
@@ -378,9 +376,16 @@ func (s *server) startChild(resume bool) error {
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
 	writeMeta(s.dir, m)
+	// Which claude was started, and what parts of the environment it had:
+	// names and counts only, for a sign-in that works in a terminal and not here.
+	diag := diagnosis(m.ClaudePath+" ("+m.ClaudeSource+")", m.ClaudeVersion, cmd.Env)
+	if f, err := os.OpenFile(filepath.Join(s.dir, "diag.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+		f.WriteString(time.Now().UTC().Format(time.RFC3339) + " " + diag + "\n")
+		f.Close()
+	}
 	writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(cmd.Process.Pid)+"\n"))
 	s.emitRelayLocked(map[string]any{"relay": "started", "pid": cmd.Process.Pid, "session_id": m.SessionID,
-		"resumed": resume, "claude_version": m.ClaudeVersion, "cwd": m.Cwd})
+		"resumed": resume, "claude_version": m.ClaudeVersion, "claude_path": m.ClaudePath, "diag": diag, "cwd": m.Cwd})
 	s.mu.Unlock()
 
 	go func() {
@@ -1207,35 +1212,32 @@ func (s *server) closeStdin() {
 // the usual install folders, then the login shell's PATH. An SSH exec channel
 // has a bare PATH, which is why the folders are tried by hand.
 func findClaude() (string, error) {
+	p, _, err := findClaudeSource()
+	return p, err
+}
+
+// findClaudeSource is findClaude and where the answer came from: "login shell"
+// (what the person's own terminal runs, the only first choice), or, only when
+// that lookup finds nothing, "PATH" or "fixed path".
+func findClaudeSource() (string, string, error) {
+	if _, p := loginInfo(); p != "" {
+		return p, "login shell", nil
+	}
 	if p, err := exec.LookPath("claude"); err == nil && filepath.IsAbs(p) {
-		return p, nil
+		return p, "PATH", nil
 	}
 	h := home()
 	for _, p := range claudeCandidates(h) {
 		if isExec(p) {
-			return p, nil
+			return p, "fixed path", nil
 		}
 	}
-	if sh := os.Getenv("SHELL"); sh != "" && shellFindsClaude {
-		cmd := exec.Command(sh, "-lc", "command -v claude")
-		cmd.Stdin = nil
-		done := make(chan []byte, 1)
-		go func() { b, _ := cmd.Output(); done <- b }()
-		select {
-		case b := <-done:
-			lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-			if p := strings.TrimSpace(lines[len(lines)-1]); filepath.IsAbs(p) && isExec(p) {
-				return p, nil
-			}
-		case <-time.After(10 * time.Second):
-			cmd.Process.Kill()
-		}
-	}
-	return "", errors.New("Claude Code is not installed on this host (looked on PATH, in ~/.local/bin, ~/.claude/local and the usual package managers)")
+	return "", "", errors.New("Claude Code is not installed on this host (the login shell finds no claude, and none is on PATH or in the usual install folders)")
 }
 
 func claudeVersion(claude string) string {
 	cmd := exec.Command(claude, "--version")
+	cmd.Env = childEnv()
 	done := make(chan []byte, 1)
 	go func() { b, _ := cmd.Output(); done <- b }()
 	select {

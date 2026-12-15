@@ -42,11 +42,10 @@ const macUnlockCommand =
 /// Anywhere else, Claude signs in interactively in a terminal.
 const signInCommand = 'claude';
 
-/// What the card offers to type into the terminal for [host]: on a Mac the
-/// long-lived token (unlocking the keychain was not enough over SSH), else a
-/// plain sign-in.
-String loginCommandFor(LoginHost host) =>
-    host == LoginHost.mac ? tokenCommand : signInCommand;
+/// What Sign in types into the terminal on any OS: claude itself, whose own
+/// login does the rest. The long-lived token is only the fallback for a host
+/// with no GUI login (a Mac reached over SSH whose Keychain stays out of reach).
+String loginCommandFor(LoginHost host) => signInCommand;
 
 /// `claude setup-token` prints a long-lived token after the person signs in.
 const tokenCommand = 'claude setup-token';
@@ -112,3 +111,19 @@ Future<String?> saveClaudeToken(
 const macKeychainNote =
     'Unlocking the login keychain is the other way, but over SSH it often is '
     'not enough.';
+
+/// The relay's reason when it finds no claude on the host.
+bool startErrorIsClaudeMissing(String reason) =>
+    reason.contains('Claude Code is not installed');
+
+/// The official installers, typed into the project's terminal after a click
+/// that named them: nothing is downloaded or bundled by the app.
+const claudeInstallUnix = 'curl -fsSL https://claude.ai/install.sh | bash';
+const claudeInstallWindows =
+    'powershell -NoProfile -Command "irm https://claude.ai/install.ps1 | iex"';
+
+/// The command and what to call it, for a host.
+({String command, String name}) claudeInstallFor({required bool windows}) =>
+    windows
+    ? (command: claudeInstallWindows, name: 'https://claude.ai/install.ps1')
+    : (command: claudeInstallUnix, name: 'https://claude.ai/install.sh');

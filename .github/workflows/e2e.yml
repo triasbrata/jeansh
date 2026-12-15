@@ -2774,6 +2774,9 @@ jobs:
           (cd agent && CGO_ENABLED=0 go build -trimpath -o /tmp/agent-e2e/claude ./internal/fakeclaude)
           chmod -R a+rX /tmp/agent-e2e
           sudo install -m 755 /tmp/agent-e2e/claude /usr/local/bin/claude
+          # The missing-claude test moves it away and back as the e2e user.
+          echo 'e2e ALL=(root) NOPASSWD: /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off, /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude' | sudo tee /etc/sudoers.d/e2e-claude >/dev/null
+          sudo chmod 440 /etc/sudoers.d/e2e-claude
           {
             echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
             echo "ADE_FAKE_CLAUDE=/usr/local/bin/claude"
