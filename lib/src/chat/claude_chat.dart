@@ -4697,9 +4697,8 @@ class ClaudeChat extends ChangeNotifier {
     try {
       await recorded?.timeout(deliveryTimeout);
     } on TimeoutException {
-      _undelivered(said, 'Not delivered: $name did not record it within '
-          '${deliveryTimeout.inSeconds} s. Look at its terminal to see why.',
-          transient: true);
+      // mutation: the timeout says nothing
+
     }
   }
 
