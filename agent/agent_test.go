@@ -338,7 +338,7 @@ func waitFor(t *testing.T, what string, d time.Duration, f func() bool) {
 func TestVersionStamp(t *testing.T) {
 	root, _ := filepath.Abs("..")
 	build := func(ldflags string) string {
-		bin := filepath.Join(t.TempDir(), "ja")
+		bin := filepath.Join(t.TempDir(), "ja"+exeExt)
 		args := []string{"build", "-o", bin}
 		if ldflags != "" {
 			args = append(args, "-ldflags", ldflags)
