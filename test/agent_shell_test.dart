@@ -308,6 +308,19 @@ void main() {
     await _end(tester);
   });
 
+  testWidgets('a Windows folder is a path on the host too', (tester) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    await tester.tap(find.byKey(const ValueKey('new-project-blur')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, r'C:\Users\me\dev\api');
+    await tester.tap(find.bySemanticsLabel('Add project'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'C:\Users\me\dev\api · 0 agents'), findsOneWidget);
+    expect(h.ws.selectedProjectId, 'api');
+    await _end(tester);
+  });
+
   testWidgets('a rejected folder says so and keeps the dialog', (tester) async {
     final h = _Harness();
     await _pump(tester, h);

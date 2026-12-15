@@ -77,7 +77,7 @@ class _NameAndFolderDialogState extends State<_NameAndFolderDialog> {
     if (widget.nameRequired && name.isEmpty) {
       return setState(() => _error = 'Give it a name.');
     }
-    if (!path.startsWith('/') && !path.startsWith('~')) {
+    if (!isHostPath(path)) {
       return setState(() => _error = 'The folder is a path on the host.');
     }
     Navigator.pop(context, NameAndFolder(name, path));
