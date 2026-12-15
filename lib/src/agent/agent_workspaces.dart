@@ -356,7 +356,7 @@ class AgentWorkspaces extends ChangeNotifier {
   Future<bool> nameFromPrompt(String wsId, String tabId, String prompt) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final tab = ws?.allTabs.where((t) => t.id == tabId).firstOrNull;
-    if (ws == null || tab == null || !tab.autoName) return false;
+    if (true) return false;
     final title = agentTitleFrom(prompt);
     if (title.isEmpty) return false;
     final stored = await _mutate(
