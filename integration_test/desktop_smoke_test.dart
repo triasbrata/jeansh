@@ -74,7 +74,8 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
-import 'package:sshbox/src/agent/agent_ensure.dart' show ensureAgent;
+import 'package:sshbox/src/agent/agent_ensure.dart'
+    show ensureAgent, localAgentTrustKey;
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
@@ -6159,6 +6160,226 @@ touch '${done.path}'
         'a second window for the Agent mode host',
         timeout: const Duration(seconds: 30),
       );
+    },
+  );
+
+  // ---- #516: Agent mode on This machine ---------------------------------------
+  // The app and jeansh-agent run as the job's own user, with the real agent
+  // served as the release and the fake claude on PATH (JEANSH_AGENT_IDLE and
+  // FAKE_CLAUDE_STATE come in the job's environment). The same user is reached
+  // over the job's own sshd (LOCAL_SSH_USER, LOCAL_SSH_PASSWORD), which is what
+  // another device does: it must see the SAME workspace and agent. Only a job
+  // that says JEANSH_E2E_LOCAL_ADE=1 runs these: they delete the user's
+  // ~/.local/share/jeansh.
+  final ladeSkip = !Platform.isLinux
+      ? "the job's own sshd is the Linux job's"
+      : (Platform.environment['JEANSH_E2E_LOCAL_ADE'] ?? '').isEmpty ||
+            (Platform.environment['AGENT_BIN_NEW'] ?? '').isEmpty ||
+            (Platform.environment['LOCAL_SSH_USER'] ?? '').isEmpty
+      ? "needs the Local ADE job's user, sshd, built agent and fake claude"
+      : null;
+  final ladeHome = Platform.environment['HOME'] ?? '';
+  final ladeAgent = '$ladeHome/.local/share/jeansh/jeansh-agent';
+
+  Future<String> ladeSh(String command) async {
+    final r = await Process.run('sh', ['-c', command]);
+    return '${r.stdout}${r.stderr}'.trim();
+  }
+
+  Future<void> ladeReset() async {
+    await ladeSh(
+      'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
+      'rm -rf $ladeHome/.local/share/jeansh $ladeHome/.local/state/jeansh/agents '
+      '$ladeHome/.claude/projects '
+      '"\${FAKE_CLAUDE_STATE:-/nonexistent}" $ladeHome/ade-proj; '
+      'mkdir -p "\${FAKE_CLAUDE_STATE:-/tmp/fake-state}" $ladeHome/ade-proj/alpha; true',
+    );
+  }
+
+  Finder ladeConsent() => _label('Install jeansh-agent on This machine?');
+
+  /// Home's Local row, its menu's Agent mode, up to the question or the
+  /// workspaces.
+  Future<void> ladeOpen(WidgetTester tester) async {
+    await tester.tapAt(
+      tester.getCenter(_homeCard('Local shell')),
+      buttons: kSecondaryMouseButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _pick(tester, 'Agent mode');
+    await _until(
+      tester,
+      () => ladeConsent().evaluate().isNotEmpty ||
+          adeWorkspaceView().evaluate().isNotEmpty,
+      'the consent question or the workspaces on This machine',
+      timeout: const Duration(seconds: 40),
+    );
+  }
+
+  Future<void> ladeForgetConsent() async {
+    final key = localAgentTrustKey(Platform.environment['USER'] ?? 'runner');
+    await agentConsent.accept(key);
+    await agentConsent.forget(key);
+  }
+
+  Future<List<dynamic>> ladeAgents() async {
+    final out = await ladeSh('$ladeAgent list');
+    return (jsonDecode(out) as Map<String, dynamic>)['agents'] as List;
+  }
+
+  _test(
+    'local ade: Agent mode on This machine asks once and installs, a '
+    'workspace and an agent echo hello, and after the app is closed and '
+    'opened again the same agent is still alive',
+    skip: ladeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      // The hint is not on Home, nor is anything installed yet.
+      expect(find.textContaining('Open from other devices'), findsNothing);
+      expect(await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'), contains('No such file'));
+      await ladeOpen(tester);
+      expect(ladeConsent(), findsOneWidget);
+      expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      expect(
+        await ladeSh('$ladeAgent version'),
+        contains('"version":"1.2.3"'),
+        reason: 'the real agent, in the same place a server has it',
+      );
+      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+      // The workspace is the server's file, in the server's place.
+      final ws = jsonDecode(
+        await ladeSh('cat $ladeHome/.local/share/jeansh/workspaces/*.json'),
+      ) as Map<String, dynamic>;
+      expect(ws['name'], 'alpha');
+      expect(ws['v'], 2);
+      final before = await ladeAgents();
+      expect(before, hasLength(1));
+      final session = (before.single as Map)['session'];
+      expect(session, isNotEmpty, reason: 'the first message gave it one');
+
+      // Quit the app: the window and its connection go, the agent does not.
+      await adeRestart(tester);
+      final alive = await ladeAgents();
+      expect(alive, hasLength(1), reason: 'the agent outlives the window');
+      expect((alive.single as Map)['alive'], isTrue);
+      expect((alive.single as Map)['session'], session);
+      expect(
+        await ladeSh('pgrep -x jeansh-agent | wc -l'),
+        isNot('0'),
+        reason: 'its daemon is still a process',
+      );
+
+      // Opened again: no question (the yes is kept), the same workspace and
+      // agent, which answers once more.
+      await ladeOpen(tester);
+      expect(ladeConsent(), findsNothing, reason: 'asked once, not again');
+      await _until(
+        tester,
+        () => adeTabs().evaluate().isNotEmpty,
+        'the workspace and its agent again',
+        timeout: const Duration(seconds: 40),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'again');
+      await adeAnswer(tester, 'echo: again');
+      expect(await ladeAgents(), hasLength(1), reason: 'no second agent');
+    },
+  );
+
+  _test(
+    'local ade: another device over the job\'s sshd, as this user, opens the '
+    'same workspace and the same agent, and a message from there is answered',
+    skip: ladeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      // This machine first, so the store has a workspace and an agent.
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+      final session = ((await ladeAgents()).single as Map)['session'];
+      await adeRestart(tester);
+
+      // The "other device": an ordinary SSH host with Agent mode, to the same
+      // user on the same machine.
+      final secrets = KeystoreSecretStore();
+      final hosts = HostRepository(secrets);
+      const id = 'e2e-lade-ssh';
+      await secrets.write(
+        SecretKeys.password(id),
+        Platform.environment['LOCAL_SSH_PASSWORD']!,
+      );
+      final host = HostProfile(
+        id: id,
+        label: 'e2e lade ssh',
+        host: '127.0.0.1',
+        username: Platform.environment['LOCAL_SSH_USER']!,
+        agentMode: true,
+      );
+      await hosts.upsert(host);
+      addTearDown(() => hosts.delete(id));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      await adeLaunch(tester);
+      await tester.tap(_homeCard('e2e lade ssh'));
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          return adeWorkspaceView().evaluate().isNotEmpty;
+        },
+        'the workspaces over SSH',
+        timeout: const Duration(seconds: 70),
+      );
+      // No install question: the agent this machine put there is the one.
+      expect(
+        find.textContaining('Install jeansh-agent on', findRichText: true),
+        findsNothing,
+      );
+      await _until(
+        tester,
+        () => adeTabs().evaluate().isNotEmpty,
+        'the workspace the local window made, over SSH',
+        timeout: const Duration(seconds: 40),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'from ssh');
+      await adeAnswer(tester, 'echo: from ssh');
+      final after = await ladeAgents();
+      expect(after, hasLength(1), reason: 'the same agent, not a second one');
+      expect((after.single as Map)['session'], session);
     },
   );
 

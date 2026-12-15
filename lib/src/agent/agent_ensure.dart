@@ -66,7 +66,13 @@ class LiveAgentRemote implements AgentRemote {
 @visibleForTesting
 Future<List<KnownHost>> Function(HostProfile host)? agentPinsFor;
 
+/// What a yes to the install on this machine is kept under: the login alone,
+/// there being no address to reach and no host key to pin.
+@visibleForTesting
+String localAgentTrustKey(String username) => '$username@this-machine';
+
 Future<String?> _trustKey(HostProfile host) async {
+  if (host.id == localHostId) return localAgentTrustKey(host.username);
   final pins = await (agentPinsFor ?? KnownHostStore().pinsFor)(host);
   return agentTrustKey(
     username: host.username,
@@ -91,9 +97,10 @@ Future<AgentInstall> ensureAgent(
 }) async {
   final store = consent ?? agentConsent;
   final host = session.host;
-  if (isLocalHostId(host.id)) {
+  if (wslDistroOf(host.id) != null) {
     return const AgentInstall.failed(
-      'jeansh-agent is installed on servers over SSH, not on this computer.',
+      'jeansh-agent is not installed inside a WSL distro from here. Add the '
+      'distro as an SSH host with Agent mode instead.',
     );
   }
   final rel = release ?? currentAgentRelease();
@@ -133,6 +140,7 @@ Future<AgentInstall> ensureAgent(
           hostName: host.displayName,
           target: seen.target,
           size: size,
+          local: host.id == localHostId,
         );
         if (yes != true) {
           if (key != null) store.decline(key);
@@ -182,6 +190,7 @@ Future<bool?> askAgentInstall(
   required String hostName,
   required AgentTarget target,
   required int? size,
+  bool local = false,
 }) => showDialog<bool>(
   context: context,
   barrierDismissible: false,
@@ -189,8 +198,9 @@ Future<bool?> askAgentInstall(
     title: 'Install jeansh-agent on $hostName?',
     maxWidth: 440,
     child: Text(
-      'Chat and Agent mode keep Claude Code running on the server with a '
-      'small helper, jeansh-agent.\n\n'
+      'Chat and Agent mode keep Claude Code running on '
+      '${local ? 'this machine, even when Jeansh is closed,' : 'the server'} '
+      'with a small helper, jeansh-agent.\n\n'
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
       'github.com/triasbrata/sshbox/releases, checked against its SHA-256.\n'
@@ -199,7 +209,7 @@ Future<bool?> askAgentInstall(
       '• It stores agent state in ~/.local/state/jeansh/agents and '
       'workspaces in ~/.local/share/jeansh/workspaces.\n'
       '• Newer versions install themselves later, with a notice.\n'
-      '• You can remove it from this host\'s settings.',
+      '${local ? '• To remove it, delete that folder; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
       style: Theme.of(ctx).textTheme.bodyMedium,
     ),
     actions: [
