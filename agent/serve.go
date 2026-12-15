@@ -995,17 +995,25 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 // process started with it. Refused while a turn runs or an ask is pending,
 // like a sleep. A sleeping agent just takes the mode for its next start.
 func (s *server) restartWith(c *client, perm string) {
-	if !permModes[perm] {
+	// No mode named: the same one, just a fresh process (a sign-in done in a
+	// terminal is read by the process that starts).
+	if perm != "" && !permModes[perm] {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "unknown permission mode"})
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch s.state {
-	case "sleeping", "waking":
+	changed := func() {
+		if perm == "" {
+			return
+		}
 		s.meta.PermMode = perm
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": c.label, "permission_mode": perm})
+	}
+	switch s.state {
+	case "sleeping", "waking":
+		changed()
 		return
 	case "running":
 	default:
@@ -1016,10 +1024,8 @@ func (s *server) restartWith(c *client, perm string) {
 		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": why})
 		return
 	}
-	s.meta.PermMode = perm
-	writeMeta(s.dir, s.meta)
+	changed()
 	s.restartReq, s.restartBy = true, c.label
-	s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": c.label, "permission_mode": perm})
 	s.beginSleepLocked()
 }
 

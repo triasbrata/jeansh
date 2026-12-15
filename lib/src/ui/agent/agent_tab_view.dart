@@ -10,6 +10,7 @@ import '../../agent/agent_files.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../session/session_manager.dart';
+import '../../agent/agent_login.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
@@ -33,6 +34,7 @@ class AgentTabContext {
     this.startError,
     this.onRetry,
     this.onChangeFolder,
+    this.onTypeInTerminal,
   });
 
   final LiveSession session;
@@ -61,6 +63,10 @@ class AgentTabContext {
   final String? startError;
   final VoidCallback? onRetry;
   final VoidCallback? onChangeFolder;
+
+  /// Types [text] into the project's terminal without Enter: what the sign-in
+  /// card offers, so a password is only ever typed there.
+  final void Function(String text)? onTypeInTerminal;
 }
 
 /// The conversation of one agent, its composer and, below, its terminal.
@@ -205,11 +211,20 @@ class _AgentTabViewState extends State<AgentTabView> {
     _seen = n;
   }
 
+  /// `/login` was typed: shown the sign-in card instead of sending it, which a
+  /// stream-json session cannot take.
+  bool _loginCard = false;
+
   void _send() {
     final chat = _chat;
     if (chat == null) return;
     final text = _text.text;
     if (text.trim().isEmpty) return;
+    if (text.trim() == '/login') {
+      _text.clear();
+      setState(() => _loginCard = true);
+      return;
+    }
     if (chat.send(text)) {
       _text.clear();
       _follow = true;
@@ -366,6 +381,17 @@ class _AgentTabViewState extends State<AgentTabView> {
             },
           ),
         ),
+        if (chat.notSignedIn || _loginCard)
+          _SignInCard(
+            key: const ValueKey('login-card'),
+            host: t.session.host.displayName,
+            kind: loginHostOf(t.session.host.os),
+            onType: t.onTypeInTerminal,
+            onRetry: () {
+              setState(() => _loginCard = false);
+              chat.restart();
+            },
+          ),
         _StatusLine(chat: chat),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -443,6 +469,79 @@ class _AgentTabViewState extends State<AgentTabView> {
         ),
         ?widget.terminal?.call(context, t),
       ],
+    );
+  }
+}
+
+/// The card "Claude isn't signed in on HOST": what to do about it, by the host's OS.
+/// A Mac keeps the sign-in in the login Keychain, locked in an SSH session;
+/// the card types the unlock command into the project's terminal and the
+/// person enters their password there. Anywhere else it types `claude`.
+class _SignInCard extends StatelessWidget {
+  const _SignInCard({
+    super.key,
+    required this.host,
+    required this.kind,
+    required this.onType,
+    required this.onRetry,
+  });
+
+  final String host;
+  final LoginHost kind;
+  final void Function(String text)? onType;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final mac = kind == LoginHost.mac;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: p.yellow),
+        color: p.yellow.withValues(alpha: 0.08),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TuiText("Claude isn't signed in on $host", bold: true),
+          const SizedBox(height: 4),
+          TuiText(
+            mac
+                ? 'Claude Code keeps its sign-in in the login Keychain, which '
+                      'is locked in an SSH session. Unlock it in the terminal '
+                      'below: you type your Mac password there, and this app '
+                      'never sees it.'
+                : 'Sign in from the terminal below, then retry.',
+            tone: TuiTextTone.muted,
+            size: 12,
+          ),
+          if (mac) ...[
+            const SizedBox(height: 4),
+            const TuiText(macTokenNote, tone: TuiTextTone.dim, size: 11),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              TuiButton(
+                label: mac ? 'Unlock keychain' : 'Sign in',
+                logName: mac ? 'Agent unlock keychain' : 'Agent sign in',
+                onPressed: onType == null
+                    ? null
+                    : () => onType!(loginCommandFor(kind)),
+              ),
+              const SizedBox(width: 8),
+              TuiButton(
+                label: 'Retry',
+                variant: TuiButtonVariant.ghost,
+                logName: 'Agent retry sign in',
+                onPressed: onRetry,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

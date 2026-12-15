@@ -5752,6 +5752,35 @@ touch '${done.path}'
     },
   );
 
+  // A claude that is not signed in: the stream's own error becomes a card
+  // (not the raw line), with Sign in typing `claude` into the project's
+  // terminal on a Linux host, and Retry restarting the agent with --resume once
+  // the person has signed in.
+  _test(
+    'agent mode: a claude that is not signed in shows the sign-in card, and '
+    'Retry restarts it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'NOLOGIN');
+      final card = find.byKey(const ValueKey('login-card'));
+      await adeWait(tester, card, 'the sign-in card');
+      expect(find.textContaining("Claude isn't signed in on"), findsOneWidget);
+      expect(find.textContaining('Not logged in'), findsNothing);
+      expect(_label('Sign in'), findsOneWidget);
+      expect(_label('Unlock keychain'), findsNothing, reason: 'a Linux host');
+      // Sign in: claude is typed into the terminal, not run.
+      await tester.tap(_label('Sign in'));
+      await tester.pump(const Duration(seconds: 2));
+      // Signed in at the host's terminal; Retry starts Claude again.
+      await adeSh('touch $adeState/signed-in');
+      await tester.tap(_label('Retry'));
+      await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
+      await adeSend(tester, 'NOLOGIN');
+      await adeAnswer(tester, 'signed in');
+    },
+  );
+
   // An agent made with no name is "Agent N" and takes a short title from its
   // first prompt, once, kept in the workspace file for every device.
   _test(

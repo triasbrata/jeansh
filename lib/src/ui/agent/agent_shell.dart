@@ -572,6 +572,21 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     setState(() {});
   }
 
+  /// Types [text] into the project's terminal for the person, opening the
+  /// terminal if it is folded. No Enter: they press it.
+  void _typeInTerminal(String wsId, String projectId, String text) {
+    if (agentLayout.terminal == AgentTerminalSize.folded) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      agentTerminalInput.value = AgentTerminalInput(
+        wsId: wsId,
+        projectId: projectId,
+        text: text,
+      );
+    });
+  }
+
   void _retryStart(String wsId, String tabId) {
     _startErrors.remove('$wsId/$tabId');
     setState(() {});
@@ -1102,6 +1117,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
                 onRetry: () => _retryStart(ws.id, sel.tab.id),
                 onChangeFolder: () => _changeFolder(ws, sel.project),
+                onTypeInTerminal: (text) =>
+                    _typeInTerminal(ws.id, sel.project.id, text),
               ),
             ),
           );

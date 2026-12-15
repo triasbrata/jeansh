@@ -9,6 +9,7 @@ import '../chat/claude_chat.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_cli.dart';
+import 'agent_login.dart';
 
 /// Where an Agent mode tab's attach stands.
 enum AgentLink {
@@ -87,6 +88,15 @@ class AgentChat extends ChangeNotifier {
 
   int _lastSeq;
   int get lastSeq => _lastSeq;
+
+  /// Claude says it is not signed in on the host: the tab draws a card in
+  /// place of the raw line, until a restart or an answer that is not that
+  /// error.
+  bool get notSignedIn => _notSignedIn;
+  bool _notSignedIn = false;
+
+  /// Starts Claude again on the host with --resume, with the mode it had.
+  bool restart() => _write({'type': 'jeansh_restart'});
 
   bool _disposed = false;
   CommandChannel? _channel;
@@ -448,6 +458,7 @@ class AgentChat extends ChangeNotifier {
         );
         _working = true;
       case 'started':
+        _notSignedIn = false;
         // A new process: nothing it waited on is waited on any more.
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
@@ -743,6 +754,17 @@ class AgentChat extends ChangeNotifier {
     required bool transcript,
   }) {
     if (!transcript) _stats(ev);
+    if (!transcript && eventIsNotLoggedIn(ev)) {
+      _notSignedIn = true;
+      _working = false;
+      return;
+    }
+    if (!transcript && _notSignedIn) {
+      final t = ev['type'];
+      if (t == 'assistant' || (t == 'result' && ev['is_error'] != true)) {
+        _notSignedIn = false;
+      }
+    }
     switch (ev['type']) {
       case 'assistant':
         _assistant(ev);

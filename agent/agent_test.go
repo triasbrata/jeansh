@@ -1464,3 +1464,58 @@ func TestWorkspaceTabAutoNameRoundTrips(t *testing.T) {
 		t.Errorf("auto_name invented or kept: %d %s", code, out)
 	}
 }
+
+// jeansh_restart with no mode starts claude again as it was: the mode kept,
+// --resume, the same session.
+func TestRestartWithoutAModeKeepsIt(t *testing.T) {
+	argsFile := filepath.Join(os.TempDir(), "ja-plain-restart-"+strconv.Itoa(os.Getpid()))
+	defer os.Remove(argsFile)
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	sid := r.start("w", "t", "--permission-mode", "plan")
+	a := r.attach("A")
+	a.user("remember pineapple")
+	a.mustWait("answer", resultText("echo: remember pineapple"))
+	a.send(map[string]any{"type": "jeansh_restart"})
+	a.mustWait("restarted", isType("relay:restarted"))
+	a.mustWait("started again", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	a.user("RECALL")
+	res := a.mustWait("memory", resultText("memory:"))
+	if !strings.Contains(res.Ev["result"].(string), "pineapple") || res.Ev["session_id"] != sid {
+		t.Errorf("not the same conversation: %v", res.Ev)
+	}
+	args := lastArgs(t, argsFile)
+	if !strings.Contains(args, "--permission-mode\nplan") || !strings.Contains(args, "--resume\n"+sid) {
+		t.Errorf("restarted with:\n%s", args)
+	}
+	for _, e := range a.snapshot() {
+		if e.typ() == "relay:settings_changed" {
+			t.Errorf("a plain restart announced a change: %v", e.Ev)
+		}
+	}
+}
+
+// A claude that is not signed in answers with the stream's own error; a
+// restart (jeansh_restart) is how the app retries once the person has signed
+// in, and the same session carries on.
+func TestNotSignedInThenRestartAfterSigningIn(t *testing.T) {
+	r := newRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.user("NOLOGIN")
+	failed := a.mustWait("the sign-in error", func(e env) bool {
+		return e.typ() == "result" && e.Ev["is_error"] == true
+	})
+	if !strings.HasPrefix(fmt.Sprint(failed.Ev["result"]), "Not logged in") {
+		t.Errorf("result %v", failed.Ev["result"])
+	}
+	// Signed in at the host's terminal, then a restart picks it up.
+	os.WriteFile(filepath.Join(r.state, "signed-in"), nil, 0o600)
+	a.send(map[string]any{"type": "jeansh_restart"})
+	a.mustWait("restarted", isType("relay:restarted"))
+	a.mustWait("started again", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	a.user("NOLOGIN")
+	res := a.mustWait("signed in now", resultText("signed in"))
+	if res.Ev["session_id"] != sid {
+		t.Errorf("session %v, want %s", res.Ev["session_id"], sid)
+	}
+}
