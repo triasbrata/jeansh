@@ -4521,6 +4521,7 @@ class ClaudeChat extends ChangeNotifier {
         return _undelivered(said, 'Not typed: ${_draftWhy(agent)}');
       }
       final parts = segments(said.text, paths);
+      debugPrint('e2e-trace attach: up, parts=${parts.length}');
       // Counted from what the line already shows, and with every
       // `[Image #N]` typed as text: a picture goes on once there is one more
       // than those, never at a count text of the user's own could make.
@@ -4539,7 +4540,9 @@ class ClaudeChat extends ChangeNotifier {
           chips += _anyChip.allMatches(part.keys).length;
         }
       }
+      debugPrint('e2e-trace attach: typed all, line=${inputLine(shown)}');
       await Future<void>.delayed(const Duration(milliseconds: 500));
+      debugPrint('e2e-trace attach: after 500ms current=${_current(target)} line=${inputLine(shown)}');
       // Typed, and the chat has moved on since: not sent with Enter, which
       // would answer in a session nobody is looking at.
       if (!_current(target)) return _movedOn(said, agent, typed: true);
@@ -4555,6 +4558,7 @@ class ClaudeChat extends ChangeNotifier {
             '${_draftWhy(agent, meanwhile: true)} It is in its input line at '
             'the terminal.');
       }
+      debugPrint('e2e-trace attach: writing Enter');
       terminal.write(Uint8List.fromList(const [13]));
       if (!confirm) {
         said.delivery = null;

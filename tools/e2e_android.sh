@@ -2354,6 +2354,8 @@ pics() {
   echo "-- chat_images: $step"
   flow chat_images -e "STEP=$step" "$@" || {
     echo "::error::chat_images failed at its '$step' section"
+    echo "the app's attach trace:"
+    adb logcat -d 2>/dev/null | grep -a "e2e-trace" | tail -20 | cut -c1-300
     return 1
   }
 }
