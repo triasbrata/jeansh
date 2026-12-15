@@ -947,7 +947,6 @@ class _HostEditPageState extends State<HostEditPage> {
                           hostId: widget.existing!.id,
                           session: widget.agentSession,
                         ),
-                      _wolSection(section, gap),
                       section('Sign-in'),
                       TuiSelect<SshAuthMethod>(
                         options: const [
@@ -1050,6 +1049,7 @@ class _HostEditPageState extends State<HostEditPage> {
                           ),
                         ],
                       ],
+                      _wolSection(section, gap),
                       const SizedBox(height: 32),
                       Align(
                         alignment: Alignment.centerLeft,
