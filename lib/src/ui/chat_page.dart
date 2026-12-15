@@ -4133,6 +4133,7 @@ class _FolderPickerState extends State<FolderPicker> {
   /// any other text as typed. Null when it names home and home is unknown.
   Future<String?> _expand(String raw) async {
     final text = raw.trim();
+    if (text.isNotEmpty) return text; // MUTATION: no ~ or \$HOME expansion
     final m = RegExp(r'^(~|\$HOME|\$\{HOME\})(?=/|$)').firstMatch(text);
     if (m == null) return text;
     final home = await _homeOf();
