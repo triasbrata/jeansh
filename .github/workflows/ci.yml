@@ -38,8 +38,11 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           go vet ./...
-          go test -count=1 -v ./... 2>&1 | tail -n 80
-          test "${PIPESTATUS[0]}" = 0
+          rc=0
+          go test -count=1 -v ./... > "$RUNNER_TEMP/gotest.log" 2>&1 || rc=$?
+          grep -E -B3 -A14 -- '--- FAIL|^panic|^FAIL' "$RUNNER_TEMP/gotest.log" | head -n 200 || true
+          tail -n 3 "$RUNNER_TEMP/gotest.log"
+          exit $rc
       - name: Both Windows binaries build
         shell: bash
         run: |
