@@ -6481,6 +6481,8 @@ touch '${done.path}'
         for (final c in [
           '"${ladeWinExe.replaceAll(r'\', '/')}" ws list',
           'echo HOME=\$HOME; command -v printf head sh',
+          r'''printf %s '{"v":2,"id":"dbg","name":"dbg","projects":[{"id":"dbg","name":"dbg","path":"D:\\a\\x","tabs":[]}]}' | "EXE" ws put dbg --if-updated new'''
+              .replaceFirst('EXE', ladeWinExe.replaceAll(r'\', '/')),
         ]) {
           final r = await Process.run(bash, ['-c', c]);
           debugPrint('LADE bash $c -> ${r.exitCode} ${r.stdout} ${r.stderr}');
