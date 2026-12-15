@@ -9,7 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../agent/agent_program.dart'
-    show windowsAgentCall, windowsSshAgentCommand, withAgentProgram;
+    show
+        parseWindowsShell,
+        powershellCd,
+        windowsAgentCall,
+        windowsSshAgentCommand,
+        withAgentProgram;
 import '../chat/claude_chat.dart';
 import '../chat/outbox.dart';
 import '../data/host_repository.dart';
@@ -636,6 +641,18 @@ class LiveSession extends ChangeNotifier {
     final session = _session;
     if (session is! TerminalChannelCapable || !isConnected) {
       throw const SshSessionException('Not connected.');
+    }
+    final shell = parseWindowsShell(command);
+    if (shell != null && agentWindowsSsh) {
+      // Over Windows OpenSSH: PowerShell, then into the folder by what is
+      // typed at it, since no quoting survives sshd's own cmd /c.
+      final channel = await (session as TerminalChannelCapable).openTerminal(
+        'powershell.exe -NoLogo',
+        columns: columns,
+        rows: rows,
+      );
+      channel.write(Uint8List.fromList(utf8.encode(powershellCd(shell.folder))));
+      return channel;
     }
     return (session as TerminalChannelCapable).openTerminal(
       command,

@@ -13,13 +13,17 @@ String agentTerminalSession(String ws, String project, int n) =>
 
 /// One terminal tab of a project, as the host's tmux lists it.
 class TerminalTab {
-  const TerminalTab(this.n, this.session, this.title);
+  const TerminalTab(this.n, this.session, this.title, {this.shell = ''});
 
   final int n;
   final String session;
 
   /// The name the user gave it; empty for the default.
   final String title;
+
+  /// On Windows, where there is no tmux: `powershell` or `gitbash`. Empty for
+  /// a tmux session.
+  final String shell;
 
   String get label => title.isEmpty ? 'Terminal $n' : title;
 }
@@ -125,7 +129,20 @@ typedef TerminalRun = Future<String> Function(String command);
 /// The terminal tabs of one project: read from the host's tmux, so what one
 /// device adds, renames or closes the others see at their next look.
 class AgentTerminals extends ChangeNotifier {
-  AgentTerminals(this._run, this.ws, this.project, this.folder);
+  AgentTerminals(this._run, this.ws, this.project, this.folder)
+    : memory = false;
+
+  /// A project's terminals where there is no tmux (Windows): each tab is a
+  /// pty shell of its own, kept here, for as long as the window is. Nothing is
+  /// read from or written to the host.
+  AgentTerminals.memory(this.ws, this.project, this.folder)
+    : _run = _noHost,
+      memory = true,
+      loaded = true;
+
+  static Future<String> _noHost(String command) async => '';
+
+  final bool memory;
 
   final TerminalRun _run;
   final String ws;
@@ -159,6 +176,7 @@ class AgentTerminals extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    if (memory) return;
     try {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
@@ -181,8 +199,18 @@ class AgentTerminals extends ChangeNotifier {
   }
 
   /// Another terminal, numbered after the highest there is, in the folder.
-  Future<TerminalTab?> add() async {
+  /// [shell] is the Windows kind, `powershell` or `gitbash`.
+  Future<TerminalTab?> add({String shell = 'powershell'}) async {
     final n = (_tabs.isEmpty ? 0 : _tabs.last.n) + 1;
+    if (memory) {
+      _tabs = [
+        ..._tabs,
+        TerminalTab(n, agentTerminalSession(ws, project, n), '', shell: shell),
+      ];
+      selected = n;
+      _tell();
+      return current;
+    }
     try {
       final out = await _run(
         terminalCreateCommand(agentTerminalSession(ws, project, n), folder),
@@ -205,14 +233,34 @@ class AgentTerminals extends ChangeNotifier {
   }
 
   Future<void> rename(TerminalTab tab, String title) async {
+    if (memory) {
+      _tabs = [
+        for (final t in _tabs)
+          t.n == tab.n
+              ? TerminalTab(t.n, t.session, title.trim(), shell: t.shell)
+              : t,
+      ];
+      return _tell();
+    }
     await _run(terminalRenameCommand(tab.session, title.trim()));
     await refresh();
   }
 
-  Future<bool> busy(TerminalTab tab) async =>
-      terminalIsBusy(await _run(terminalBusyCommand(tab.session)));
+  /// A tmux session is asked what runs in it; a shell of this window's own is
+  /// not, and closing it ends what it runs, so it is taken as busy.
+  Future<bool> busy(TerminalTab tab) async => memory
+      ? true
+      : terminalIsBusy(await _run(terminalBusyCommand(tab.session)));
 
   Future<void> close(TerminalTab tab) async {
+    if (memory) {
+      _tabs = [
+        for (final t in _tabs)
+          if (t.n != tab.n) t,
+      ];
+      if (selected == tab.n) selected = _tabs.firstOrNull?.n;
+      return _tell();
+    }
     await _run(terminalKillCommand(tab.session));
     if (selected == tab.n) selected = null;
     await refresh();

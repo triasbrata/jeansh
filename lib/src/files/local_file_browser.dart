@@ -538,3 +538,25 @@ class LocalFileBrowser
     );
   }
 }
+
+/// `/C:/Users/me/x` as `C:\Users\me\x`: how this machine's own files are
+/// named in the panel, which is how Windows OpenSSH's SFTP names them too.
+String windowsNativePath(String path) {
+  final m = RegExp(r'^/([A-Za-z]:)(/.*)?$').firstMatch(path);
+  if (m == null) return path;
+  return '${m.group(1)}${(m.group(2) ?? '/').replaceAll('/', '\\')}';
+}
+
+/// This Windows machine's files, read directly, as `/C:/…`. Nothing that
+/// needs a shell (search, sudo, a folder archive) is offered: [process] says
+/// so.
+LocalFileBrowser windowsLocalBrowser({String? profile}) => LocalFileBrowser(
+  process: (_) => throw UnsupportedError('No shell here.'),
+  native: windowsNativePath,
+  windows: true,
+  home: () async {
+    final p = (profile ?? Platform.environment['USERPROFILE'] ?? r'C:\')
+        .replaceAll(r'\', '/');
+    return RegExp(r'^[A-Za-z]:').hasMatch(p) ? '/$p' : p;
+  },
+);
