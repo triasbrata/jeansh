@@ -3980,8 +3980,10 @@ class ClaudeChat extends ChangeNotifier {
         unawaited(_outboxDelivered(said.outboxKey, said.outboxId, null));
       }
       _busy = false;
+      debugPrint('e2e-trace start: deliver done, continuing');
       // Still running with no pid after every look: held, not resumed.
       await continueFrom(agent, waitForTranscript: true);
+      debugPrint('e2e-trace start: continued');
     } catch (error) {
       if (started != null) return _startedButNot(said, started, error);
       final refused = '$error'.contains('Workspace not trusted');
@@ -4484,6 +4486,7 @@ class ClaudeChat extends ChangeNotifier {
       return _undelivered(said, 'Could not open it on the host: $error',
           transient: true);
     }
+    debugPrint('e2e-trace attach: opened');
     final drawn = Completer<void>();
     // What the attach shows, kept as a terminal would, to see each picture
     // become its chip; the size is the one [openTerminal] gives.
@@ -4575,9 +4578,12 @@ class ClaudeChat extends ChangeNotifier {
             '`claude attach $id` to see.', transient: true);
       }
     } finally {
+      debugPrint('e2e-trace attach: finally, cancelling screen');
       await screen.cancel();
+      debugPrint('e2e-trace attach: screen cancelled');
       // The attach goes; the session keeps running either way.
       terminal.close();
+      debugPrint('e2e-trace attach: terminal closed');
     }
   }
 
