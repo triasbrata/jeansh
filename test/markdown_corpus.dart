@@ -129,9 +129,11 @@ unclosed fence
 };
 
 /// Every document the fidelity tests run over: the hand-made ones above and
-/// the repository's own README.md and CLAUDE.md, which are real and long.
+/// the repository's own README.md, docs/DEVELOPMENT.md and CLAUDE.md, real
+/// documents, the last two long.
 Map<String, String> get markdownCorpus => {
   ..._documents,
   'repo README.md': File('README.md').readAsStringSync(),
+  'repo docs/DEVELOPMENT.md': File('docs/DEVELOPMENT.md').readAsStringSync(),
   'repo CLAUDE.md': File('CLAUDE.md').readAsStringSync(),
 };
