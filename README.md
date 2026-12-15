@@ -25,21 +25,21 @@
 
 ## Why Jeansh
 
-**Your work lives on servers, AND it no longer waits for you at your desk.**
+Your work lives on servers, and it no longer waits for you at your desk.
 Builds take minutes, deploys take longer, and coding agents like Claude Code
 keep working in a tmux pane long after you have stood up. You want to check on
-them from the sofa, the train or a queue at the shop.
+them from the sofa, the train or the queue at the shop.
 
-**BUT a phone is a poor terminal.** Its keyboard has no Esc, no Ctrl and no
+But a phone makes a poor terminal. Its keyboard has no Esc, no Ctrl and no
 arrow keys. A weak signal kills your session along with everything running in
 it. You cannot tell when the job has finished unless you keep looking, and
-reading a log or fixing one line in a config means switching to yet another app.
+reading a log or fixing one line of config means switching to yet another app.
 
-**THEREFORE Jeansh brings your desk to your pocket.** The missing keys sit on a
-bar above the keyboard. Your tmux panes are still there when the signal comes
-back. Your phone buzzes the moment a build ends. Files, Git, databases and your
-agents' chats open in tabs beside the shell, and the same app runs on macOS,
-Windows and Linux when you get back to your desk.
+So Jeansh puts your desk in your pocket. The missing keys sit on a bar above
+the keyboard. Your tmux panes are still there when the signal comes back. Your
+phone buzzes the moment a build ends. Files, Git, databases and your agents'
+chats open in tabs beside the shell, and the same app runs on macOS, Windows
+and Linux when you are back at your desk.
 
 <p align="center">
   <img src="store/sc/01-terminal-keybar.png" alt="A terminal with the key bar: Esc, Tab, Ctrl, Alt, arrows, ^C, Home, End" width="49%">
