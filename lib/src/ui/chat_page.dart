@@ -4357,7 +4357,7 @@ class _FolderPickerState extends State<FolderPicker> {
                       key: 'folder-hidden',
                     ),
                     // A root has nothing above it.
-                    if (!FolderPicker.isRoot(_at))
+                    if (true)
                       row(
                         '..',
                         () => unawaited(_open(FolderPicker.parentOf(_at))),
