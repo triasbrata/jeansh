@@ -8622,18 +8622,17 @@ void main() {
 
       host.paneTyping.clear();
       chat.send('hello there');
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
 
       expect(host.paneTyping.single.stdin, ['hello there']);
-      var box = await onDisk();
+      var box = await onDiskOnce((b) => b.entries.length == 1);
       expect(box.entries.single.text, 'hello there');
       expect(box.entries.single.failed, isFalse);
       // Typed is not delivered.
       expect(chat.entries.whereType<ChatSaid>().single.delivery,
           Delivery.sending);
       host.adds(userLine('u-1', 'hello there'));
-      await wait();
-      box = await onDisk();
+      box = await onDiskOnce((b) => b.entries.isEmpty && b.consumed.isNotEmpty);
       expect(box.entries, isEmpty);
       expect(box.consumed, ['u-1']);
       expect(chat.entries.whereType<ChatSaid>().single.delivery, isNull);
@@ -8666,17 +8665,23 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('did it land?');
-      await wait();
       await until(() => chat.entries.whereType<ChatSaid>().lastOrNull?.delivery == Delivery.failed);
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
       expect(host.paneTyping, hasLength(1));
-      expect((await onDisk()).entries.single.failed, isTrue);
+      expect(
+        (await onDiskOnce(
+          (b) => b.entries.length == 1 && b.entries.single.failed,
+        )).entries.single.failed,
+        isTrue,
+      );
 
       // The session had it after all.
       host.history = transcript([('t1', 'did it land?')]);
       expect(chat.retry(said), isNull);
-      await wait();
+      await until(
+        () => chat.entries.whereType<ChatSaid>().single.delivery == null,
+      );
 
       expect(host.paneTyping, hasLength(1), reason: 'nothing typed twice');
       final now = chat.entries.whereType<ChatSaid>().single;
@@ -8709,10 +8714,12 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('ok');
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       chat.send('ok');
-      await wait();
-      expect((await onDisk()).entries, hasLength(2));
+      expect(
+        (await onDiskOnce((b) => b.entries.length == 2)).entries,
+        hasLength(2),
+      );
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
       host.paneTyping.clear();
 
@@ -8834,10 +8841,11 @@ void main() {
       );
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      await wait();
+      final box = await onDiskOnce(
+        (b) => b.entries.isEmpty && b.consumed.contains('t1'),
+      );
 
       expect(host.paneTyping, isEmpty);
-      final box = await onDisk();
       expect(box.entries, isEmpty);
       expect(box.consumed, ['t1']);
     });
@@ -8916,11 +8924,18 @@ void main() {
       await chat.continueFrom(_interactive);
 
       chat.send('after the turn');
-      await wait();
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.queued,
+      );
       expect(host.paneTyping, isEmpty);
       expect(chat.entries.whereType<ChatSaid>().single.delivery,
           Delivery.queued);
-      expect((await onDisk()).entries.single.failed, isFalse);
+      expect(
+        (await onDiskOnce((b) => b.entries.length == 1)).entries.single.failed,
+        isFalse,
+      );
 
       // A question is up at the terminal: idle for the list, but asking.
       host.status = 'waiting';
@@ -8930,7 +8945,7 @@ void main() {
 
       host.status = 'idle';
       host.waitingFor = null;
-      await wait(300);
+      await until(() => host.paneTyping.isNotEmpty);
       expect(host.paneTyping.single.stdin, ['after the turn']);
     });
 
@@ -9077,20 +9092,29 @@ void main() {
       await chat.continueFrom(_interactive);
 
       chat.send('typed, never recorded');
-      await wait(400);
+      await until(
+        () =>
+            chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
+            Delivery.failed,
+      );
 
       expect(host.paneTyping, hasLength(1));
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
       expect(said.why, contains('did not record it within'));
-      expect((await onDisk()).entries.single.failed, isTrue);
+      expect(
+        (await onDiskOnce(
+          (b) => b.entries.length == 1 && b.entries.single.failed,
+        )).entries.single.failed,
+        isTrue,
+      );
 
       // It had in fact arrived, late: Retry only marks it delivered.
       host.history = transcript([('late-1', 'typed, never recorded')]);
       expect(chat.retry(said), isNull);
-      await wait();
+      final after = await onDiskOnce((b) => b.entries.isEmpty);
       expect(host.paneTyping, hasLength(1), reason: 'not typed twice');
-      expect((await onDisk()).entries, isEmpty);
+      expect(after.entries, isEmpty);
     });
 
     /// A chat's own Claude, answered once, over a store that can be held up,
@@ -9203,13 +9227,20 @@ void main() {
       await _settle();
       t.flaky.saveGate!.complete();
       await slow;
-      await wait(100);
-
+      await until(() => failed.delivery == Delivery.failed);
+      final boxKey = OutboxStore.keyOf(
+        'h1',
+        '11111111-1111-4111-8111-111111111111',
+      );
+      var box = await t.flaky.inner.load(boxKey);
+      final end20 = DateTime.now().add(const Duration(seconds: 10));
+      while (!box.entries.any((e) => e.text == 'with [Image #1]' && e.failed) &&
+          DateTime.now().isBefore(end20)) {
+        await wait(20);
+        box = await t.flaky.inner.load(boxKey);
+      }
       expect(failed.delivery, Delivery.failed);
       expect(failed.why, contains('Claude is not running'));
-      final box = await t.flaky.inner.load(
-        OutboxStore.keyOf('h1', '11111111-1111-4111-8111-111111111111'),
-      );
       expect(
         box.entries.firstWhere((e) => e.text == 'with [Image #1]').failed,
         isTrue,
@@ -9246,10 +9277,11 @@ void main() {
       await wait(60);
       await chat.newChat();
       gate.complete();
-      await wait();
+      final box = await onDiskOnce(
+        (b) => b.entries.length == 1 && b.entries.single.failed,
+      );
 
       expect(host.paneTyping, isEmpty);
-      final box = await onDisk();
       expect(box.entries.single.text, 'for the first');
       expect(box.entries.single.failed, isTrue);
     });
@@ -9305,8 +9337,8 @@ void main() {
         ],
         upload: (picture) async => '/tmp/${picture.name}',
       );
-      await wait();
-      final entry = (await onDisk()).entries.single;
+      final entry =
+          (await onDiskOnce((b) => b.entries.length == 1)).entries.single;
       final copy = File(entry.pictures.single.path);
       expect(copy.existsSync(), isTrue);
       expect(copy.path, isNot(source.path));
@@ -9569,8 +9601,10 @@ void main() {
         'timestamp': '2026-10-10T10:00:00.000Z',
         'message': {'role': 'user', 'content': 'no uuid'},
       });
-      await wait();
-      expect((await onDisk()).consumed, ['2026-10-10T10:00:00.000Z']);
+      expect(
+        (await onDiskOnce((b) => b.consumed.isNotEmpty)).consumed,
+        ['2026-10-10T10:00:00.000Z'],
+      );
     });
 
     test('a new chat\'s first message: kept as failed when the host starts '
@@ -9792,9 +9826,17 @@ void main() {
       flaky.saveGate = null;
       await slow;
       await behind;
-      await wait(100);
+      var box = await flaky.inner.load(key);
+      final end = DateTime.now().add(const Duration(seconds: 10));
+      while (!box.entries.any(
+            (e) => e.text == 'written before closing' && e.failed,
+          ) &&
+          DateTime.now().isBefore(end)) {
+        await wait(20);
+        box = await flaky.inner.load(key);
+      }
 
-      final kept = (await flaky.inner.load(key)).entries
+      final kept = box.entries
           .where((e) => e.text == 'written before closing')
           .single;
       expect(kept.failed, isTrue);
@@ -10028,9 +10070,8 @@ void main() {
 
       await a.send('from a');
       await b.send('from b');
-      await wait();
+      final box = await onDiskOnce((b) => b.entries.length == 2);
 
-      final box = await onDisk();
       expect(
         [for (final e in box.entries) e.text],
         unorderedEquals(['from a', 'from b']),
@@ -10159,8 +10200,14 @@ void main() {
       final said = chat.entries.whereType<ChatSaid>().single;
       expect(said.delivery, Delivery.failed);
       expect(said.why, contains('Check the sessions list'));
-      await wait();
-      expect((await onDisk(newKey)).entries.single.failed, isTrue);
+      expect(
+        (await _outboxOnce(
+          store(),
+          newKey,
+          (b) => b.entries.length == 1 && b.entries.single.failed,
+        )).entries.single.failed,
+        isTrue,
+      );
     });
 
     test('a file the outbox cannot read is said, not skipped', () async {
@@ -10335,7 +10382,7 @@ void main() {
       final chat = make(host);
       await chat.continueFrom(_interactive);
       chat.send('typed before the drop');
-      await wait();
+      await until(() => host.paneTyping.isNotEmpty);
       host.paneTyping.clear();
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
 
@@ -10345,10 +10392,11 @@ void main() {
       Timer(const Duration(milliseconds: 120), () {
         host.history = transcript([('late-1', 'typed before the drop')]);
       });
-      await wait(900);
+      final box = await onDiskOnce(
+        (b) => b.entries.isEmpty && b.consumed.contains('late-1'),
+      );
 
       expect(host.paneTyping, isEmpty, reason: 'never typed twice');
-      final box = await onDisk();
       expect(box.entries, isEmpty);
       expect(box.consumed, ['late-1']);
       expect(
