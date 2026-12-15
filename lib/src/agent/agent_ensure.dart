@@ -20,7 +20,7 @@ import 'agent_windows.dart';
 
 /// [AgentRemote] over a live session: commands on an exec channel beside the
 /// shell, files over the session's SFTP.
-class LiveAgentRemote implements AgentRemote {
+class LiveAgentRemote implements AgentRemote, RemoteFiles {
   LiveAgentRemote(this.session);
   final LiveSession session;
 
@@ -62,6 +62,20 @@ class LiveAgentRemote implements AgentRemote {
   @override
   Future<void> upload(String localPath, String remotePath) =>
       session.fileBrowser.upload(localPath, remotePath);
+
+  @override
+  Future<bool> exists(String path) async =>
+      await session.fileBrowser.stat(path) != null;
+
+  @override
+  Future<void> mkdir(String path) => session.fileBrowser.makeDirectory(path);
+
+  @override
+  Future<void> remove(String path) => session.fileBrowser.delete(path);
+
+  @override
+  Future<void> rename(String from, String to) =>
+      session.fileBrowser.rename(from, to);
 }
 
 /// Replaced by tests, which have no known-hosts store.
@@ -225,6 +239,7 @@ Future<WindowsSshAgentInstaller?> _probeWindowsSsh(
     final seen = await WindowsSshAgentInstaller.archOf(remote);
     return WindowsSshAgentInstaller(
       remote: remote,
+      files: remote,
       release: release,
       arch: seen.arch,
       archSaid: seen.said,

@@ -158,16 +158,25 @@ Future<Uint8List> fetchVerifiedAgent(
 /// Whether an SFTP home folder is a Windows OpenSSH one: `/C:/Users/me`.
 bool isWindowsSftpHome(String home) => RegExp(r'^/[A-Za-z]:/').hasMatch(home);
 
+/// What the installer does to a host's files without a shell.
+abstract class RemoteFiles {
+  Future<bool> exists(String path);
+  Future<void> mkdir(String path);
+  Future<void> remove(String path);
+  Future<void> rename(String from, String to);
+}
+
 /// jeansh-agent on a Windows machine reached over SSH (issue #516, step 3).
 /// No shell is assumed: Windows OpenSSH starts cmd, or PowerShell where the
 /// user changed it, so nothing here is `sh`. The program is run by a
 /// relative path from the profile folder where the login starts (the same
 /// spelling in both) with its arguments on stdin (`-argv-stdin`); the binary
-/// goes over SFTP after the app has checked it, and three `cmd /c` words with
-/// no quoting at all move it into place.
+/// goes over SFTP after the app has checked it and is moved into place by SFTP
+/// too.
 class WindowsSshAgentInstaller {
   WindowsSshAgentInstaller({
     required this.remote,
+    required this.files,
     required this.release,
     required this.arch,
     this.archSaid = '',
@@ -180,6 +189,9 @@ class WindowsSshAgentInstaller {
   final String archSaid;
 
   final AgentRemote remote;
+
+  /// The same host's files, over SFTP.
+  final RemoteFiles files;
   final AgentRelease release;
 
   /// `amd64` or `arm64`.
@@ -207,40 +219,47 @@ class WindowsSshAgentInstaller {
   Future<String?> installedVersion() async =>
       parseAgentVersion(await _agent(const ['version']));
 
-  /// The machine's processor, as Windows says it in `%PROCESSOR_ARCHITECTURE%`.
+  /// The machine's processor, as Windows says it. The login's shell is not
+  /// known, so both of its spellings are tried: cmd's `%VAR%`, which
+  /// PowerShell prints as it is, and PowerShell's `$env:VAR`. (Nothing
+  /// nested, `cmd /c` inside the `cmd /c` sshd already wraps a command in
+  /// loses a quote.)
   static Future<({String arch, String said})> archOf(AgentRemote remote) async {
-    // `set NAME` prints NAME=value in cmd and, through `cmd /c`, in
-    // PowerShell too, with no %VAR% for either to expand differently.
-    final out = await remote.exec(
-      'cmd /c set PROCESSOR_ARCHITECTURE',
-      timeout: const Duration(seconds: 30),
-    );
-    final m = RegExp(r'PROCESSOR_ARCHITECTURE=(\w+)').firstMatch(out);
-    final arch = windowsArch({'PROCESSOR_ARCHITECTURE': m?.group(1) ?? ''});
-    return (arch: arch, said: out.trim().replaceAll(RegExp(r'\s+'), ' '));
+    var said = '';
+    for (final c in const [
+      'echo %PROCESSOR_ARCHITECTURE%',
+      r'echo $env:PROCESSOR_ARCHITECTURE',
+    ]) {
+      final out = await remote.exec(c, timeout: const Duration(seconds: 30));
+      said = out.trim().replaceAll(RegExp(r'\s+'), ' ');
+      final arch = windowsArch({'PROCESSOR_ARCHITECTURE': lastWord(out)});
+      if (arch.isNotEmpty) return (arch: arch, said: said);
+    }
+    return (arch: '', said: said);
   }
 
+  /// Sends the checked binary as `.new` over SFTP and moves it into place by
+  /// SFTP too, the old one aside: no shell word is run at all.
   Future<void> install(AgentTarget t) async {
     final bytes = await fetchVerifiedAgent(release, t, _fetch);
-    final home = await remote.home();
-    const q = Duration(seconds: 30);
-    await remote.exec('cmd /c if not exist $dir mkdir $dir', timeout: q);
-    await remote.exec('cmd /c if exist $exe.new del $exe.new', timeout: q);
+    final base = '${await remote.home()}/AppData/Local/jeansh';
+    if (!await files.exists(base)) await files.mkdir(base);
+    final fresh = '$base/jeansh-agent.exe.new';
+    final live = '$base/jeansh-agent.exe';
+    final aside = '$base/jeansh-agent.exe.old';
+    if (await files.exists(fresh)) await files.remove(fresh);
     final tmp = await Directory.systemTemp.createTemp('jeansh-agent');
     try {
       final file = File('${tmp.path}/jeansh-agent.exe');
       await file.writeAsBytes(bytes, flush: true);
-      await remote.upload(
-        file.path,
-        '$home/AppData/Local/jeansh/jeansh-agent.exe.new',
-      );
+      await remote.upload(file.path, fresh);
     } finally {
       await tmp.delete(recursive: true);
     }
     // A running agent's file may be renamed, not overwritten.
-    await remote.exec('cmd /c if exist $exe.old del $exe.old', timeout: q);
-    await remote.exec('cmd /c if exist $exe move /y $exe $exe.old', timeout: q);
-    await remote.exec('cmd /c move /y $exe.new $exe', timeout: q);
+    if (await files.exists(aside)) await files.remove(aside);
+    if (await files.exists(live)) await files.rename(live, aside);
+    await files.rename(fresh, live);
     appLog.add('agent install: windows ssh said installed');
   }
 }

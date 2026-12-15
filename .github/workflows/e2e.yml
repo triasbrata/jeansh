@@ -1969,19 +1969,6 @@ jobs:
             echo "JEANSH_E2E_LOCAL_ADE=1"
           } >>"$GITHUB_ENV"
 
-      - name: What a login says to the commands the app asks
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $ask = Join-Path $env:RUNNER_TEMP 'askpass2.cmd'
-          Set-Content -Path $ask -Encoding ascii -Value "@powershell -NoProfile -NonInteractive -Command `"[Console]::Out.Write('$env:SSH_PASSWORD')`""
-          $env:SSH_ASKPASS = $ask; $env:SSH_ASKPASS_REQUIRE = 'force'; $env:DISPLAY = 'x'
-          foreach ($c in @('cmd /c set PROCESSOR_ARCHITECTURE', 'echo %PROCESSOR_ARCHITECTURE%', 'cmd /c ver')) {
-            Write-Host "--- $c"
-            ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL "$env:SSH_USER@127.0.0.1" $c 2>&1 | Write-Host
-          }
-          Remove-Item $ask
-
       - name: Windows host over SSH, Agent mode
         shell: bash
         if: ${{ !cancelled() }}

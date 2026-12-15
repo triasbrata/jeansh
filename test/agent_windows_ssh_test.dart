@@ -149,6 +149,7 @@ void main() {
     WindowsSshAgentInstaller installer([String arch = 'arm64']) =>
         WindowsSshAgentInstaller(
           remote: remote,
+          files: remote,
           release: release,
           arch: arch,
           fetch: fetch,
@@ -165,13 +166,15 @@ void main() {
       expect((await WindowsSshAgentInstaller.archOf(remote)).arch, 'arm64');
       remote.arch = 'AMD64';
       expect((await WindowsSshAgentInstaller.archOf(remote)).arch, 'amd64');
+      // A PowerShell login prints the %VAR% as it is: its own spelling asked.
+      remote.powershell = true;
+      remote.arch = 'ARM64';
+      expect((await WindowsSshAgentInstaller.archOf(remote)).arch, 'arm64');
+      remote.powershell = false;
       remote.arch = 'x86';
       expect((await WindowsSshAgentInstaller.archOf(remote)).arch, '');
       remote.arch = '';
-      expect(
-        (await WindowsSshAgentInstaller.archOf(remote)).said,
-        'PROCESSOR_ARCHITECTURE=',
-      );
+      expect((await WindowsSshAgentInstaller.archOf(remote)).said, '');
       expect((await WindowsSshAgentInstaller.archOf(remote)).arch, '');
       expect(installer('').target, isNull);
       expect(installer('amd64').target, AgentTarget.windowsAmd64);
@@ -187,25 +190,31 @@ void main() {
       expect(await installer().installedVersion(), isNull);
     });
 
-    test('a checked binary is sent as .new and moved into place, the old one '
-        'aside, with no quoting anywhere', () async {
-      await installer().install(AgentTarget.windowsArm64);
-      expect(
-        remote.uploads.single.$2,
-        '/C:/Users/me/AppData/Local/jeansh/jeansh-agent.exe.new',
-      );
-      expect(remote.uploaded, body);
-      final cmds = remote.calls.map((c) => c.$1).toList();
-      expect(cmds, [
-        r'cmd /c if not exist AppData\Local\jeansh mkdir AppData\Local\jeansh',
-        r'cmd /c if exist AppData\Local\jeansh\jeansh-agent.exe.new del AppData\Local\jeansh\jeansh-agent.exe.new',
-        r'cmd /c if exist AppData\Local\jeansh\jeansh-agent.exe.old del AppData\Local\jeansh\jeansh-agent.exe.old',
-        r'cmd /c if exist AppData\Local\jeansh\jeansh-agent.exe move /y AppData\Local\jeansh\jeansh-agent.exe AppData\Local\jeansh\jeansh-agent.exe.old',
-        r'cmd /c move /y AppData\Local\jeansh\jeansh-agent.exe.new AppData\Local\jeansh\jeansh-agent.exe',
+    test('a checked binary is sent as .new and moved into place by SFTP, '
+        'the old one aside, with no shell word run', () async {
+      const base = '/C:/Users/me/AppData/Local/jeansh';
+      remote.present.addAll([
+        '$base/jeansh-agent.exe',
+        '$base/jeansh-agent.exe.old',
+        '$base/jeansh-agent.exe.new',
+        base,
       ]);
-      for (final c in cmds) {
-        expect(c.contains(RegExp('["\'%^&|]')), isFalse, reason: c);
-      }
+      await installer().install(AgentTarget.windowsArm64);
+      expect(remote.uploads.single.$2, '$base/jeansh-agent.exe.new');
+      expect(remote.uploaded, body);
+      expect(remote.ops, [
+        'remove $base/jeansh-agent.exe.new',
+        'remove $base/jeansh-agent.exe.old',
+        'rename $base/jeansh-agent.exe $base/jeansh-agent.exe.old',
+        'rename $base/jeansh-agent.exe.new $base/jeansh-agent.exe',
+      ]);
+      expect(remote.calls, isEmpty);
+    });
+
+    test('a first install makes the folder', () async {
+      await installer().install(AgentTarget.windowsArm64);
+      expect(remote.ops.first, 'mkdir /C:/Users/me/AppData/Local/jeansh');
+      expect(remote.ops.last, startsWith('rename '));
     });
 
     test('a download that does not match is never sent', () async {
@@ -229,6 +238,7 @@ void main() {
     WindowsSshAgentInstaller inst({String arch = 'amd64'}) =>
         WindowsSshAgentInstaller(
           remote: remote,
+          files: remote,
           release: release,
           arch: arch,
           fetch: (uri, {required maxBytes}) async => uri.path.endsWith('SUMS')
@@ -416,6 +426,7 @@ void main() {
             release: release,
             winSshInstaller: WindowsSshAgentInstaller(
               remote: remote,
+              files: remote,
               release: release,
               arch: '',
               archSaid: "'cmd' <not> found",
@@ -450,11 +461,14 @@ const _box = HostProfile(
 
 /// What a Windows OpenSSH login looks like to the app: an exec channel that
 /// records what it was opened on and what was written to it.
-class _Remote implements AgentRemote {
+class _Remote implements AgentRemote, RemoteFiles {
   String? version;
   String? afterInstall;
   String arch = 'AMD64';
   bool fail = false;
+  bool powershell = false;
+  final ops = <String>[];
+  final present = <String>{};
   final calls = <(String, String)>[];
   final uploads = <(String, String)>[];
   Uint8List? uploaded;
@@ -472,15 +486,11 @@ class _Remote implements AgentRemote {
           ? "'x' is not recognized\n"
           : '{"version":"$version","protocol":1}\n';
     }
-    if (command == 'cmd /c set PROCESSOR_ARCHITECTURE') {
-      return 'PROCESSOR_ARCHITECTURE=$arch\n';
+    // cmd prints the value; PowerShell prints cmd's %VAR% as it is.
+    if (command == 'echo %PROCESSOR_ARCHITECTURE%') {
+      return powershell ? '%PROCESSOR_ARCHITECTURE%\n' : '$arch\n';
     }
-    if (command.endsWith(
-          r'jeansh-agent.exe.new AppData\Local\jeansh\jeansh-agent.exe',
-        ) ||
-        command.contains('move /y AppData')) {
-      if (afterInstall != null) version = afterInstall;
-    }
+    if (command == r'echo $env:PROCESSOR_ARCHITECTURE') return '$arch\n';
     return '';
   }
 
@@ -488,8 +498,34 @@ class _Remote implements AgentRemote {
   Future<String> home() async => '/C:/Users/me';
 
   @override
+  Future<bool> exists(String path) async => present.contains(path);
+
+  @override
+  Future<void> mkdir(String path) async {
+    ops.add('mkdir $path');
+    present.add(path);
+  }
+
+  @override
+  Future<void> remove(String path) async {
+    ops.add('remove $path');
+    present.remove(path);
+  }
+
+  @override
+  Future<void> rename(String from, String to) async {
+    ops.add('rename $from $to');
+    present.remove(from);
+    present.add(to);
+    if (to.endsWith('jeansh-agent.exe') && afterInstall != null) {
+      version = afterInstall;
+    }
+  }
+
+  @override
   Future<void> upload(String localPath, String remotePath) async {
     uploads.add((localPath, remotePath));
+    present.add(remotePath);
     uploaded = await File(localPath).readAsBytes();
   }
 }
