@@ -2801,3 +2801,9 @@ jobs:
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
 
+      - name: Where the pty library is
+        if: always()
+        run: |
+          ls build/linux/x64/debug/bundle/lib 2>&1 | head -30
+          readelf -d build/linux/x64/debug/bundle/jeansh 2>&1 | grep -iE 'rpath|runpath' || true
+
