@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../agent/agent_program.dart'
+    show windowsAgentCall, windowsSshAgentCommand, withAgentProgram;
 import '../chat/claude_chat.dart';
 import '../chat/outbox.dart';
 import '../data/host_repository.dart';
@@ -596,8 +598,32 @@ class LiveSession extends ChangeNotifier {
     if (session is! ChannelCapable || !isConnected) {
       throw const SshSessionException('Not connected.');
     }
-    return (session as ChannelCapable).open(command);
+    if (agentWindowsSsh) {
+      final call = windowsAgentCall(command);
+      if (call != null) {
+        final channel = await (session as ChannelCapable).open(
+          windowsSshAgentCommand,
+        );
+        channel.write(Uint8List.fromList(utf8.encode(call.firstLine)));
+        return channel;
+      }
+    }
+    return (session as ChannelCapable).open(
+      withAgentProgram(command, agentExe),
+    );
   }
+
+  /// This is a Windows machine reached over SSH, where jeansh-agent runs by
+  /// a relative path with its arguments on stdin: see [windowsAgentCall].
+  bool agentWindowsSsh = false;
+
+  /// jeansh-agent is on Windows (here or over SSH): no tmux for terminals.
+  bool get agentOnWindows => agentExe != null || agentWindowsSsh;
+
+  /// Where jeansh-agent is on this machine when that is not the POSIX
+  /// `~/.local/share/jeansh/jeansh-agent`: set by `ensureAgent` on Windows,
+  /// and swapped into every command that names the agent.
+  String? agentExe;
 
   /// A command with a terminal of its own on the host, beside the shell:
   /// Agent mode's tmux under an agent. Throws where the connection is down or

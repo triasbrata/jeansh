@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -23,6 +26,13 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) == 1 && args[0] == "-argv-stdin" {
+		a, err := argvFromStdin()
+		if err != nil {
+			return fail(2, "-argv-stdin: %v", err)
+		}
+		args = a
+	}
 	if len(args) == 0 {
 		return usage()
 	}
@@ -64,4 +74,53 @@ func usage() int {
   search [--ws W] [--limit N] [--] QUERY
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
+}
+
+// maxArgvLine bounds the argument line of -argv-stdin.
+const maxArgvLine = 4 << 20
+
+// argvFromStdin reads the arguments as the first line of stdin: a JSON array
+// of strings, or an object {"argv":[…],"stdin":"…"} whose stdin is what the
+// command reads and is then at its end (an exec channel cannot say
+// end-of-input, so a command that reads to the end gets it here). With the
+// array form the rest of stdin is the command's own, live: what `attach`
+// needs. A shell that is not sh (cmd.exe, PowerShell: a Windows OpenSSH
+// login) then needs no quoting at all, whatever the arguments hold: the one
+// command line is the program's path and `-argv-stdin`.
+func argvFromStdin() ([]string, error) {
+	br := bufio.NewReaderSize(os.Stdin, 64<<10)
+	line, err := br.ReadBytes('\n')
+	if err != nil && (err != io.EOF || len(line) == 0) {
+		return nil, fmt.Errorf("no argument line")
+	}
+	if len(line) > maxArgvLine {
+		return nil, fmt.Errorf("argument line over 4 MiB")
+	}
+	var args []string
+	var embedded *string
+	var obj struct {
+		Argv  []string `json:"argv"`
+		Stdin *string  `json:"stdin"`
+	}
+	switch {
+	case json.Unmarshal(line, &args) == nil:
+	case json.Unmarshal(line, &obj) == nil && obj.Argv != nil:
+		args, embedded = obj.Argv, obj.Stdin
+	default:
+		return nil, fmt.Errorf("the first line is not a JSON array of strings")
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		if embedded != nil {
+			io.WriteString(pw, *embedded)
+		} else {
+			io.Copy(pw, br)
+		}
+		pw.Close()
+	}()
+	os.Stdin = pr
+	return args, nil
 }

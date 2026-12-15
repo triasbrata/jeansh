@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -111,11 +110,17 @@ func cmdStart(args []string) int {
 		return fail(1, "start: %v", err)
 	}
 	defer errf.Close()
-	cmd := exec.Command(self, sargs...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = errf, errf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	var cmd *exec.Cmd
+	for _, attr := range daemonAttrs() {
+		cmd = exec.Command(self, sargs...)
+		cmd.Dir = dir
+		cmd.Stdout, cmd.Stderr = errf, errf
+		cmd.SysProcAttr = attr
+		if err = cmd.Start(); err == nil {
+			break
+		}
+	}
+	if err != nil {
 		return fail(1, "start: %v", err)
 	}
 	exited := make(chan struct{})
@@ -285,7 +290,7 @@ func stopDaemon(dir string) (killed bool, err error) {
 	if err != nil || m.Pid <= 0 {
 		return false, fmt.Errorf("agent is running but its meta is unreadable")
 	}
-	syscall.Kill(m.Pid, syscall.SIGTERM)
+	termDaemon(dir, m.Pid)
 	for i := 0; i < 240; i++ {
 		if !agentRunning(dir) {
 			return false, nil
@@ -293,9 +298,9 @@ func stopDaemon(dir string) (killed bool, err error) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if m.ClaudePid > 0 {
-		syscall.Kill(-m.ClaudePid, syscall.SIGKILL)
+		killGroup(m.ClaudePid, true)
 	}
-	syscall.Kill(m.Pid, syscall.SIGKILL)
+	killDaemon(m.Pid)
 	for i := 0; i < 100 && agentRunning(dir); i++ {
 		time.Sleep(50 * time.Millisecond)
 	}

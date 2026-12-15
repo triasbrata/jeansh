@@ -355,4 +355,25 @@ void main() {
       expect(nextAgentName(['Agent 2']), 'Agent 1');
     });
   });
+  test(
+    'a host path is absolute, home-relative or a Windows drive or share',
+    () {
+      for (final ok in [
+        '/srv/a',
+        '~',
+        '~/a',
+        r'C:\Users\a',
+        'd:/work',
+        r'\\srv\share\x',
+      ]) {
+        expect(isHostPath(ok), isTrue, reason: ok);
+      }
+      for (final no in ['a/b', r'a\b', '', 'C:', 'C:a']) {
+        expect(isHostPath(no), isFalse, reason: no);
+      }
+      expect(folderName(r'C:\Users\me\dev\api'), 'api');
+      expect(folderName('/srv/svc'), 'svc');
+      expect(folderName('~'), 'home');
+    },
+  );
 }

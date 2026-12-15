@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -145,7 +146,7 @@ var nonIDChars = regexp.MustCompile(`[^a-z0-9]+`)
 
 // projectFromFolder names the single project a v1 workspace becomes.
 func projectFromFolder(folder string, tabs []wsTab) wsProject {
-	base := filepath.Base(strings.TrimRight(folder, "/"))
+	base := filepath.Base(strings.TrimRight(folder, `/\`))
 	if base == "." || base == "/" || base == "" {
 		base = folder
 	}
@@ -195,7 +196,10 @@ func validPath(p string) bool {
 	if p == "" || len(p) > 4096 || strings.ContainsRune(p, 0) {
 		return false
 	}
-	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/")
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/") {
+		return true
+	}
+	return runtime.GOOS == "windows" && (strings.HasPrefix(p, `~\`) || filepath.IsAbs(p) || sftpDrivePath(p))
 }
 
 func decodeStrict(body []byte, v any) error {
@@ -297,7 +301,7 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	if err != nil {
 		return fail(exitUsage, "ws put: %v", err)
 	}
-	if err := mkPrivDirs(filepath.Join(home(), ".local", "share", "jeansh"), wsRoot()); err != nil {
+	if err := mkPrivDirs(dataRoot(), wsRoot()); err != nil {
 		return fail(1, "ws put: %v", err)
 	}
 	// One writer at a time, so check and write cannot interleave.

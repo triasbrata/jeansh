@@ -6,6 +6,7 @@ import '../agent/agent_ensure.dart';
 import '../agent/agent_install.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
+import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import 'agent/agent_shell.dart';
 import 'connect_sheet.dart';
@@ -82,12 +83,18 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
     setState(() => _phase = _Phase.connecting);
     final LiveSession? session;
     final connect = widget.connect ?? _connect;
+    _message = null;
     session = await connect(context, widget.sessions, widget.host);
     if (!mounted) {
       session?.dispose();
       return;
     }
     if (session == null) {
+      // This machine's own shell could not start: say why, with a retry.
+      if (_message != null) {
+        setState(() => _phase = _Phase.failed);
+        return;
+      }
       // The sheet was closed before it connected: nothing to show.
       return _close();
     }
@@ -117,6 +124,14 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
     // A session of its own, never added to the strip: its shell is only the
     // connection's anchor.
     final session = sessions.create(host, transport: widget.transport);
+    if (host.id == localHostId) {
+      // This machine: no address to reach, no host key, no sign-in.
+      await session.connect(secrets: widget.secrets);
+      if (session.isConnected) return session;
+      _message = session.error ?? 'A shell on this machine could not start.';
+      session.dispose();
+      return null;
+    }
     final kept = await connectInSheet(
       context,
       session,
@@ -146,7 +161,8 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
   Widget build(BuildContext context) {
     final session = _session;
     if (_phase == _Phase.ready && session != null) {
-      return widget.body?.call(context, session) ??
+      final view =
+          widget.body?.call(context, session) ??
           AgentWorkspaceView(
             session: session,
             onClose: _close,
@@ -157,16 +173,27 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
               inTab: (_) {},
             ),
           );
+      if (widget.host.id != localHostId) return view;
+      return Column(
+        children: [
+          Expanded(child: view),
+          const OtherDevicesHint(),
+        ],
+      );
     }
     return switch (_phase) {
       _Phase.declined => _Notice(
         title: 'Agent mode needs jeansh-agent',
-        text:
-            'Agent mode keeps Claude Code running on the server with a small '
-            'helper, jeansh-agent. Nothing was installed on '
-            '${widget.host.displayName}. Turn Agent mode off in the host\'s '
-            'settings to open it as a plain terminal, or open it again to '
-            'install the helper.',
+        text: widget.host.id == localHostId
+            ? 'Agent mode keeps Claude Code running on this machine with a '
+                  'small helper, jeansh-agent. Nothing was installed on '
+                  '${widget.host.displayName}. Open Agent mode again from the '
+                  'Local card to install the helper.'
+            : 'Agent mode keeps Claude Code running on the server with a small '
+                  'helper, jeansh-agent. Nothing was installed on '
+                  '${widget.host.displayName}. Turn Agent mode off in the host\'s '
+                  'settings to open it as a plain terminal, or open it again to '
+                  'install the helper.',
         onClose: _close,
         closeLabel: 'Close window',
       ),
@@ -263,6 +290,51 @@ class _Notice extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What this machine's Agent window tells about reaching its workspaces from
+/// a phone or another computer: they live where a server's do, so an ordinary
+/// SSH host with Agent mode opens them live. Jeansh turns none of it on.
+class OtherDevicesHint extends StatefulWidget {
+  const OtherDevicesHint({super.key});
+
+  @override
+  State<OtherDevicesHint> createState() => _OtherDevicesHintState();
+}
+
+class _OtherDevicesHintState extends State<OtherDevicesHint> {
+  bool _shown = true;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_shown) return const SizedBox.shrink();
+    final p = TermulThemeData.of(context).palette;
+    return Material(
+      color: p.bg,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Open from other devices: turn on Remote Login (macOS), sshd '
+                '(Linux) or OpenSSH Server (Windows), then add this machine as '
+                'a host with Agent mode. Jeansh does not turn it on.',
+                key: const ValueKey('other-devices-hint'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Hide this hint',
+              iconSize: 16,
+              onPressed: () => setState(() => _shown = false),
+              icon: const Icon(Icons.close),
+            ),
+          ],
         ),
       ),
     );

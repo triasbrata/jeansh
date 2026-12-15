@@ -412,11 +412,14 @@ jobs:
           tools/build_agent.sh
           mkdir -p "$RUNNER_TEMP/agent"
           for d in build/agent/*; do
-            cp "$d/jeansh-agent" "$RUNNER_TEMP/agent/jeansh-agent-$(basename "$d")"
+            case "$d" in
+              *windows*) cp "$d/jeansh-agent.exe" "$RUNNER_TEMP/agent/jeansh-agent-$(basename "$d").exe" ;;
+              *) cp "$d/jeansh-agent" "$RUNNER_TEMP/agent/jeansh-agent-$(basename "$d")" ;;
+            esac
           done
           (cd "$RUNNER_TEMP/agent" && sha256sum -- jeansh-agent-* > jeansh-agent.SHA256SUMS)
-          [ "$(wc -l < "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS")" = 4 ] ||
-            { echo "::error::expected four jeansh-agent binaries"; exit 1; }
+          [ "$(wc -l < "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS")" = 6 ] ||
+            { echo "::error::expected six jeansh-agent binaries"; exit 1; }
           gh release upload "$TAG" "$RUNNER_TEMP"/agent/* --repo "$GITHUB_REPOSITORY" --clobber
 
   notes:

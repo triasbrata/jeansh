@@ -144,9 +144,19 @@ class AgentProject {
   }
 }
 
+/// Whether [path] is one a host takes for a folder: absolute, `~`-relative,
+/// or a Windows drive or share path (this machine, or a Windows host).
+bool isHostPath(String path) =>
+    path.startsWith('/') ||
+    path.startsWith('~') ||
+    RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) ||
+    path.startsWith(r'\\');
+
 /// The last folder name of [path], for a project named after its folder.
 String folderName(String path) {
-  final parts = path.split('/').where((p) => p.isNotEmpty && p != '~');
+  final parts = path
+      .split(RegExp(r'[\\/]'))
+      .where((p) => p.isNotEmpty && p != '~');
   return parts.isEmpty ? 'home' : parts.last;
 }
 

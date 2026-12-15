@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -15,10 +16,11 @@ import '../telemetry/app_log.dart';
 import '../ui/termul/components.dart';
 import '../ui/toast.dart';
 import 'agent_install.dart';
+import 'agent_windows.dart';
 
 /// [AgentRemote] over a live session: commands on an exec channel beside the
 /// shell, files over the session's SFTP.
-class LiveAgentRemote implements AgentRemote {
+class LiveAgentRemote implements AgentRemote, RemoteFiles {
   LiveAgentRemote(this.session);
   final LiveSession session;
 
@@ -60,13 +62,33 @@ class LiveAgentRemote implements AgentRemote {
   @override
   Future<void> upload(String localPath, String remotePath) =>
       session.fileBrowser.upload(localPath, remotePath);
+
+  @override
+  Future<bool> exists(String path) async =>
+      await session.fileBrowser.stat(path) != null;
+
+  @override
+  Future<void> mkdir(String path) => session.fileBrowser.makeDirectory(path);
+
+  @override
+  Future<void> remove(String path) => session.fileBrowser.delete(path);
+
+  @override
+  Future<void> rename(String from, String to) =>
+      session.fileBrowser.rename(from, to);
 }
 
 /// Replaced by tests, which have no known-hosts store.
 @visibleForTesting
 Future<List<KnownHost>> Function(HostProfile host)? agentPinsFor;
 
+/// What a yes to the install on this machine is kept under: the login alone,
+/// there being no address to reach and no host key to pin.
+@visibleForTesting
+String localAgentTrustKey(String username) => '$username@this-machine';
+
 Future<String?> _trustKey(HostProfile host) async {
+  if (host.id == localHostId) return localAgentTrustKey(host.username);
   final pins = await (agentPinsFor ?? KnownHostStore().pinsFor)(host);
   return agentTrustKey(
     username: host.username,
@@ -88,18 +110,50 @@ Future<AgentInstall> ensureAgent(
   @visibleForTesting AgentRelease? release,
   @visibleForTesting AgentInstaller? installer,
   @visibleForTesting AgentConsent? consent,
+  @visibleForTesting bool? windows,
+  @visibleForTesting WindowsAgentInstaller? winInstaller,
+  @visibleForTesting WindowsSshAgentInstaller? winSshInstaller,
 }) async {
   final store = consent ?? agentConsent;
   final host = session.host;
-  if (isLocalHostId(host.id)) {
+  if (wslDistroOf(host.id) != null) {
     return const AgentInstall.failed(
-      'jeansh-agent is installed on servers over SSH, not on this computer.',
+      'jeansh-agent is not installed inside a WSL distro from here. Add the '
+      'distro as an SSH host with Agent mode instead.',
     );
   }
   final rel = release ?? currentAgentRelease();
   if (rel == null) {
     return const AgentInstall.failed(
       'This build has no release version to match jeansh-agent to.',
+    );
+  }
+  if (host.id == localHostId && (windows ?? Platform.isWindows)) {
+    return _ensureWindows(
+      session,
+      ctx: ctx,
+      release: rel,
+      installer:
+          winInstaller ??
+          WindowsAgentInstaller(place: WindowsAgentPlace(), release: rel),
+      consent: store,
+    );
+  }
+  // A Windows machine over SSH has no sh and no uname: told apart by the
+  // way its SFTP names the home folder, `/C:/Users/me`.
+  final windowsSsh =
+      winSshInstaller ??
+      (installer == null && !isLocalHostId(host.id)
+          ? await _probeWindowsSsh(session, rel)
+          : null);
+  if (windowsSsh != null) {
+    if (!ctx.mounted) return const AgentInstall.declined();
+    return _ensureWindowsSsh(
+      session,
+      ctx: ctx,
+      release: rel,
+      installer: windowsSsh,
+      consent: store,
     );
   }
   final worker =
@@ -133,6 +187,7 @@ Future<AgentInstall> ensureAgent(
           hostName: host.displayName,
           target: seen.target,
           size: size,
+          local: host.id == localHostId,
         );
         if (yes != true) {
           if (key != null) store.decline(key);
@@ -173,6 +228,191 @@ Future<AgentInstall> ensureAgent(
   }
 }
 
+Future<WindowsSshAgentInstaller?> _probeWindowsSsh(
+  LiveSession session,
+  AgentRelease release,
+) async {
+  if (!session.canBrowseFiles) return null;
+  try {
+    final remote = LiveAgentRemote(session);
+    if (!isWindowsSftpHome(await remote.home())) return null;
+    final seen = await WindowsSshAgentInstaller.archOf(remote);
+    return WindowsSshAgentInstaller(
+      remote: remote,
+      files: remote,
+      release: release,
+      arch: seen.arch,
+      archSaid: seen.said,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// A Windows machine over SSH: the same question, once, and the same update
+/// without one; the install goes over SFTP and is moved into place by
+/// `cmd /c`. Its agent is run by a relative path, arguments on stdin.
+Future<AgentInstall> _ensureWindowsSsh(
+  LiveSession session, {
+  required BuildContext ctx,
+  required AgentRelease release,
+  required WindowsSshAgentInstaller installer,
+  required AgentConsent consent,
+}) async {
+  final target = installer.target;
+  if (target == null) {
+    final said = installer.archSaid.replaceAll(RegExp(r'[^\w =.:,-]'), '?');
+    return AgentInstall.failed(
+      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only'
+      '${said.isEmpty ? '' : ' (the host said "$said")'}.',
+    );
+  }
+  final host = session.host;
+  try {
+    session.agentWindowsSsh = true;
+    final installed = await installer.installedVersion();
+    final key = await _trustKey(host);
+    final action = decideAgentAction(
+      installed: installed,
+      wanted: release.version,
+      consented: key != null && consent.accepted(key),
+    );
+    appLog.add('agent install: ${action.name}');
+    switch (action) {
+      case AgentAction.none:
+        break;
+      case AgentAction.ask:
+        if (key != null && consent.declinedThisRun(key)) {
+          session.agentWindowsSsh = false;
+          return const AgentInstall.declined();
+        }
+        final size = await installer.sizeOf(target);
+        if (!ctx.mounted) return const AgentInstall.declined();
+        final yes = await askAgentInstall(
+          ctx,
+          hostName: host.displayName,
+          target: target,
+          size: size,
+          windowsDir: r'AppData\Local\jeansh in your profile folder',
+        );
+        if (yes != true) {
+          if (key != null) consent.decline(key);
+          session.agentWindowsSsh = false;
+          return const AgentInstall.declined();
+        }
+        if (key != null) await consent.accept(key);
+        await installer.install(target);
+      case AgentAction.install || AgentAction.update:
+        await installer.install(target);
+    }
+    final now = await installer.installedVersion();
+    if (now == null) {
+      session.agentWindowsSsh = false;
+      return const AgentInstall.failed(
+        'It was installed, but the host will not run it.',
+      );
+    }
+    await consent.record(host.id, now);
+    if (action == AgentAction.update && ctx.mounted) {
+      showToast(
+        ctx,
+        'jeansh-agent updated to $now on ${host.displayName}',
+        logAs: 'agent updated',
+      );
+    }
+    return AgentInstall.installed(
+      path: WindowsSshAgentInstaller.exe,
+      version: now,
+      updated: action == AgentAction.update,
+    );
+  } on AgentInstallException catch (error) {
+    session.agentWindowsSsh = false;
+    appLog.add('agent install: failed');
+    return AgentInstall.failed(error.message);
+  } catch (_) {
+    session.agentWindowsSsh = false;
+    appLog.add('agent install: failed');
+    return const AgentInstall.failed('Could not reach the host to install it.');
+  }
+}
+
+/// This Windows machine: the app downloads, checks and places the binary
+/// itself, asks the same question once, updates without asking.
+Future<AgentInstall> _ensureWindows(
+  LiveSession session, {
+  required BuildContext ctx,
+  required AgentRelease release,
+  required WindowsAgentInstaller installer,
+  required AgentConsent consent,
+}) async {
+  final target = installer.place.target;
+  if (target == null) {
+    return const AgentInstall.failed(
+      'jeansh-agent is built for 64-bit Windows, Intel or ARM, only.',
+    );
+  }
+  try {
+    final installed = await installer.installedVersion();
+    final key = localAgentTrustKey(session.host.username);
+    final action = decideAgentAction(
+      installed: installed,
+      wanted: release.version,
+      consented: consent.accepted(key),
+    );
+    appLog.add('agent install: ${action.name}');
+    switch (action) {
+      case AgentAction.none:
+        break;
+      case AgentAction.ask:
+        if (consent.declinedThisRun(key)) return const AgentInstall.declined();
+        final size = await installer.sizeOf(target);
+        if (!ctx.mounted) return const AgentInstall.declined();
+        final yes = await askAgentInstall(
+          ctx,
+          hostName: session.host.displayName,
+          target: target,
+          size: size,
+          local: true,
+          windowsDir: installer.place.dir,
+        );
+        if (yes != true) {
+          consent.decline(key);
+          return const AgentInstall.declined();
+        }
+        await consent.accept(key);
+        await installer.install(target);
+      case AgentAction.install || AgentAction.update:
+        await installer.install(target);
+    }
+    final now = await installer.installedVersion();
+    if (now == null) {
+      return const AgentInstall.failed(
+        'It was installed, but this machine will not run it.',
+      );
+    }
+    await consent.record(session.host.id, now);
+    session.agentExe = installer.place.exe;
+    if (action == AgentAction.update && ctx.mounted) {
+      showToast(
+        ctx,
+        'jeansh-agent updated to $now on ${session.host.displayName}',
+        logAs: 'agent updated',
+      );
+    }
+    return AgentInstall.installed(
+      path: installer.place.exe,
+      version: now,
+      updated: action == AgentAction.update,
+    );
+  } on AgentInstallException catch (error) {
+    appLog.add('agent install: failed');
+    return AgentInstall.failed(error.message);
+  } catch (_) {
+    appLog.add('agent install: failed');
+    return const AgentInstall.failed('Could not set up jeansh-agent here.');
+  }
+}
+
 Future<String> _path(AgentInstaller worker) async =>
     '${await worker.remote.home()}/.local/share/jeansh/jeansh-agent';
 
@@ -182,6 +422,8 @@ Future<bool?> askAgentInstall(
   required String hostName,
   required AgentTarget target,
   required int? size,
+  bool local = false,
+  String? windowsDir,
 }) => showDialog<bool>(
   context: context,
   barrierDismissible: false,
@@ -189,17 +431,15 @@ Future<bool?> askAgentInstall(
     title: 'Install jeansh-agent on $hostName?',
     maxWidth: 440,
     child: Text(
-      'Chat and Agent mode keep Claude Code running on the server with a '
-      'small helper, jeansh-agent.\n\n'
+      'Chat and Agent mode keep Claude Code running on '
+      '${local ? 'this machine, even when Jeansh is closed,' : 'the server'} '
+      'with a small helper, jeansh-agent.\n\n'
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
       'github.com/triasbrata/sshbox/releases, checked against its SHA-256.\n'
-      '• Where: ~/.local/share/jeansh/ in your home folder, only you can '
-      'run it. No sudo.\n'
-      '• It stores agent state in ~/.local/state/jeansh/agents and '
-      'workspaces in ~/.local/share/jeansh/workspaces.\n'
+      '${windowsDir != null ? '• Where: $windowsDir, with its state and workspaces beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state in ~/.local/state/jeansh/agents and workspaces in ~/.local/share/jeansh/workspaces.\n'}'
       '• Newer versions install themselves later, with a notice.\n'
-      '• You can remove it from this host\'s settings.',
+      '${local ? '• To remove it, delete that folder; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
       style: Theme.of(ctx).textTheme.bodyMedium,
     ),
     actions: [
