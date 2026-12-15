@@ -1444,3 +1444,23 @@ func TestAgentStartedInAutoReportsIt(t *testing.T) {
 		t.Errorf("meta %q", m.PermMode)
 	}
 }
+
+// A tab the app named (auto_name) keeps the flag through the host's file until
+// the app renames it, and a put without it drops it.
+func TestWorkspaceTabAutoNameRoundTrips(t *testing.T) {
+	r := newRig(t)
+	proj := func(extra string) string {
+		return `{"id":"a","name":"a","path":"/a","tabs":[{"id":"t1","name":"Agent 1","session":null` + extra + `}]}`
+	}
+	out, code := r.run([]byte(wsV2JSON("p", proj(`,"auto_name":true`))), "ws", "put", "p")
+	if code != 0 || !strings.Contains(out, `"auto_name":true`) {
+		t.Fatalf("auto_name lost on put: %d %s", code, out)
+	}
+	if got, _ := r.run(nil, "ws", "get", "p"); got != out {
+		t.Errorf("did not round-trip:\n%s\n%s", got, out)
+	}
+	out, code = r.run([]byte(wsV2JSON("p", proj(""))), "ws", "put", "p")
+	if code != 0 || strings.Contains(out, "auto_name") {
+		t.Errorf("auto_name invented or kept: %d %s", code, out)
+	}
+}

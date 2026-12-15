@@ -8,8 +8,9 @@ const _project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
 
 Future<NewAgent?> _ask(
   WidgetTester tester,
-  Future<void> Function() fill,
-) async {
+  Future<void> Function() fill, {
+  List<String> taken = const [],
+}) async {
   NewAgent? made;
   tester.view
     ..physicalSize = const Size(900, 900)
@@ -21,8 +22,11 @@ Future<NewAgent?> _ask(
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () async =>
-                made = await askNewAgent(context, projects: const [_project]),
+            onPressed: () async => made = await askNewAgent(
+              context,
+              projects: const [_project],
+              takenNames: taken,
+            ),
             child: const Text('open'),
           ),
         ),
@@ -58,7 +62,11 @@ void main() {
 
       const order = ['Manual', 'Accept edits', 'Plan', 'Auto', 'Bypass'];
       for (var i = 1; i < order.length; i++) {
-        expect(at(order[i - 1]) < at(order[i]), isTrue, reason: '${order[i]} ${at(order[i - 1])} ${at(order[i])}');
+        expect(
+          at(order[i - 1]) < at(order[i]),
+          isTrue,
+          reason: '${order[i]} ${at(order[i - 1])} ${at(order[i])}',
+        );
       }
       await tester.tap(find.text('AUTO'));
       await tester.pump();
@@ -66,6 +74,26 @@ void main() {
     });
     expect(made!.permission, 'auto');
     expect(made.name, 'robot');
+  });
+
+  testWidgets('the name may stay empty: the hint is the next free Agent N, and '
+      'the agent is added with no name', (tester) async {
+    final made = await _ask(tester, () async {
+      // The generated name is the hint, skipping what is taken.
+      expect(find.text('Agent 3'), findsOneWidget);
+      expect(find.text('Give it a name.'), findsNothing);
+      await tester.tap(find.text('ADD AGENT'));
+    }, taken: ['main', 'Agent 1', 'agent 2', 'Agent 4']);
+    expect(made, isNotNull);
+    expect(made!.name, '');
+  });
+
+  testWidgets('a typed name is the name', (tester) async {
+    final made = await _ask(tester, () async {
+      await tester.enterText(find.byType(TextField).first, '  docs  ');
+      await tester.tap(find.text('ADD AGENT'));
+    });
+    expect(made!.name, 'docs');
   });
 
   test('the choices are the composer\'s modes, by flag', () {

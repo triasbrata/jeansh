@@ -9,6 +9,7 @@ class AgentTab {
     this.session,
     this.model,
     this.permission,
+    this.autoName = false,
   });
 
   /// `[a-z0-9-]{1,64}`: what `--tab` is given.
@@ -23,12 +24,23 @@ class AgentTab {
   /// is resumed; null asks for each tool.
   final String? permission;
 
-  AgentTab copyWith({String? name, String? session, String? model}) => AgentTab(
+  /// The name was made by the app (Agent N) and is still to be replaced by a
+  /// title from the first prompt: true until then, and never for a name a
+  /// person typed or renamed.
+  final bool autoName;
+
+  AgentTab copyWith({
+    String? name,
+    String? session,
+    String? model,
+    bool? autoName,
+  }) => AgentTab(
     id: id,
     name: name ?? this.name,
     session: session ?? this.session,
     model: model ?? this.model,
     permission: permission,
+    autoName: autoName ?? this.autoName,
   );
 
   Map<String, dynamic> toJson() => {
@@ -37,6 +49,7 @@ class AgentTab {
     'session': session,
     'model': ?model,
     'permission': ?permission,
+    if (autoName) 'auto_name': true,
   };
 
   static AgentTab? fromJson(Object? json) {
@@ -51,6 +64,7 @@ class AgentTab {
       permission: json['permission'] is String
           ? json['permission'] as String
           : null,
+      autoName: json['auto_name'] == true,
     );
   }
 }
@@ -189,6 +203,14 @@ class Workspace {
     by: by ?? this.by,
   );
 
+  /// This workspace with [change] applied to every tab.
+  Workspace mapTabs(AgentTab Function(AgentTab tab) change) => copyWith(
+    projects: [
+      for (final p in projects)
+        p.copyWith(tabs: [for (final t in p.tabs) change(t)]),
+    ],
+  );
+
   Workspace withProject(AgentProject next) => copyWith(
     projects: [for (final p in projects) p.id == next.id ? next : p],
   );
@@ -261,3 +283,55 @@ String newAgentTabId(Workspace ws, AgentProject project, String name) =>
       agentIdFrom('${project.id}-${agentIdFrom(name, fallback: 'agent')}'),
       ws.allTabs.map((t) => t.id),
     );
+
+/// The first "Agent N" no agent of [names] has, N from 1.
+String nextAgentName(Iterable<String> names) {
+  final taken = {for (final n in names) n.trim().toLowerCase()};
+  for (var n = 1; ; n++) {
+    if (!taken.contains('agent $n')) return 'Agent $n';
+  }
+}
+
+/// A short title for an agent from its first prompt: its first line that says
+/// anything, without markdown, links or code fences, cut to about six words
+/// and at most 48 characters. Empty when the prompt holds nothing to name it
+/// by.
+String agentTitleFrom(String prompt) {
+  var lines = prompt.split(RegExp(r'\r?\n'));
+  // A fenced block is code, not what the prompt is about; it names the agent
+  // only when there is nothing else.
+  final outside = <String>[];
+  final inside = <String>[];
+  var fenced = false;
+  for (final line in lines) {
+    if (line.trimLeft().startsWith('```')) {
+      fenced = !fenced;
+      continue;
+    }
+    (fenced ? inside : outside).add(line);
+  }
+  lines = outside.any((l) => l.trim().isNotEmpty) ? outside : inside;
+  for (final line in lines) {
+    var text = line
+        .replaceAllMapped(RegExp(r'!?\[([^\]]*)\]\([^)]*\)'), (m) => m[1] ?? '')
+        .replaceAll(RegExp(r'https?://\S+'), '')
+        .replaceAll(RegExp(r'^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+'), '')
+        .replaceAll(RegExp(r'[`*_~]+'), '')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (text.isEmpty) continue;
+    final words = text.split(' ');
+    text = words.take(6).join(' ');
+    if (text.length > 48) {
+      final cut = text.substring(0, 48);
+      final space = cut.lastIndexOf(' ');
+      text = space > 12 ? cut.substring(0, space) : cut;
+    }
+    text = text.replaceAll(RegExp(r'[\s.,;:!?\-–—]+$'), '');
+    if (text.isEmpty) continue;
+    return text[0].toUpperCase() + text.substring(1);
+  }
+  return '';
+}

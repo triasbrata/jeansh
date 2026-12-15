@@ -5679,6 +5679,50 @@ touch '${done.path}'
     },
   );
 
+  // An agent made with no name is "Agent N" and takes a short title from its
+  // first prompt, once, kept in the workspace file for every device.
+  _test(
+    'agent mode: an agent added with no name is Agent N, then titled from its '
+    'first prompt, once',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      // The generated name is the field's hint, and the name may stay empty.
+      expect(find.text('Agent 1'), findsOneWidget);
+      expect(find.text('Give it a name.'), findsNothing);
+      await tester.tap(_label('Add agent'));
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      expect(
+        adeAgents(await adeWsFile()).any((a) => a['name'] == 'Agent 1'),
+        isTrue,
+      );
+      await adeSend(tester, 'fix the login bug now please and run tests');
+      await adeAnswer(tester, 'echo: fix the login bug now please and run tests');
+      await _until(tester, () async {
+        final names = adeAgents(await adeWsFile()).map((a) => a['name']);
+        return names.contains('Fix the login bug now please');
+      }, 'the agent to be titled from its first prompt');
+      expect(
+        find.text('Fix the login bug now please'),
+        findsWidgets,
+        reason: 'the tab shows it',
+      );
+      // Never again, and the typed name of main is not touched.
+      await adeSend(tester, 'something else entirely now');
+      await adeAnswer(tester, 'echo: something else entirely now');
+      await tester.pump(const Duration(seconds: 2));
+      final names = adeAgents(await adeWsFile()).map((a) => a['name']).toList();
+      expect(names, containsAll(['main', 'Fix the login bug now please']));
+      expect(names.where((n) => '$n'.startsWith('Something')), isEmpty);
+    },
+  );
+
   _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',

@@ -103,6 +103,10 @@ type wsTab struct {
 	// Permission is Claude's --permission-mode for this tab, kept so a resumed
 	// agent starts the same way. Absent means the default.
 	Permission *string `json:"permission,omitempty"`
+	// AutoName marks a name the app made (Agent N): it is replaced once, by a
+	// title from the first prompt, and never after that or when a person
+	// typed the name.
+	AutoName bool `json:"auto_name,omitempty"`
 }
 
 var permissionModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}

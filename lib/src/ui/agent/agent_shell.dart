@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_chat.dart';
+import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
@@ -310,6 +311,33 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   /// The end of a turn: the files may have changed under the git status.
+  final _naming = <String>{};
+
+  /// An agent the app named (Agent N) is renamed once, from the first message
+  /// the user sent it.
+  void _nameWatch(String wsId, String tabId, AgentChat chat) {
+    final key = '$wsId/$tabId';
+    if (_naming.contains(key)) return;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .firstOrNull
+        ?.allTabs
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    if (tab == null || !tab.autoName) return;
+    final first = chat.entries
+        .whereType<ChatSaid>()
+        .where((e) => e.mine)
+        .firstOrNull;
+    if (first == null) return;
+    _naming.add(key);
+    unawaited(
+      _ws.nameFromPrompt(wsId, tabId, first.text).whenComplete(() {
+        _naming.remove(key);
+      }),
+    );
+  }
+
   void _turnWatch(String wsId, String tabId, AgentChat chat) {
     final key = '$wsId/$tabId';
     final was = _wasWorking[key] ?? false;
@@ -475,7 +503,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           );
       _chats['$wsId/$tabId'] = chat
         ..addListener(_changed)
-        ..addListener(() => _turnWatch(wsId, tabId, chat));
+        ..addListener(() => _turnWatch(wsId, tabId, chat))
+        ..addListener(() => _nameWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
     } on AgentCliException catch (e) {
@@ -564,6 +593,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       projects: ws.projects,
       project: _ws.selectedProject,
+      takenNames: [for (final t in ws.allTabs) t.name],
     );
     if (made == null || !mounted) return;
     // addTab selects the new tab, which attaches to it: nothing more here.

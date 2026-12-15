@@ -150,6 +150,8 @@ class NewAgent {
     required this.permission,
   });
   final String projectId;
+
+  /// Empty when none was typed: the agent is then named by the app.
   final String name;
   final String model;
 
@@ -170,15 +172,27 @@ Future<NewAgent?> askNewAgent(
   BuildContext context, {
   required List<AgentProject> projects,
   AgentProject? project,
+  Iterable<String> takenNames = const [],
 }) => showDialog<NewAgent>(
   context: context,
-  builder: (ctx) => _NewAgentDialog(projects: projects, project: project),
+  builder: (ctx) => _NewAgentDialog(
+    projects: projects,
+    project: project,
+    takenNames: takenNames,
+  ),
 );
 
 class _NewAgentDialog extends StatefulWidget {
-  const _NewAgentDialog({required this.projects, this.project});
+  const _NewAgentDialog({
+    required this.projects,
+    this.project,
+    this.takenNames = const [],
+  });
   final List<AgentProject> projects;
   final AgentProject? project;
+
+  /// The names of the workspace's agents: the generated one is not among them.
+  final Iterable<String> takenNames;
 
   @override
   State<_NewAgentDialog> createState() => _NewAgentDialogState();
@@ -189,7 +203,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late String _project = (widget.project ?? widget.projects.first).id;
   String _model = ChatModel.defaultAlias;
   String _permission = 'default';
-  String? _error;
+
+  /// What an agent left with no name is called, shown in the field as a hint.
+  late final String _autoName = nextAgentName(widget.takenNames);
 
   @override
   void dispose() {
@@ -197,9 +213,10 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     super.dispose();
   }
 
+  /// The name may stay empty: the agent is then [_autoName], and is renamed
+  /// from its first prompt.
   void _submit() {
     final name = _name.text.trim();
-    if (name.isEmpty) return setState(() => _error = 'Give it a name.');
     Navigator.pop(
       context,
       NewAgent(
@@ -231,6 +248,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         ],
         TuiField(
           label: 'Name',
+          hint: _autoName,
           controller: _name,
           autofocus: true,
           onSubmitted: (_) => _submit(),
@@ -251,10 +269,6 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
           value: _permission,
           onChanged: (v) => setState(() => _permission = v),
         ),
-        if (_error != null) ...[
-          const SizedBox(height: 8),
-          TuiText(_error!, tone: TuiTextTone.red, size: 12),
-        ],
       ],
     ),
     actions: [
