@@ -6472,7 +6472,23 @@ touch '${done.path}'
       expect(find.textContaining('Open from other devices'), findsOneWidget);
       // No tmux here, so no terminal dock.
       expect(find.byType(AgentTerminalDock), findsNothing);
-      await adeNewWorkspace(tester, 'alpha', proj);
+      try {
+        await adeNewWorkspace(tester, 'alpha', proj);
+      } catch (_) {
+        debugPrint('LADE app log: ${appLog.current}');
+        final bash = Platform.environment['CLAUDE_CODE_GIT_BASH_PATH'] ??
+            r'C:\Program Files\Git\bin\bash.exe';
+        for (final c in [
+          '"${ladeWinExe.replaceAll(r'\', '/')}" ws list',
+          'echo HOME=\$HOME; command -v printf head sh',
+        ]) {
+          final r = await Process.run(bash, ['-c', c]);
+          debugPrint('LADE bash $c -> ${r.exitCode} ${r.stdout} ${r.stderr}');
+        }
+        final ls = await Process.run(ladeWinExe, ['ws', 'list']);
+        debugPrint('LADE direct ws list -> ${ls.stdout} ${ls.stderr}');
+        rethrow;
+      }
       await adeSend(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       final ws = Directory('$ladeWinDir\\workspaces')
