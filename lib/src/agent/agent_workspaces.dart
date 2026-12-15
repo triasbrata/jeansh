@@ -336,6 +336,19 @@ class AgentWorkspaces extends ChangeNotifier {
     return tab;
   }
 
+  /// Points a project at another folder of the host, for every device. Its
+  /// agents start there from now on.
+  Future<bool> setProjectPath(String wsId, String projectId, String path) async {
+    final stored = await _mutate(
+      wsId,
+      (w) {
+        final project = w.project(projectId);
+        return project == null ? w : w.withProject(project.copyWith(path: path));
+      },
+    );
+    return stored != null;
+  }
+
   /// Gives an agent that still has the name the app made (Agent N) a short
   /// title from its first prompt, once, kept in the workspace file for every
   /// device. Nothing for a name a person typed, for one already replaced, or

@@ -128,7 +128,12 @@ class AgentTerminalDock extends StatefulWidget {
     required this.open,
     this.pollEvery = const Duration(seconds: 5),
     this.folded,
+    this.folderMissing = false,
   });
+
+  /// The project's folder is not on the host: the terminal opens in the
+  /// login folder, and the header says so rather than showing the path.
+  final bool folderMissing;
 
   final Workspace workspace;
   final AgentProject project;
@@ -339,8 +344,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
                 child: TuiText(
-                  widget.project.path,
-                  tone: TuiTextTone.muted,
+                  widget.folderMissing
+                      ? 'folder missing, opened in ~'
+                      : widget.project.path,
+                  tone: widget.folderMissing
+                      ? TuiTextTone.red
+                      : TuiTextTone.muted,
                   size: 11,
                   overflow: TextOverflow.ellipsis,
                 ),

@@ -5679,6 +5679,79 @@ touch '${done.path}'
     },
   );
 
+  // A project whose folder is not on the host: the agent says why it did not
+  // start instead of waiting for ever, the rail warns, and Change project
+  // folder points it at one that is there, after which the agent runs.
+  _test(
+    'agent mode: an agent whose project folder is gone says so, and Change '
+    'project folder lets it start',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await tester.tap(adeKeyed('new-project-'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await adeFill(tester, 'beta', '$adeHome/other/beta');
+      await tester.tap(_label('Add project'));
+      await _until(
+        tester,
+        () => adeKeyed('project-').evaluate().length == 2,
+        'the second project',
+      );
+      await tester.tap(adeKeyed('project-').last);
+      await tester.pump(const Duration(milliseconds: 500));
+      // Its folder goes, as a home that is not the one the path was typed for
+      // would not have it.
+      await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
+      await tester.tap(find.byTooltip('New agent').last);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(TuiDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'lost',
+      );
+      await tester.tap(_label('Add agent'));
+      final card = find.byKey(const ValueKey('start-error'));
+      await adeWait(tester, card, 'the start error in the tab');
+      expect(find.text('lost did not start'), findsOneWidget);
+      expect(find.textContaining('is not a folder'), findsWidgets);
+      expect(find.text('Starting lost…'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('project-missing-beta')),
+        findsOneWidget,
+        reason: 'the rail warns of the project',
+      );
+      // Change project folder: the picker, ~ taken as the host's home.
+      await tester.tap(_label('Change project folder'));
+      final picker = find.byType(FolderPicker);
+      await adeWait(tester, picker, 'the folder picker');
+      await tester.enterText(
+        find.descendant(of: picker, matching: find.byType(TextField)).first,
+        '~/other/beta2',
+      );
+      await tester.tap(_label('Use this folder'));
+      await _until(
+        tester,
+        () => card.evaluate().isEmpty,
+        'the error to go once the agent starts',
+      );
+      expect(
+        await adeSh('cat $adeHome/.local/share/jeansh/workspaces/*.json'),
+        contains('"$adeHome/other/beta2"'),
+      );
+      await adeSend(tester, 'hello after the fix');
+      await adeAnswer(tester, 'echo: hello after the fix');
+      expect(
+        find.byKey(const ValueKey('project-missing-beta')),
+        findsNothing,
+        reason: 'the warning is gone with the folder',
+      );
+    },
+  );
+
   // An agent made with no name is "Agent N" and takes a short title from its
   // first prompt, once, kept in the workspace file for every device.
   _test(

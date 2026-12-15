@@ -25,7 +25,7 @@ import '../../windows/windows.dart' show WindowKey;
 import 'agent_dialogs.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
-import '../../files/file_browser.dart' show FileBrowser;
+import '../../files/file_browser.dart' show FileBrowser, RemoteEntryKind;
 import '../file_editor_page.dart' show FileEditorPage;
 
 import 'package:flutter/services.dart';
@@ -442,8 +442,48 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     super.dispose();
   }
 
+  /// Whether each project's folder is on the host, by path: false is a folder
+  /// that is not there, which the sidebar warns of and the terminal says.
+  final _folderOk = <String, bool>{};
+  final _probing = <String>{};
+
+  /// Why an agent's start failed, by `ws/tab`; the tab says it.
+  final _startErrors = <String, String>{};
+
+  /// Looks once for each project's folder on the host.
+  void _probeFolders() {
+    final session = widget.session;
+    final browser =
+        widget.browser ?? (session.canBrowseFiles ? session.fileBrowser : null);
+    if (browser == null) return;
+    for (final w in _ws.workspaces) {
+      for (final p in w.projects) {
+        final path = p.path;
+        if (_folderOk.containsKey(path) || !_probing.add(path)) continue;
+        unawaited(() async {
+          try {
+            var at = path;
+            if (at == '~' || at.startsWith('~/')) {
+              at = (await browser.resolveHome()) + at.substring(1);
+            }
+            final kind = await browser.stat(at);
+            _folderOk[path] = kind == RemoteEntryKind.directory;
+          } catch (_) {
+            // Unknown: no warning on a host that cannot be asked.
+          } finally {
+            _probing.remove(path);
+            if (mounted) setState(() {});
+          }
+        }());
+      }
+    }
+  }
+
+  bool _missing(AgentProject p) => _folderOk[p.path] == false;
+
   void _changed() {
     if (!mounted) return;
+    _probeFolders();
     final notice = _ws.notice;
     if (notice != null) {
       _ws.notice = null;
@@ -507,17 +547,51 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ..addListener(() => _nameWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
+      _startErrors.remove('$wsId/$tabId');
     } on AgentCliException catch (e) {
-      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
+      _startFailed(wsId, tabId, e.message);
     } catch (_) {
-      if (mounted) {
-        showToast(
-          context,
-          'Could not start the agent on the host.',
-          type: TuiToastType.warning,
-        );
-      }
+      _startFailed(wsId, tabId, 'Could not start the agent on the host.');
     }
+  }
+
+  /// A start the host refused: said in the tab, with Retry and Change
+  /// project folder, and in a toast; the folder, when that is what it said, is
+  /// marked missing.
+  void _startFailed(String wsId, String tabId, String message) {
+    if (!mounted) return;
+    _startErrors['$wsId/$tabId'] = message;
+    if (message.contains('is not a folder')) {
+      final project = _ws.workspaces
+          .where((w) => w.id == wsId)
+          .firstOrNull
+          ?.projectOfTab(tabId);
+      if (project != null) _folderOk[project.path] = false;
+    }
+    showToast(context, message, type: TuiToastType.warning);
+    setState(() {});
+  }
+
+  void _retryStart(String wsId, String tabId) {
+    _startErrors.remove('$wsId/$tabId');
+    setState(() {});
+    _openSelected();
+  }
+
+  /// Points the project at another folder, for every device, and starts the
+  /// agent that could not start.
+  Future<void> _changeFolder(Workspace w, AgentProject p) async {
+    final picked = await _pickFolder(p.path);
+    if (picked == null || !mounted || picked == p.path) return;
+    await _guard(() => _ws.setProjectPath(w.id, p.id, picked));
+    if (!mounted) return;
+    _folderOk.remove(p.path);
+    for (final t in p.tabs) {
+      _startErrors.remove('${w.id}/${t.id}');
+    }
+    _probeFolders();
+    setState(() {});
+    _openSelected();
   }
 
   AgentTabStatus statusOf(String wsId, String tabId) {
@@ -923,6 +997,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onRename: _renameWorkspace,
       onDelete: _deleteWorkspace,
       onRemoveProject: _removeProject,
+      onChangeFolder: _changeFolder,
+      isMissing: _missing,
     );
     if (!showAgents) {
       return ColoredBox(color: p.sidebar, child: workspaces);
@@ -1023,6 +1099,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   _revealUuid = null;
                 },
                 onPeek: _peekPath,
+                startError: _startErrors['${ws.id}/${sel.tab.id}'],
+                onRetry: () => _retryStart(ws.id, sel.tab.id),
+                onChangeFolder: () => _changeFolder(ws, sel.project),
               ),
             ),
           );
@@ -1181,6 +1260,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         run: run,
                         open: open,
                         folded: size == AgentTerminalSize.folded,
+                        folderMissing: _missing(e.value.project),
                       ),
                     ),
                 ],
@@ -1486,8 +1566,12 @@ class _WorkspaceSection extends StatelessWidget {
     required this.onRename,
     required this.onDelete,
     required this.onRemoveProject,
+    required this.onChangeFolder,
+    required this.isMissing,
   });
 
+  final void Function(Workspace, AgentProject) onChangeFolder;
+  final bool Function(AgentProject) isMissing;
   final AgentWorkspaces ws;
   final Set<String> expanded;
   final AgentTabStatus Function(String wsId, String tabId) statusOf;
@@ -1649,19 +1733,25 @@ class _WorkspaceSection extends StatelessWidget {
     final selected =
         ws.selectedId == w.id && ws.selectedProjectId == project.id;
     final counts = ws.counts(w.id, project);
+    final missing = isMissing(project);
     return TuiContextMenuRegion<String>(
       entries: const [
+        TuiMenuItem(value: 'folder', label: 'Change folder…'),
         TuiMenuItem(
           value: 'remove',
           label: 'Remove project…',
           destructive: true,
         ),
       ],
-      onSelected: (_) => onRemoveProject(w, project),
+      onSelected: (v) => v == 'folder'
+          ? onChangeFolder(w, project)
+          : onRemoveProject(w, project),
       child: Semantics(
         button: true,
         selected: selected,
-        label: 'Project ${project.name}',
+        label: missing
+            ? 'Project ${project.name}, folder missing'
+            : 'Project ${project.name}',
         child: InkWell(
           key: ValueKey('project-${w.id}-${project.id}'),
           onTap: () => ws.selectProject(w.id, project.id),
@@ -1679,7 +1769,19 @@ class _WorkspaceSection extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TuiText(project.name, overflow: TextOverflow.ellipsis),
+                TuiText(
+                  missing ? '⚠ ${project.name}' : project.name,
+                  tone: missing ? TuiTextTone.yellow : TuiTextTone.normal,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (missing)
+                  TuiText(
+                    key: ValueKey('project-missing-${project.id}'),
+                    'folder missing: change it from the menu',
+                    tone: TuiTextTone.yellow,
+                    size: 11,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 TuiText(
                   '${project.path} · ${counts.agents} agents'
                   '${counts.sleeping > 0 ? ' · ${counts.sleeping} sleeping' : ''}',

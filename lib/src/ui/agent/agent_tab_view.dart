@@ -30,6 +30,9 @@ class AgentTabContext {
     this.revealUuid,
     this.onRevealed,
     this.onPeek,
+    this.startError,
+    this.onRetry,
+    this.onChangeFolder,
   });
 
   final LiveSession session;
@@ -52,6 +55,12 @@ class AgentTabContext {
 
   /// A file path in the conversation was tapped: peek at it, at its line.
   final void Function(String path, int? line)? onPeek;
+
+  /// Why the host would not start this agent, when it would not; the tab then
+  /// says so, with a way out, instead of waiting for ever.
+  final String? startError;
+  final VoidCallback? onRetry;
+  final VoidCallback? onChangeFolder;
 }
 
 /// The conversation of one agent, its composer and, below, its terminal.
@@ -258,6 +267,53 @@ class _AgentTabViewState extends State<AgentTabView> {
               onPressed: t.onStart,
             ),
           ],
+        ),
+      );
+    }
+    if (chat == null && t.startError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              key: const ValueKey('start-error'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TuiText(
+                  '${t.tab.name} did not start',
+                  bold: true,
+                  tone: TuiTextTone.red,
+                ),
+                const SizedBox(height: 6),
+                TuiText(t.startError!, tone: TuiTextTone.muted, size: 12),
+                const SizedBox(height: 4),
+                TuiText(
+                  'Project folder: ${t.project.path}',
+                  tone: TuiTextTone.dim,
+                  size: 11,
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    TuiButton(
+                      label: 'Change project folder',
+                      logName: 'Agent change folder',
+                      onPressed: t.onChangeFolder,
+                    ),
+                    const SizedBox(width: 8),
+                    TuiButton(
+                      label: 'Retry',
+                      variant: TuiButtonVariant.ghost,
+                      logName: 'Agent retry start',
+                      onPressed: t.onRetry,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
