@@ -6659,6 +6659,12 @@ touch '${done.path}'
       () => inPanel('fresh-content-xyz').evaluate().isNotEmpty,
       'the new file\'s content',
     );
+    await tester.tap(find.byTooltip('Back to the list'));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('git-base.txt')),
+      'the list again',
+    );
     await tester.tap(find.byKey(const ValueKey('git-base.txt')));
     await adeWait(
       tester,
