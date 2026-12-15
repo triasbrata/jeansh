@@ -5812,8 +5812,7 @@ touch '${done.path}'
       await adeTapCard(tester, adeLabel);
       await adeInstall(tester);
       await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
-      // The agent starts with its first message, and cannot.
-      await adeSend(tester, 'hello');
+      // The workspace's first agent starts at once, and cannot.
       final card = find.byKey(const ValueKey('install-card'));
       await adeWait(tester, card, 'the install card');
       expect(find.textContaining("isn't installed on"), findsOneWidget);
