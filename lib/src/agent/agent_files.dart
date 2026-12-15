@@ -34,11 +34,28 @@ int _lines(String s) {
 /// A path as the host will read it: kept as it is when absolute or `~`,
 /// otherwise taken from [root], with `.` and `..` folded.
 String resolveAgentPath(String path, String root) {
+  // A Windows machine's paths, `C:\proj\a.txt`, are named as its SFTP and the
+  // local file browser name them, `/C:/proj/a.txt`: one spelling for the
+  // panel, the peek and the editor.
+  final win = _isWindowsPath(path) || _isWindowsPath(root);
+  if (win) {
+    path = _posix(path);
+    root = _posix(root);
+  }
   if (path.startsWith('/') || path == '~' || path.startsWith('~/')) {
     return _fold(path);
   }
   final base = root.endsWith('/') ? root.substring(0, root.length - 1) : root;
   return _fold('$base/$path');
+}
+
+bool _isWindowsPath(String p) =>
+    RegExp(r'^/?[A-Za-z]:[\\/]').hasMatch(p) || p.startsWith(r'\\');
+
+/// `C:\a\b` as `/C:/a/b`.
+String _posix(String p) {
+  final slashed = p.replaceAll(r'\', '/');
+  return RegExp(r'^[A-Za-z]:/').hasMatch(slashed) ? '/$slashed' : slashed;
 }
 
 String _fold(String path) {

@@ -84,3 +84,29 @@ List<String>? _shellWords(String line) {
   if (inWord) words.add(cur.toString());
   return words;
 }
+
+/// A terminal tab on a Windows machine, which has no tmux: a plain pty shell
+/// of its own, kept for as long as the window is. The dock asks for it by this
+/// line, `jeansh-shell <powershell|gitbash> <folder>`, which `openPty` turns
+/// into the right program: PowerShell or Git's bash on this machine, and
+/// PowerShell over a Windows OpenSSH login.
+const jeanshShellPrefix = 'jeansh-shell ';
+
+String windowsShellCommand(String kind, String folder) =>
+    '$jeanshShellPrefix$kind $folder';
+
+/// The kind and folder of a [windowsShellCommand], or null for any other.
+({String kind, String folder})? parseWindowsShell(String command) {
+  if (!command.startsWith(jeanshShellPrefix)) return null;
+  final rest = command.substring(jeanshShellPrefix.length);
+  final space = rest.indexOf(' ');
+  if (space < 0) return null;
+  final kind = rest.substring(0, space);
+  if (kind != 'powershell' && kind != 'gitbash') return null;
+  return (kind: kind, folder: rest.substring(space + 1));
+}
+
+/// What a PowerShell reads first to be in [folder]: single quotes doubled,
+/// nothing else is special inside them.
+String powershellCd(String folder) =>
+    "Set-Location -LiteralPath '${folder.replaceAll("'", "''")}'; Clear-Host\r";

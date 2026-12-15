@@ -25,6 +25,7 @@ import 'agent_dialogs.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
 import '../../files/file_browser.dart' show FileBrowser;
+import '../../files/local_file_browser.dart' show windowsLocalBrowser;
 import '../file_editor_page.dart' show FileEditorPage;
 
 import 'package:flutter/services.dart';
@@ -156,13 +157,22 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Null where the connection cannot browse files: then there is no panel.
   FileBrowser? get _browser =>
       widget.browser ??
-      (widget.session.canBrowseFiles ? widget.session.fileBrowser : null);
+      (widget.session.canBrowseFiles
+          ? widget.session.fileBrowser
+          : widget.session.agentExe != null
+          ? _windowsFiles ??= windowsLocalBrowser()
+          : null);
+
+  /// This Windows machine's own files, for the panel: there is no shell
+  /// session to browse through, so the disk is read directly.
+  FileBrowser? _windowsFiles;
 
   AgentGit _gitFor(AgentProject project) {
     return _gits.putIfAbsent(project.path, () {
       final git = AgentGit(
         widget.gitRun ?? LiveAgentRemote(widget.session).exec,
         project.path,
+        windows: widget.session.agentOnWindows,
       );
       git.addListener(_changed);
       // Not now: this is called while building, and a refresh notifies.
@@ -1036,11 +1046,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             modelOf: (e) => e.tab.model,
             extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
-        Expanded(
-          child: _hasTerminals
-              ? _withTerminal(content, ws, sel, wide)
-              : content,
-        ),
+        Expanded(child: _withTerminal(content, ws, sel, wide)),
       ],
     );
     return panel == null
@@ -1056,13 +1062,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The agent's view with the project's terminal under it, at the size this
   /// device keeps it: folded to its bar, its own height, or nearly all of the
   /// area with the conversation as a thin bar.
-  /// The project terminals are tmux sessions on the host; this Windows machine
-  /// has none ([LiveSession.agentOnWindows]), so it has no dock.
-  bool get _hasTerminals =>
-      widget.openPty != null ||
-      widget.terminalRun != null ||
-      !widget.session.agentOnWindows;
-
   Widget _withTerminal(
     Widget content,
     Workspace ws,
@@ -1161,6 +1160,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         project: e.value.project,
                         run: run,
                         open: open,
+                        windows:
+                            widget.session.agentOnWindows &&
+                            widget.terminalRun == null,
                         folded: size == AgentTerminalSize.folded,
                       ),
                     ),

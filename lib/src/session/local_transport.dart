@@ -7,6 +7,7 @@ import 'package:flutter_pty/flutter_pty.dart';
 
 import '../data/secret_store.dart';
 import '../files/file_browser.dart';
+import '../agent/agent_program.dart' show parseWindowsShell;
 import '../files/local_file_browser.dart';
 import '../files/sftp_file_browser.dart' show SftpFileBrowser;
 import '../models/host_profile.dart';
@@ -411,6 +412,29 @@ class LocalTransport implements SessionTransport {
     int rows,
     Map<String, String> extra,
   ) {
+    // A Windows tab of Agent mode's terminal: a shell of its own, no tmux.
+    final shell = _windows && wslDistro == null
+        ? parseWindowsShell(command)
+        : null;
+    if (shell != null) {
+      final bash = shell.kind == 'gitbash' ? windowsGitBash(_env) : null;
+      if (shell.kind == 'gitbash' && bash == null) {
+        throw const SshSessionException(
+          'Git for Windows is not installed, so there is no Git Bash.',
+        );
+      }
+      return startPty(
+        bash ?? '${_env['SystemRoot'] ?? r'C:\Windows'}'
+            r'\System32\WindowsPowerShell\v1.0\powershell.exe',
+        arguments: bash == null ? const ['-NoLogo'] : const ['--login', '-i'],
+        workingDirectory: Directory(shell.folder).existsSync()
+            ? shell.folder
+            : _env['USERPROFILE'],
+        environment: {..._commandEnv(extra), 'FORCE_HYPERLINK': '1'},
+        rows: rows,
+        columns: columns,
+      );
+    }
     final bash = _commandLine(command) == null ? _windowsBash() : null;
     final line = bash ?? _commandLine(command);
     if (line == null) {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
@@ -14,11 +15,16 @@ const exeExt = ".exe"
 // claude first on PATH. SystemRoot stays: a Windows program without it cannot
 // so much as open a socket.
 func (r *rig) baseEnv(h string) []string {
+	path := fakeDir + string(os.PathListSeparator) + os.Getenv("SystemRoot") + `\System32`
+	// git, for the commands that run it.
+	if g, err := exec.LookPath("git"); err == nil {
+		path += string(os.PathListSeparator) + filepath.Dir(g)
+	}
 	return []string{
 		"USERPROFILE=" + h,
 		"LOCALAPPDATA=" + filepath.Join(h, "AppData", "Local"),
 		"APPDATA=" + filepath.Join(h, "AppData", "Roaming"),
-		"PATH=" + fakeDir + string(os.PathListSeparator) + os.Getenv("SystemRoot") + `\System32`,
+		"PATH=" + path,
 		"SystemRoot=" + os.Getenv("SystemRoot"),
 		"SystemDrive=" + os.Getenv("SystemDrive"),
 		"TEMP=" + h,

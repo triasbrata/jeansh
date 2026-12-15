@@ -210,15 +210,20 @@ void main() {
   });
 
   for (final windows in [false, true]) {
-    testWidgets('a project has its terminal dock, except on this Windows '
-        'machine where there is no tmux ($windows)', (tester) async {
+    testWidgets('a project has its terminal dock; on this Windows machine it '
+        'is shells of the window\'s own and says they end with it '
+        '($windows)', (tester) async {
       final h = _Harness();
       if (windows) h.session.agentExe = r'C:\L\jeansh\jeansh-agent.exe';
       await _pump(tester, h);
       await tester.tap(find.byKey(const ValueKey('project-blur-media')));
       await tester.pumpAndSettle();
       expect(_tab('media-ui'), findsOneWidget);
-      expect(find.byType(AgentTerminalDock), windows ? findsNothing : findsWidgets);
+      expect(find.byType(AgentTerminalDock), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('terminal-ends-note')),
+        windows ? findsWidgets : findsNothing,
+      );
       await _end(tester);
     });
   }
