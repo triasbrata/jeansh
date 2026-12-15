@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 
 /// jeansh-agent's install (#483): the pure parts, then the real install
@@ -743,18 +744,72 @@ void main() {
       },
     );
 
-    testWidgets('a local shell is not a server to install on', (tester) async {
+    testWidgets('a WSL distro is not installed into from here', (tester) async {
       final ctx = await mount(tester);
-      final local = SessionManager().create(
-        const HostProfile(id: 'local', label: 'Local', host: '', username: ''),
+      final wsl = SessionManager().create(
+        const HostProfile(id: 'wsl:Ubuntu', label: 'U', host: '', username: ''),
       );
       final done = await ensureAgent(
-        local,
+        wsl,
         ctx: ctx,
         release: release,
         consent: consent,
       );
       expect(done.status, AgentStatus.failed);
+      expect(done.message, contains('WSL'));
+    });
+
+    testWidgets('this machine asks in its own words, keeps the yes under the '
+        'login alone, and installs through the same steps', (tester) async {
+      final ctx = await mount(tester);
+      final local = SessionManager().create(
+        localAgentHost().copyWith(username: 'me'),
+      );
+      final remote = FakeRemote();
+      Future<AgentInstall> run() => ensureAgent(
+        local,
+        ctx: ctx,
+        release: release,
+        installer: AgentInstaller(
+          remote: remote,
+          release: release,
+          fetch: fetch,
+          size: (_) async => 3 * 1024 * 1024,
+        ),
+        consent: consent,
+      );
+      final result = run();
+      await settle(tester);
+      expect(
+        find.textContaining(
+          'INSTALL JEANSH-AGENT ON THIS MACHINE',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('even when Jeansh is closed', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('delete that folder', findRichText: true),
+        findsOneWidget,
+      );
+      // No server wording, no host-settings remove.
+      expect(
+        find.textContaining("host's settings", findRichText: true),
+        findsNothing,
+      );
+      expect(remote.modes, isEmpty);
+      await tester.tap(find.text('INSTALL', findRichText: true));
+      await tester.pumpAndSettle();
+      final done = await result;
+      expect(done.status, AgentStatus.installed, reason: '${done.message}');
+      expect(consent.accepted(localAgentTrustKey('me')), isTrue);
+      // The yes is remembered: asked no more.
+      final again = await run();
+      expect(again.status, AgentStatus.installed);
+      expect(find.text('INSTALL', findRichText: true), findsNothing);
     });
   });
 

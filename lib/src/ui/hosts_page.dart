@@ -35,6 +35,7 @@ class HostsPage extends StatefulWidget {
     required this.sessions,
     required this.onOpenHost,
     this.onOpenLocal,
+    this.onOpenLocalAgent,
     this.onOpenWsl,
     this.onResumeLocal,
     this.onResumeWsl,
@@ -53,6 +54,10 @@ class HostsPage extends StatefulWidget {
   /// can be no such thing, which is every build but the desktop ones, and the
   /// card for it is then not drawn.
   final Future<void> Function()? onOpenLocal;
+
+  /// Opens Agent mode on this machine (issue #516): the Local card's
+  /// "Agent mode". Null where it cannot be, and the entry is then not drawn.
+  final Future<void> Function()? onOpenLocalAgent;
 
   /// Opens a shell in one of [findWslDistros]'s distros, each of which gets a
   /// card beside the local shell's. Only the Windows build hands one over.
@@ -442,6 +447,9 @@ class _HostsPageState extends State<HostsPage> {
           sessions: widget.sessions.sessionsFor(localHostId),
           onOpen: () => widget.onOpenLocal!(),
           onResume: widget.onResumeLocal,
+          onAgent: widget.onOpenLocalAgent == null
+              ? null
+              : () => unawaited(widget.onOpenLocalAgent!()),
         ),
         for (final distro in _wsl)
           HomeRow.local(
@@ -784,6 +792,7 @@ class HomeRow extends StatelessWidget {
     String title = 'Local shell',
     String idle = 'A shell on this machine',
     VoidCallback? onResume,
+    VoidCallback? onAgent,
   }) => HomeRow._(
     title: title,
     endpoint: idle,
@@ -791,7 +800,10 @@ class HomeRow extends StatelessWidget {
     live: sessions.isNotEmpty,
     verb: 'open',
     onOpen: onOpen,
-    menu: [if (onResume != null) ('Resume session…', onResume)],
+    menu: [
+      if (onAgent != null) ('Agent mode', onAgent),
+      if (onResume != null) ('Resume session…', onResume),
+    ],
   );
 
   final String title;

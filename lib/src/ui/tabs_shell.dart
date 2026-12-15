@@ -87,6 +87,7 @@ class TabsShell extends StatefulWidget {
     this.onDuplicate,
     this.onDuplicateTab,
     this.onOpenLocal,
+    this.onOpenLocalAgent,
     this.onOpenWsl,
     this.onResumeLocal,
     this.onResumeWsl,
@@ -130,6 +131,10 @@ class TabsShell extends StatefulWidget {
   /// Opens a shell on this machine, on the builds that can have one — see
   /// `LocalTransport`. Null elsewhere, and Home draws no card for it.
   final Future<void> Function()? onOpenLocal;
+
+  /// Opens Agent mode on this machine, from the Local card's menu. Null where
+  /// there is none, and the entry is not drawn.
+  final Future<void> Function()? onOpenLocalAgent;
 
   /// Opens a shell in a WSL distro, on the Windows build alone: see
   /// `wslDistros`. Null elsewhere.
@@ -1162,6 +1167,7 @@ class _TabsShellState extends State<TabsShell> {
               sessions: widget.sessions,
               onOpenHost: widget.onOpenHost,
               onOpenLocal: widget.onOpenLocal,
+              onOpenLocalAgent: widget.onOpenLocalAgent,
               onOpenWsl: widget.onOpenWsl,
               onResumeLocal: widget.onResumeLocal,
               onResumeWsl: widget.onResumeWsl,

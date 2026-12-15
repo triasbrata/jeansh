@@ -28,6 +28,17 @@ HostProfile localHost() => HostProfile(
 
 const localHostId = 'local';
 
+/// This machine as an Agent mode host (issue #516): the same id as
+/// [localHost], so what it counts and resumes is this machine's, but named for
+/// the window and the install question, with no tmux or pane record for its
+/// anchor shell — the agents' terminals ask tmux themselves.
+HostProfile localAgentHost() => localHost().copyWith(
+  label: 'This machine',
+  agentMode: true,
+  useTmux: false,
+  recordPanes: false,
+);
+
 /// A WSL distro on this Windows machine, as a host of its own: each distro
 /// counts and resumes its own shells, as a saved host does. Saved nowhere,
 /// like [localHost].

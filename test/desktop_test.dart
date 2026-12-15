@@ -285,6 +285,7 @@ Future<void> _pumpHome(
   Future<void> Function()? onOpenLocal,
   Future<void> Function(String distro)? onOpenWsl,
   Future<void> Function()? onResumeLocal,
+  Future<void> Function()? onOpenLocalAgent,
   Future<void> Function(String distro)? onResumeWsl,
   Future<List<String>> Function()? findWslDistros,
   List<HostProfile> hosts = const [],
@@ -304,6 +305,7 @@ Future<void> _pumpHome(
         sessions: sessions ?? SessionManager(),
         onOpenHost: (_) async {},
         onOpenLocal: onOpenLocal,
+        onOpenLocalAgent: onOpenLocalAgent,
         onOpenWsl: onOpenWsl,
         onResumeLocal: onResumeLocal,
         onResumeWsl: onResumeWsl,
@@ -464,6 +466,51 @@ void main() {
       await tester.tap(find.text('Resume session…'));
       await tester.pumpAndSettle();
       expect(resumed, 1);
+    }, variant: _desktop);
+
+    testWidgets('Agent mode is in its menu, and picking it opens no shell', (
+      tester,
+    ) async {
+      var opened = 0;
+      var agent = 0;
+      await _pumpHome(
+        tester,
+        onOpenLocal: () async => opened++,
+        onOpenLocalAgent: () async => agent++,
+      );
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+      await tester.pumpAndSettle();
+      // Negative: nothing to resume, so no such entry.
+      expect(find.text('Resume session…'), findsNothing);
+      await tester.tap(find.text('Agent mode'));
+      await tester.pumpAndSettle();
+      expect((agent, opened), (1, 0));
+    }, variant: _desktop);
+
+    testWidgets('Agent mode reaches Home through the tab shell', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final secrets = InMemorySecretStore();
+      var agent = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(secrets),
+            secrets: secrets,
+            sessions: SessionManager(),
+            onOpenHost: (_) async {},
+            onOpenLocal: () async {},
+            onOpenLocalAgent: () async => agent++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Agent mode'));
+      await tester.pumpAndSettle();
+      expect(agent, 1);
     }, variant: _desktop);
 
     testWidgets('has no menu when nothing can resume', (tester) async {
@@ -1341,4 +1388,21 @@ void main() {
     // claiming a method that would send a credential.
     expect(host.authMethod, SshAuthMethod.password);
   });
+
+  test('Agent mode on this machine is the same host id, named for the window, '
+      'with no tmux anchor', () {
+    final host = localAgentHost();
+
+    // Same id: what is counted and resumed is this machine's.
+    expect(host.id, localShellId());
+    expect(host.displayName, 'This machine');
+    expect(host.agentMode, isTrue);
+    expect(host.useTmux, isFalse);
+    expect(host.recordPanes, isFalse);
+    // Negative: the shell's own host stays a plain Local shell.
+    expect(localHost().agentMode, isFalse);
+    expect(localHost().displayName, 'Local shell');
+  });
 }
+
+String localShellId() => localHostId;

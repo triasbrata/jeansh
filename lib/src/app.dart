@@ -738,6 +738,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     return (host: shell.host, transport: transport);
   }
 
+  /// What an Agent window connects through: this machine's own transport for
+  /// [localAgentHost], else SSH's (or a test's stand-in).
+  TransportMaker? _agentTransport(HostProfile host) =>
+      host.id == localHostId
+      ? _localShell(localHostId)?.transport
+      : widget.transport;
+
   /// The machines and distros whose tmux could not be used since the setting
   /// last changed: see [_localShell].
   final _noTmux = <String>{};
@@ -955,7 +962,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           host: host,
           sessions: from.sessions,
           secrets: _secrets,
-          transport: widget.transport,
+          transport: _agentTransport(host),
           onClose: () => Navigator.of(page).maybePop(),
         ),
       ),
@@ -1217,7 +1224,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     host: window.agentHost!,
                     sessions: window.sessions,
                     secrets: _secrets,
-                    transport: widget.transport,
+                    transport: _agentTransport(window.agentHost!),
                     onClose: () => _windowSet.closeWindow(window),
                   )
                 : TabsShell(
@@ -1278,6 +1285,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       restoredFirst: true,
                       window: window,
                     ),
+                    onOpenLocalAgent: Platform.isWindows
+                        ? null
+                        : () => _openAgentWindow(window, localAgentHost()),
                     onResumeLocal: () =>
                         resumeLocal(localHostId, window: window),
                     onResumeWsl: Platform.isWindows

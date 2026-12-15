@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/local_transport.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -139,4 +141,123 @@ void main() {
     expect(closed, 1);
     expect(ensured, 0);
   });
+
+  group('this machine', () {
+    Widget local(
+      SessionTransport Function() transport, {
+      required AgentEnsure ensure,
+      Widget Function(BuildContext, LiveSession)? body,
+      VoidCallback? onClose,
+    }) => MaterialApp(
+      theme: jeanshTheme(TermulPalette.paper),
+      home: AgentWindowPage(
+        host: localAgentHost(),
+        sessions: SessionManager(),
+        secrets: InMemorySecretStore(),
+        onClose: onClose ?? () {},
+        transport: (_, _) => transport(),
+        ensure: ensure,
+        body: body,
+      ),
+    );
+
+    testWidgets('connects with no sheet, shows the other-devices hint with '
+        'the window, and the hint can be hidden', (tester) async {
+      LiveSession? seen;
+      await tester.pumpWidget(
+        local(
+          _Up.new,
+          ensure: (s, _) async {
+            seen = s;
+            return const AgentInstall.installed(path: '/p', version: '1.0.1');
+          },
+          body: (_, _) => const Text('body'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(seen?.host.id, localHostId);
+      expect(seen?.isConnected, isTrue);
+      expect(find.text('body'), findsOneWidget);
+      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      expect(find.textContaining('Remote Login'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hide this hint'));
+      await tester.pump();
+      expect(find.textContaining('Open from other devices'), findsNothing);
+      expect(find.text('body'), findsOneWidget);
+    });
+
+    testWidgets('a saved host\'s window has no such hint', (tester) async {
+      await tester.pumpWidget(
+        _page(
+          connect: (_, _, _) async => SessionManager().create(_host),
+          ensure: (_, _) async =>
+              const AgentInstall.installed(path: '/p', version: '1.0.1'),
+          onClose: () {},
+          body: (_, _) => const Text('body'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('body'), findsOneWidget);
+      expect(find.textContaining('Open from other devices'), findsNothing);
+    });
+
+    testWidgets('a shell that cannot start says why, and asks nothing about '
+        'the helper', (tester) async {
+      var ensured = 0;
+      await tester.pumpWidget(
+        local(
+          () => throw const SshSessionException('no shell today'),
+          ensure: (_, _) async {
+            ensured++;
+            return const AgentInstall.declined();
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(ensured, 0);
+      expect(find.textContaining('no shell today'), findsOneWidget);
+      expect(find.text('body'), findsNothing);
+      expect(find.bySemanticsLabel('Try again'), findsOneWidget);
+    });
+
+    testWidgets('declining the install names this machine, not a host\'s '
+        'settings', (tester) async {
+      await tester.pumpWidget(
+        local(_Up.new, ensure: (_, _) async => const AgentInstall.declined()),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Nothing was installed on This machine'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Local card'), findsOneWidget);
+      expect(find.textContaining("host's settings"), findsNothing);
+    });
+  });
+}
+
+/// A shell that is up the moment it is asked for.
+class _Up implements SessionTransport, TerminalSession {
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

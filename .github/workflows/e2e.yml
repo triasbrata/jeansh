@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-db, linux-composer]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, linux-db, linux-composer]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2705,3 +2705,73 @@ jobs:
           tools/e2e_desktop.sh linux --name 'agent mode:' \
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
+
+  # Agent mode on This machine (#516): the app and jeansh-agent run as the
+  # runner's own user, the fake claude is on PATH, and the job's own sshd takes
+  # the same user, as another device would: it must see the same workspace and
+  # agent.
+  desktop-ade-local:
+    if: ${{ inputs.only == 'linux-ade-local' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - name: Install the sshd
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: -y -qq openssh-server
+
+      - name: Start an sshd for the test
+        run: tools/e2e_sshd.sh
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+
+      - name: Build the agent and the fake claude, and let the sshd take the runner
+        run: |
+          mkdir -p /tmp/agent-e2e
+          (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X main.Version=1.2.3" -o /tmp/agent-e2e/jeansh-agent-1.2.3 .)
+          (cd agent && CGO_ENABLED=0 go build -trimpath -o /tmp/agent-e2e/claude ./internal/fakeclaude)
+          chmod -R a+rX /tmp/agent-e2e
+          sudo install -m 755 /tmp/agent-e2e/claude /usr/local/bin/claude
+          mkdir -p "$HOME/fakestate"
+          # The same user the app runs as, reachable over the job's own sshd.
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          echo "runner:$pw" | sudo chpasswd
+          {
+            echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
+            echo "JEANSH_E2E_LOCAL_ADE=1"
+            echo "LOCAL_SSH_USER=runner"
+            echo "LOCAL_SSH_PASSWORD=$pw"
+            echo "FAKE_CLAUDE_STATE=$HOME/fakestate"
+            echo "JEANSH_AGENT_IDLE=3s"
+          } >>"$GITHUB_ENV"
+          chmod a+x "$HOME" "$HOME/.config" 2>/dev/null || true
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Agent mode on This machine
+        timeout-minutes: 35
+        run: |
+          tools/e2e_desktop.sh linux --name 'local ade:' \
+            --dart-define=JEANSH_VERSION=1.2.3 \
+            --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
+
