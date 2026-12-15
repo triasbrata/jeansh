@@ -6496,6 +6496,7 @@ touch '${done.path}'
       final ws = Directory('$ladeWinDir\\workspaces')
           .listSync()
           .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
           .single;
       expect(
         (jsonDecode(ws.readAsStringSync()) as Map)['name'],
