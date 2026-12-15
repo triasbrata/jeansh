@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // claudeEnvKey is the one variable the env file may carry: the long-lived
@@ -30,7 +29,7 @@ func loadClaudeEnv(path string, uid int) []string {
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 {
 		return nil
 	}
-	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || int(sys.Uid) != uid {
+	if !ownedBy(st, uid) {
 		return nil
 	}
 	f, err := os.Open(path)
