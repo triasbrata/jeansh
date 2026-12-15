@@ -72,6 +72,7 @@ type server struct {
 	child     *exec.Cmd
 	childDone chan struct{} // closed when the current child has been reaped
 	stopping  atomic.Bool
+	stopFn    func() // what a TERM does; `hello` cmd "stop" runs it too (Windows has no signals)
 
 	// Sleep state, all under mu. state is running, sleeping (child going
 	// down or gone), waking (child coming back) or exited.
@@ -215,7 +216,7 @@ func cmdServe(args []string) int {
 
 	ln, err := net.Listen("unix", "sock") // relative: socket paths are short-limited
 	if err != nil {
-		s.killChild(syscall.SIGKILL)
+		s.killChild(true)
 		<-s.currentDone()
 		return startupFail("cannot listen: " + err.Error())
 	}
@@ -236,20 +237,27 @@ func cmdServe(args []string) int {
 	quit := make(chan struct{})
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			s.stopping.Store(true)
+			s.mu.Lock()
+			s.emitRelayLocked(map[string]any{"relay": "stopping"})
+			if !s.childAlive {
+				s.meta.Exited = true
+				s.setStateLocked("exited")
+			}
+			s.mu.Unlock()
+			s.closeStdin()
+			time.AfterFunc(stdinGrace, func() { s.killChild(false) })
+			time.AfterFunc(stdinGrace+termGrace, func() { s.killChild(true) })
+			close(quit)
+		})
+	}
+	s.stopFn = stop
 	go func() {
 		<-sigs
-		s.stopping.Store(true)
-		s.mu.Lock()
-		s.emitRelayLocked(map[string]any{"relay": "stopping"})
-		if !s.childAlive {
-			s.meta.Exited = true
-			s.setStateLocked("exited")
-		}
-		s.mu.Unlock()
-		s.closeStdin()
-		time.AfterFunc(stdinGrace, func() { s.killChild(syscall.SIGTERM) })
-		time.AfterFunc(stdinGrace+termGrace, func() { s.killChild(syscall.SIGKILL) })
-		close(quit)
+		stop()
 	}()
 
 	// The relay outlives its child. Claude exits: `exited` is logged and
@@ -302,12 +310,12 @@ func (s *server) currentDone() chan struct{} {
 	return s.childDone
 }
 
-func (s *server) killChild(sig syscall.Signal) {
+func (s *server) killChild(hard bool) {
 	s.childMu.Lock()
 	c := s.child
 	s.childMu.Unlock()
 	if c != nil && c.Process != nil {
-		syscall.Kill(-c.Process.Pid, sig)
+		killGroup(c.Process.Pid, hard)
 	}
 }
 
@@ -339,7 +347,7 @@ func (s *server) startChild(resume bool) error {
 	cmd := exec.Command(s.claude, cargs...)
 	cmd.Dir = m.Cwd
 	cmd.Stderr = s.errf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = childAttr()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -742,6 +750,14 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
+	if h.Cmd == "stop" {
+		if s.stopFn != nil {
+			go s.stopFn()
+		}
+		conn.Write([]byte("{\"ok\":true}\n"))
+		conn.Close()
+		return
+	}
 	if h.Cmd == "sleep" {
 		b, _ := json.Marshal(s.trySleep())
 		conn.Write(append(b, '\n'))
@@ -1098,14 +1114,14 @@ func (s *server) beginSleepLocked() {
 	s.closeStdin()
 	for _, st := range []struct {
 		after time.Duration
-		sig   syscall.Signal
-	}{{stdinGrace, syscall.SIGTERM}, {stdinGrace + termGrace, syscall.SIGKILL}} {
+		hard  bool
+	}{{stdinGrace, false}, {stdinGrace + termGrace, true}} {
 		st := st
 		time.AfterFunc(st.after, func() {
 			select {
 			case <-done: // already gone; a later child must not be touched
 			default:
-				syscall.Kill(-cmd.Process.Pid, st.sig)
+				killGroup(cmd.Process.Pid, st.hard)
 			}
 		})
 	}
@@ -1184,17 +1200,12 @@ func findClaude() (string, error) {
 		return p, nil
 	}
 	h := home()
-	for _, p := range []string{
-		filepath.Join(h, ".local", "bin", "claude"),
-		filepath.Join(h, ".claude", "local", "claude"),
-		"/opt/homebrew/bin/claude", "/usr/local/bin/claude",
-		filepath.Join(h, ".bun", "bin", "claude"),
-	} {
+	for _, p := range claudeCandidates(h) {
 		if isExec(p) {
 			return p, nil
 		}
 	}
-	if sh := os.Getenv("SHELL"); sh != "" {
+	if sh := os.Getenv("SHELL"); sh != "" && shellFindsClaude {
 		cmd := exec.Command(sh, "-lc", "command -v claude")
 		cmd.Stdin = nil
 		done := make(chan []byte, 1)
@@ -1210,11 +1221,6 @@ func findClaude() (string, error) {
 		}
 	}
 	return "", errors.New("Claude Code is not installed on this host (looked on PATH, in ~/.local/bin, ~/.claude/local and the usual package managers)")
-}
-
-func isExec(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
 }
 
 func claudeVersion(claude string) string {

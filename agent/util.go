@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -27,12 +27,12 @@ func home() string {
 	return h
 }
 
-func stateRoot() string  { return filepath.Join(home(), ".local", "state", "jeansh") }
+func stateRoot() string  { return stateBase() }
 func agentsRoot() string { return filepath.Join(stateRoot(), "agents") }
 func agentDir(ws, tab string) string {
 	return filepath.Join(agentsRoot(), ws, tab)
 }
-func wsRoot() string { return filepath.Join(home(), ".local", "share", "jeansh", "workspaces") }
+func wsRoot() string { return filepath.Join(dataRoot(), "workspaces") }
 
 func printJSON(v any) int {
 	b, _ := json.Marshal(v)
@@ -115,7 +115,14 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	err = os.Rename(tmp, path)
+	// Windows refuses a rename over a file another process has open for a
+	// moment (a reader of the same workspace); a few tries get past it.
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 20; i++ {
+		time.Sleep(10 * time.Millisecond)
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
@@ -129,16 +136,14 @@ func lockFile(path string, nonblock bool) (f *os.File, ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	how := syscall.LOCK_EX
-	if nonblock {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+	got, err := tryLock(f, nonblock)
+	if err != nil {
 		f.Close()
-		if err == syscall.EWOULDBLOCK {
-			return nil, false, nil
-		}
 		return nil, false, err
+	}
+	if !got {
+		f.Close()
+		return nil, false, nil
 	}
 	return f, true, nil
 }
@@ -164,7 +169,7 @@ func expandHome(p string) string {
 	if p == "~" {
 		return home()
 	}
-	if strings.HasPrefix(p, "~/") {
+	if strings.HasPrefix(p, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(p, `~\`)) {
 		return filepath.Join(home(), p[2:])
 	}
 	return p

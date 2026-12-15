@@ -10,10 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -28,10 +28,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	agentBin = filepath.Join(tmp, "jeansh-agent")
+	agentBin = filepath.Join(tmp, "jeansh-agent"+exeExt)
 	fakeDir = filepath.Join(tmp, "fakebin")
 	os.MkdirAll(fakeDir, 0o755)
-	builds := [][]string{{"build", "-o", filepath.Join(fakeDir, "claude"), "./internal/fakeclaude"}}
+	builds := [][]string{{"build", "-o", filepath.Join(fakeDir, "claude"+exeExt), "./internal/fakeclaude"}}
 	if bin := os.Getenv("JEANSH_AGENT_BIN"); bin != "" { // test an already built binary (CI)
 		agentBin = bin
 	} else {
@@ -64,13 +64,10 @@ func newRig(t *testing.T, extra ...string) *rig {
 	}
 	r := &rig{t: t, home: h, state: filepath.Join(h, "fakestate")}
 	os.MkdirAll(r.state, 0o700)
-	r.env = append([]string{
-		"HOME=" + h,
-		"PATH=" + fakeDir + ":/usr/bin:/bin",
-		"SHELL=/nonexistent",
-		"FAKE_CLAUDE_STATE=" + r.state,
+	r.env = append(append(r.baseEnv(h),
+		"FAKE_CLAUDE_STATE="+r.state,
 		"JEANSH_AGENT_LINGER=300ms",
-	}, extra...)
+	), extra...)
 	t.Cleanup(func() {
 		var l struct {
 			Agents []struct{ Ws, Tab string }
@@ -395,11 +392,15 @@ func TestStartAttachBasicsAndPermissions(t *testing.T) {
 	if sid2 := r.start("w", "t"); sid2 != sid {
 		t.Fatalf("second start gave %s, want %s", sid2, sid)
 	}
-	dir := filepath.Join(r.home, ".local/state/jeansh/agents/w/t")
-	for p, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "sock"): 0o600,
+	dir := r.agentDir("w", "t")
+	modes := map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "sock"): 0o600,
 		filepath.Join(dir, "meta.json"): 0o600, filepath.Join(dir, "log"): 0o600,
 		filepath.Join(dir, "pid"): 0o600, filepath.Dir(dir): 0o700,
-		filepath.Join(r.home, ".local/state/jeansh/agents"): 0o700} {
+		r.agentsRoot(): 0o700}
+	if runtime.GOOS == "windows" {
+		modes = nil // Windows has ACLs, not Unix modes
+	}
+	for p, want := range modes {
 		st, err := os.Stat(p)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
@@ -442,7 +443,7 @@ func TestStartAttachBasicsAndPermissions(t *testing.T) {
 }
 
 func readMetaFor(r *rig, ws, tab string) (*meta, error) {
-	return readMeta(filepath.Join(r.home, ".local/state/jeansh/agents", ws, tab))
+	return readMeta(r.agentDir(ws, tab))
 }
 
 func TestClaudeArgsAndCwd(t *testing.T) {
@@ -600,13 +601,13 @@ func TestKillEverythingThenResume(t *testing.T) {
 	a.close()
 
 	// kill the daemon the hard way; claude then sees EOF on its stdin
-	pidb, _ := os.ReadFile(filepath.Join(r.home, ".local/state/jeansh/agents/w/t/pid"))
+	pidb, _ := os.ReadFile(filepath.Join(r.agentDir("w", "t"), "pid"))
 	f := strings.Fields(string(pidb))
 	dpid, _ := strconv.Atoi(f[0])
 	cpid, _ := strconv.Atoi(f[1])
-	syscall.Kill(dpid, syscall.SIGKILL)
+	killPid(dpid)
 	waitFor(t, "agent to read as dead", 5*time.Second, func() bool { return !r.alive("w", "t") })
-	waitFor(t, "claude to exit on EOF", 5*time.Second, func() bool { return syscall.Kill(cpid, 0) != nil })
+	waitFor(t, "claude to exit on EOF", 5*time.Second, func() bool { return !pidAlive(cpid) })
 
 	sid2 := r.start("w", "t", "--resume", sid)
 	if sid2 != sid {
@@ -694,7 +695,7 @@ func TestClaudeExitRecordedRelayLingersThenStops(t *testing.T) {
 	a.close()
 	b.close()
 	waitFor(t, "relay to leave after the grace", 5*time.Second, func() bool { return !r.alive("w", "t") })
-	if _, err := os.Stat(filepath.Join(r.home, ".local/state/jeansh/agents/w/t/sock")); err == nil {
+	if _, err := os.Stat(filepath.Join(r.agentDir("w", "t"), "sock")); err == nil {
 		t.Error("socket left behind")
 	}
 }
@@ -726,7 +727,7 @@ func TestLogRotationWindowAndGap(t *testing.T) {
 	a.mustWait("big result", resultText("big done"))
 	a.user("marker one")
 	a.mustWait("marker", resultText("echo: marker one"))
-	dir := filepath.Join(r.home, ".local/state/jeansh/agents/w/t")
+	dir := r.agentDir("w", "t")
 	var total int64
 	for _, n := range []string{"log", "log.1"} {
 		if st, err := os.Stat(filepath.Join(dir, n)); err == nil {
@@ -884,10 +885,11 @@ func TestWorkspaces(t *testing.T) {
 		t.Errorf("put new over existing: %d %s", code, out)
 	}
 	// permissions
-	wsd := filepath.Join(r.home, ".local/share/jeansh/workspaces")
+	wsd := r.wsDir()
 	for p, want := range map[string]os.FileMode{wsd: 0o700, filepath.Join(wsd, "ws-1.json"): 0o600,
-		filepath.Join(r.home, ".local/share/jeansh"): 0o700} {
-		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != want {
+		r.dataDir(): 0o700} {
+		st, err := os.Stat(p)
+		if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != want) {
 			t.Errorf("%s: %v %v", p, st, err)
 		}
 	}
@@ -992,7 +994,7 @@ func wsProj(id, path string, tabs ...string) string {
 // A v1 file on disk reads back as v2 with one project, untouched on disk.
 func TestWorkspaceV1ReadsAsV2(t *testing.T) {
 	r := newRig(t)
-	wsd := filepath.Join(r.home, ".local/share/jeansh/workspaces")
+	wsd := r.wsDir()
 	os.MkdirAll(wsd, 0o700)
 	v1 := wsDocJSON("old", "a", "b")
 	v1 = strings.Replace(v1, `~/dev/blurface-app`, `/srv/My App_2/`, 1)
@@ -1176,7 +1178,7 @@ func TestWorkspaceTabPermission(t *testing.T) {
 // waits for its meta instead of failing.
 func TestStartWaitsForAgentStillSettingUp(t *testing.T) {
 	r := newRig(t)
-	dir := filepath.Join(r.home, ".local/state/jeansh/agents/w/t")
+	dir := r.agentDir("w", "t")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
