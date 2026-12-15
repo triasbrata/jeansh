@@ -4038,7 +4038,7 @@ class FolderPicker extends StatefulWidget {
     List<String> recent = const [],
     String? home,
   }) {
-    for (final candidate in [chosen, ...recent, home]) {
+    for (final candidate in <String?>[chosen]) {
       if (candidate != null && candidate.trim().isNotEmpty) {
         return candidate.trim();
       }
