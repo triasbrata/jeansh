@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, linux-db, linux-composer]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, windows-agent, linux-db, linux-composer]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2706,13 +2706,39 @@ jobs:
             --dart-define=JEANSH_VERSION=1.2.3 \
             --dart-define=JEANSH_AGENT_BASE=http://127.0.0.1:8483/
 
+  # jeansh-agent's own tests on a Windows runner (#516), by hand: the same job
+  # ci.yml's agent-windows runs on a pull request.
+  agent-windows:
+    if: ${{ inputs.only == 'windows-agent' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+      - name: jeansh-agent tests on Windows
+        working-directory: agent
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test -count=1 -v ./... 2>&1 | tail -n 120
+          test "${PIPESTATUS[0]}" = 0
+
   # Agent mode on This machine (#516): the app and jeansh-agent run as the
   # runner's own user, the fake claude is on PATH, and the job's own sshd takes
   # the same user, as another device would: it must see the same workspace and
   # agent.
   desktop-ade-local:
     if: ${{ inputs.only == 'linux-ade-local' }}
-    runs-on: ubuntu-latest
+    # 22.04, as the other jobs with a Local shell: libflutter_pty.so is not
+    # found by a build on 24.04.
+    runs-on: ubuntu-22.04
     timeout-minutes: 50
     continue-on-error: true
     steps:
