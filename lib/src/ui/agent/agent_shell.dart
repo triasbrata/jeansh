@@ -560,7 +560,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// marked missing.
   void _startFailed(String wsId, String tabId, String message) {
     if (!mounted) return;
-    _startErrors['$wsId/$tabId'] = message;
+    // MUTATION: the failure is not kept
     if (message.contains('is not a folder')) {
       final project = _ws.workspaces
           .where((w) => w.id == wsId)
