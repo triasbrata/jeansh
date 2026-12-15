@@ -6191,8 +6191,8 @@ touch '${done.path}'
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
       'rm -rf $ladeHome/.local/share/jeansh $ladeHome/.local/state/jeansh/agents '
       '$ladeHome/.claude/projects '
-      '"\${FAKE_CLAUDE_STATE:-/nonexistent}" $ladeHome/work; '
-      'mkdir -p "\${FAKE_CLAUDE_STATE:-/tmp/fake-state}" $ladeHome/work/alpha; true',
+      '"\${FAKE_CLAUDE_STATE:-/nonexistent}" $ladeHome/ade-proj; '
+      'mkdir -p "\${FAKE_CLAUDE_STATE:-/tmp/fake-state}" $ladeHome/ade-proj/alpha; true',
     );
   }
 
@@ -6259,7 +6259,7 @@ touch '${done.path}'
         reason: 'the real agent, in the same place a server has it',
       );
       expect(find.textContaining('Open from other devices'), findsOneWidget);
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/work/alpha');
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
       await adeSend(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       // The workspace is the server's file, in the server's place.
@@ -6323,7 +6323,7 @@ touch '${done.path}'
         'the workspace rail',
         timeout: const Duration(seconds: 90),
       );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/work/alpha');
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
       await adeSend(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       final session = ((await ladeAgents()).single as Map)['session'];
