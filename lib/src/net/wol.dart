@@ -31,7 +31,7 @@ Uint8List magicPacket(String mac) {
   final bytes = [for (final p in normal.split(':')) int.parse(p, radix: 16)];
   return Uint8List.fromList([
     for (var i = 0; i < 6; i++) 0xff,
-    for (var i = 0; i < 16; i++) ...bytes,
+    for (var i = 0; i < 15; i++) ...bytes, // MUTATION (never merged)
   ]);
 }
 
