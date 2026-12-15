@@ -2529,10 +2529,16 @@ class ConnectionError extends StatelessWidget {
     required this.onRetry,
     this.onClose,
     this.retryLabel,
+    this.onWake,
   });
 
   final String message;
   final VoidCallback onRetry;
+
+  /// Wake-on-LAN's "Wake and retry", offered when the host has a MAC, this
+  /// device is on a local network and the failure is one a sleeping machine
+  /// gives. Null draws no button.
+  final VoidCallback? onWake;
   final VoidCallback? onClose;
 
   /// What the retry button says instead of Try again, when trying again as
@@ -2557,18 +2563,25 @@ class ConnectionError extends StatelessWidget {
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 20),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                if (onClose != null) ...[
+                if (onClose != null)
                   TuiButton(
                     label: 'Close',
                     logName: 'Close',
                     variant: TuiButtonVariant.ghost,
                     onPressed: onClose,
                   ),
-                  const SizedBox(width: 8),
-                ],
+                if (onWake != null)
+                  TuiButton(
+                    key: const ValueKey('wake-retry'),
+                    label: 'Wake and retry',
+                    logName: 'Wake and retry',
+                    onPressed: onWake,
+                  ),
                 TuiButton(
                   label: retryLabel ?? 'Try again',
                   prefix: '↻',

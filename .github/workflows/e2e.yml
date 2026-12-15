@@ -48,7 +48,7 @@ on:
       only:
         description: Run every job, or one of them alone
         type: choice
-        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-ade-local, macos-ade-local, windows-ade-local, windows-ade-ssh, windows-agent, linux-db, linux-composer]
+        options: [all, android, android-api30, linux-desktop, windows-desktop, macos-desktop, macos-close, linux-paths, linux-resume, linux-movewin, linux-tarball, macos-block, macos-escape, windows-block, windows-buttons, windows-ssh, macos-drop, linux-2fa, android-2fa, android-link, android-lock, macos-lock, macos-paths, linux-mw, linux-menu, windows-menu, linux-strip, linux-names, macos-names, macos-cycle, macos-focus, linux-wrap, macos-wrap, linux-detach, windows-folder, linux-settings-nav, windows-settings-nav, macos-settings-nav, linux-dup, macos-dup, linux-dupssh, linux-splitssh, linux-agent, linux-ade, linux-wol, android-wol, linux-ade-local, macos-ade-local, windows-ade-local, windows-ade-ssh, windows-agent, linux-db, linux-composer]
         default: all
       plain_name:
         description: Linux desktop only, a hand run - run just the smoke tests whose name contains this
@@ -2906,6 +2906,104 @@ jobs:
           grep -E -B3 -A14 -- '--- FAIL|^panic|^FAIL' "$RUNNER_TEMP/gotest.log" | head -n 200 || true
           tail -n 3 "$RUNNER_TEMP/gotest.log"
           exit $rc
+
+  # Wake-on-LAN (#521): the job's own sshd for the MAC discovery, a UDP
+  # listener in the test for the magic packet (the app is built to send it
+  # there, not to the broadcast address). No packet leaves the runner.
+  desktop-wol:
+    if: ${{ inputs.only == 'linux-wol' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the Linux build and Xvfb
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: >-
+            -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev
+            liblzma-dev libstdc++-12-dev libsecret-1-dev xvfb dbus-x11 gnome-keyring
+            tmux xclip dunst xdotool openbox x11-utils
+
+      - name: Install the sshd
+        timeout-minutes: 10
+        uses: ./.github/actions/apt-install
+        with:
+          args: -y -qq openssh-server
+
+      - name: Start an sshd for the test
+        run: tools/e2e_sshd.sh
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Drive Wake-on-LAN
+        timeout-minutes: 25
+        env:
+          JEANSH_E2E_WOL: "1"
+        run: |
+          tools/e2e_desktop.sh linux --name 'wol:' \
+            --dart-define=JEANSH_WOL_TARGET=127.0.0.1:40009
+
+  # Wake-on-LAN on the emulator (#521): Wake and retry offered after a timed-out
+  # connect, the Waking view and its retries, and the magic packet arriving at a
+  # listener on the runner. Not a real broadcast: the emulator is behind NAT.
+  android-wol:
+    if: ${{ inputs.only == 'android-wol' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - run: flutter build apk --debug --dart-define=JEANSH_WOL_TARGET=10.0.2.2:40009
+        timeout-minutes: 25
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Maestro
+        timeout-minutes: 10
+        run: |
+          export MAESTRO_VERSION=2.11.0
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Wake-on-LAN
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: tools/e2e_wol_android.sh
+
+      - name: Keep Maestro's screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-${{ github.run_id }}-android-wol
+          path: ~/.maestro/tests/**/*.png
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Agent mode on This machine (#516): the app and jeansh-agent run as the
   # runner's own user, the fake claude is on PATH, and the job's own sshd takes

@@ -34,8 +34,29 @@ class HostProfile {
     this.recordPanes = false,
     this.installOpenCommand = installOpenCommandDefault,
     this.jumpHostId = '',
+    this.wol = false,
+    this.wolAuto = true,
+    this.wolMac = '',
+    this.wolFound = '',
     this.os,
   });
+
+  /// Wake-on-LAN (issue #521): whether the connect sheet offers "Wake and
+  /// retry" and the host's menu "Wake". Only on once [wolMac] is known.
+  final bool wol;
+
+  /// Where [wolMac] comes from: found by Jeansh (the default) or typed.
+  final bool wolAuto;
+
+  /// The host's MAC, normalised `aa:bb:cc:dd:ee:ff`; blank until known.
+  final String wolMac;
+
+  /// When [wolMac] was found, as an ISO date, for `found <date>`; blank for
+  /// a typed one.
+  final String wolFound;
+
+  /// Whether Wake can be offered at all: a MAC is known.
+  bool get canWake => wol && wolMac.isNotEmpty;
 
   final String id;
   final String label;
@@ -123,6 +144,10 @@ class HostProfile {
     bool? recordPanes,
     bool? installOpenCommand,
     String? jumpHostId,
+    bool? wol,
+    bool? wolAuto,
+    String? wolMac,
+    String? wolFound,
     OsInfo? os,
   }) {
     return HostProfile(
@@ -140,6 +165,10 @@ class HostProfile {
       recordPanes: recordPanes ?? this.recordPanes,
       installOpenCommand: installOpenCommand ?? this.installOpenCommand,
       jumpHostId: jumpHostId ?? this.jumpHostId,
+      wol: wol ?? this.wol,
+      wolAuto: wolAuto ?? this.wolAuto,
+      wolMac: wolMac ?? this.wolMac,
+      wolFound: wolFound ?? this.wolFound,
       os: os ?? this.os,
     );
   }
@@ -159,6 +188,10 @@ class HostProfile {
         'recordPanes': recordPanes,
         'installOpenCommand': installOpenCommand,
         'jumpHostId': jumpHostId,
+        if (wol) 'wol': true,
+        if (!wolAuto) 'wolAuto': false,
+        if (wolMac.isNotEmpty) 'wolMac': wolMac,
+        if (wolFound.isNotEmpty) 'wolFound': wolFound,
         'os': ?os?.toJson(),
       };
 
@@ -187,6 +220,10 @@ class HostProfile {
       installOpenCommand:
           json['installOpenCommand'] as bool? ?? installOpenCommandDefault,
       jumpHostId: json['jumpHostId'] as String? ?? '',
+      wol: json['wol'] as bool? ?? false,
+      wolAuto: json['wolAuto'] as bool? ?? true,
+      wolMac: json['wolMac'] as String? ?? '',
+      wolFound: json['wolFound'] as String? ?? '',
       os: switch (json['os']) {
         final Map<String, dynamic> os => OsInfo.fromJson(os),
         _ => null,

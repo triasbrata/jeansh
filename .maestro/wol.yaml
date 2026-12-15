@@ -1,0 +1,31 @@
+# Wake-on-LAN (#521): a host that cannot be reached, saved with a MAC and the
+# option on, offers Wake and retry when the connect times out; pressing it
+# shows Waking, and the retries are visible. The packet itself is checked by
+# tools/e2e_wol_android.sh against a listener on the runner (the app is built
+# to send it to 10.0.2.2, not to a broadcast address).
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*wolbox.*'
+    timeout: 20000
+- tapOn: '(?s).*wolbox.*\n.*'
+# A TEST-NET address: nothing answers, the connect times out.
+- extendedWaitUntil:
+    visible: "Wake and retry"
+    timeout: 70000
+- assertVisible: '(?s).*(Timed out reaching the host|Cannot reach the host).*'
+- tapOn: "Wake and retry"
+- extendedWaitUntil:
+    visible: "Waking wolbox.*"
+    timeout: 10000
+# The retry is visible: a second try once the first one has timed out too.
+- extendedWaitUntil:
+    visible: '.*\(try 2\).*'
+    timeout: 70000
+- tapOn: "Cancel"
+- extendedWaitUntil:
+    notVisible: "Waking wolbox.*"
+    timeout: 10000

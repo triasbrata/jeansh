@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
+import '../net/wol.dart';
 import '../session/auth_prompt.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
@@ -94,11 +95,17 @@ Future<bool> connectInSheet(
   required SecretStore secrets,
   required void Function(Uri url) inTab,
   Set<String> taken = const {},
+  WakeHooks wake = const WakeHooks(),
 }) async {
   final kept = await showTuiSheet<bool>(
     context,
     builder: (_) => Flexible(
-      child: _ConnectSheet(session: session, secrets: secrets, taken: taken),
+      child: _ConnectSheet(
+        session: session,
+        secrets: secrets,
+        taken: taken,
+        wake: wake,
+      ),
     ),
   );
   if (kept != true) {
@@ -249,11 +256,13 @@ class _ConnectSheet extends StatefulWidget {
     required this.session,
     required this.secrets,
     required this.taken,
+    required this.wake,
   });
 
   final LiveSession session;
   final SecretStore secrets;
   final Set<String> taken;
+  final WakeHooks wake;
 
   @override
   State<_ConnectSheet> createState() => _ConnectSheetState();
@@ -270,6 +279,14 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   List<TmuxSessionInfo>? _found;
   Completer<String?>? _picked;
 
+  /// Wake-on-LAN: whether this device is on a local network (asked once, for
+  /// a host that can be woken), whether a wake is under way and how many
+  /// connects it has tried, and a Cancel pressed.
+  bool _onLan = false;
+  bool _waking = false;
+  bool _wakeCancelled = false;
+  int _wakeAttempt = 0;
+
   LiveSession get _session => widget.session;
 
   /// Handed a session already disposed — its tab closed while this sheet was
@@ -284,6 +301,13 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       return;
     }
     _session.addListener(_onSessionChanged);
+    if (_session.host.canWake) {
+      unawaited(
+        widget.wake.isOnLan().then((on) {
+          if (mounted) setState(() => _onLan = on);
+        }),
+      );
+    }
     // Its tab closing under the sheet leaves nothing to connect.
     unawaited(
       _session.whenDisposed.then((_) {
@@ -338,6 +362,61 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     // one closed, and so answered yes.
     final navigator = Navigator.of(context);
     route.isCurrent ? navigator.pop(true) : navigator.removeRoute(route, true);
+  }
+
+  /// Pops the sheet answered yes when the session is up.
+  bool _finishIfConnected() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive || !_session.isConnected) return false;
+    final navigator = Navigator.of(context);
+    route.isCurrent ? navigator.pop(true) : navigator.removeRoute(route, true);
+    return true;
+  }
+
+  /// "Wake and retry" (issue #521), pressed by the user: the packet, then the
+  /// connect again for up to the window, until it is up, it fails some other
+  /// way (a refusal says the machine is awake), or Cancel.
+  Future<void> _wakeAndRetry() async {
+    final host = _session.host;
+    setState(() {
+      _waking = true;
+      _wakeCancelled = false;
+      _wakeAttempt = 0;
+    });
+    try {
+      await widget.wake.wake(host.wolMac);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _waking = false);
+      showToast(context, '$e', type: TuiToastType.error);
+      return;
+    }
+    final started = DateTime.now();
+    var resent = started;
+    while (mounted &&
+        !_wakeCancelled &&
+        DateTime.now().difference(started) < widget.wake.window) {
+      setState(() => _wakeAttempt++);
+      await _session.reconnect(
+        secrets: widget.secrets,
+        confirmHostKey: _ask,
+        pickTmux: _pick,
+      );
+      if (!mounted) return;
+      if (_session.isDisposed) return _close();
+      if (_finishIfConnected()) return;
+      if (_wakeCancelled || !isWakeableFailure(_session.error)) break;
+      await Future<void>.delayed(widget.wake.pause);
+      if (DateTime.now().difference(resent) >= widget.wake.resendAfter) {
+        resent = DateTime.now();
+        try {
+          await widget.wake.wake(host.wolMac);
+        } catch (_) {
+          // The first went; the connect goes on trying.
+        }
+      }
+    }
+    if (mounted) setState(() => _waking = false);
   }
 
   Future<bool> _ask(HostKeyCheck check) {
@@ -439,9 +518,39 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                   onPressed: () => Navigator.of(context).pop(false),
                 ),
               ),
-            ] else if (error != null)
+            ] else if (_waking)
+              Padding(
+                key: const ValueKey('waking'),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const TuiSheetLoading(),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Waking ${host.displayName}…'
+                      '${_wakeAttempt > 1 ? ' (try $_wakeAttempt)' : ''}',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    TuiButton(
+                      label: 'Cancel',
+                      logName: 'Cancel wake',
+                      variant: TuiButtonVariant.ghost,
+                      onPressed: () {
+                        _wakeCancelled = true;
+                        setState(() => _waking = false);
+                      },
+                    ),
+                  ],
+                ),
+              )
+            else if (error != null)
               ConnectionError(
                 message: error,
+                onWake: host.canWake && _onLan && isWakeableFailure(error)
+                    ? () => unawaited(_wakeAndRetry())
+                    : null,
                 // A tab brought back after its tmux session went: trying again
                 // finds the same, so it offers a new one.
                 retryLabel: _session.tmuxGone

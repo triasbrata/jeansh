@@ -63,6 +63,7 @@ import 'package:sshbox/src/ui/key_bar.dart'
     show KeyBarController, TerminalKeyBar;
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/net/wol.dart' show normaliseMac;
 import 'package:sshbox/src/ui/chat_page.dart'
     show ChatPage, ContextGauge, FolderPicker;
 import 'package:sshbox/src/files/transfers.dart'
@@ -6964,6 +6965,167 @@ touch '${done.path}'
       await ladeWinRepo(r'C:\tmp\ade-proj\alpha');
       await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
       await ladeWinPanels(tester);
+    },
+  );
+
+  // ---- #521: Wake-on-LAN -------------------------------------------------------
+  // The job's own sshd for the discovery, and a UDP listener of the test's own
+  // that the app's debug-only JEANSH_WOL_TARGET points the packet at, so no
+  // broadcast leaves the runner. Nothing is sent to any other machine.
+  final wolSkip = !Platform.isLinux
+      ? "the job's own sshd is the Linux job's"
+      : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
+            (Platform.environment['JEANSH_E2E_WOL'] ?? '').isEmpty
+      ? "needs the Wake-on-LAN job's sshd and its packet target"
+      : null;
+  const wolPort = 40009;
+
+  Future<HostProfile> wolSaveHost(HostProfile host) async {
+    final secrets = KeystoreSecretStore();
+    final hosts = HostRepository(secrets);
+    await secrets.write(
+      SecretKeys.password(host.id),
+      Platform.environment['SSH_PASSWORD'] ?? 'x',
+    );
+    await hosts.upsert(host);
+    addTearDown(() => hosts.delete(host.id));
+    return host;
+  }
+
+  /// The card the default route leaves by, as the kernel says it.
+  Future<String> wolDefaultMac() async {
+    final route = (await Process.run('ip', ['route', 'show', 'default'])).stdout
+        .toString();
+    final dev = RegExp(r'\bdev\s+(\S+)').firstMatch(route)!.group(1)!;
+    return File('/sys/class/net/$dev/address').readAsStringSync().trim();
+  }
+
+  _test(
+    'wol: a connect to a host finds its MAC, saves it, and the host settings '
+    'show it greyed in until the option is turned on',
+    skip: wolSkip,
+    (tester) async {
+      await wolSaveHost(
+        HostProfile(
+          id: 'e2e-wol-up',
+          label: 'e2e wol up',
+          host: '127.0.0.1',
+          username: Platform.environment['SSH_USER']!,
+        ),
+      );
+      await _launch(tester);
+      await tester.tap(_homeCard('e2e wol up'));
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the shell',
+        timeout: const Duration(seconds: 70),
+      );
+      final want = normaliseMac(await wolDefaultMac())!;
+      final repo = HostRepository(KeystoreSecretStore());
+      await _until(
+        tester,
+        () async =>
+            (await repo.load())
+                .where((h) => h.id == 'e2e-wol-up')
+                .any((h) => h.wolMac.isNotEmpty),
+        'the MAC to be found and saved',
+        timeout: const Duration(seconds: 30),
+      );
+      final saved = (await repo.load()).firstWhere((h) => h.id == 'e2e-wol-up');
+      expect(saved.wolMac, want, reason: "the default route's card");
+      expect(saved.wolFound, isNotEmpty);
+      expect(saved.wol, isFalse, reason: 'on only when the user turns it on');
+      await _closeTabs(tester);
+      await tester.tapAt(
+        tester.getCenter(_homeCard('e2e wol up')),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _textHas('$want · found').evaluate().isNotEmpty,
+        'the found MAC in the host settings',
+      );
+    },
+  );
+
+  _test(
+    'wol: a connect that times out offers Wake and retry, sends nothing until '
+    'it is pressed, then a listener receives the magic packet and the retry '
+    'shows',
+    skip: wolSkip,
+    (tester) async {
+      final listener = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        wolPort,
+      );
+      addTearDown(listener.close);
+      final got = <List<int>>[];
+      listener.listen((e) {
+        if (e == RawSocketEvent.read) {
+          final d = listener.receive();
+          if (d != null) got.add(d.data);
+        }
+      });
+      const mac = 'a8:bb:cc:dd:ee:f0';
+      // A TEST-NET address: nothing answers, so the connect times out.
+      await wolSaveHost(
+        const HostProfile(
+          id: 'e2e-wol-down',
+          label: 'e2e wol down',
+          host: '192.0.2.1',
+          username: 'nobody',
+          wol: true,
+          wolAuto: false,
+          wolMac: mac,
+        ),
+      );
+      await _launch(tester);
+      await tester.tap(_homeCard('e2e wol down'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('wake-retry')).evaluate().isNotEmpty,
+        'Wake and retry after the connect timed out',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(
+        _textHas('Timed out reaching the host').evaluate().isNotEmpty ||
+            _textHas('Cannot reach the host').evaluate().isNotEmpty,
+        isTrue,
+        reason: 'the failure a sleeping machine gives',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(got, isEmpty, reason: 'nothing is sent until it is pressed');
+      await tester.tap(find.byKey(const ValueKey('wake-retry')));
+      await _until(tester, () => got.isNotEmpty, 'the magic packet');
+      final want = [
+        for (var i = 0; i < 6; i++) 0xff,
+        for (var i = 0; i < 16; i++) ...[0xa8, 0xbb, 0xcc, 0xdd, 0xee, 0xf0],
+      ];
+      expect(got.first, want, reason: '6 x FF then the MAC 16 times');
+      expect(find.byKey(const ValueKey('waking')), findsOneWidget);
+      expect(_textHas('Waking e2e wol down').evaluate(), isNotEmpty);
+      // The retry is visible: a second try after the first one timed out.
+      await _until(
+        tester,
+        () => _textHas('(try 2)').evaluate().isNotEmpty,
+        'a second connect try',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.tap(_label('Cancel'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('waking')).evaluate().isEmpty,
+        'Cancel to stop the wake',
+      );
     },
   );
 
