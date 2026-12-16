@@ -4589,15 +4589,9 @@ class ClaudeChat extends ChangeNotifier {
       }
     } finally {
       _trace('closing');
-      // Not waited for: whatever the host does, the message does not stay
-      // "Sending…" behind a close that never answers, and no timer is left
-      // running for a test or a closed tab to find.
-      unawaited(screen.cancel().then<void>((_) {}, onError: (Object _) {}));
-      try {
-        terminal.close();
-      } catch (_) {
-        appLog.add('chat: attach did not close');
-      }
+      await screen.cancel();
+      // The attach goes; the session keeps running either way.
+      terminal.close();
       _trace('closed');
     }
   }
