@@ -243,6 +243,10 @@ void main() {
       'the stage error',
     );
     expect(dbOn(dbHas(r'$nope')), isTrue);
+    // The panel names the failed stage and says what did not run; the green
+    // case above never shows it.
+    expect(dbOn(dbHas('Stage 3 failed')), isTrue);
+    expect(dbOn(find.byKey(const ValueKey('stage-failed'))), isTrue);
     await add(r'{"$limit": 2}', 4);
     await dbUntil(tester, () => dbOn(dbHas('not run')), 'the stage after');
     expect(dbOn(dbHas('→ 2 docs')), isFalse);
