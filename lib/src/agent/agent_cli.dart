@@ -85,6 +85,8 @@ class AgentCommands {
   /// itself, where there is no sh to run [gitProbeCommand]'s script (Windows).
   static String gitProbe(String folder) =>
       '$program gitprobe --cwd ${agentQuote(folder)}';
+  static String gitList(String folder, String dir) =>
+      '$program gitlist --cwd ${agentQuote(folder)} --dir ${agentQuote(dir)}';
   static String gitDiff(String folder, String file) =>
       '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
 

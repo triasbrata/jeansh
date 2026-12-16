@@ -33,6 +33,11 @@ class _Peek {
   final GitFile? git;
   _View view;
 
+  /// A folder: listed, never read as a file. Set at once for a path known to
+  /// be one, and when the host says a path is a directory.
+  bool isDir = false;
+  Future<GitDirListing>? listing;
+
   /// How many edits of the agent's the file had when it was read: more now
   /// is what the banner is for.
   int seenEdits = 0;
@@ -120,7 +125,10 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // A refresh reads the folders again when they are opened.
+    if (widget.git?.loading ?? false) _open.clear();
+    setState(() {});
   }
 
   void _take(PeekRequest? r) {
@@ -139,8 +147,24 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     return null;
   }
 
+  /// The path as git status names it: under the project's folder.
+  String _relative(String path) {
+    final root = widget.root.endsWith('/') ? widget.root : '${widget.root}/';
+    return path.startsWith(root) ? path.substring(root.length) : path;
+  }
+
+  bool _knownDir(String path) {
+    if (path.endsWith('/')) return true;
+    final s = widget.git?.status;
+    if (s == null) return false;
+    final rel = _relative(path);
+    return s.files.any((f) => f.isDir && f.path == rel);
+  }
+
   void _openFile(String path, {int? line}) {
     final change = _changedFor(path);
+    final dir = _knownDir(path);
+    if (dir && path.endsWith('/')) path = path.substring(0, path.length - 1);
     final existing = _peeks.where((p) => p.id == 'file:$path').firstOrNull;
     final peek =
         existing ??
@@ -157,9 +181,28 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         ..line = line
         ..view = _View.full;
     }
+    if (dir) peek.isDir = true;
     _show(peek);
-    widget.onPeeked(path);
+    // Only a file that was read is a recent one: never a folder.
+    if (!peek.isDir && peek.view != _View.full) {
+      widget.onPeeked(path);
+    } else if (!peek.isDir) {
+      final read = peek.full ??= widget.browser.readText(path);
+      unawaited(
+        read.then(
+          (_) {
+            if (mounted && !peek.isDir) widget.onPeeked(path);
+          },
+          onError: (Object e) {
+            if (mounted && _isDirError(e)) setState(() => peek.isDir = true);
+          },
+        ),
+      );
+    }
   }
+
+  static bool _isDirError(Object e) =>
+      e is FileBrowserException && e.message.startsWith('That is a directory');
 
   void _openDiff(GitFile file) {
     final path = resolveAgentPath(file.path, widget.root);
@@ -598,27 +641,121 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                   )
                 : ListView(
                     children: [
-                      for (final f in s.files)
-                        _row(
-                          key: ValueKey('git-${f.path}'),
-                          name: f.name,
-                          dir: _dir(f.path),
-                          lead: f.mark,
-                          onTap: () => _openDiff(f),
-                          trailing: f.untracked
-                              ? const TuiText(
-                                  'new',
-                                  size: 10,
-                                  tone: TuiTextTone.cyan,
-                                )
-                              : _counts(f.added, f.removed),
-                        ),
+                      for (final f in s.files) ...[
+                        if (f.isDir)
+                          ..._folderRows(p, git, f)
+                        else if (f.isSubmodule)
+                          _row(
+                            key: ValueKey('git-${f.path}'),
+                            name: f.name,
+                            dir: _dir(f.path),
+                            lead: f.mark,
+                            onTap: null,
+                            trailing: const TuiText(
+                              'submodule',
+                              size: 10,
+                              tone: TuiTextTone.muted,
+                            ),
+                          )
+                        else
+                          _row(
+                            key: ValueKey('git-${f.path}'),
+                            name: f.name,
+                            dir: _dir(f.path),
+                            lead: f.mark,
+                            onTap: () => _openDiff(f),
+                            trailing: f.untracked
+                                ? const TuiText(
+                                    'new',
+                                    size: 10,
+                                    tone: TuiTextTone.cyan,
+                                  )
+                                : _counts(f.added, f.removed),
+                          ),
+                      ],
                     ],
                   ),
           ),
       ],
     );
   }
+
+  /// The folders of the Git list that are open: their files are read on the
+  /// first tap and again after a Refresh.
+  final _open = <String, Future<GitDirListing>>{};
+
+  /// An untracked folder as a folder, `name/`, that opens inline on a tap to
+  /// the files under it, and a file there peeks.
+  List<Widget> _folderRows(TermulPalette p, AgentGit git, GitFile f) {
+    final listing = _open[f.path];
+    return [
+      _row(
+        key: ValueKey('git-${f.path}'),
+        name: '${f.name}/',
+        dir: _dir(f.path),
+        icon: Icon(
+          listing == null ? Icons.folder_outlined : Icons.folder_open_outlined,
+          size: 14,
+          color: p.muted,
+        ),
+        onTap: () => setState(() {
+          if (listing == null) {
+            _open[f.path] = git.list(f.path);
+          } else {
+            _open.remove(f.path);
+          }
+        }),
+        trailing: const TuiText('new', size: 10, tone: TuiTextTone.cyan),
+      ),
+      if (listing != null)
+        FutureBuilder<GitDirListing>(
+          future: listing,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(34, 2, 12, 6),
+                child: const TuiText(
+                  'Reading the folder…',
+                  size: 11,
+                  tone: TuiTextTone.muted,
+                ),
+              );
+            }
+            if (snap.hasError) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(34, 2, 12, 6),
+                child: TuiText(
+                  '${snap.error}',
+                  size: 11,
+                  tone: TuiTextTone.red,
+                ),
+              );
+            }
+            return _folderFiles(snap.data!);
+          },
+        ),
+    ];
+  }
+
+  Widget _folderFiles(GitDirListing l) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final path in l.files)
+        _row(
+          key: ValueKey('git-file-$path'),
+          name: path.split('/').last,
+          dir: '',
+          indent: 22,
+          onTap: () => _openFile(resolveAgentPath(path, widget.root)),
+        ),
+      if (l.more > 0)
+        Padding(
+          key: const ValueKey('git-more'),
+          padding: const EdgeInsets.fromLTRB(34, 2, 12, 6),
+          child: TuiText('+${l.more} more', size: 11, tone: TuiTextTone.muted),
+        ),
+    ],
+  );
 
   String _dir(String path) {
     final i = path.lastIndexOf('/');
@@ -648,16 +785,22 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     required Key key,
     required String name,
     required String dir,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
     Widget? trailing,
     String? lead,
+    Widget? icon,
+    double indent = 0,
   }) => InkWell(
     key: key,
     onTap: onTap,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: EdgeInsets.fromLTRB(12 + indent, 6, 12, 6),
       child: Row(
         children: [
+          if (icon != null) ...[
+            SizedBox(width: 14, child: icon),
+            const SizedBox(width: 4),
+          ],
           if (lead != null) ...[
             SizedBox(
               width: 14,
@@ -798,6 +941,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
           },
         );
       case _View.full:
+        if (peek.isDir) return _dirView(p, peek);
         peek.full ??= widget.browser.readText(peek.path);
         return FutureBuilder<RemoteText>(
           key: ValueKey('${peek.id}-${identityHashCode(peek.full)}'),
@@ -809,6 +953,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               );
             }
             if (snap.hasError) {
+              if (_isDirError(snap.error!)) return _dirView(p, peek);
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -820,6 +965,49 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
           },
         );
     }
+  }
+}
+
+extension on _AgentRightPanelState {
+  /// A folder's listing in the peek: what git sees under it.
+  Widget _dirView(TermulPalette p, _Peek peek) {
+    final git = widget.git;
+    if (git == null || !git.isRepo) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: TuiText('${peek.name}/ is a folder.', tone: TuiTextTone.muted),
+        ),
+      );
+    }
+    peek.listing ??= git.list(_relative(peek.path));
+    return FutureBuilder<GitDirListing>(
+      key: ValueKey('${peek.id}-dir'),
+      future: peek.listing,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(
+            child: TuiText('Reading the folder…', tone: TuiTextTone.muted),
+          );
+        }
+        if (snap.hasError) {
+          return Center(child: TuiText('${snap.error}', tone: TuiTextTone.red));
+        }
+        final l = snap.data!;
+        if (l.files.isEmpty) {
+          return Center(
+            child: TuiText(
+              '${peek.name}/ has no changed files.',
+              tone: TuiTextTone.muted,
+            ),
+          );
+        }
+        return ListView(
+          key: const ValueKey('peek-folder'),
+          children: [_folderFiles(l)],
+        );
+      },
+    );
   }
 }
 

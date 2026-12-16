@@ -62,6 +62,8 @@ func run(args []string) int {
 		return cmdGitProbe(rest)
 	case "gitdiff":
 		return cmdGitDiff(rest)
+	case "gitlist":
+		return cmdGitList(rest)
 	}
 	return usage()
 }
@@ -76,7 +78,7 @@ func usage() int {
   sleep  --ws W --tab T | --all-idle
   import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   search [--ws W] [--limit N] [--] QUERY
-  gitprobe --cwd DIR | gitdiff --cwd DIR --file F
+  gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
 }
