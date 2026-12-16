@@ -213,13 +213,13 @@ void main() {
     }
 
     await add(r'{"$match": {"status": "done"}}', 1);
-    await dbUntil(tester, () => dbOn(dbHas('→ 30 documents')), 'stage 1');
+    await dbUntil(tester, () => dbOn(dbHas('→ 20+ documents')), 'stage 1');
     await add(r'{"$limit": 5}', 2);
     await dbUntil(tester, () => dbOn(dbHas('→ 5 documents')), 'stage 2');
     expect(dbOn(dbHas('failed')), isFalse);
     expect(dbOn(dbHas('STAGE 2 RESULT')), isTrue);
 
-    // Stage 2 off: it drops out, stage 1 still gives 30.
+    // Stage 2 off: it drops out, stage 1 still gives its 20 (a preview reads 20 at most).
     await dbTap(
       tester,
       find.byKey(const ValueKey('stage-on-1')),
@@ -230,7 +230,7 @@ void main() {
       () => dbOn(dbHas('→ off: left out of the pipeline')),
       'stage 2 off',
     );
-    expect(dbOn(dbHas('→ 30 documents')), isTrue);
+    expect(dbOn(dbHas('→ 20+ documents')), isTrue);
     await dbTap(tester, find.byKey(const ValueKey('stage-on-1')), 'stage 2 on');
     await dbUntil(tester, () => dbOn(dbHas('→ 5 documents')), 'stage 2 on');
     expect(dbOn(dbHas('→ off')), isFalse);
