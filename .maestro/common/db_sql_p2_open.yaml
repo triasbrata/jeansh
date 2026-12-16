@@ -20,12 +20,10 @@ env:
     element: "SQLite.*"
     timeout: 20000
 - tapOn: "SQLite.*"
-- scrollUntilVisible:
-    element: "Host"
-    direction: UP
-    timeout: 20000
+- scroll
 - takeScreenshot: db-add-host
-- tapOn: "Host"
+- tapOn: "Host.*"
+- takeScreenshot: db-add-host-open
 - tapOn: '(?s).*${HOST_LABEL}.*'
 - scrollUntilVisible:
     element: "File on the host"
