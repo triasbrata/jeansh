@@ -20,11 +20,7 @@ env:
     element: "SQLite.*"
     timeout: 20000
 - tapOn: "SQLite.*"
-- scroll
-- takeScreenshot: db-add-host
-- tapOn: "Host.*"
-- takeScreenshot: db-add-host-open
-- tapOn: '(?s).*${HOST_LABEL}.*'
+# The only host is already the one picked.
 - scrollUntilVisible:
     element: "File on the host"
     timeout: 20000
