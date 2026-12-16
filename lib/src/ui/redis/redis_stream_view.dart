@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../db/redis_ops.dart';
 import '../../db/redis_stream.dart';
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
+import '../db_states.dart';
 import '../tui.dart';
 import 'redis_support.dart';
 
@@ -49,6 +50,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
   var _length = 0;
   Object? _entriesError;
   var _loadingEntries = true;
+  var _groupCount = 0;
 
   // Groups.
   List<StreamGroup>? _groups;
@@ -84,10 +86,18 @@ class _RedisStreamViewState extends State<RedisStreamView> {
         start: _starts[_page],
         count: redisStreamPage,
       );
+      var groups = 0;
+      if (page.entries.isEmpty) {
+        // Only the empty state says how many groups keep their place.
+        try {
+          groups = (await widget.ops.streamGroups(widget.keyName)).length;
+        } catch (_) {}
+      }
       if (!mounted || mine != _gen) return;
       setState(() {
         _length = len;
         _entries = page;
+        _groupCount = groups;
       });
     } catch (e) {
       if (mounted && mine == _gen) setState(() => _entriesError = e);
@@ -165,7 +175,10 @@ class _RedisStreamViewState extends State<RedisStreamView> {
           child: Align(
             alignment: Alignment.centerLeft,
             child: TuiTabs(
-              tabs: const ['Entries', 'Consumer groups'],
+              tabs: [
+                'Entries',
+                dbNarrow(context) ? 'Groups' : 'Consumer groups',
+              ],
               index: _tab,
               onChanged: (i) {
                 setState(() => _tab = i);
@@ -183,14 +196,57 @@ class _RedisStreamViewState extends State<RedisStreamView> {
 
   Widget _entriesTab(TermulPalette p) {
     if (_entriesError != null) {
-      return Padding(
+      final msg = '$_entriesError';
+      final wrong = msg.toUpperCase().contains('WRONGTYPE');
+      return Column(
         key: const ValueKey('stream-error'),
-        padding: const EdgeInsets.all(16),
-        child: Text('$_entriesError', style: TextStyle(color: p.red)),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DbErrorBanner(
+            message: msg,
+            action: TuiButton(
+              key: const ValueKey('stream-error-refresh'),
+              label: 'Refresh list',
+              logName: 'Redis stream refresh after error',
+              variant: TuiButtonVariant.ghost,
+              onPressed: widget.onChanged,
+            ),
+          ),
+          Expanded(
+            child: DbStateMessage(
+              icon: Icons.close,
+              error: true,
+              title: wrong
+                  ? '${widget.keyName} changed type'
+                  : 'The entries could not be read',
+              text: wrong
+                  ? 'Someone replaced the key after the list was read. Open '
+                        'it again to see what it is now.'
+                  : 'Check the message above, then try again.',
+              action: wrong
+                  ? null
+                  : TuiButton(
+                      key: const ValueKey('stream-error-retry'),
+                      label: 'Try again',
+                      logName: 'Redis stream retry',
+                      onPressed: _loadEntries,
+                    ),
+            ),
+          ),
+        ],
       );
     }
     final page = _entries;
-    if (page == null) return const Center(child: TuiSpinner());
+    if (page == null) {
+      return KeyedSubtree(
+        key: const ValueKey('stream-loading'),
+        child: DbSkeleton(
+          caption: 'XRANGE ${widget.keyName} - + COUNT $redisStreamPage…',
+          rows: 10,
+        ),
+      );
+    }
+    final narrow = dbNarrow(context);
     final pages = (_length / redisStreamPage).ceil().clamp(1, 1 << 30);
     final columns = <String>[];
     for (final e in page.entries) {
@@ -208,12 +264,18 @@ class _RedisStreamViewState extends State<RedisStreamView> {
       children: [
         Expanded(
           child: page.entries.isEmpty
-              ? Center(
-                  child: Text(
-                    key: const ValueKey('stream-empty'),
-                    'This stream has no entries.',
-                    style: TextStyle(color: p.muted),
-                  ),
+              ? DbStateMessage(
+                  key: const ValueKey('stream-empty'),
+                  icon: Icons.show_chart,
+                  title: '${widget.keyName} has no entries',
+                  text:
+                      'Length 0. Consumer groups keep their last delivered ID '
+                      '($_groupCount group${_groupCount == 1 ? '' : 's'}).',
+                )
+              : narrow
+              ? ListView(
+                  key: const ValueKey('stream-entries'),
+                  children: [for (final e in page.entries) _card(p, mono, e)],
                 )
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -299,6 +361,42 @@ class _RedisStreamViewState extends State<RedisStreamView> {
     );
   }
 
+  /// One entry as a card, for a phone: the ID, then its fields on a line.
+  Widget _card(TermulPalette p, TextStyle mono, StreamEntry e) => Container(
+    key: ValueKey('stream-row-${e.id}'),
+    margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(border: Border.all(color: p.border)),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 6,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(e.id, style: mono)),
+            TuiButton(
+              key: ValueKey('stream-xdel-${e.id}'),
+              label: 'XDEL',
+              logName: 'Redis stream XDEL',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => _send(
+                xdelCommand(widget.keyName, [e.id]),
+                title: 'Delete this entry',
+                typed: e.id,
+              ),
+            ),
+          ],
+        ),
+        Text(
+          [for (final (k, v) in e.fields) '$k $v'].join(' · '),
+          style: mono.copyWith(color: p.muted),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    ),
+  );
+
   Widget _row(
     TermulPalette p,
     TextStyle style,
@@ -378,23 +476,38 @@ class _RedisStreamViewState extends State<RedisStreamView> {
       color: p.text,
     );
     if (_groupsError != null) {
-      return Padding(
+      return Column(
         key: const ValueKey('stream-groups-error'),
-        padding: const EdgeInsets.all(16),
-        child: Text('$_groupsError', style: TextStyle(color: p.red)),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DbErrorBanner(
+            message: '$_groupsError',
+            action: TuiButton(
+              label: 'Try again',
+              logName: 'Redis stream groups retry',
+              variant: TuiButtonVariant.ghost,
+              onPressed: _loadGroups,
+            ),
+          ),
+          const Expanded(child: SizedBox()),
+        ],
       );
     }
     final groups = _groups;
     if (groups == null || _loadingGroups && groups.isEmpty) {
-      return const Center(child: TuiSpinner());
+      return KeyedSubtree(
+        key: const ValueKey('stream-groups-loading'),
+        child: DbSkeleton(caption: 'XINFO GROUPS ${widget.keyName}…', rows: 4),
+      );
     }
     if (groups.isEmpty) {
-      return Center(
-        child: Text(
-          key: const ValueKey('stream-no-groups'),
-          'This stream has no consumer groups.',
-          style: TextStyle(color: p.muted),
-        ),
+      return DbStateMessage(
+        key: const ValueKey('stream-no-groups'),
+        icon: Icons.groups_outlined,
+        title: '${widget.keyName} has no consumer groups',
+        text:
+            'XGROUP CREATE adds one; until then nothing tracks who read '
+            'what.',
       );
     }
     final stuck = _stuck;

@@ -213,9 +213,9 @@ void main() {
     }
 
     await add(r'{"$match": {"status": "done"}}', 1);
-    await dbUntil(tester, () => dbOn(dbHas('→ 20+ documents')), 'stage 1');
+    await dbUntil(tester, () => dbOn(dbHas('→ 20+ docs')), 'stage 1');
     await add(r'{"$limit": 5}', 2);
-    await dbUntil(tester, () => dbOn(dbHas('→ 5 documents')), 'stage 2');
+    await dbUntil(tester, () => dbOn(dbHas('→ 5 docs')), 'stage 2');
     expect(dbOn(dbHas('failed')), isFalse);
     expect(dbOn(dbHas('STAGE 2 RESULT')), isTrue);
 
@@ -227,21 +227,29 @@ void main() {
     );
     await dbUntil(
       tester,
-      () => dbOn(dbHas('→ off: left out of the pipeline')),
+      () => dbOn(dbHas('Off: left out of the pipeline.')),
       'stage 2 off',
     );
-    expect(dbOn(dbHas('→ 20+ documents')), isTrue);
+    expect(dbOn(dbHas('→ 20+ docs')), isTrue);
     await dbTap(tester, find.byKey(const ValueKey('stage-on-1')), 'stage 2 on');
-    await dbUntil(tester, () => dbOn(dbHas('→ 5 documents')), 'stage 2 on');
-    expect(dbOn(dbHas('→ off')), isFalse);
+    await dbUntil(tester, () => dbOn(dbHas('→ 5 docs')), 'stage 2 on');
+    expect(dbOn(dbHas('Off: left out')), isFalse);
 
     // A stage the server refuses: its own error; the one after is not run.
     await add(r'{"$nope": 1}', 3);
-    await dbUntil(tester, () => dbOn(dbHas('→ failed:')), 'the stage error');
+    await dbUntil(
+      tester,
+      () => dbOn(find.byKey(const ValueKey('stage-why-2'))),
+      'the stage error',
+    );
     expect(dbOn(dbHas(r'$nope')), isTrue);
+    // The panel names the failed stage and says what did not run; the green
+    // case above never shows it.
+    expect(dbOn(dbHas('Stage 3 failed')), isTrue);
+    expect(dbOn(find.byKey(const ValueKey('stage-failed'))), isTrue);
     await add(r'{"$limit": 2}', 4);
-    await dbUntil(tester, () => dbOn(dbHas('→ not run')), 'the stage after');
-    expect(dbOn(dbHas('→ 2 documents')), isFalse);
+    await dbUntil(tester, () => dbOn(dbHas('not run')), 'the stage after');
+    expect(dbOn(dbHas('→ 2 docs')), isFalse);
   });
 
   // ---- Redis stream viewer (DB-REDIS-09) -------------------------------------
