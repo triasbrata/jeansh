@@ -163,7 +163,7 @@ class PrefsFavoriteQueries implements FavoriteQueries {
 
   @override
   Future<List<FavoriteQuery>> list(String connectionId) async =>
-      _byName((await _read())[connectionId] ?? const []);
+      _byName([for (final l in (await _read()).values) ...l]);
 
   @override
   Future<FavoriteQuery> add(
