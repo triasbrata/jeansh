@@ -24,6 +24,16 @@ export 'slash_commands.dart';
 /// counted rather than kept.
 const _resultLimit = 4000;
 
+/// A trace of a new chat's attach, in the device log as `e2e-trace`, for the
+/// e2e build alone (--dart-define=JEANSH_E2E_TRACE=true): off, nothing is
+/// printed. Never a word the user typed, only where the attach is.
+const _e2eTrace = bool.fromEnvironment('JEANSH_E2E_TRACE');
+
+void _trace(String what) {
+  if (_e2eTrace) debugPrint('e2e-trace: $what');
+}
+
+
 /// One line of the transcript.
 sealed class ChatEntry {}
 
@@ -3593,6 +3603,7 @@ class ClaudeChat extends ChangeNotifier {
     final held = pid == null && (running || agent.liveWithoutPid);
     if (waitForTranscript) {
       final found = await _awaitTranscript(agent.sessionId);
+      _trace('continue: transcript found=$found');
       if (_disposed || _pickedFrom != agent.sessionId) return;
       if (!found) {
         // Started, and nothing written after every look: said, not left
@@ -3616,6 +3627,7 @@ class ClaudeChat extends ChangeNotifier {
       keepRunning: pid != null,
       wait: waitForTranscript,
     );
+    _trace('continue: history from=${read?.from} carry=${read?.carry.length}');
     if (_disposed) return;
     // The task list, from the session's own store, whatever the history said.
     unawaited(_readTasks());
@@ -4066,6 +4078,7 @@ class ClaudeChat extends ChangeNotifier {
     required List<int> carry,
   }) async {
     if (_disposed) return;
+    _trace('follow: from=$from');
     final CommandChannel channel;
     try {
       channel = await open(
@@ -4097,6 +4110,7 @@ class ClaudeChat extends ChangeNotifier {
   void _onFollowed(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
+    _trace('followed: ${text.length} chars');
     if (text == 'sshbox:ended') {
       _sessionGone = true;
       return;
@@ -4521,6 +4535,7 @@ class ClaudeChat extends ChangeNotifier {
         return _undelivered(said, 'Not typed: ${_draftWhy(agent)}');
       }
       final parts = segments(said.text, paths);
+      _trace('up, ${parts.length} parts');
       // Counted from what the line already shows, and with every
       // `[Image #N]` typed as text: a picture goes on once there is one more
       // than those, never at a count text of the user's own could make.
@@ -4539,6 +4554,7 @@ class ClaudeChat extends ChangeNotifier {
           chips += _anyChip.allMatches(part.keys).length;
         }
       }
+      _trace('typed, line=${inputLine(shown)?.length}');
       await Future<void>.delayed(const Duration(milliseconds: 500));
       // Typed, and the chat has moved on since: not sent with Enter, which
       // would answer in a session nobody is looking at.
@@ -4555,6 +4571,7 @@ class ClaudeChat extends ChangeNotifier {
             '${_draftWhy(agent, meanwhile: true)} It is in its input line at '
             'the terminal.');
       }
+      _trace('writing Enter');
       terminal.write(Uint8List.fromList(const [13]));
       if (!confirm) {
         said.delivery = null;
@@ -4571,9 +4588,11 @@ class ClaudeChat extends ChangeNotifier {
             '`claude attach $id` to see.', transient: true);
       }
     } finally {
+      _trace('closing');
       await screen.cancel();
       // The attach goes; the session keeps running either way.
       terminal.close();
+      _trace('closed');
     }
   }
 

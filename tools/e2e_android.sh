@@ -2354,6 +2354,8 @@ pics() {
   echo "-- chat_images: $step"
   flow chat_images -e "STEP=$step" "$@" || {
     echo "::error::chat_images failed at its '$step' section"
+    echo "the app's attach trace:"
+    adb logcat -d 2>/dev/null | grep -a "e2e-trace" | tail -20 | cut -c1-300
     return 1
   }
 }
@@ -2530,7 +2532,9 @@ chat_images() {
   # the message is entered, so an answer here that the chat never drew is the
   # chat's, and none here is the stand-in's.
   echo "the new session's transcript, its last lines:"
-  sudo tail -n 6 "/home/$SSH_USER/.claude/projects/-home-$SSH_USER/e2e0000a-0000-4000-8000-00000000000a.jsonl" 2>&1 | cut -c1-300
+  # Where the attach process wrote it: under its own folder, whichever it is.
+  sudo find /home /root /tmp -name 'e2e0000a-*.jsonl' -not -path '*/node_modules/*' \
+    -exec tail -n 6 {} + 2>&1 | cut -c1-300
   sudo python3 - "$log" <<'PY' || { echo "::error::step 3 failed"; status=1; }
 import json, sys
 events = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
