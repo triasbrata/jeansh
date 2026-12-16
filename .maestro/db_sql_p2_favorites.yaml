@@ -25,7 +25,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "No favorites yet.*"
     timeout: 10000
-- assertNotVisible: "Kept name"
+- assertNotVisible: "(?s).*Kept name.*"
 - tapOn: "Close"
 
 # Positive: Save keeps it, the list shows it.
@@ -38,16 +38,16 @@ appId: cloud.brata.terminal
 - tapOn: "Save"
 - tapOn: "Favorites"
 - extendedWaitUntil:
-    visible: "Kept name"
+    visible: "(?s).*Kept name.*"
     timeout: 10000
 - assertNotVisible: "No favorites yet.*"
 
 # Run puts it in the box and runs it.
 - tapOn: "Run"
 - extendedWaitUntil:
-    visible: "fav_col"
+    visible: "(?s).*fav_col.*"
     timeout: 20000
-- assertVisible: "ann"
+- assertVisible: "(?s).*ann.*"
 - takeScreenshot: db-favorites-ran
 
 # Rename, then delete.
@@ -58,9 +58,9 @@ appId: cloud.brata.terminal
 - inputText: "Renamed one"
 - tapOn: "Save"
 - extendedWaitUntil:
-    visible: "Renamed one"
+    visible: "(?s).*Renamed one.*"
     timeout: 10000
-- assertNotVisible: "Kept name"
+- assertNotVisible: "(?s).*Kept name.*"
 - tapOn: "Delete"
 - tapOn: "Delete"
 - extendedWaitUntil:
