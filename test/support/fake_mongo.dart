@@ -168,6 +168,8 @@ class FakeMongo {
                     .toList();
               case r'$limit':
                 rows = rows.take(arg as int).toList();
+              case r'$sample':
+                rows = rows.take((arg as Map)['size'] as int).toList();
               case r'$count':
                 rows = [
                   {arg as String: rows.length},

@@ -12,10 +12,16 @@ import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
-import '../../session/terminal_session.dart' show CommandChannel;
+import '../../session/terminal_session.dart'
+    show CommandChannel, resizeTerminalChannel;
 import '../settings_page.dart' show terminalSettings, terminalThemeOf;
 import '../tui.dart';
 import 'agent_dialogs.dart';
+
+/// How long the terminal waits after its view's size last changed before it
+/// tells the pty (a test makes it short).
+@visibleForTesting
+Duration agentTerminalResizeDelay = const Duration(milliseconds: 120);
 
 typedef OpenPty = Future<CommandChannel> Function(
   String command,
@@ -111,8 +117,20 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     }
   }
 
+  (int, int)? _wanted;
+  (int, int)? _sent;
+  Timer? _resizeTimer;
+
+  void _sendSize() {
+    final want = _wanted, channel = _channel;
+    if (want == null || channel == null || want == _sent) return;
+    _sent = want;
+    resizeTerminalChannel(channel, want.$1, want.$2);
+  }
+
   @override
   void dispose() {
+    _resizeTimer?.cancel();
     widget.typeInto?.removeListener(_typeWanted);
     unawaited(_sub?.cancel());
     _channel?.close();
@@ -135,6 +153,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
         return;
       }
       _channel = channel;
+      _sent = (columns, rows);
       final terminal = _terminal!;
       terminal.onOutput = (data) =>
           channel.write(Uint8List.fromList(utf8.encode(data)));
@@ -163,10 +182,18 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     }
     final terminal = _terminal ??= ClipboardTerminal(maxLines: 5000)
       ..onResize = (cols, rows, _, _) {
+        if (cols <= 2 || rows <= 1) return;
         // The pty opens at the size the view first had.
-        if (_channel == null && cols > 2 && rows > 1) {
+        if (_channel == null) {
           unawaited(_connect(cols, rows));
+          return;
         }
+        // Then it follows the view: a dock dragged taller, folded and opened,
+        // maximised, a window resized, a tab shown again. Dragging fires it
+        // often, so the last size alone is sent, a moment after it settles.
+        _wanted = (cols, rows);
+        _resizeTimer?.cancel();
+        _resizeTimer = Timer(agentTerminalResizeDelay, _sendSize);
       };
     return ValueListenableBuilder(
       valueListenable: terminalSettings,

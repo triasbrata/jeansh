@@ -345,3 +345,6 @@ String agentTitleFrom(String prompt) {
   }
   return '';
 }
+
+/// "1 agent", "2 agents": the count with its noun.
+String agentsLabel(int n) => n == 1 ? '1 agent' : '$n agents';

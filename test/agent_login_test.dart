@@ -116,6 +116,29 @@ void main() {
     });
   });
 
+  group('naming the claude', () {
+    test('the version is bare, the name has a path or says Claude Code', () {
+      expect(cleanClaudeVersion('2.1.347 (Claude Code)'), '2.1.347');
+      expect(cleanClaudeVersion('2.1.347'), '2.1.347');
+      expect(cleanClaudeVersion('nonsense'), isNull);
+      expect(cleanClaudeVersion(null), isNull);
+      expect(
+        describeClaude(null, '2.1.347 (Claude Code)'),
+        'Claude Code 2.1.347',
+      );
+      expect(
+        describeClaude('', '2.1.347 (Claude Code)'),
+        'Claude Code 2.1.347',
+      );
+      expect(
+        describeClaude('/opt/homebrew/bin/claude', '2.1.347 (Claude Code)'),
+        '/opt/homebrew/bin/claude · 2.1.347',
+      );
+      expect(describeClaude('/x/claude', null), '/x/claude');
+      expect(describeClaude(null, null), '');
+    });
+  });
+
   group('saving a token', () {
     test('only a plain run of characters is taken', () async {
       Future<CommandChannel> never(String c) => throw StateError('opened');
@@ -195,6 +218,7 @@ void main() {
       OsInfo os, {
       bool failed = true,
       Future<CommandChannel> Function(String command)? openChannel,
+      Map<String, dynamic>? started,
     }) async {
       tester.view
         ..physicalSize = const Size(1200, 900)
@@ -257,6 +281,9 @@ void main() {
           ),
         ),
       );
+      if (started != null) {
+        out.add(utf8.encode('${jsonEncode({'seq': 1, 'ev': started})}\n'));
+      }
       if (failed) {
         out.add(
           utf8.encode('${jsonEncode({'seq': 1, 'ev': _failedAssistant()})}\n'),
@@ -351,6 +378,65 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.text('Could not reach the host to save it.'), findsOneWidget);
       expect(find.textContaining('SECRET'), findsNothing);
+    });
+
+    CommandChannel version(String text) => (
+      output: Stream.value(Uint8List.fromList(utf8.encode(text))),
+      write: (_) {},
+      close: () {},
+    );
+
+    testWidgets('an agent started before the relay recorded a path: Claude '
+        'Code 2.1.347, not the raw "(Claude Code)" in brackets', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const OsInfo(id: 'macos'),
+        started: {
+          'relay': 'started',
+          'claude_version': '2.1.347 (Claude Code)',
+        },
+        openChannel: (c) async => version('2.1.347 (Claude Code)\n'),
+      );
+      expect(
+        find.text('Claude Code 2.1.347 says it is not signed in.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('(Claude Code)'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('claude-version-differs')),
+        findsNothing,
+        reason: 'the same claude would be started again',
+      );
+    });
+
+    testWidgets('with a path: path · version; and when a fresh start would '
+        'run another claude, the card says so', (tester) async {
+      await pump(
+        tester,
+        const OsInfo(id: 'macos'),
+        started: {
+          'relay': 'started',
+          'claude_path': '/opt/homebrew/bin/claude',
+          'claude_version': '2.1.347 (Claude Code)',
+        },
+        openChannel: (c) async => version('2.1.350 (Claude Code)\n'),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.text(
+          '/opt/homebrew/bin/claude · 2.1.347 says it is not signed in.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Started with 2.1.347; Retry restarts with the current claude (2.1.350).',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a Linux host: Sign in types claude, and no keychain', (

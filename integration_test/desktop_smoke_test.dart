@@ -5263,8 +5263,17 @@ touch '${done.path}'
         '2',
         reason: 'the other project has its own tmux session',
       );
-      await tester.tap(find.byTooltip('Close'));
-      await tester.pump(const Duration(seconds: 2));
+      // The window closes the way any window does (there is no ✕ on the bar);
+      // here, as a page over Home, by its route.
+      for (var i = 0; i < 4 && adeWorkspaceView().evaluate().isNotEmpty; i++) {
+        final page = find.byType(AgentWindowPage);
+        final nav = page.evaluate().isNotEmpty
+            ? Navigator.of(tester.element(page.first))
+            : tester.state<NavigatorState>(find.byType(Navigator).first);
+        debugPrint('ade close: pop $i, can pop ${nav.canPop()}');
+        await nav.maybePop();
+        await tester.pump(const Duration(seconds: 1));
+      }
       expect(adeWorkspaceView(), findsNothing);
       expect(
         await adeSh('$tmux ls'),
@@ -5276,6 +5285,50 @@ touch '${done.path}'
         isNot('0'),
         reason: 'the agent keeps running',
       );
+    },
+  );
+
+  // The pane follows the dock: tmux's window is as tall as the terminal view,
+  // whatever made the view taller (here Ctrl+Shift+J, which maximizes it).
+  _test(
+    'agent mode: a terminal made taller gives its tmux window more rows, and '
+    'back',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const tmux = 'env -u TMUX_TMPDIR tmux';
+      Future<int> rows() async {
+        final out = await adeSh(
+          "$tmux display-message -p -t \"\$($tmux ls -F '#{session_name}' | "
+          "grep ^ade_ | head -1)\" '#{window_height}'",
+        );
+        return int.tryParse(out.trim()) ?? 0;
+      }
+
+      var before = 0;
+      for (var i = 0; i < 40 && before == 0; i++) {
+        before = await rows();
+        if (before == 0) await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(before, greaterThan(2), reason: 'no tmux window to measure');
+      await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
+      var tall = before;
+      for (var i = 0; i < 40 && tall <= before; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        tall = await rows();
+      }
+      expect(
+        tall,
+        greaterThan(before),
+        reason: 'tmux still has $before rows after the terminal grew',
+      );
+      await tester.tap(_label('Show conversation'));
+      var back = tall;
+      for (var i = 0; i < 40 && back >= tall; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        back = await rows();
+      }
+      expect(back, lessThan(tall), reason: 'and back when it shrank');
     },
   );
 
@@ -5777,6 +5830,29 @@ touch '${done.path}'
         findsNothing,
         reason: 'the warning is gone with the folder',
       );
+    },
+  );
+
+  // The agent's own init event lists its slash commands, and "/" in the box
+  // shows them (the fake claude lists compact, clear, login, model and two
+  // skills): the dialogs and /login are not offered.
+  _test(
+    'agent mode: / in the agent box lists the commands of its session',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        '/',
+      );
+      await adeWait(tester, find.text('/deploy-check'), 'the slash menu');
+      expect(find.text('/compact'), findsOneWidget);
+      expect(find.text('/release-notes'), findsOneWidget);
+      expect(find.text('/model'), findsNothing);
+      expect(find.text('/login'), findsNothing);
     },
   );
 
@@ -6543,7 +6619,7 @@ touch '${done.path}'
       await ladeForgetConsent();
       await adeLaunch(tester);
       // The hint is not on Home, nor is anything installed yet.
-      expect(find.textContaining('Open from other devices'), findsNothing);
+      expect(find.byKey(const ValueKey('other-devices-info')), findsNothing);
       expect(await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'), contains('No such file'));
       await ladeOpen(tester);
       expect(ladeConsent(), findsOneWidget);
@@ -6560,7 +6636,11 @@ touch '${done.path}'
         contains('"version":"1.2.3"'),
         reason: 'the real agent, in the same place a server has it',
       );
-      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('other-devices-info')),
+        findsOneWidget,
+        reason: 'the info icon beside the status chip',
+      );
       await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
       await adeSend(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
@@ -6745,7 +6825,11 @@ touch '${done.path}'
       );
       final version = await Process.run(ladeWinExe, ['version']);
       expect('${version.stdout}', contains('"version":"1.2.3"'));
-      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('other-devices-info')),
+        findsOneWidget,
+        reason: 'the info icon beside the status chip',
+      );
       // No tmux here, so no terminal dock.
       expect(find.byType(AgentTerminalDock), findsNothing);
       try {
