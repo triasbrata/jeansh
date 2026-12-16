@@ -13,6 +13,8 @@ class GitFile {
     required this.unstaged,
     this.untracked = false,
     this.conflicted = false,
+    this.isDir = false,
+    this.isSubmodule = false,
     this.added,
     this.removed,
   });
@@ -28,6 +30,13 @@ class GitFile {
   final String? unstaged;
   final bool untracked;
   final bool conflicted;
+
+  /// An untracked folder, which status shows collapsed as `dir/`: not a file
+  /// to open, but a folder to list.
+  final bool isDir;
+
+  /// A submodule: shown as one, never opened.
+  final bool isSubmodule;
 
   /// Lines added and removed against HEAD, staged and unstaged together;
   /// null for a binary file or an untracked one, which have no diff yet.
@@ -50,6 +59,8 @@ class GitFile {
     unstaged: unstaged,
     untracked: untracked,
     conflicted: conflicted,
+    isDir: isDir,
+    isSubmodule: isSubmodule,
     added: a,
     removed: r,
   );
@@ -125,6 +136,7 @@ GitStatus parseGitStatus(String status, {String numstat = ''}) {
           path: _unquote(f.sublist(8).join(' ')),
           staged: _side(xy[0]),
           unstaged: _side(xy[1]),
+          isSubmodule: f[2].startsWith('S'),
         ),
       );
     } else if (line.startsWith('2 ')) {
@@ -154,12 +166,15 @@ GitStatus parseGitStatus(String status, {String numstat = ''}) {
         ),
       );
     } else if (line.startsWith('? ')) {
+      final raw = _unquote(line.substring(2));
+      final dir = raw.endsWith('/');
       files.add(
         GitFile(
-          path: _unquote(line.substring(2)),
+          path: dir ? raw.substring(0, raw.length - 1) : raw,
           staged: null,
           unstaged: null,
           untracked: true,
+          isDir: dir,
         ),
       );
     }
@@ -246,6 +261,31 @@ String gitDiffCommand(String folder, String file) =>
     r'HEAD -- "$2" 2>&1 | head -c 400000'
     "' sh ${agentQuote(folder)} ${agentQuote(file)}";
 
+/// What the host runs to list what git status finds under [dir], one path a
+/// line (`status --porcelain -uall`), at most 1000 lines.
+String gitListCommand(String folder, String dir) =>
+    "sh -c '$_cdFolder"
+    r'cd "$d" 2>/dev/null || exit 1; '
+    r'git -c core.quotePath=false status --porcelain -uall -- "$2" '
+    r'2>/dev/null | head -n 1000'
+    "' sh ${agentQuote(folder)} ${agentQuote(dir)}";
+
+/// The paths in [gitListCommand]'s answer.
+List<String> parseGitList(String out) => [
+  for (final line in out.split('\n'))
+    if (line.length > 3) _unquote(line.substring(3)),
+];
+
+/// What a folder holds, as the Git panel lists it: the first [maxGitList]
+/// paths and how many more there are.
+class GitDirListing {
+  const GitDirListing(this.files, this.more);
+  final List<String> files;
+  final int more;
+}
+
+const maxGitList = 200;
+
 typedef GitRun = Future<String> Function(String command);
 
 /// The git state of one project's folder, read from the host. Null [status]
@@ -286,6 +326,22 @@ class AgentGit extends ChangeNotifier {
     probed = true;
     loading = false;
     notifyListeners();
+  }
+
+  /// The files git status finds under the folder [dir], capped at
+  /// [maxGitList] with a count of the rest.
+  Future<GitDirListing> list(String dir) async {
+    final all = parseGitList(
+      await _run(
+        windows
+            ? AgentCommands.gitList(folder, dir)
+            : gitListCommand(folder, dir),
+      ),
+    );
+    return GitDirListing(
+      all.take(maxGitList).toList(),
+      all.length > maxGitList ? all.length - maxGitList : 0,
+    );
   }
 
   /// The diff of one file against HEAD, as text.

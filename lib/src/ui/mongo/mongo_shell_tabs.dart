@@ -278,39 +278,163 @@ class _MongoAggregateState extends State<MongoAggregate> {
     return null;
   }
 
-  Widget _status(int i, TermulPalette p) {
+  /// What the header says of a stage: its size, or why it has none.
+  (String, Color) _headline(int i, TermulPalette p) {
     final v = _previews[i];
-    final (text, color) = switch (v.kind) {
-      _PreviewKind.waiting || _PreviewKind.running => ('→ reading…', p.muted),
-      _PreviewKind.ok =>
+    return switch (v.kind) {
+      _PreviewKind.waiting || _PreviewKind.running => ('→ …', p.muted),
+      _PreviewKind.ok => (
         v.docs.length >= mongoPreviewLimit
-            ? ('→ $mongoPreviewLimit+ documents', p.muted)
-            : (
-                '→ ${v.docs.length} document${v.docs.length == 1 ? '' : 's'}',
-                p.muted,
-              ),
-      _PreviewKind.error => ('→ failed: ${v.message}', p.red),
-      _PreviewKind.off => ('→ off: left out of the pipeline', p.dim),
-      _PreviewKind.notRun => (
-        '→ not run${v.message == null ? '' : ': ${v.message}'}',
-        p.dim,
+            ? '→ $mongoPreviewLimit+ docs'
+            : '→ ${v.docs.length} doc${v.docs.length == 1 ? '' : 's'}',
+        p.muted,
       ),
-      _PreviewKind.writes => (
-        '→ writes: not previewed, it only runs with Run',
-        p.yellow,
-      ),
+      _PreviewKind.error => ('error', p.red),
+      _PreviewKind.off => ('off', p.dim),
+      _PreviewKind.notRun => ('not run', p.dim),
+      _PreviewKind.writes => ('writes', p.yellow),
     };
-    return InkWell(
-      key: ValueKey('stage-status-$i'),
-      onTap: () => setState(() => _selected = i),
-      child: Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 2),
-        child: Text(text, style: TextStyle(color: color, fontSize: 12)),
+  }
+
+  static String _operator(String text) =>
+      RegExp(r'\$[A-Za-z]+').firstMatch(text)?.group(0) ?? '';
+
+  /// One stage as a card: its number, operator and size, the on/off switch,
+  /// the JSON to edit and, under it, why it failed or did not run.
+  Widget _card(
+    int i,
+    TextEditingController c,
+    ({List<JsonProblem?> problems, Map<String, Object?>? command}) read,
+    TermulPalette p,
+  ) {
+    final v = _previews[i];
+    final (head, headColor) = _headline(i, p);
+    final failed = v.kind == _PreviewKind.error;
+    final why = switch (v.kind) {
+      _PreviewKind.error => v.message,
+      _PreviewKind.notRun => v.message,
+      _PreviewKind.writes => 'Writes: not previewed, it only runs with Run.',
+      _PreviewKind.off => 'Off: left out of the pipeline.',
+      _ => null,
+    };
+    return Container(
+      key: ValueKey('stage-$i'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: _on[i] ? null : p.panel,
+        border: Border.all(color: failed ? p.red : p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  key: ValueKey('stage-status-$i'),
+                  onTap: () => setState(() => _selected = i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '${i + 1}  ',
+                            style: TextStyle(color: p.muted),
+                          ),
+                          TextSpan(
+                            text: _operator(c.text),
+                            style: TextStyle(color: p.magenta),
+                          ),
+                          TextSpan(
+                            text: '   $head',
+                            style: TextStyle(color: headColor, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                      style: TextStyle(
+                        fontFamily: TermulFonts.mono,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: _on[i]
+                    ? 'Stage ${i + 1} is on: tap to leave it out'
+                    : 'Stage ${i + 1} is off: tap to put it back',
+                child: TuiSwitch(
+                  key: ValueKey('stage-on-$i'),
+                  value: _on[i],
+                  logName: 'Mongo stage on or off',
+                  onChanged: (v) {
+                    _on[i] = v;
+                    _changed();
+                  },
+                ),
+              ),
+              const SizedBox(width: 4),
+              TuiButton(
+                label: '✕',
+                logName: 'Remove stage',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () {
+                  _stages.removeAt(i).dispose();
+                  _focuses.removeAt(i).dispose();
+                  _on.removeAt(i);
+                  _previews.removeAt(i);
+                  _selected = null;
+                  _changed();
+                },
+              ),
+            ],
+          ),
+          TuiField(
+            label: 'Stage ${i + 1}',
+            controller: c,
+            focusNode: _focuses[i],
+            hint: r'{"$match": {}}',
+            minLines: 2,
+            maxLines: 5,
+            autocorrect: false,
+            enableSuggestions: false,
+            errorText: read.problems[i]?.toString(),
+            onChanged: (_) {
+              _lastEdited = i;
+              _changed();
+            },
+          ),
+          if (read.problems[i] != null && c.text.trim().isNotEmpty)
+            MongoProblemSnippet(text: c.text, problem: read.problems[i]!),
+          if (why != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                why,
+                key: ValueKey('stage-why-$i'),
+                style: TextStyle(
+                  color: failed ? p.red : p.muted,
+                  fontSize: 12,
+                  fontFamily: TermulFonts.mono,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _panel(TermulPalette p) {
+  /// The nearest stage before [i] that gave documents.
+  int? _lastGood(int i) {
+    for (var j = i - 1; j >= 0; j--) {
+      if (_previews[j].kind == _PreviewKind.ok) return j;
+    }
+    return null;
+  }
+
+  Widget _panel(TermulPalette p, bool narrow) {
     final i = _shownStage;
     final mono = TextStyle(
       fontFamily: TermulFonts.mono,
@@ -330,7 +454,11 @@ class _MongoAggregateState extends State<MongoAggregate> {
         spacing: 4,
         children: [
           Text(
-            i == null ? 'STAGE RESULT' : 'STAGE ${i + 1} RESULT',
+            i == null
+                ? 'STAGE RESULT'
+                : narrow && _previews[i].kind == _PreviewKind.ok
+                ? 'OUTPUT · SAMPLE ${_previews[i].docs.length}'
+                : 'STAGE ${i + 1} RESULT',
             key: const ValueKey('stage-preview-title'),
             style: TextStyle(color: p.green, fontSize: 11, letterSpacing: 1),
           ),
@@ -355,9 +483,21 @@ class _MongoAggregateState extends State<MongoAggregate> {
                             Text('…', style: mono),
                         ],
                       ),
-              _PreviewKind.error => Text(
-                _previews[i].message ?? 'Failed',
-                style: mono.copyWith(color: p.red),
+              _PreviewKind.error => Column(
+                key: const ValueKey('stage-failed'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 6,
+                children: [
+                  Text(
+                    'Stage ${i + 1} failed',
+                    style: mono.copyWith(color: p.red),
+                  ),
+                  Text(
+                    'Stages after it did not run. Fix the stage'
+                    '${_lastGood(i) == null ? '' : '; the output of stage ${_lastGood(i)! + 1} is still shown in its card (${_headline(_lastGood(i)!, p).$1.replaceFirst('→ ', '')})'}.',
+                    style: TextStyle(color: p.muted, fontSize: 12.5),
+                  ),
+                ],
               ),
               _ => Text('Nothing to show for this stage.', style: mono),
             },
@@ -408,7 +548,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
             if (_stages.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: _panel(p),
+                child: _panel(p, true),
               ),
           ],
         ),
@@ -424,7 +564,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
             width: 360,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(0, 20, 12, 8),
-              child: _panel(p),
+              child: _panel(p, false),
             ),
           ),
         ],
@@ -463,80 +603,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
                       style: TextStyle(color: p.muted, fontSize: 12),
                     ),
                   ),
-                for (final (i, c) in _stages.indexed)
-                  Padding(
-                    key: ValueKey('stage-$i'),
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TuiField(
-                                label: 'Stage ${i + 1}',
-                                controller: c,
-                                focusNode: _focuses[i],
-                                hint: r'{"$match": {}}',
-                                minLines: 2,
-                                maxLines: 5,
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                errorText: read.problems[i]?.toString(),
-                                onChanged: (_) {
-                                  _lastEdited = i;
-                                  _changed();
-                                },
-                              ),
-                              if (read.problems[i] != null &&
-                                  c.text.trim().isNotEmpty)
-                                MongoProblemSnippet(
-                                  text: c.text,
-                                  problem: read.problems[i]!,
-                                ),
-                              _status(i, p),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 22, left: 6),
-                          child: Column(
-                            spacing: 6,
-                            children: [
-                              Tooltip(
-                                message: _on[i]
-                                    ? 'Stage ${i + 1} is on: tap to leave it out'
-                                    : 'Stage ${i + 1} is off: tap to put it back',
-                                child: TuiSwitch(
-                                  key: ValueKey('stage-on-$i'),
-                                  value: _on[i],
-                                  logName: 'Mongo stage on or off',
-                                  onChanged: (v) {
-                                    _on[i] = v;
-                                    _changed();
-                                  },
-                                ),
-                              ),
-                              TuiButton(
-                                label: '✕',
-                                logName: 'Remove stage',
-                                variant: TuiButtonVariant.ghost,
-                                onPressed: () {
-                                  _stages.removeAt(i).dispose();
-                                  _focuses.removeAt(i).dispose();
-                                  _on.removeAt(i);
-                                  _previews.removeAt(i);
-                                  _selected = null;
-                                  _changed();
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                for (final (i, c) in _stages.indexed) _card(i, c, read, p),
               ],
             ),
           ),

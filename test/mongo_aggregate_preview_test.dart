@@ -24,8 +24,9 @@ Finder _stage(int n) => find.descendant(
 
 Future<void> _open(WidgetTester t, FakeMongo fake, {Size? size}) async {
   SharedPreferences.setMockInitialValues({});
-  await t.binding.setSurfaceSize(size ?? const Size(1300, 1000));
-  addTearDown(() => t.binding.setSurfaceSize(null));
+  t.view.physicalSize = size ?? const Size(1300, 1100);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -83,8 +84,8 @@ void main() {
     await _add(t, r'{"$match": {"status": "done"}}');
     await _add(t, r'{"$limit": 3}');
     await _settle(t);
-    expect(find.text('→ 15 documents'), findsOneWidget);
-    expect(find.text('→ 3 documents'), findsOneWidget);
+    expect(find.textContaining('→ 15 docs'), findsOneWidget);
+    expect(find.textContaining('→ 3 docs'), findsOneWidget);
     // Each preview was the pipeline up to that stage, with a limit of 20.
     final sent = _previews(fake);
     expect((sent.first['pipeline'] as List), hasLength(2));
@@ -127,8 +128,11 @@ void main() {
     fake.log.clear();
     await t.tap(find.byKey(const ValueKey('stage-on-1')));
     await _settle(t);
-    expect(find.text('→ off: left out of the pipeline'), findsOneWidget);
-    expect(find.text('→ 15 documents'), findsOneWidget);
+    expect(
+      find.textContaining('Off: left out of the pipeline.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('→ 15 docs'), findsOneWidget);
     // The one stage left is previewed alone: 15 done orders, 20 at most.
     final sent = _previews(fake);
     expect(sent, hasLength(1));
@@ -143,8 +147,8 @@ void main() {
     expect(run, hasLength(1));
     await t.tap(find.byKey(const ValueKey('stage-on-1')));
     await _settle(t);
-    expect(find.text('→ 3 documents'), findsOneWidget);
-    expect(find.text('→ off: left out of the pipeline'), findsNothing);
+    expect(find.textContaining('→ 3 docs'), findsOneWidget);
+    expect(find.textContaining('Off: left out of the pipeline.'), findsNothing);
   });
 
   testWidgets('a failing stage shows its error, and the stages after it are '
@@ -155,17 +159,27 @@ void main() {
     await _add(t, r'{"$nope": 1}');
     await _add(t, r'{"$limit": 3}');
     await _settle(t);
-    expect(find.text('→ 15 documents'), findsOneWidget);
-    expect(find.textContaining('→ failed: '), findsOneWidget);
+    expect(find.textContaining('→ 15 docs'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stage-why-1')), findsOneWidget);
     expect(find.textContaining(r'no stage $nope'), findsWidgets);
-    expect(find.text('→ not run'), findsOneWidget);
+    expect(find.textContaining('not run'), findsOneWidget);
     // The failing stage's own panel carries the error text.
     await t.tap(find.byKey(const ValueKey('stage-status-1')));
     await t.pumpAndSettle();
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('stage-preview')),
-        matching: find.textContaining(r'no stage $nope'),
+        matching: find.text('Stage 2 failed'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('stage-failed')),
+        matching: find.textContaining(
+          'Stages after it did not run. Fix the stage; the output of stage 1 '
+          'is still shown in its card (15 docs).',
+        ),
       ),
       findsOneWidget,
     );
@@ -181,7 +195,7 @@ void main() {
     await _add(t, r'{"$match": {}}');
     await _add(t, r'{"$out": "copy"}');
     await _settle(t);
-    expect(find.textContaining('writes: not previewed'), findsOneWidget);
+    expect(find.textContaining('Writes: not previewed'), findsOneWidget);
     // Nothing was written by previewing: no collection "copy".
     expect(fake.data['shop']!.containsKey('copy'), isFalse);
     expect(
@@ -202,10 +216,11 @@ void main() {
     await _add(t, r'{"$limit": 3}');
     await _settle(t);
     expect(
-      find.text('→ not run: this stage does not read yet'),
-      findsOneWidget,
+      t.widget<Text>(find.byKey(const ValueKey('stage-why-0'))).data,
+      'this stage does not read yet',
     );
-    expect(find.text('→ not run'), findsOneWidget);
+    // Both cards say they did not run.
+    expect(find.textContaining('not run'), findsNWidgets(2));
     expect(_previews(fake), isEmpty);
   });
 
@@ -215,10 +230,25 @@ void main() {
     await _add(t, r'{"$match": {"status": "done"}}');
     await _settle(t);
     expect(find.byKey(const ValueKey('stage-preview')), findsOneWidget);
-    expect(find.text('→ 15 documents'), findsOneWidget);
+    expect(find.textContaining('→ 15 docs'), findsOneWidget);
     final panel = t.getTopLeft(find.byKey(const ValueKey('stage-preview')));
     final card = t.getTopLeft(find.byKey(const ValueKey('stage-0')));
     expect(panel.dy, greaterThan(card.dy));
     expect(panel.dx, lessThan(300));
+    // The phone's panel is the output of the stage, by its sample size, and
+    // the card's header names the operator and the size.
+    expect(
+      t.widget<Text>(find.byKey(const ValueKey('stage-preview-title'))).data,
+      'OUTPUT · SAMPLE 15',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('stage-status-0')),
+        matching: find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().contains(r'$match'),
+        ),
+      ),
+      findsOneWidget,
+    );
   });
 }

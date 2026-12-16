@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../telemetry/app_log.dart';
+import '../ui/tab_order.dart';
 
 /// Where an Agent mode window keeps its agent tabs.
 enum AgentTabsPlace {
@@ -40,14 +40,22 @@ enum AgentTerminalSize {
 /// between its two sections. Per device, a local preference, apart from the
 /// main tab strip's own position. A phone ignores both.
 class AgentLayoutSetting extends ChangeNotifier {
-  static const _placeKey = 'sshbox.agent.tabs.place';
+  AgentLayoutSetting() {
+    // The window follows the app's own Tab position: no second switch to
+    // disagree with it, and no reopening when it changes.
+    tabPosition.addListener(notifyListeners);
+  }
+
   static const _splitKey = 'sshbox.agent.tabs.split';
 
   /// Narrower than this the window keeps the drawer and the tabs row.
   static const double narrowBelow = 600;
 
-  AgentTabsPlace _place = AgentTabsPlace.top;
-  AgentTabsPlace get place => _place;
+  /// The app's Tab position, as an Agent window reads it: Left and Right put
+  /// the agents in the left column under the workspaces, Top keeps the strip.
+  AgentTabsPlace get place => tabPosition.value == TabPosition.top
+      ? AgentTabsPlace.top
+      : AgentTabsPlace.side;
 
   /// The share of the column the WORKSPACES section takes, 0.15 to 0.85.
   double _split = 0.5;
@@ -152,10 +160,6 @@ class AgentLayoutSetting extends ChangeNotifier {
     _loaded = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final name = prefs.getString(_placeKey);
-      _place =
-          AgentTabsPlace.values.where((p) => p.name == name).firstOrNull ??
-          AgentTabsPlace.top;
       _split = (prefs.getDouble(_splitKey) ?? 0.5).clamp(0.15, 0.85);
       final panel = prefs.getString(_panelKey);
       _panel =
@@ -183,15 +187,10 @@ class AgentLayoutSetting extends ChangeNotifier {
     }
   }
 
-  Future<void> choose(AgentTabsPlace place) async {
-    _place = place;
-    notifyListeners();
-    appLog.add('setting agent tabs ${place.name}');
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_placeKey, place.name);
-    } catch (_) {}
-  }
+  /// Sets the app's Tab position: Side is Left.
+  Future<void> choose(AgentTabsPlace place) => tabPosition.choose(
+    place == AgentTabsPlace.side ? TabPosition.left : TabPosition.top,
+  );
 
   /// Follows a drag of the divider; [save] once it ends.
   void drag(double fraction) {
@@ -208,7 +207,7 @@ class AgentLayoutSetting extends ChangeNotifier {
 
   @visibleForTesting
   void reset() {
-    _place = AgentTabsPlace.top;
+    tabPosition.value = TabPosition.top;
     _split = 0.5;
     _panel = AgentPanelState.normal;
     _panelWidth = 300;
