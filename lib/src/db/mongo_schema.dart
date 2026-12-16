@@ -37,7 +37,7 @@ class SchemaField {
   /// otherwise.
   final List<SchemaSegment> values;
 
-  int get missing => sampled - present;
+  int get missing => 0;
 
   double share(int count) => sampled == 0 ? 0 : count / sampled;
 
