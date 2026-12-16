@@ -60,6 +60,19 @@ class DropIndex extends DdlChange {
   final String name;
 }
 
+/// One line for a pending change, as the list of them reads.
+String ddlLabel(DdlChange c) => switch (c) {
+  AddColumn() =>
+    'Add column ${c.name} ${c.type}${c.nullable ? '' : ' not null'}'
+        '${c.defaultValue.trim().isEmpty ? '' : ' default ${c.defaultValue.trim()}'}',
+  DropColumn() => 'Drop column ${c.name}',
+  RenameColumn() => 'Rename column ${c.from} → ${c.to}',
+  ChangeType() => 'Change ${c.column} to ${c.type}',
+  AddIndex() =>
+    'Add ${c.unique ? 'unique ' : ''}index ${c.name} on (${c.columns.join(', ')})',
+  DropIndex() => 'Drop index ${c.name}',
+};
+
 /// What a list of changes comes to for one engine.
 class DdlPlan {
   const DdlPlan({
