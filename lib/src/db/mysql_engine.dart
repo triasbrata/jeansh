@@ -130,6 +130,7 @@ class MysqlEngine implements SqlEngine {
             nullable: nullable == 'YES',
             defaultValue: _default(fallback, extra ?? '', nullable == 'YES'),
             primaryKey: key == 'PRI',
+            extra: extra ?? '',
           ),
       ],
       // The primary key leads, as the Structure view lists it.

@@ -10,14 +10,17 @@ import '../../db/row_json.dart';
 import '../../db/safety/risk.dart' as risk show SqlDialect;
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../../db/sql_browse.dart';
+import '../../db/sql_ddl.dart';
 import '../../db/sql_complete.dart' show sqlKeywords, wordAt;
 import '../../db/sql_engine.dart';
+import '../../db/wire.dart' show DbException;
 import '../../telemetry/app_log.dart';
 import '../db_cell_editor.dart';
 import '../text_size.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'sql_export_dialog.dart';
+import 'structure_dialogs.dart';
 
 /// The SQL browser for one table at a time, on any relational [SqlEngine]:
 /// its rows a page at a time under a filter bar and a header sort, edited in
@@ -96,6 +99,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   final _conds = <_Cond>[_Cond()];
   var _any = false;
 
+  /// Structure changes waiting to be applied, in the order they were made.
+  final _ddl = <DdlChange>[];
+
   /// The Raw filter: a WHERE expression typed as it is, in place of the
   /// builder's rows.
   var _raw = false;
@@ -138,6 +144,19 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   /// so. Asked before every read of other rows: a page, a sort, a filter,
   /// another table, a reconnect, the tab's close.
   Future<bool> mayDrop() async {
+    if (_ddl.isNotEmpty && mounted) {
+      final go = await showTuiConfirmDialog(
+        context,
+        title: 'unsaved',
+        message:
+            'Discard ${_ddl.length} structure change${_ddl.length == 1 ? '' : 's'}?',
+        detail: 'They were never applied to the database.',
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+      );
+      if (!go || !mounted) return false;
+      setState(_ddl.clear);
+    }
     final changes = _changes;
     if (changes == null || changes.isEmpty || !mounted) return true;
     final go = await showTuiConfirmDialog(
@@ -668,6 +687,16 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   ? _structure(view, p)
                   : _dataArea(view, p),
             ),
+            if (_tab == _Tab.structure && _ddl.isNotEmpty)
+              TuiPendingBar(
+                message:
+                    '${_ddl.length} structure change${_ddl.length == 1 ? '' : 's'}',
+                busy: _running,
+                saveLabel: 'Apply',
+                onPreview: _previewDdl,
+                onDiscard: () => setState(_ddl.clear),
+                onSave: _applyDdl,
+              ),
             if (_tab == _Tab.data && changes != null && !changes.isEmpty)
               TuiPendingBar(
                 message: _count(changes.count)
@@ -1285,7 +1314,13 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         ),
       );
     }
-    Widget section(String title, List<String> heads, List<List<String>> rows) {
+    Widget section(
+      String title,
+      List<String> heads,
+      List<List<String>> rows, {
+      void Function(int row, Offset at)? onRowMenu,
+      Key? key,
+    }) {
       final widths = [
         for (var c = 0; c < heads.length; c++)
           ((rows
@@ -1313,7 +1348,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           SizedBox(
             height: 40.0 + 34 * (rows.isEmpty ? 1 : rows.length),
             child: TuiDataGrid(
+              key: key,
               readOnly: true,
+              onRowMenu: onRowMenu,
               minColumnWidth: 80,
               columns: [
                 for (var c = 0; c < heads.length; c++)
@@ -1344,14 +1381,74 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: TuiButton(
-                label: 'DDL',
-                logName: 'DDL',
-                variant: TuiButtonVariant.ghost,
-                onPressed: () => _showDdl(info),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  TuiButton(
+                    label: 'DDL',
+                    logName: 'DDL',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: () => _showDdl(info),
+                  ),
+                  TuiButton(
+                    label: 'Column',
+                    prefix: '+',
+                    logName: 'Add column',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _addColumn,
+                  ),
+                  TuiButton(
+                    label: 'Index',
+                    prefix: '+',
+                    logName: 'Add index',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _addIndex,
+                  ),
+                ],
               ),
             ),
           ),
+          if (_ddl.isNotEmpty)
+            Padding(
+              key: const ValueKey('ddl-pending'),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'PENDING',
+                    style: TextStyle(
+                      fontFamily: TermulFonts.mono,
+                      fontSize: 11,
+                      letterSpacing: 0.4,
+                      color: p.yellow,
+                    ),
+                  ),
+                  for (final (i, c) in _ddl.indexed)
+                    Row(
+                      key: ValueKey('ddl-pending-$i'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            ddlLabel(c),
+                            style: TextStyle(
+                              fontFamily: TermulFonts.mono,
+                              fontSize: 12,
+                              color: p.text,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove change ${i + 1}',
+                          onPressed: () => setState(() => _ddl.removeAt(i)),
+                          icon: const Icon(Icons.close, size: 16),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           section(
             'COLUMNS',
             ['name', 'type', 'null', 'default', 'key'],
@@ -1365,6 +1462,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   c.primaryKey ? 'PK' : '',
                 ],
             ],
+            key: const ValueKey('structure-columns'),
+            onRowMenu: (row, at) => unawaited(_columnMenu(info, row, at)),
           ),
           section(
             'INDEXES',
@@ -1382,6 +1481,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   i.method,
                 ],
             ],
+            key: const ValueKey('structure-indexes'),
+            onRowMenu: (row, at) => unawaited(_indexMenu(info, row, at)),
           ),
           section(
             'FOREIGN KEYS',
@@ -1399,6 +1500,181 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         ],
       ),
     );
+  }
+
+  // ---- structure changes ---------------------------------------------------
+
+  Future<void> _addColumn() async {
+    final a = await showDdlForm(
+      context,
+      title: 'Add column',
+      fields: const [
+        DdlField('name', 'Name'),
+        DdlField('type', 'Type', hint: 'varchar(32), integer, timestamptz…'),
+        DdlField('default', 'Default', hint: 'none'),
+      ],
+      ticks: const [DdlTick('null', 'Allows NULL', initial: true)],
+    );
+    if (a == null || !mounted) return;
+    setState(
+      () => _ddl.add(
+        AddColumn(
+          a['name']!,
+          a['type']!,
+          nullable: a['null'] == 'true',
+          defaultValue: a['default']!,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addIndex() async {
+    final info = _info;
+    if (info == null) return;
+    final a = await showDdlForm(
+      context,
+      title: 'Add index',
+      fields: [
+        DdlField('name', 'Name', initial: 'idx_${info.name}_'),
+        const DdlField('columns', 'Columns', hint: 'a, b'),
+      ],
+      ticks: const [DdlTick('unique', 'Unique')],
+    );
+    if (a == null || !mounted) return;
+    setState(
+      () => _ddl.add(
+        AddIndex(a['name']!, [
+          for (final c in a['columns']!.split(','))
+            if (c.trim().isNotEmpty) c.trim(),
+        ], unique: a['unique'] == 'true'),
+      ),
+    );
+  }
+
+  Future<void> _columnMenu(SqlTableInfo info, int row, Offset at) async {
+    if (row >= info.columns.length) return;
+    final c = info.columns[row];
+    final picked = await showTuiMenu<VoidCallback>(
+      context,
+      at: at,
+      entries: [
+        menuAction('Rename column…', () => unawaited(_renameColumn(c.name))),
+        menuAction('Change type…', () => unawaited(_changeType(c))),
+        menuAction(
+          'Drop column',
+          () => setState(() => _ddl.add(DropColumn(c.name))),
+        ),
+      ],
+    );
+    picked?.call();
+  }
+
+  Future<void> _indexMenu(SqlTableInfo info, int row, Offset at) async {
+    if (row >= info.indexes.length) return;
+    final i = info.indexes[row];
+    if (i.primary) return;
+    final picked = await showTuiMenu<VoidCallback>(
+      context,
+      at: at,
+      entries: [
+        menuAction(
+          'Drop index',
+          () => setState(() => _ddl.add(DropIndex(i.name))),
+        ),
+      ],
+    );
+    picked?.call();
+  }
+
+  Future<void> _renameColumn(String from) async {
+    final a = await showDdlForm(
+      context,
+      title: 'Rename column $from',
+      fields: [DdlField('name', 'New name', initial: from)],
+      confirm: 'Rename',
+    );
+    if (a == null || !mounted || a['name'] == from) return;
+    setState(() => _ddl.add(RenameColumn(from, a['name']!)));
+  }
+
+  Future<void> _changeType(SqlColumnInfo c) async {
+    final a = await showDdlForm(
+      context,
+      title: 'Change type of ${c.name}',
+      fields: [DdlField('type', 'Type', initial: c.type)],
+      confirm: 'Change',
+    );
+    if (a == null || !mounted || a['type'] == c.type) return;
+    setState(() => _ddl.add(ChangeType(c.name, a['type']!)));
+  }
+
+  /// The SQL the pending changes come to, or null with a word on why not.
+  DdlPlan? _plan() {
+    final info = _info;
+    if (info == null || _ddl.isEmpty) return null;
+    try {
+      return buildDdl(_d, info, _ddl);
+    } on DbException catch (e) {
+      showToast(context, e.message, type: TuiToastType.warning);
+      return null;
+    }
+  }
+
+  Future<void> _previewDdl() async {
+    final plan = _plan();
+    if (plan == null) return;
+    await showDdlReview(
+      context,
+      plan,
+      table: _view?.table ?? '',
+      preview: true,
+    );
+  }
+
+  Future<void> _applyDdl() async {
+    final plan = _plan();
+    final view = _view;
+    if (plan == null || view == null || _running) return;
+    if (!await showDdlReview(context, plan, table: view.table) || !mounted) {
+      return;
+    }
+    // Nothing that changes structure goes out before the safety layer has
+    // seen exactly what it is.
+    final gate = widget.gate;
+    if (gate != null) {
+      final dialect = switch (_d) {
+        SqlDialect.postgres => risk.SqlDialect.postgres,
+        SqlDialect.sqlite => risk.SqlDialect.sqlite,
+        _ => risk.SqlDialect.mysql,
+      };
+      final result = await gate.check([
+        for (final s in plan.statements)
+          PlannedCommand.sql(s, dialect: dialect),
+      ]);
+      if (!mounted) return;
+      if (!result.allowed) {
+        if (result.message.isNotEmpty) {
+          showToast(context, result.message, type: TuiToastType.warning);
+        }
+        return;
+      }
+    }
+    appLog.add('action database structure');
+    setState(() => _running = true);
+    final outcome = await applyDdl(widget.engine, plan);
+    if (!mounted) return;
+    setState(() => _running = false);
+    if (outcome.ok) {
+      showToast(context, outcome.message, type: TuiToastType.success);
+    } else {
+      await showDdlFailure(context, outcome);
+      if (!mounted) return;
+    }
+    // Whatever was made, the table is read again; what was refused whole
+    // (nothing made) stays pending to be fixed, the rest is spent.
+    if (outcome.ok || !outcome.rolledBack) setState(_ddl.clear);
+    await _describe(view.schema, view.table, _attempt);
+    if (mounted) await _load();
   }
 
   Future<void> _showDdl(SqlTableInfo info) async {

@@ -4938,6 +4938,17 @@ chat_fixes() {
   return "$status"
 }
 
+# #530: the SQLite file the database flows of the phone open, made on the host
+# with its own sqlite3, and the two flows asked for alone (report-only, hand run:
+# e2e.yml only=android, block=db_sql_p2_favorites or db_sql_p2_structure).
+db_sql_p2_seed() {
+  sudo -u "$SSH_USER" rm -f "/home/$SSH_USER/e2e-p2.db"
+  sudo -u "$SSH_USER" sqlite3 "/home/$SSH_USER/e2e-p2.db" \
+    "create table people(id integer primary key, name text, legacy text); insert into people(name,legacy) values('ann','x'),('bob','y'); create index idx_name on people(name);"
+}
+db_sql_p2_favorites_alone() { db_sql_p2_seed && flow db_sql_p2_favorites; }
+db_sql_p2_structure_alone() { db_sql_p2_seed && flow db_sql_p2_structure; }
+
 # A hand run may ask for one block alone after seed_host (e2e.yml's `block`),
 # which is minutes rather than the half hour of every flow. Here, after every
 # block is defined (#109): a block is one of the functions above, and any

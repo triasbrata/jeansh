@@ -1,0 +1,70 @@
+# #530 query favorites on a phone: a query is kept under a name, listed, run,
+# renamed and deleted; Cancel keeps nothing. Against ~/e2e-p2.db (see
+# common/db_sql_p2_open.yaml).
+appId: cloud.brata.terminal
+---
+- runFlow: common/db_sql_p2_open.yaml
+- tapOn: '(?s)SQL(?!ite).*'
+- extendedWaitUntil:
+    visible: "Favorites"
+    timeout: 15000
+- tapOn:
+    point: 50%, 28%
+- inputText: "select name as fav_col from people where id = 1"
+- assertVisible: ".*fav_col.*"
+
+# Negative: Cancel keeps nothing.
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Save to favorites"
+    timeout: 10000
+- tapOn: "Name"
+- inputText: "Kept name"
+- tapOn: "Cancel"
+- tapOn: "Favorites"
+- extendedWaitUntil:
+    visible: "No favorites yet.*"
+    timeout: 10000
+- assertNotVisible: "(?s).*Kept name.*"
+- tapOn: "Close"
+
+# Positive: Save keeps it, the list shows it.
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Save to favorites"
+    timeout: 10000
+- tapOn: "Name"
+- inputText: "Kept name"
+- tapOn: "Save"
+- tapOn: "Favorites"
+- extendedWaitUntil:
+    visible: "(?s).*Kept name.*"
+    timeout: 10000
+- assertNotVisible: "No favorites yet.*"
+
+# Run puts it in the box and runs it: nothing has run yet, then the row shows.
+- tapOn: "Close"
+- assertNotVisible: "(?s).*1 row.*"
+- tapOn: "Favorites"
+- tapOn: "Run"
+- extendedWaitUntil:
+    visible: "(?s).*1 row.*"
+    timeout: 20000
+- takeScreenshot: db-favorites-ran
+
+# Rename, then delete.
+- tapOn: "Favorites"
+- tapOn: "Rename"
+- tapOn: "Name"
+- eraseText: 40
+- inputText: "Renamed one"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s).*Renamed one.*"
+    timeout: 10000
+- assertNotVisible: "(?s).*Kept name.*"
+- tapOn: "Delete"
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: "No favorites yet.*"
+    timeout: 10000
