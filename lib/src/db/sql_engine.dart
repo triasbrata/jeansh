@@ -126,6 +126,7 @@ class SqlColumnInfo {
     this.nullable = true,
     this.defaultValue,
     this.primaryKey = false,
+    this.extra = '',
   });
 
   final String name;
@@ -135,6 +136,10 @@ class SqlColumnInfo {
   /// The default as SQL, or null for none.
   final String? defaultValue;
   final bool primaryKey;
+
+  /// What MySQL and MariaDB keep beside a column (`auto_increment`, `on
+  /// update CURRENT_TIMESTAMP`), which a change of type must carry over.
+  final String extra;
 
   @override
   bool operator ==(Object other) =>

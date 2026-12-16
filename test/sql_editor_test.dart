@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
+import 'package:sshbox/src/db/history/favorite_queries.dart';
 import 'package:sshbox/src/db/history/query_history.dart';
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
 import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
@@ -93,6 +95,7 @@ Future<void> _open(
   _Engine e, {
   DbSafetyGate? gate,
   QueryHistory? history,
+  FavoriteQueries? favorites,
   String text = '',
 }) async {
   tester.view.physicalSize = const Size(1000, 900);
@@ -109,6 +112,7 @@ Future<void> _open(
           connectionName: 'Db',
           gate: gate,
           history: history,
+          favorites: favorites,
           initialText: text,
         ),
       ),
@@ -148,6 +152,190 @@ List<String> _captureClipboard(WidgetTester tester) {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('favorites', () {
+    Future<void> save(WidgetTester tester, String name) async {
+      await tester.tap(_btn('Save'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('favorite-name')), name);
+      await tester.pump();
+      await tester.tap(_btn('Save').last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the statement at the cursor is kept under a name, listed, '
+        'and Run puts it in the box and runs it', (tester) async {
+      final e = _Engine();
+      final store = InMemoryFavoriteQueries();
+      await _open(
+        tester,
+        e,
+        favorites: store,
+        text: 'SELECT 1;\nSELECT 22 FROM people;',
+      );
+      _cursor(tester, 14);
+      await tester.tap(_btn('Save'));
+      await tester.pumpAndSettle();
+      // The query it keeps is shown with the name box.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('favorite-sql')),
+          matching: find.text('SELECT 22 FROM people'),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite-name')),
+        'Twenty',
+      );
+      await tester.pump();
+      await tester.tap(_btn('Save').last);
+      await tester.pumpAndSettle();
+      expect(await store.list('db'), hasLength(1));
+      expect((await store.list('db')).single.sql, 'SELECT 22 FROM people');
+      // Nothing ran to keep it.
+      expect(e.runs, isEmpty);
+
+      await tester.tap(_btn('Favorites'));
+      await tester.pumpAndSettle();
+      expect(find.text('Twenty'), findsOneWidget);
+      await tester.tap(_btn('Run').last);
+      await tester.pumpAndSettle();
+      expect(e.runs, ['SELECT 22 FROM people']);
+    });
+
+    testWidgets('a selection is what is kept; a name taken is refused', (
+      tester,
+    ) async {
+      final store = InMemoryFavoriteQueries();
+      await store.add('db', 'Taken', 'select 0');
+      await _open(
+        tester,
+        _Engine(),
+        favorites: store,
+        text: 'SELECT 1;\nSELECT 2;',
+      );
+      final f = tester.widget<TextField>(find.byKey(const ValueKey('sql-box')));
+      f.controller!.selection = const TextSelection(
+        baseOffset: 10,
+        extentOffset: 19,
+      );
+      await tester.tap(_btn('Save'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite-name')),
+        'taken',
+      );
+      await tester.pump();
+      expect(find.text('A favorite has that name'), findsOneWidget);
+      final ok = tester.widget<TuiButton>(_btn('Save').last);
+      expect(ok.onPressed, isNull);
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite-name')),
+        'Second',
+      );
+      await tester.pump();
+      await tester.tap(_btn('Save').last);
+      await tester.pumpAndSettle();
+      expect(
+        (await store.list('db')).firstWhere((f) => f.name == 'Second').sql,
+        'SELECT 2;',
+      );
+    });
+
+    testWidgets('rename and delete', (tester) async {
+      final store = InMemoryFavoriteQueries();
+      await store.add('db', 'One', 'select 1');
+      await store.add('db', 'Two', 'select 2');
+      await _open(tester, _Engine(), favorites: store);
+      await tester.tap(_btn('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Rename').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite-name')),
+        'Uno',
+      );
+      await tester.pump();
+      await tester.tap(_btn('Save').last);
+      await tester.pumpAndSettle();
+      expect([for (final f in await store.list('db')) f.name], ['Two', 'Uno']);
+      expect(find.text('Uno'), findsOneWidget);
+
+      await tester.tap(_btn('Delete').first);
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Delete').last);
+      await tester.pumpAndSettle();
+      expect([for (final f in await store.list('db')) f.name], ['Uno']);
+    });
+
+    testWidgets('an empty list says so, and favorites are per connection', (
+      tester,
+    ) async {
+      final store = InMemoryFavoriteQueries();
+      await store.add('other', 'Not mine', 'select 1');
+      await _open(tester, _Engine(), favorites: store);
+      await tester.tap(_btn('Favorites'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('favorites-empty')), findsOneWidget);
+      expect(find.text('Not mine'), findsNothing);
+    });
+
+    testWidgets('a history row can be kept with its bookmark', (tester) async {
+      final store = InMemoryFavoriteQueries();
+      final h = InMemoryQueryHistory();
+      await _open(
+        tester,
+        _Engine(),
+        favorites: store,
+        history: h,
+        text: 'SELECT 7',
+      );
+      await tester.tap(_btn('Run'));
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('History'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.bookmark_border));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite-name')),
+        'Seven',
+      );
+      await tester.pump();
+      await tester.tap(_btn('Save').last);
+      await tester.pumpAndSettle();
+      expect((await store.list('db')).single.sql, 'SELECT 7');
+    });
+
+    testWidgets('neither the name nor the query reaches the app log', (
+      tester,
+    ) async {
+      final store = InMemoryFavoriteQueries();
+      await _open(
+        tester,
+        _Engine(),
+        favorites: store,
+        text: 'SELECT secret_column FROM hidden_table',
+      );
+      final mark = appLog.current.split('\n').length;
+      await save(tester, 'my private name');
+      await tester.tap(_btn('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Run').last);
+      await tester.pumpAndSettle();
+      final lines = appLog.current.split('\n').skip(mark).join('\n');
+      expect(lines, isNot(contains('secret_column')));
+      expect(lines, isNot(contains('hidden_table')));
+      expect(lines, isNot(contains('my private name')));
+      expect(lines, contains('action database favorite save'));
+    });
+
+    testWidgets('with no store there are no favorite buttons', (tester) async {
+      await _open(tester, _Engine());
+      expect(_btn('Favorites'), findsNothing);
+      expect(_btn('Save'), findsNothing);
+    });
+  });
 
   testWidgets('Run sends the statement at the cursor, through the gate', (
     tester,
