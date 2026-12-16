@@ -1,0 +1,47 @@
+# #530 structure editing on a phone: + Column waits as pending, Cancel in the
+# review changes nothing, Apply shows the exact ALTER TABLE and adds the
+# column. Against ~/e2e-p2.db (see common/db_sql_p2_open.yaml).
+appId: cloud.brata.terminal
+---
+- runFlow: common/db_sql_p2_open.yaml
+- tapOn: "Structure.*"
+- extendedWaitUntil:
+    visible: "COLUMNS"
+    timeout: 15000
+- assertNotVisible: "paid_at"
+- tapOn: "Column"
+- extendedWaitUntil:
+    visible: "Add column"
+    timeout: 10000
+- tapOn: "Name"
+- inputText: "paid_at"
+- tapOn: "Type"
+- inputText: "integer"
+- hideKeyboard
+- tapOn: "Add"
+- extendedWaitUntil:
+    visible: ".*1 structure change.*"
+    timeout: 10000
+# Pending only: the structure list does not hold it yet.
+- assertNotVisible: "COLUMNS.*paid_at.*"
+
+# Negative: Cancel in the review sends nothing.
+- tapOn: "Apply"
+- extendedWaitUntil:
+    visible: "Apply 1 DDL statement.*"
+    timeout: 10000
+- assertVisible: '(?s).*ALTER TABLE .*ADD COLUMN .paid_at. integer.*'
+- tapOn: "Cancel"
+- assertVisible: ".*1 structure change.*"
+
+# Positive: Apply makes the column.
+- tapOn: "Apply"
+- extendedWaitUntil:
+    visible: "Apply 1 DDL statement.*"
+    timeout: 10000
+- tapOn: "Apply"
+- extendedWaitUntil:
+    visible: "paid_at"
+    timeout: 20000
+- assertNotVisible: ".*1 structure change.*"
+- takeScreenshot: db-structure-applied

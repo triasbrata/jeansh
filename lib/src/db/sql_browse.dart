@@ -169,11 +169,16 @@ class SqlTableView {
 /// a string or a quoted name is part of it. Throws a [DbException] saying
 /// why not. A filter is only ever read, so it is no gate's business, but it
 /// still may not carry a second statement.
-String sqlRawCondition(SqlDialect d, String text) {
+String sqlRawCondition(SqlDialect d, String text) =>
+    checkSqlFragment(d, text, 'Raw filter');
+
+/// [text], trimmed, if it is one fragment of a statement and nothing more
+/// (see [sqlRawCondition]). [what] leads the message of a refusal.
+String checkSqlFragment(SqlDialect d, String text, String what) {
   final t = text.trim();
   var depth = 0;
   var i = 0;
-  DbException no(String why) => DbException('Raw filter: $why');
+  DbException no(String why) => DbException('$what: $why');
   while (i < t.length) {
     final c = t[i];
     if (c == "'" || c == '"' || c == '`') {

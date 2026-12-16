@@ -7,6 +7,7 @@ import '../db/db_session.dart';
 import 'connect_sheet.dart';
 import 'mongo/mongo_workspace.dart';
 import '../db/history/last_used.dart';
+import '../db/history/favorite_queries.dart';
 import '../db/history/query_history.dart';
 import 'redis/redis_workspace.dart';
 import 'sql/sql_editor.dart';
@@ -184,6 +185,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   /// Every run of the SQL box is kept here, on this device.
   static final QueryHistory _history = PrefsQueryHistory();
+  static final FavoriteQueries _favorites = PrefsFavoriteQueries();
 
   /// What stands between the user and a command that changes data. One per
   /// tab; its dialogs are db-safe's, and until they land it lets through
@@ -698,6 +700,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
           connectionName: widget.title,
           gate: _gate,
           history: _history,
+          favorites: _favorites,
         ),
       ],
     );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../db/history/favorite_queries.dart';
 import '../../db/history/query_history.dart';
 import '../../db/row_json.dart';
 import '../../db/safety/risk.dart' as risk show SqlDialect;
@@ -41,6 +42,7 @@ class SqlEditor extends StatefulWidget {
     required this.connectionName,
     this.gate,
     this.history,
+    this.favorites,
     this.initialText = '',
   });
 
@@ -49,6 +51,9 @@ class SqlEditor extends StatefulWidget {
   final String connectionName;
   final DbSafetyGate? gate;
   final QueryHistory? history;
+
+  /// Named queries, kept on this device for the connection.
+  final FavoriteQueries? favorites;
   final String initialText;
 
   @override
@@ -295,12 +300,76 @@ class SqlEditorState extends State<SqlEditor> {
     if (!mounted) return;
     final picked = await showDialog<String>(
       context: context,
-      builder: (context) => _HistoryDialog(all),
+      builder: (context) => _HistoryDialog(
+        all,
+        onFavorite: widget.favorites == null ? null : _saveFavorite,
+      ),
     );
     if (picked != null) {
       _text.text = picked;
       _focus.requestFocus();
     }
+  }
+
+  /// The selection, else the statement at the cursor, else the whole box:
+  /// what a favorite keeps.
+  String _current() {
+    final sel = _text.selection;
+    final script = _text.text;
+    if (sel.isValid && !sel.isCollapsed) {
+      return script.substring(sel.start, sel.end).trim();
+    }
+    final one = statementAt(script, sel.isValid ? sel.baseOffset : 0);
+    return (one?.text ?? script).trim();
+  }
+
+  /// Asks a name for [sql] (or what the box holds) and keeps it. Nothing of
+  /// the name or the query goes to the app log.
+  Future<void> _saveFavorite([String? sql]) async {
+    final store = widget.favorites;
+    if (store == null) return;
+    final text = (sql ?? _current()).trim();
+    if (text.isEmpty) {
+      showToast(context, 'Nothing to keep', type: TuiToastType.warning);
+      return;
+    }
+    final taken = [
+      for (final f in await store.list(widget.connectionId)) f.name,
+    ];
+    if (!mounted) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _FavoriteNameDialog(
+        title: 'Save to favorites',
+        sql: text,
+        taken: taken,
+      ),
+    );
+    if (name == null || !mounted) return;
+    try {
+      await store.add(widget.connectionId, name, text);
+    } on DbException catch (e) {
+      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
+      return;
+    }
+    appLog.add('action database favorite save');
+    if (mounted) {
+      showToast(context, 'Saved to favorites', type: TuiToastType.success);
+    }
+  }
+
+  Future<void> _favorites() async {
+    final store = widget.favorites;
+    if (store == null) return;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) =>
+          _FavoritesDialog(store: store, connectionId: widget.connectionId),
+    );
+    if (picked == null || !mounted) return;
+    _text.text = picked;
+    _focus.requestFocus();
+    await run(all: true);
   }
 
   /// A result row whole, one `column: value` a line, with Copy.
@@ -416,8 +485,10 @@ class SqlEditorState extends State<SqlEditor> {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: Row(
+            child: Wrap(
               spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TuiButton(
                   label: 'Run',
@@ -438,7 +509,21 @@ class SqlEditorState extends State<SqlEditor> {
                     variant: TuiButtonVariant.ghost,
                     onPressed: cancel,
                   ),
-                const Spacer(),
+                if (widget.favorites != null) ...[
+                  TuiButton(
+                    label: 'Save',
+                    prefix: '★',
+                    logName: 'Save favorite',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _saveFavorite,
+                  ),
+                  TuiButton(
+                    label: 'Favorites',
+                    logName: 'Favorites',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _favorites,
+                  ),
+                ],
                 if (widget.history != null)
                   TuiButton(
                     label: 'History',
@@ -600,8 +685,11 @@ class SqlEditorState extends State<SqlEditor> {
 }
 
 class _HistoryDialog extends StatefulWidget {
-  const _HistoryDialog(this.entries);
+  const _HistoryDialog(this.entries, {this.onFavorite});
   final List<HistoryEntry> entries;
+
+  /// Keeps a command as a favorite; null where favorites are off.
+  final Future<void> Function(String sql)? onFavorite;
 
   @override
   State<_HistoryDialog> createState() => _HistoryDialogState();
@@ -675,6 +763,17 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                               '${e.ok ? '' : ' · ${e.error}'}',
                               style: TextStyle(fontSize: 11, color: p.muted),
                             ),
+                            trailing: widget.onFavorite == null
+                                ? null
+                                : IconButton(
+                                    key: ValueKey(
+                                      'favorite-${e.at.microsecondsSinceEpoch}-${e.command.hashCode}',
+                                    ),
+                                    tooltip: 'Save to favorites',
+                                    icon: const Icon(Icons.bookmark_border),
+                                    onPressed: () =>
+                                        widget.onFavorite!(e.command),
+                                  ),
                             onTap: () => Navigator.of(context).pop(e.command),
                           ),
                       ],
@@ -682,6 +781,255 @@ class _HistoryDialogState extends State<_HistoryDialog> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A name for a favorite, with the query it keeps shown below.
+class _FavoriteNameDialog extends StatefulWidget {
+  const _FavoriteNameDialog({
+    required this.title,
+    required this.sql,
+    this.initial = '',
+    this.taken = const [],
+  });
+  final String title;
+  final String sql;
+  final String initial;
+
+  /// Names this connection has, to say a clash before it is sent.
+  final List<String> taken;
+
+  @override
+  State<_FavoriteNameDialog> createState() => _FavoriteNameDialogState();
+}
+
+class _FavoriteNameDialogState extends State<_FavoriteNameDialog> {
+  late final _name = TextEditingController(text: widget.initial);
+
+  @override
+  void initState() {
+    super.initState();
+    _name.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final name = _name.text.trim();
+    final clash = widget.taken.any(
+      (t) => t.toLowerCase() == name.toLowerCase() && t != widget.initial,
+    );
+    return TuiDialog(
+      title: widget.title,
+      maxWidth: 520,
+      actions: [
+        TuiButton(
+          label: 'Cancel',
+          logName: 'Cancel',
+          variant: TuiButtonVariant.ghost,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        TuiButton(
+          label: 'Save',
+          logName: 'Save favorite name',
+          onPressed: name.isEmpty || clash
+              ? null
+              : () => Navigator.of(context).pop(name),
+        ),
+      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('favorite-name'),
+            controller: _name,
+            autofocus: true,
+            maxLength: maxFavoriteName,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) {
+              if (name.isNotEmpty && !clash) Navigator.of(context).pop(name);
+            },
+            decoration: InputDecoration(
+              labelText: 'Name',
+              errorText: clash ? 'A favorite has that name' : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            key: const ValueKey('favorite-sql'),
+            padding: const EdgeInsets.all(8),
+            constraints: const BoxConstraints(maxHeight: 120),
+            decoration: BoxDecoration(
+              border: Border.all(color: p.border),
+              color: p.bg,
+            ),
+            child: SingleChildScrollView(
+              child: Text(
+                widget.sql,
+                style: TextStyle(
+                  fontFamily: TermulFonts.mono,
+                  fontSize: 12,
+                  color: p.text,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The connection's favorites: Run one, rename it, delete it.
+class _FavoritesDialog extends StatefulWidget {
+  const _FavoritesDialog({required this.store, required this.connectionId});
+  final FavoriteQueries store;
+  final String connectionId;
+
+  @override
+  State<_FavoritesDialog> createState() => _FavoritesDialogState();
+}
+
+class _FavoritesDialogState extends State<_FavoritesDialog> {
+  List<FavoriteQuery>? _all;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final all = await widget.store.list(widget.connectionId);
+    if (mounted) setState(() => _all = all);
+  }
+
+  Future<void> _rename(FavoriteQuery f) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _FavoriteNameDialog(
+        title: 'Rename favorite',
+        sql: f.sql,
+        initial: f.name,
+        taken: [for (final x in _all ?? const <FavoriteQuery>[]) x.name],
+      ),
+    );
+    if (name == null || name == f.name || !mounted) return;
+    try {
+      await widget.store.rename(widget.connectionId, f.id, name);
+    } on DbException catch (e) {
+      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
+    }
+    appLog.add('action database favorite rename');
+    await _load();
+  }
+
+  Future<void> _delete(FavoriteQuery f) async {
+    final go = await showTuiConfirmDialog(
+      context,
+      title: 'Delete favorite',
+      message: 'Delete "${f.name}"?',
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+    );
+    if (!go || !mounted) return;
+    await widget.store.remove(widget.connectionId, f.id);
+    appLog.add('action database favorite delete');
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final all = _all;
+    return TuiDialog(
+      title: 'Favorites',
+      maxWidth: 640,
+      actions: [
+        TuiButton(
+          label: 'Close',
+          logName: 'Close',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+      child: SizedBox(
+        height: 360,
+        child: all == null
+            ? const SizedBox()
+            : all.isEmpty
+            ? Center(
+                child: Text(
+                  'No favorites yet. Save a query with ★ Save.',
+                  key: const ValueKey('favorites-empty'),
+                  style: TextStyle(color: p.dim),
+                ),
+              )
+            : ListView(
+                key: const ValueKey('favorites'),
+                children: [
+                  for (final f in all)
+                    Padding(
+                      key: ValueKey('favorite-${f.id}'),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            f.name,
+                            style: TextStyle(
+                              color: p.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            f.sql,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: TermulFonts.mono,
+                              fontSize: 12,
+                              color: p.text,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              TuiButton(
+                                label: 'Run',
+                                logName: 'Run favorite',
+                                onPressed: () =>
+                                    Navigator.of(context).pop(f.sql),
+                              ),
+                              TuiButton(
+                                label: 'Rename',
+                                logName: 'Rename favorite',
+                                variant: TuiButtonVariant.ghost,
+                                onPressed: () => _rename(f),
+                              ),
+                              TuiButton(
+                                label: 'Delete',
+                                logName: 'Delete favorite',
+                                variant: TuiButtonVariant.ghost,
+                                onPressed: () => _delete(f),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
       ),
     );
   }

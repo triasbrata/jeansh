@@ -17,6 +17,7 @@ class TuiPendingBar extends StatelessWidget {
     this.onSave,
     this.busy = false,
     this.previewLabel = 'Preview SQL',
+    this.saveLabel = 'Save',
   });
 
   /// `1 unsaved change`.
@@ -27,6 +28,9 @@ class TuiPendingBar extends StatelessWidget {
 
   /// What the preview button says: `Preview commands` for Redis, for one.
   final String previewLabel;
+
+  /// What the last button says: `Apply` for a change of structure.
+  final String saveLabel;
 
   /// A save is running: the buttons rest.
   final bool busy;
@@ -79,8 +83,8 @@ class TuiPendingBar extends StatelessWidget {
                   onPressed: busy ? null : onDiscard,
                 ),
                 TuiButton(
-                  label: 'Save',
-                  logName: 'Save',
+                  label: saveLabel,
+                  logName: saveLabel,
                   prefix: '✓',
                   onPressed: busy ? null : onSave,
                 ),
