@@ -81,8 +81,9 @@ class _Engine implements SqlEngine {
 
   @override
   Future<void> runInTransaction(List<String> statements) async {
-    if (failAt != null)
+    if (failAt != null) {
       throw const DbException('ERROR: that column already exists');
+    }
     transactions.add(statements);
   }
 
