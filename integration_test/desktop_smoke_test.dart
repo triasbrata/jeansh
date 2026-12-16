@@ -6916,13 +6916,25 @@ touch '${done.path}'
       await _launch(tester);
       await _closeTabs(tester);
       final before = ui.PlatformDispatcher.instance.views.length;
-      await tester.tap(_homeCard(adeLabel));
-      await _until(
-        tester,
-        () => ui.PlatformDispatcher.instance.views.length == before + 1,
-        'a second window for the Agent mode host',
-        timeout: const Duration(seconds: 30),
-      );
+      // The new window opens under the X pointer, which reports into it at
+      // once, before the test binding has a render view for it: its live
+      // binding looked that view up with firstWhere and threw "Bad state: No
+      // element" (run 49772678579). Real pointer events go straight to the
+      // gesture binding here, which ignores a view it does not know.
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      try {
+        await tester.tap(_homeCard(adeLabel));
+        await _until(
+          tester,
+          () => ui.PlatformDispatcher.instance.views.length == before + 1,
+          'a second window for the Agent mode host',
+          timeout: const Duration(seconds: 30),
+        );
+      } finally {
+        // Unset before the test ends: the framework checks it.
+        binding.shouldPropagateDevicePointerEvents = false;
+      }
     },
   );
 
