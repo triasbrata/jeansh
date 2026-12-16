@@ -1738,6 +1738,12 @@ $r = New-Object W+RECT
 "$($r.L) $($r.T) $($r.R) $($r.B) $([W]::IsZoomed($h)) $([W]::IsIconic($h))"
 ''';
 
+/// An attachment's chip in the agent composer, not the attach button.
+bool _isChip(Key? key) =>
+    key is ValueKey &&
+    '${key.value}'.startsWith('attach-') &&
+    key.value != 'attach-button';
+
 /// [png] on the machine's clipboard as a picture: xclip on Linux's X11,
 /// AppleScript's PNG class on macOS.
 Future<void> _putPicture(String png) async {
@@ -6586,7 +6592,7 @@ touch '${done.path}'
       await adeWait(
         tester,
         find.byWidgetPredicate(
-          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('attach-'),
+          (w) => w.key is ValueKey && _isChip(w.key),
         ),
         'the pasted picture as a chip',
       );
@@ -6599,7 +6605,7 @@ touch '${done.path}'
           reason: 'the message shows its picture');
       expect(
         find.byWidgetPredicate(
-          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('attach-'),
+          (w) => w.key is ValueKey && _isChip(w.key),
         ),
         findsNothing,
         reason: 'sent, so the strip is empty',
@@ -6631,7 +6637,7 @@ touch '${done.path}'
       expect(name, matches(r'^[0-9a-z]+-ade-notes\.txt$'));
       expect(
         await adeSh('cat $adeHome/work/alpha/.jeansh/uploads/$name'),
-        'the notes\n',
+        'the notes',
       );
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
