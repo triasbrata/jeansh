@@ -6794,6 +6794,91 @@ touch '${done.path}'
   );
 
   _test(
+    'local ade: Import Claude sessions on This machine reuses the project '
+    'whose folder a session is in, makes one for the other folder, and '
+    'resumes both',
+    skip: ladeSkip ??
+        ((Platform.environment['FAKE_CLAUDE_AGENTS'] ?? '').isEmpty
+            ? "needs the job's FAKE_CLAUDE_AGENTS"
+            : null),
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      const a = 'aaaaaaaa-0000-4000-8000-0000000000d1';
+      const b = 'bbbbbbbb-0000-4000-8000-0000000000d2';
+      final rows =
+          '['
+          '{"id":"","sessionId":"$a","cwd":"$ladeHome/ade-proj/alpha","name":"same folder",'
+          '"kind":"interactive","startedAt":1700000200000,"state":"done"},'
+          '{"id":"","sessionId":"$b","cwd":"$ladeHome/ade-proj/gamma","name":"other folder",'
+          '"kind":"interactive","startedAt":1700000100000,"state":"done"}'
+          ']';
+      await ladeSh(
+        'mkdir -p $ladeHome/ade-proj/gamma && '
+        "printf '%s' '$rows' > \"\${FAKE_CLAUDE_AGENTS}\"",
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('import-session-$a')).evaluate().isNotEmpty,
+        'the sessions of This machine',
+      );
+      for (final id in [a, b]) {
+        await tester.tap(find.byKey(ValueKey('import-session-$id')));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pump(const Duration(milliseconds: 300));
+      // The workspace that was showing is the one picked for it: alpha.
+      await tester.tap(find.byKey(const ValueKey('import-target-alpha')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-run')));
+      await _until(
+        tester,
+        () => find.text('Imported 2 sessions into 2 projects').evaluate().isNotEmpty,
+        'the summary',
+        timeout: const Duration(seconds: 60),
+      );
+      final ws = jsonDecode(
+        await ladeSh('cat $ladeHome/.local/share/jeansh/workspaces/alpha.json'),
+      ) as Map<String, dynamic>;
+      final projects = (ws['projects'] as List).cast<Map<String, dynamic>>();
+      expect(projects, hasLength(2), reason: 'alpha was reused, gamma is new');
+      final alpha = projects.firstWhere((p) => p['path'] == '$ladeHome/ade-proj/alpha');
+      expect(
+        [for (final t in (alpha['tabs'] as List).cast<Map<String, dynamic>>()) t['session']],
+        contains(a),
+      );
+      expect(
+        (alpha['tabs'] as List).length,
+        2,
+        reason: 'main and the imported one',
+      );
+      expect(
+        [for (final e in await ladeAgents()) (e as Map)['session']],
+        containsAll([a, b]),
+        reason: 'the two imported agents run on this machine',
+      );
+    },
+  );
+
+  _test(
     'local ade: another device over the job\'s sshd, as this user, opens the '
     'same workspace and the same agent, and a message from there is answered',
     skip: ladeSshSkip,

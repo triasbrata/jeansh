@@ -3067,6 +3067,7 @@ jobs:
             echo "LOCAL_SSH_USER=runner"
             echo "LOCAL_SSH_PASSWORD=$pw"
             echo "FAKE_CLAUDE_STATE=$HOME/fakestate"
+            echo "FAKE_CLAUDE_AGENTS=$HOME/fakestate/agents.json"
             echo "JEANSH_AGENT_IDLE=3s"
           } >>"$GITHUB_ENV"
           chmod a+x "$HOME" "$HOME/.config" 2>/dev/null || true
