@@ -9,7 +9,6 @@ import 'package:sshbox/src/db/postgres_engine.dart';
 import 'package:sshbox/src/db/sql_ddl.dart';
 import 'package:sshbox/src/db/sql_engine.dart';
 import 'package:sshbox/src/db/sqlite.dart';
-import 'package:sshbox/src/db/wire.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
 /// The structure changes sent to real servers: a throwaway PostgreSQL on
