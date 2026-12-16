@@ -83,6 +83,8 @@ import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
+    show agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -6498,6 +6500,149 @@ touch '${done.path}'
         closeTo(moved, 3),
         reason: 'the divider was not kept',
       );
+    },
+  );
+
+  // The composer's @ lists the project's files, as the Linux job's own agent
+  // reads them (`jeansh-agent files`); the pick goes into the text and what
+  // is sent is what claude receives.
+  _test(
+    'agent mode: @ lists the project\'s files, Enter puts one in the message, '
+    'and the agent gets it as written',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'mkdir -p $adeHome/work/alpha/src $adeHome/work/alpha/node_modules/x; '
+            'echo a > $adeHome/work/alpha/src/main.dart; '
+            'echo b > $adeHome/work/alpha/README.md; '
+            'echo c > $adeHome/work/alpha/node_modules/x/skip.js',
+      );
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final input = find.descendant(
+        of: box,
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(input, '@ma');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('mention-src/main.dart')),
+        'main.dart offered by @ma',
+      );
+      expect(
+        find.byKey(const ValueKey('mention-node_modules/x/skip.js')),
+        findsNothing,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<EditableText>(input).controller.text,
+          '@src/main.dart ');
+      expect(find.byKey(const ValueKey('mention-list')), findsNothing);
+      // A folder is put in without the space, and its files are offered.
+      await tester.enterText(input, '@sr');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('mention-src/')),
+        'the src folder offered by @sr',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<EditableText>(input).controller.text, '@src/');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('mention-src/main.dart')),
+        'the folder\'s files',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await adeSend(tester, 'please read @src/main.dart now');
+      await adeAnswer(tester, 'echo: please read @src/main.dart now');
+    },
+  );
+
+  // A picture on the clipboard, pasted with the real keys, goes to claude as
+  // an image block: the fake claude prints the media type and the size of
+  // what it decoded, and the sent message shows the picture.
+  _test(
+    'agent mode: a pasted picture is sent to claude as an image block',
+    skip: !Platform.isLinux
+        ? 'xclip and the real keys drive the Linux build'
+        : adeSkip,
+    (tester) async {
+      final picture = File('${_scratch().path}/ade-picture.png')
+        ..writeAsBytesSync(_onePixelPng);
+      await adeStart(tester);
+      await _putPicture(picture.path);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      await tester.tap(find.descendant(of: box, matching: find.byType(EditableText)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _paste(tester);
+      await adeWait(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('attach-'),
+        ),
+        'the pasted picture as a chip',
+      );
+      await adeSend(tester, 'what is this?');
+      await adeAnswer(
+        tester,
+        'echo: [image image/png ${_onePixelPng.length} bytes]',
+      );
+      expect(find.bySemanticsLabel(RegExp('View picture 1')), findsOneWidget,
+          reason: 'the message shows its picture');
+      expect(
+        find.byWidgetPredicate(
+          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('attach-'),
+        ),
+        findsNothing,
+        reason: 'sent, so the strip is empty',
+      );
+    },
+  );
+
+  // Another file goes up over SFTP into the project's .jeansh/uploads and is
+  // named in the text by a path the agent can read.
+  _test(
+    'agent mode: an attached file is uploaded into the project and named by '
+    '@path',
+    skip: adeSkip,
+    (tester) async {
+      final notes = File('${_scratch().path}/ade-notes.txt')
+        ..writeAsStringSync('the notes\n');
+      agentPickFilesOverride = () async => [
+        (path: notes.path, name: 'ade-notes.txt'),
+      ];
+      addTearDown(() => agentPickFilesOverride = null);
+      await adeStart(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-ade-notes.txt')),
+        'the file as a chip',
+      );
+      final name = (await adeSh('ls $adeHome/work/alpha/.jeansh/uploads')).trim();
+      expect(name, matches(r'^[0-9a-z]+-ade-notes\.txt$'));
+      expect(
+        await adeSh('cat $adeHome/work/alpha/.jeansh/uploads/$name'),
+        'the notes\n',
+      );
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final text = tester
+          .widget<EditableText>(find.descendant(of: box, matching: find.byType(EditableText)))
+          .controller
+          .text;
+      expect(text, '@.jeansh/uploads/$name ');
+      await adeSend(tester, 'summarize $text');
+      await adeAnswer(tester, 'echo: summarize @.jeansh/uploads/$name');
     },
   );
 

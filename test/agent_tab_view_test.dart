@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -63,7 +66,15 @@ Future<(AgentChat, _Wire)> _chat() async {
   return (chat, wire);
 }
 
-Widget _view(AgentChat chat, {String? reveal, VoidCallback? onRevealed}) {
+Widget _view(
+  AgentChat chat, {
+  String? reveal,
+  VoidCallback? onRevealed,
+  FileBrowser? files,
+  Future<String> Function(String command)? run,
+  Future<List<({String path, String name})>> Function()? pickFiles,
+  Future<({String path, String name})?> Function()? clipboardPicture,
+}) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
   const tab = AgentTab(id: 'p-main', name: 'main');
@@ -85,6 +96,10 @@ Widget _view(AgentChat chat, {String? reveal, VoidCallback? onRevealed}) {
           chat: chat,
           revealUuid: reveal,
           onRevealed: onRevealed,
+          files: files,
+          run: run,
+          pickFiles: pickFiles,
+          clipboardPicture: clipboardPicture,
         ),
       ),
     ),
@@ -690,4 +705,368 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   });
+
+  testWidgets('a message that was only a picture shows the picture, and one '
+      'with words shows both', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    Map<String, dynamic> block() => {
+      'type': 'image',
+      'source': {'type': 'base64', 'media_type': 'image/png', 'data': _px},
+    };
+    wire.relay('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [block()],
+        },
+      },
+    });
+    wire.relay('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            block(),
+            {'type': 'text', 'text': 'and this one?'},
+          ],
+        },
+      },
+    });
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.bySemanticsLabel(RegExp('View picture 1')), findsNWidgets(2));
+    expect(find.text('and this one?'), findsOneWidget);
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  group('the composer takes pictures, files and @', () {
+    // Files are real IO, which finishes on the real event loop and is picked
+    // up by the fake one a pump later, once for every step of the chain.
+    Future<void> realIo(WidgetTester tester) async {
+      for (var i = 0; i < 12; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<File> png(WidgetTester tester, String name) async {
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('attach'),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      final bytes = await tester.runAsync(() async {
+        final rec = ui.PictureRecorder();
+        ui.Canvas(rec).drawRect(
+          const ui.Rect.fromLTWH(0, 0, 40, 30),
+          ui.Paint()..color = const ui.Color(0xFF3366AA),
+        );
+        final image = await rec.endRecording().toImage(40, 30);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      });
+      final f = File('${dir!.path}/$name');
+      await tester.runAsync(() => f.writeAsBytes(bytes!));
+      return f;
+    }
+
+    Future<File> blob(WidgetTester tester, String name, int size) async {
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('attach'),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      final f = File('${dir!.path}/$name');
+      await tester.runAsync(() => f.writeAsBytes(Uint8List(size)));
+      return f;
+    }
+
+    testWidgets('typing @ lists the project\'s files, narrows, and Enter puts '
+        'one in the text; a folder leaves the list open', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final asked = <String>[];
+      await tester.pumpWidget(
+        _view(
+          chat,
+          run: (c) async {
+            asked.add(c);
+            return 'README.md\nlib/\nlib/main.dart\nlib/src/\n'
+                'lib/src/domain.dart\n';
+          },
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'look at @ma');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(asked.single, contains("files --cwd '/srv/svc'"));
+      expect(
+        find.byKey(const ValueKey('mention-lib/main.dart')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('mention-README.md')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      EditableText field() =>
+          tester.widget<EditableText>(find.byType(EditableText));
+      expect(field().controller.text, 'look at @lib/main.dart ');
+      expect(find.byKey(const ValueKey('mention-list')), findsNothing);
+      expect(wire.written, isEmpty, reason: 'picking sends nothing');
+
+      // A folder is put in and the list goes on into it.
+      field().controller.value = const TextEditingValue(
+        text: '@li',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(field().controller.text, '@lib/src/');
+      expect(
+        find.byKey(const ValueKey('mention-lib/src/domain.dart')),
+        findsOneWidget,
+      );
+      expect(asked.length, 1, reason: 'the list is read once');
+
+      // Escape closes it; the text stays.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mention-list')), findsNothing);
+      expect(field().controller.text, '@lib/src/');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a failed listing says so and sends nothing', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(
+        _view(chat, run: (_) async => throw StateError('no agent')),
+      );
+      await tester.enterText(find.byType(EditableText), '@a');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('Could not list the files'), findsOneWidget);
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an attached picture is a thumbnail; Send writes an image '
+        'block ahead of the words; it can be taken out', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'shot.png');
+      await tester.pumpWidget(
+        _view(
+          chat,
+          pickFiles: () async => [(path: shot.path, name: 'shot.png')],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('attach-shot.png')), findsOneWidget);
+      expect(find.text('shot.png'), findsOneWidget);
+
+      // Removed, it is gone and Send has nothing.
+      await tester.tap(find.byTooltip('Remove shot.png'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('attach-shot.png')), findsNothing);
+      await tester.tap(find.byTooltip('Attach a file or picture'));
+      await realIo(tester);
+      await tester.enterText(find.byType(EditableText), 'what is this?');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 100));
+      final line = wire.written.single;
+      final content = (line['message'] as Map)['content'] as List;
+      expect((content[0] as Map)['type'], 'image');
+      expect(((content[0] as Map)['source'] as Map)['media_type'], 'image/png');
+      expect((content[1] as Map)['text'], 'what is this?');
+      expect(
+        find.byKey(const ValueKey('attach-shot.png')),
+        findsNothing,
+        reason: 'sent, so the strip is empty',
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a picture on the clipboard is attached by Ctrl+V; text is '
+        'pasted as it always was', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'clip.png');
+      var has = true;
+      await tester.pumpWidget(
+        _view(
+          chat,
+          clipboardPicture: () async =>
+              has ? (path: shot.path, name: 'clip.png') : null,
+        ),
+      );
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      Future<void> paste() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await realIo(tester);
+      }
+
+      await paste();
+      expect(find.byKey(const ValueKey('attach-clip.png')), findsOneWidget);
+      has = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': 'pasted words'}
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await paste();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'pasted words',
+      );
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('another file goes up to .jeansh/uploads in the project and is '
+        'named in the text by @path; taking it out takes the name out', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final notes = await blob(tester, 'my notes (v2).txt', 1536);
+      final browser = _Browser();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          pickFiles: () async => [
+            (path: notes.path, name: 'my notes (v2).txt'),
+          ],
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'read ');
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      expect(browser.made, ['/srv/svc/.jeansh', '/srv/svc/.jeansh/uploads']);
+      expect(
+        browser.uploaded.single.$2,
+        matches(r'^/srv/svc/\.jeansh/uploads/[0-9a-z]+-my_notes__v2_\.txt$'),
+      );
+      final text = tester
+          .widget<EditableText>(find.byType(EditableText))
+          .controller
+          .text;
+      expect(
+        text,
+        matches(r'^read @\.jeansh/uploads/[0-9a-z]+-my_notes__v2_\.txt $'),
+      );
+      expect(find.text('my notes (v2).txt'), findsOneWidget);
+      expect(find.text('1.5 KB'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove my notes (v2).txt'));
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'read ',
+      );
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a large file asks first; Cancel uploads nothing', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final big = await blob(tester, 'dump.bin', 11 * 1024 * 1024);
+      final browser = _Browser();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          pickFiles: () async => [(path: big.path, name: 'dump.bin')],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      expect(find.textContaining('Upload dump.bin (11.0 MB)'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('cancel'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(browser.uploaded, isEmpty);
+      expect(find.byKey(const ValueKey('attach-dump.bin')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('something that is no picture and no file is refused in '
+        'words', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final none = _Browser();
+      final f = await blob(tester, 'x.txt', 10);
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: none..failWith = 'Permission denied',
+          pickFiles: () async => [(path: f.path, name: 'x.txt')],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      expect(
+        find.textContaining('x.txt was not uploaded: Permission denied'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('attach-x.txt')), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
 }
+
+/// A host's files: what an upload does is recorded.
+class _Browser implements FileBrowser {
+  final made = <String>[];
+  final uploaded = <(String, String)>[];
+  String? failWith;
+
+  @override
+  Future<void> makeDirectory(String path) async => made.add(path);
+
+  @override
+  Future<void> upload(
+    String localPath,
+    String path, {
+    bool replace = false,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? cancel,
+  }) async {
+    if (failWith != null) throw FileBrowserException(failWith!);
+    uploaded.add((localPath, path));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+const _px =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

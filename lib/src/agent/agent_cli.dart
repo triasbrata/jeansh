@@ -88,6 +88,10 @@ class AgentCommands {
   static String gitDiff(String folder, String file) =>
       '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
 
+  /// What the composer's "@" offers: the project's files, one a line.
+  static String files(String folder, {int max = 5000}) =>
+      '$program files --cwd ${agentQuote(folder)} --max $max';
+
   static String attach(String ws, String tab, {int from = 0, String? label}) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --from $from${label == null ? '' : ' --label ${agentQuote(label)}'}';
