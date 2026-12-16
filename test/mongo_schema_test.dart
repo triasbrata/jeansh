@@ -209,8 +209,9 @@ void main() {
       t,
     ) async {
       final e = MongoEngine((db, c) async {
-        if (c.containsKey('aggregate'))
+        if (c.containsKey('aggregate')) {
           throw const DbException('socket closed');
+        }
         return fakeUsers([user(1)]).run(db, c);
       }, authSource: 'admin');
       await open(t, e);
