@@ -339,29 +339,13 @@ class AgentWorkspaces extends ChangeNotifier {
   /// Points a project at another folder of the host, for every device. Its
   /// agents start there from now on.
   Future<bool> setProjectPath(String wsId, String projectId, String path) async {
-    Future<Workspace?> attempt() => _mutate(
+    final stored = await _mutate(
       wsId,
       (w) {
         final project = w.project(projectId);
         return project == null ? w : w.withProject(project.copyWith(path: path));
       },
     );
-    var stored = await attempt();
-    // The host's copy moved on between the read and the write, as it does
-    // when an agent of this very workspace records its session: the folder
-    // was picked on purpose, so it is written once more onto what was
-    // reloaded, rather than lost behind a notice nobody was looking at.
-    if (stored == null &&
-        _workspaces
-                .where((w) => w.id == wsId)
-                .firstOrNull
-                ?.project(projectId)
-                ?.path !=
-            path &&
-        _workspaces.any((w) => w.id == wsId && w.project(projectId) != null)) {
-      stored = await attempt();
-      if (stored != null) notice = null;
-    }
     return stored != null;
   }
 

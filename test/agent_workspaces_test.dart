@@ -109,26 +109,6 @@ void main() {
   );
 
   test(
-    'a project folder picked on purpose is written again when the host moved '
-    'on meanwhile, and says nothing was lost',
-    () async {
-      await ws.create(name: 'w', path: '/a/svc');
-      final project = ws.selected!.projects.single.id;
-      // An agent of the workspace records its session as the folder is set.
-      host.beforePut = () => host.otherDeviceWrites(
-        'w',
-        (d) => d['note'] = 'an agent recorded its session',
-      );
-      final ok = await ws.setProjectPath('w', project, '/b/new');
-      expect(ok, isTrue);
-      expect(ws.notice, isNull);
-      expect(ws.selected!.projects.single.path, '/b/new');
-      final file = host.files['w']!;
-      expect(((file['projects'] as List).single as Map)['path'], '/b/new');
-    },
-  );
-
-  test(
     'removing a project and deleting a workspace stop their agents first',
     () async {
       await ws.create(name: 'w', path: '/a/svc');

@@ -5894,15 +5894,6 @@ touch '${done.path}'
           await tester.pump(const Duration(milliseconds: 500));
         }
       }
-      if (!file.contains('$adeHome/other/beta2')) {
-        // ignore: avoid_print
-        print('ade folder: the file lacks the folder; toasts: $shownToasts; '
-            'the picker is ${find.byType(FolderPicker).evaluate().isEmpty ? 'closed' : 'open'}; '
-            'on screen: ${[
-              for (final t in find.byType(Text).evaluate())
-                (t.widget as Text).data ?? '',
-            ].where((t) => t.isNotEmpty).take(60).toList()}');
-      }
       expect(file, contains('"$adeHome/other/beta2"'));
       await _until(
         tester,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +35,18 @@ class _Browser extends FakeFileBrowser {
       throw const FileBrowserException('no such folder');
     }
     return entries;
+  }
+}
+
+/// Its first listing waits for [gate].
+class _GatedBrowser extends _Browser {
+  _GatedBrowser(super.tree, this.gate);
+  final Future<void> gate;
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async {
+    await gate;
+    return super.list(path);
   }
 }
 
@@ -123,6 +137,28 @@ void main() {
       );
       expect(find.text('In /Users/me/dev'), findsOneWidget);
       expect(find.byKey(const ValueKey('folder-app')), findsOneWidget);
+    });
+
+    testWidgets('a path typed before the first listing arrives is kept, not '
+        'replaced by the folder the dialog opened on', (tester) async {
+      final gate = Completer<void>();
+      final browser = _GatedBrowser(_mac().tree, gate.future);
+      await _open(
+        tester,
+        start: '/Users/me/dev',
+        browser: browser,
+        home: '/Users/me',
+      );
+      await tester.enterText(find.byType(TextField).first, '/Users/me/typed');
+      gate.complete();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('In /Users/me/dev'), findsOneWidget, reason: 'listed');
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        '/Users/me/typed',
+      );
     });
 
     testWidgets('a start that is not there opens the closest folder above '
