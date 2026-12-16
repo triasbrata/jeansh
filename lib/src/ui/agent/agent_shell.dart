@@ -984,26 +984,31 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               icon: const Icon(Icons.folder_outlined, size: 18),
               onPressed: _ws.selectedTab == null ? null : _openFilesPage,
             ),
-          IconButton(
-            tooltip: 'Search',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.search, size: 18),
-            onPressed: () => unawaited(_palette()),
-          ),
           if (wide)
-            TuiText(
-              widget.session.host.id == localHostId
-                  ? 'This machine · ${agentsLabel(agents)}'
-                  : '1 SSH connection · ${agentsLabel(agents)}',
-              tone: TuiTextTone.muted,
-              size: 11,
+            _SearchButton(
+              shortcut: defaultTargetPlatform == TargetPlatform.macOS
+                  ? '⌘P'
+                  : 'Ctrl+P',
+              onTap: () => unawaited(_palette()),
+            )
+          else
+            IconButton(
+              tooltip: 'Search agents and conversations',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.search, size: 18),
+              onPressed: () => unawaited(_palette()),
             ),
-          IconButton(
-            tooltip: 'Close',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.close, size: 16),
-            onPressed: widget.onClose,
-          ),
+          if (wide) ...[
+            const SizedBox(width: 12),
+            TuiBadge(
+              key: const ValueKey('agent-status-chip'),
+              label: widget.session.host.id == localHostId
+                  ? 'This machine · ${agentsLabel(agents)}'
+                  : '${widget.session.host.displayName} · SSH · '
+                        '${agentsLabel(agents)}',
+              tone: TuiTextTone.muted,
+            ),
+          ],
         ],
       ),
     );
@@ -1440,6 +1445,13 @@ class _TabStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
+          IconButton(
+            key: const ValueKey('agent-new'),
+            tooltip: 'New agent',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add, size: 18),
+            onPressed: onNew,
+          ),
           Expanded(
             child: ListView(
               scrollDirection: Axis.horizontal,
@@ -1459,12 +1471,6 @@ class _TabStrip extends StatelessWidget {
                 ...extra,
               ],
             ),
-          ),
-          IconButton(
-            tooltip: 'New agent',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add, size: 18),
-            onPressed: onNew,
           ),
         ],
       ),
@@ -1549,9 +1555,8 @@ class _TabChip extends StatelessWidget {
 // ---- the rail's two sections ------------------------------------------------
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text, {this.trailing});
+  const _SectionHeader(this.text);
   final String text;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1559,7 +1564,6 @@ class _SectionHeader extends StatelessWidget {
     child: Row(
       children: [
         Expanded(child: TuiText(text, tone: TuiTextTone.muted, size: 11)),
-        ?trailing,
       ],
     ),
   );
@@ -1583,6 +1587,50 @@ class _SplitHandle extends StatelessWidget {
         child: SizedBox(
           height: 9,
           child: Center(child: Container(height: 1, color: p.border)),
+        ),
+      ),
+    );
+  }
+}
+
+/// The search as a field-like button: what it searches and how to reach it.
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({required this.shortcut, required this.onTap});
+
+  final String shortcut;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Tooltip(
+      message: 'Search agents and conversations',
+      child: InkWell(
+        key: const ValueKey('agent-search'),
+        onTap: onTap,
+        child: Container(
+          width: 320,
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            border: Border.all(color: p.border),
+            color: p.bg,
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.search, size: 14),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: TuiText(
+                  'Search agents and conversations…',
+                  tone: TuiTextTone.muted,
+                  size: 11,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TuiText(shortcut, tone: TuiTextTone.dim, size: 11),
+            ],
+          ),
         ),
       ),
     );
@@ -1868,19 +1916,22 @@ class _AgentsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionHeader(
-          'AGENTS',
-          trailing: IconButton(
-            tooltip: 'New agent',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add, size: 16),
-            onPressed: onNew,
-          ),
-        ),
+        const _SectionHeader('AGENTS'),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             children: [
+              // First, before the agents: where a new one is looked for.
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  key: const ValueKey('agent-new'),
+                  tooltip: 'New agent',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add, size: 16),
+                  onPressed: onNew,
+                ),
+              ),
               for (final e in entries)
                 Builder(
                   builder: (context) {

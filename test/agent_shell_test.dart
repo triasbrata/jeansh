@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -197,6 +198,82 @@ void main() {
     expect(find.text('WORKSPACES · on the server'), findsNothing);
     expect(find.text('This machine · 4 agents'), findsOneWidget);
     expect(find.textContaining('SSH connection'), findsNothing);
+    await _end(tester);
+  });
+
+  testWidgets('the top bar: a search field-button with its shortcut, the '
+      'status chip at the far right, and no close button', (tester) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    final search = find.byKey(const ValueKey('agent-search'));
+    expect(search, findsOneWidget);
+    expect(find.text('Search agents and conversations…'), findsOneWidget);
+    expect(
+      find.text(
+        defaultTargetPlatform == TargetPlatform.macOS ? '⌘P' : 'Ctrl+P',
+      ),
+      findsOneWidget,
+    );
+    final chip = find.byKey(const ValueKey('agent-status-chip'));
+    expect(chip, findsOneWidget);
+    expect(
+      find.descendant(
+        of: chip,
+        matching: find.textContaining('dev box · SSH · '),
+      ),
+      findsOneWidget,
+      reason: 'the host, SSH and the count',
+    );
+    // The chip is the last thing on the bar; there is no ✕.
+    expect(
+      tester.getRect(chip).right,
+      greaterThan(tester.getRect(search).right),
+    );
+    expect(find.byTooltip('Close'), findsNothing);
+    expect(find.byIcon(Icons.close), findsNothing);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _end(tester);
+  });
+
+  testWidgets('on a phone the search is an icon with a tooltip and the chip '
+      'is gone', (tester) async {
+    final h = _Harness();
+    _size(tester, const Size(400, 800));
+    await tester.pumpWidget(h.app());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('agent-search')), findsNothing);
+    expect(find.byTooltip('Search agents and conversations'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-status-chip')), findsNothing);
+    await _end(tester);
+  });
+
+  testWidgets('the + for a new agent is the first item of the tab strip, '
+      'before the tabs, in both layouts', (tester) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    Future<void> check() async {
+      final plus = tester.getRect(find.byKey(const ValueKey('agent-new')));
+      final first = tester.getRect(_tab('svc-auth-backend'));
+      final side = agentLayout.place == AgentTabsPlace.side;
+      if (side) {
+        expect(plus.top, lessThan(first.top), reason: 'above the agents');
+      } else {
+        expect(plus.right, lessThanOrEqualTo(first.left + 1));
+      }
+    }
+
+    await tester.tap(find.byKey(const ValueKey('workspace-blur')));
+    await tester.pumpAndSettle();
+    await check();
+    unawaited(agentLayout.choose(AgentTabsPlace.side));
+    await tester.pumpAndSettle();
+    await check();
+    unawaited(agentLayout.choose(AgentTabsPlace.top));
+    await tester.pumpAndSettle();
     await _end(tester);
   });
 
@@ -668,7 +745,7 @@ void main() {
       _size(tester, const Size(400, 800));
       await tester.pumpWidget(h.app());
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Search'));
+      await tester.tap(find.byTooltip('Search agents and conversations'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

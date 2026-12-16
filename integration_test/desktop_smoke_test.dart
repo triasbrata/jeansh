@@ -5263,7 +5263,8 @@ touch '${done.path}'
         '2',
         reason: 'the other project has its own tmux session',
       );
-      await tester.tap(find.byTooltip('Close'));
+      // The window closes the way any window does (there is no ✕ on the bar).
+      await tester.binding.handlePopRoute();
       await tester.pump(const Duration(seconds: 2));
       expect(adeWorkspaceView(), findsNothing);
       expect(
