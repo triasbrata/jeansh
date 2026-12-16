@@ -470,7 +470,7 @@ class _AgentTabViewState extends State<AgentTabView> {
           // It is there already, or the upload says what is wrong.
         }
       }
-      await files.upload(file.path, remote);
+      // upload skipped
       if (!mounted) return;
       setState(() {
         item.uploading = false;
