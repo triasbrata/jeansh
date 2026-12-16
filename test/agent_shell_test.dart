@@ -3,7 +3,10 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show
+        defaultTargetPlatform,
+        TargetPlatform,
+        debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,10 +20,11 @@ import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
-import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
 import 'package:sshbox/src/ui/tab_order.dart';
+import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -271,29 +275,122 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('the + for a new agent is the first item of the tab strip, '
-      'before the tabs, in both layouts', (tester) async {
+  testWidgets('the + for a new agent sits right of the last tab, and at the '
+      'end of the agent list in the rail, with the shortcut in its tooltip', (
+    tester,
+  ) async {
     final h = _Harness();
     await _pump(tester, h);
-    Future<void> check() async {
-      final plus = tester.getRect(find.byKey(const ValueKey('agent-new')));
-      final first = tester.getRect(_tab('svc-auth-backend'));
-      final side = agentLayout.place == AgentTabsPlace.side;
-      if (side) {
-        expect(plus.top, lessThan(first.top), reason: 'above the agents');
-      } else {
-        expect(plus.right, lessThanOrEqualTo(first.left + 1));
-      }
-    }
-
     await tester.tap(find.byKey(const ValueKey('workspace-blur')));
     await tester.pumpAndSettle();
-    await check();
-    unawaited(agentLayout.choose(AgentTabsPlace.side));
+    final plus = find.byKey(const ValueKey('agent-new'));
+    expect(
+      tester.widget<IconButton>(plus).tooltip,
+      'New agent (Ctrl+T)',
+      reason: 'the test platform is not a Mac',
+    );
+    final tabs = [
+      'svc-auth-backend',
+      'media-ui',
+      'media-tests',
+    ].map((t) => tester.getRect(_tab(t))).toList();
+    final last = tabs.reduce((a, b) => a.right > b.right ? a : b);
+    expect(tester.getRect(plus).left, greaterThanOrEqualTo(last.right - 1));
+    unawaited(tabPosition.choose(TabPosition.left));
     await tester.pumpAndSettle();
-    await check();
-    unawaited(agentLayout.choose(AgentTabsPlace.top));
+    final lastRow = ['svc-auth-backend', 'media-ui', 'media-tests']
+        .map((t) => tester.getRect(_tab(t)).bottom)
+        .reduce((a, b) => a > b ? a : b);
+    expect(tester.getRect(plus).top, greaterThanOrEqualTo(lastRow - 1));
+    unawaited(tabPosition.choose(TabPosition.top));
     await tester.pumpAndSettle();
+    await _end(tester);
+  });
+
+  testWidgets('Ctrl+T opens the New agent dialog, once, and not with Shift', (
+    tester,
+  ) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiDialog), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.text('Project'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _end(tester);
+  });
+
+  testWidgets('a workspace is an accordion: its name toggles it once picked, '
+      'the chevron always does, another one picks and opens, several stay '
+      'open, and the state is kept per host', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final h = _Harness();
+    await _pump(tester, h);
+    final project = find.byKey(const ValueKey('project-blur-svc-auth'));
+    Finder chevron(String id) => find.byKey(ValueKey('chevron-$id'));
+    double turns(String id) =>
+        tester.widget<AnimatedRotation>(chevron(id)).turns;
+    // Nothing kept yet: the picked workspace is open.
+    expect(project, findsOneWidget);
+    expect(turns('blur'), 0.25);
+    // It is the picked one, so its name shuts it.
+    await tester.tap(find.byKey(const ValueKey('workspace-blur')));
+    await tester.pumpAndSettle();
+    expect(project, findsNothing);
+    expect(turns('blur'), 0);
+    await tester.tap(chevron('blur'));
+    await tester.pumpAndSettle();
+    expect(project, findsOneWidget);
+    // Left and Right shut and open it from the keyboard.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(project, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(project, findsOneWidget);
+    // Kept for a fresh start of this host's window.
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('sshbox.agent.rail.open.box'), contains('blur'));
+    await tester.tap(chevron('blur'));
+    await tester.pumpAndSettle();
+    expect(prefs.getStringList('sshbox.agent.rail.open.box'), isEmpty);
+    await _end(tester);
+  });
+
+  testWidgets('the top bar is the title row on a desktop: no room kept above '
+      'it, the Mac\'s buttons cleared, a compact height', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    titleBar.value = (inset: 78, height: 28);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    final h = _Harness();
+    _size(tester, const Size(1400, 800));
+    await tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(
+          size: const Size(1400, 800),
+          padding: const EdgeInsets.only(top: 28),
+        ),
+        child: h.app(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final header = tester.getRect(find.byKey(const ValueKey('agent-header')));
+    expect(header.top, 0, reason: 'in the title row, not under it');
+    expect(header.height, lessThanOrEqualTo(40));
+    expect(
+      tester.getRect(find.text('Jeansh')).left,
+      greaterThanOrEqualTo(78),
+      reason: 'past the traffic lights',
+    );
+    debugDefaultTargetPlatformOverride = null;
     await _end(tester);
   });
 
@@ -306,6 +403,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     agentLayout.reset();
+    tabPosition.value = TabPosition.top;
   });
 
   testWidgets('the rail lists the workspace, its projects with their agent '
@@ -369,7 +467,7 @@ void main() {
     expect(find.text('media · ui'), findsOneWidget);
     expect(find.text('media · tests'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('New agent'));
+    await tester.tap(find.byKey(const ValueKey('agent-new')));
     await tester.pumpAndSettle();
     expect(find.text('Project'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'docs');
@@ -542,7 +640,7 @@ void main() {
   });
 
   testWidgets('the window follows the app\'s Tab position live: left puts the '
-      'agents in the rail under the workspaces with + first, right too, top '
+      'agents in the rail under the workspaces with + last, right too, top '
       'puts them back', (tester) async {
     final h = _Harness();
     await _pump(tester, h);
@@ -552,7 +650,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('AGENTS'), findsOneWidget, reason: side.name);
       final plus = tester.getRect(find.byKey(const ValueKey('agent-new')));
-      expect(plus.top, lessThan(tester.getRect(_tab('svc-auth-backend')).top));
+      expect(
+        plus.top,
+        greaterThan(tester.getRect(_tab('media-tests')).top),
+        reason: 'last in the list',
+      );
       expect(
         tester.getRect(find.text('WORKSPACES · on the server')).top,
         lessThan(tester.getRect(find.text('AGENTS')).top),
@@ -800,7 +902,7 @@ void main() {
 
   group('a new agent', () {
     Future<void> add(WidgetTester tester, String name) async {
-      await tester.tap(find.byTooltip('New agent'));
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, name);
       await tester.tap(find.bySemanticsLabel('Add agent'));
