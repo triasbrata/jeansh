@@ -489,7 +489,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
                 spacing: 6,
                 children: [
                   Text(
-                    'Stage ${i + 1} failed',
+                    'Nothing to show',
                     style: mono.copyWith(color: p.red),
                   ),
                   Text(
