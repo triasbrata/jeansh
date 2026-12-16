@@ -7,6 +7,10 @@ import '../tui.dart';
 /// Where choosing a row goes: an agent, and the message in it to scroll to.
 typedef PaletteChoice = ({String ws, String tab, String? uuid});
 
+/// What the palette returns for its "Import Claude sessions…" row, which is
+/// not an agent.
+const PaletteChoice importChoice = (ws: '', tab: '', uuid: null);
+
 /// A recently opened agent, a row of the palette before anything is typed.
 class PaletteRecent {
   const PaletteRecent({
@@ -72,8 +76,16 @@ class _AgentPaletteState extends State<AgentPalette> {
 
   bool get _typing => _text.text.trim().isNotEmpty;
 
+  // The action, as the first row, only when the words typed are part of
+  // "import claude sessions": with nothing typed Enter opens the first recent
+  // agent, as it always did.
+  bool get _importRow =>
+      _typing &&
+      'import claude sessions'.contains(_text.text.trim().toLowerCase());
+
   int get _count =>
-      _typing ? widget.search.state.hits.length : widget.recent.length;
+      (_importRow ? 1 : 0) +
+      (_typing ? widget.search.state.hits.length : widget.recent.length);
 
   void _move(int by) {
     if (_count == 0) return;
@@ -82,6 +94,10 @@ class _AgentPaletteState extends State<AgentPalette> {
 
   void _choose(int i) {
     if (i < 0 || i >= _count) return;
+    if (_importRow) {
+      if (i == 0) return Navigator.pop(context, importChoice);
+      i -= 1;
+    }
     if (_typing) {
       final h = widget.search.state.hits[i];
       Navigator.pop(context, (
@@ -138,6 +154,16 @@ class _AgentPaletteState extends State<AgentPalette> {
                 ),
               ),
               Divider(height: 1, color: p.border),
+              if (_importRow)
+                _Row(
+                  key: const ValueKey('palette-import'),
+                  selected: _index == 0,
+                  onTap: () => _choose(0),
+                  icon: Icons.download_outlined,
+                  title: const Text('Import Claude sessions…'),
+                  subtitle:
+                      'Bring sessions Claude Code already has into a workspace',
+                ),
               Flexible(child: _list(context, state)),
             ],
           ),
@@ -147,6 +173,7 @@ class _AgentPaletteState extends State<AgentPalette> {
   }
 
   Widget _list(BuildContext context, AgentSearchState state) {
+    final off = _importRow ? 1 : 0;
     if (!_typing) {
       if (widget.recent.isEmpty) {
         return const Padding(
@@ -164,8 +191,8 @@ class _AgentPaletteState extends State<AgentPalette> {
           for (final (i, r) in widget.recent.indexed)
             _Row(
               key: ValueKey('palette-row-$i'),
-              selected: i == _index,
-              onTap: () => _choose(i),
+              selected: i + off == _index,
+              onTap: () => _choose(i + off),
               icon: Icons.history,
               title: Text(r.where),
               subtitle: r.status,
@@ -194,8 +221,8 @@ class _AgentPaletteState extends State<AgentPalette> {
         for (final (i, h) in state.hits.indexed)
           _Row(
             key: ValueKey('palette-row-$i'),
-            selected: i == _index,
-            onTap: () => _choose(i),
+            selected: i + off == _index,
+            onTap: () => _choose(i + off),
             icon: switch (h.role) {
               'user' => Icons.person_outline,
               'assistant' => Icons.auto_awesome_outlined,

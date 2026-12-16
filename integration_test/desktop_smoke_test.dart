@@ -6081,6 +6081,123 @@ touch '${done.path}'
     },
   );
 
+  // ---- #538: Import Claude sessions ----------------------------------------
+  const impA = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+  const impB = 'bbbbbbbb-0000-4000-8000-0000000000b2';
+  const impC = 'cccccccc-0000-4000-8000-0000000000c3';
+  const impRows =
+      '['
+      '{"id":"","sessionId":"$impA","cwd":"$adeHome/work/imp-svc","name":"fix login",'
+      '"kind":"interactive","startedAt":1700000200000,"state":"done"},'
+      '{"id":"","sessionId":"$impB","cwd":"$adeHome/work/imp-media","name":"tests",'
+      '"kind":"interactive","startedAt":1700000100000,"state":"done"},'
+      '{"id":"","sessionId":"$impC","cwd":"$adeHome/work/imp-media","name":"ui",'
+      '"kind":"interactive","startedAt":1700000000000,"state":"done"}'
+      ']';
+
+  _test(
+    'agent mode: Import Claude sessions: three sessions in two folders go '
+    'into a new workspace as two projects and three agents, and a second '
+    'look shows them as already in it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSh(
+        'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
+        "printf '%s' '$impRows' > $adeState/agents.json",
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('import-session-$impA'))
+            .evaluate()
+            .isNotEmpty,
+        'the sessions of the host',
+      );
+      expect(find.text('$adeHome/work/imp-media'), findsOneWidget);
+      for (final id in [impA, impB, impC]) {
+        await tester.tap(find.byKey(ValueKey('import-session-$id')));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-target-new')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byKey(const ValueKey('import-new-name')),
+        'Imported',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-run')));
+      await _until(
+        tester,
+        () => find
+            .text('Imported 3 sessions into 2 projects')
+            .evaluate()
+            .isNotEmpty,
+        'the summary',
+        timeout: const Duration(seconds: 60),
+      );
+      final file = jsonDecode(
+        await adeSh('cat $adeWsDir/imported.json'),
+      ) as Map<String, dynamic>;
+      final projects = (file['projects'] as List).cast<Map<String, dynamic>>();
+      expect(projects.map((p) => p['path']).toSet(), {
+        '$adeHome/work/imp-svc',
+        '$adeHome/work/imp-media',
+      });
+      expect(
+        [
+          for (final p in projects)
+            for (final t in (p['tabs'] as List).cast<Map<String, dynamic>>())
+              t['session'],
+        ]..sort(),
+        [impA, impB, impC],
+      );
+      expect(
+        projects.firstWhere(
+          (p) => '${p['path']}'.endsWith('imp-media'),
+        )['tabs'],
+        hasLength(2),
+      );
+      // The agents run on the host, resumed from the sessions (the fake
+      // claude keeps the arguments of its latest start alone).
+      final args = await adeSh('cat $adeState/args.txt');
+      expect(args, contains('--resume'));
+      await tester.tap(find.byKey(const ValueKey('import-done')));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Again, from Ctrl+P (the rail's button is below the fold of a long
+      // rail): those three are already in a workspace and cannot be picked.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'import',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('palette-import')));
+      await _until(
+        tester,
+        () => find.text('Already in Imported').evaluate().length == 3,
+        'the sessions marked as already imported',
+      );
+      await tester.tap(find.byKey(const ValueKey('import-session-$impA')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester
+            .widget<TuiButton>(find.byKey(const ValueKey('import-next')))
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
   _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',
@@ -6963,6 +7080,91 @@ touch '${done.path}'
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
       expect(await ladeAgents(), hasLength(1), reason: 'no second agent');
+    },
+  );
+
+  _test(
+    'local ade: Import Claude sessions on This machine reuses the project '
+    'whose folder a session is in, makes one for the other folder, and '
+    'resumes both',
+    skip: ladeSkip ??
+        ((Platform.environment['FAKE_CLAUDE_AGENTS'] ?? '').isEmpty
+            ? "needs the job's FAKE_CLAUDE_AGENTS"
+            : null),
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      const a = 'aaaaaaaa-0000-4000-8000-0000000000d1';
+      const b = 'bbbbbbbb-0000-4000-8000-0000000000d2';
+      final rows =
+          '['
+          '{"id":"","sessionId":"$a","cwd":"$ladeHome/ade-proj/alpha","name":"same folder",'
+          '"kind":"interactive","startedAt":1700000200000,"state":"done"},'
+          '{"id":"","sessionId":"$b","cwd":"$ladeHome/ade-proj/gamma","name":"other folder",'
+          '"kind":"interactive","startedAt":1700000100000,"state":"done"}'
+          ']';
+      await ladeSh(
+        'mkdir -p $ladeHome/ade-proj/gamma && '
+        "printf '%s' '$rows' > \"\${FAKE_CLAUDE_AGENTS}\"",
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('import-session-$a')).evaluate().isNotEmpty,
+        'the sessions of This machine',
+      );
+      for (final id in [a, b]) {
+        await tester.tap(find.byKey(ValueKey('import-session-$id')));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pump(const Duration(milliseconds: 300));
+      // The workspace that was showing is the one picked for it: alpha.
+      await tester.tap(find.byKey(const ValueKey('import-target-alpha')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-run')));
+      await _until(
+        tester,
+        () => find.text('Imported 2 sessions into 2 projects').evaluate().isNotEmpty,
+        'the summary',
+        timeout: const Duration(seconds: 60),
+      );
+      final ws = jsonDecode(
+        await ladeSh('cat $ladeHome/.local/share/jeansh/workspaces/alpha.json'),
+      ) as Map<String, dynamic>;
+      final projects = (ws['projects'] as List).cast<Map<String, dynamic>>();
+      expect(projects, hasLength(2), reason: 'alpha was reused, gamma is new');
+      final alpha = projects.firstWhere((p) => p['path'] == '$ladeHome/ade-proj/alpha');
+      expect(
+        [for (final t in (alpha['tabs'] as List).cast<Map<String, dynamic>>()) t['session']],
+        contains(a),
+      );
+      expect(
+        (alpha['tabs'] as List).length,
+        2,
+        reason: 'main and the imported one',
+      );
+      expect(
+        [for (final e in await ladeAgents()) (e as Map)['session']],
+        containsAll([a, b]),
+        reason: 'the two imported agents run on this machine',
+      );
     },
   );
 

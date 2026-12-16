@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_program.dart';
 import 'workspace.dart';
 
@@ -90,14 +91,29 @@ class AgentCommands {
   static String gitDiff(String folder, String file) =>
       '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
 
-  /// What the composer's "@" offers: the project's files, one a line.
   /// Keeps [pattern] out of the repository's status through its own
   /// .git/info/exclude; nothing in a folder that is no repository.
   static String exclude(String folder, String pattern) =>
       '$program exclude --cwd ${agentQuote(folder)} --pattern ${agentQuote(pattern)}';
 
+  /// What the composer's "@" offers: the project's files, one a line.
   static String files(String folder, {int max = 5000}) =>
       '$program files --cwd ${agentQuote(folder)} --max $max';
+
+  /// The Claude Code sessions on the host, by folder (issue #538).
+  static String importList() => '$program import list';
+
+  /// Resumes one finished session as the agent [tab] of [ws]; never stops a
+  /// running one (the agent refuses it without --stop, which is not sent).
+  static String importAdopt({
+    required String session,
+    required String ws,
+    required String tab,
+    String? name,
+  }) =>
+      '$program import adopt --session ${agentQuote(session)}'
+      ' --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}';
 
   static String attach(String ws, String tab, {int from = 0, String? label}) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
@@ -156,6 +172,31 @@ class AgentCli {
     );
     return Workspace.fromJson(v) ??
         (throw const AgentCliException('The host stored something odd.'));
+  }
+
+  /// The host's Claude Code sessions, as `import list` groups them.
+  Future<List<ImportGroup>> importList() async =>
+      parseImportList(_json(await _run(AgentCommands.importList())));
+
+  /// Resumes a finished session as an agent tab. Throws an
+  /// [AgentCliException] saying why it would not (a running session is
+  /// refused, never stopped).
+  Future<void> importAdopt({
+    required String session,
+    required String ws,
+    required String tab,
+    String? name,
+  }) async {
+    _json(
+      await _run(
+        AgentCommands.importAdopt(
+          session: session,
+          ws: ws,
+          tab: tab,
+          name: name,
+        ),
+      ),
+    );
   }
 
   Future<void> delete(String id) async {
