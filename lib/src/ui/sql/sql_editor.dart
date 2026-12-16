@@ -980,49 +980,50 @@ class _FavoritesDialogState extends State<_FavoritesDialog> {
                     Padding(
                       key: ValueKey('favorite-${f.id}'),
                       padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  f.name,
-                                  style: TextStyle(
-                                    color: p.accent,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  f.sql,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
-                                    fontSize: 12,
-                                    color: p.text,
-                                  ),
-                                ),
-                              ],
+                          Text(
+                            f.name,
+                            style: TextStyle(
+                              color: p.accent,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          TuiButton(
-                            label: 'Run',
-                            logName: 'Run favorite',
-                            onPressed: () => Navigator.of(context).pop(f.sql),
+                          Text(
+                            f.sql,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: TermulFonts.mono,
+                              fontSize: 12,
+                              color: p.text,
+                            ),
                           ),
-                          TuiButton(
-                            label: 'Rename',
-                            logName: 'Rename favorite',
-                            variant: TuiButtonVariant.ghost,
-                            onPressed: () => _rename(f),
-                          ),
-                          TuiButton(
-                            label: 'Delete',
-                            logName: 'Delete favorite',
-                            variant: TuiButtonVariant.ghost,
-                            onPressed: () => _delete(f),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              TuiButton(
+                                label: 'Run',
+                                logName: 'Run favorite',
+                                onPressed: () =>
+                                    Navigator.of(context).pop(f.sql),
+                              ),
+                              TuiButton(
+                                label: 'Rename',
+                                logName: 'Rename favorite',
+                                variant: TuiButtonVariant.ghost,
+                                onPressed: () => _rename(f),
+                              ),
+                              TuiButton(
+                                label: 'Delete',
+                                logName: 'Delete favorite',
+                                variant: TuiButtonVariant.ghost,
+                                onPressed: () => _delete(f),
+                              ),
+                            ],
                           ),
                         ],
                       ),

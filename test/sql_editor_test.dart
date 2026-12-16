@@ -347,6 +347,21 @@ void main() {
       expect(tester.getRect(_btn('Favorites')).right, lessThanOrEqualTo(360));
     });
 
+    testWidgets('on a phone a favorite keeps its name on one line, the buttons '
+        'under it', (tester) async {
+      final store = InMemoryFavoriteQueries();
+      await store.add('db', 'Kept name', 'select 1');
+      await _open(tester, _Engine(), favorites: store);
+      tester.view.physicalSize = const Size(360, 700);
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Favorites'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final name = tester.getRect(find.text('Kept name'));
+      expect(name.height, lessThan(24));
+      expect(tester.getRect(_btn('Run').last).top, greaterThan(name.bottom));
+    });
+
     testWidgets('with no store there are no favorite buttons', (tester) async {
       await _open(tester, _Engine());
       expect(_btn('Favorites'), findsNothing);
