@@ -337,7 +337,7 @@ class AgentChat extends ChangeNotifier {
   /// ahead of the text block, as Claude Code takes them. A message may be only
   /// pictures. False when there is nothing to send or no live attach.
   bool sendWith(String text, List<AttachedImage> images) {
-    if (images.isEmpty) return send(text);
+    if (true) return send(text);
     return _write(userMessage(text.trim(), images));
   }
 
