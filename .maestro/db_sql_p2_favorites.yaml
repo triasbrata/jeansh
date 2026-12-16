@@ -10,7 +10,6 @@ appId: cloud.brata.terminal
     timeout: 15000
 - tapOn: "SELECT …"
 - inputText: "select name as fav_col from people where id = 1"
-- hideKeyboard
 
 # Negative: Cancel keeps nothing.
 - tapOn: "Save"
@@ -19,7 +18,6 @@ appId: cloud.brata.terminal
     timeout: 10000
 - tapOn: "Name"
 - inputText: "Kept name"
-- hideKeyboard
 - tapOn: "Cancel"
 - tapOn: "Favorites"
 - extendedWaitUntil:
@@ -35,7 +33,6 @@ appId: cloud.brata.terminal
     timeout: 10000
 - tapOn: "Name"
 - inputText: "Kept name"
-- hideKeyboard
 - tapOn: "Save"
 - tapOn: "Favorites"
 - extendedWaitUntil:
@@ -57,7 +54,6 @@ appId: cloud.brata.terminal
 - tapOn: "Name"
 - eraseText: 40
 - inputText: "Renamed one"
-- hideKeyboard
 - tapOn: "Save"
 - extendedWaitUntil:
     visible: "Renamed one"

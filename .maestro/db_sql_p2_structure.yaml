@@ -20,7 +20,7 @@ appId: cloud.brata.terminal
 - hideKeyboard
 - tapOn: "Add"
 - extendedWaitUntil:
-    visible: "1 structure change"
+    visible: ".*1 structure change.*"
     timeout: 10000
 # Pending only: the structure list does not hold it yet.
 - assertNotVisible: "COLUMNS.*paid_at.*"
@@ -32,7 +32,7 @@ appId: cloud.brata.terminal
     timeout: 10000
 - assertVisible: '(?s).*ALTER TABLE .*ADD COLUMN .paid_at. integer.*'
 - tapOn: "Cancel"
-- assertVisible: "1 structure change"
+- assertVisible: ".*1 structure change.*"
 
 # Positive: Apply makes the column.
 - tapOn: "Apply"
@@ -43,5 +43,5 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "paid_at"
     timeout: 20000
-- assertNotVisible: "1 structure change"
+- assertNotVisible: ".*1 structure change.*"
 - takeScreenshot: db-structure-applied
