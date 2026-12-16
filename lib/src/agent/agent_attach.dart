@@ -210,6 +210,7 @@ class ProjectFiles {
   /// Up to [limit] paths for [query], best first: names that start with it,
   /// then names that hold it, then paths that hold it; each by shorter first.
   List<String> matching(String query, {int limit = 8}) {
+    if (query.isNotEmpty) return const [];
     final q = query.toLowerCase();
     if (q.isEmpty) {
       // The top of the tree: files and folders with no folder above them.
