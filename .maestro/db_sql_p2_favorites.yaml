@@ -8,8 +8,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Favorites"
     timeout: 15000
-- tapOn:
-    id: "sql-box"
+- tapOn: "SELECT …"
 - inputText: "select name as fav_col from people where id = 1"
 - hideKeyboard
 
@@ -18,8 +17,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Save to favorites"
     timeout: 10000
-- tapOn:
-    id: "favorite-name"
+- tapOn: "Name"
 - inputText: "Kept name"
 - hideKeyboard
 - tapOn: "Cancel"
@@ -35,11 +33,11 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Save to favorites"
     timeout: 10000
-- tapOn:
-    id: "favorite-name"
+- tapOn: "Name"
 - inputText: "Kept name"
 - hideKeyboard
-- tapOn: "Save"
+- tapOn:
+    text: "Save"
     index: 1
 - tapOn: "Favorites"
 - extendedWaitUntil:
@@ -48,7 +46,8 @@ appId: cloud.brata.terminal
 - assertNotVisible: "No favorites yet.*"
 
 # Run puts it in the box and runs it.
-- tapOn: "Run"
+- tapOn:
+    text: "Run"
     index: 0
 - extendedWaitUntil:
     visible: "fav_col"
@@ -59,19 +58,20 @@ appId: cloud.brata.terminal
 # Rename, then delete.
 - tapOn: "Favorites"
 - tapOn: "Rename"
-- tapOn:
-    id: "favorite-name"
+- tapOn: "Name"
 - eraseText: 40
 - inputText: "Renamed one"
 - hideKeyboard
-- tapOn: "Save"
+- tapOn:
+    text: "Save"
     index: 1
 - extendedWaitUntil:
     visible: "Renamed one"
     timeout: 10000
 - assertNotVisible: "Kept name"
 - tapOn: "Delete"
-- tapOn: "Delete"
+- tapOn:
+    text: "Delete"
     index: 1
 - extendedWaitUntil:
     visible: "No favorites yet.*"

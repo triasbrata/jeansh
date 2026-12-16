@@ -13,14 +13,13 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Add column"
     timeout: 10000
-- tapOn:
-    id: "ddl-name"
+- tapOn: "Name"
 - inputText: "paid_at"
-- tapOn:
-    id: "ddl-type"
+- tapOn: "Type"
 - inputText: "integer"
 - hideKeyboard
-- tapOn: "Add"
+- tapOn:
+    text: "Add"
     index: 1
 - extendedWaitUntil:
     visible: "1 structure change"
@@ -42,7 +41,8 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Apply 1 DDL statement.*"
     timeout: 10000
-- tapOn: "Apply"
+- tapOn:
+    text: "Apply"
     index: 1
 - extendedWaitUntil:
     visible: "paid_at"
