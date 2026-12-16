@@ -42,12 +42,14 @@ appId: cloud.brata.terminal
     timeout: 10000
 - assertNotVisible: "No favorites yet.*"
 
-# Run puts it in the box and runs it.
+# Run puts it in the box and runs it: nothing has run yet, then the row shows.
+- tapOn: "Close"
+- assertNotVisible: "(?s).*ann.*"
+- tapOn: "Favorites"
 - tapOn: "Run"
 - extendedWaitUntil:
-    visible: "(?s).*fav_col.*"
+    visible: "(?s).*ann.*"
     timeout: 20000
-- assertVisible: "(?s).*ann.*"
 - takeScreenshot: db-favorites-ran
 
 # Rename, then delete.
