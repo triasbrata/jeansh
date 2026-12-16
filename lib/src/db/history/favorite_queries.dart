@@ -180,7 +180,7 @@ class PrefsFavoriteQueries implements FavoriteQueries {
       at: DateTime.now(),
     );
     list.add(f);
-    await _write(all);
+    // MUTATION: never written
     return f;
   }
 
