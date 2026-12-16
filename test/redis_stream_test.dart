@@ -159,7 +159,7 @@ void main() {
       expect(a.next, '1099-1');
       final b = await ops.streamPage('jobs', start: a.next!, count: 100);
       expect(b.entries.first.id, '1100-0');
-      final c = await ops.streamPage('jobs', start: '1200-1', count: 100);
+      final c = await ops.streamPage('jobs', start: '1200-0', count: 100);
       expect(c.entries, hasLength(50));
       expect(c.next, isNull);
       expect(a.entries.first.time, DateTime.utc(1970, 1, 1, 0, 0, 1));
