@@ -44,11 +44,11 @@ appId: cloud.brata.terminal
 
 # Run puts it in the box and runs it: nothing has run yet, then the row shows.
 - tapOn: "Close"
-- assertNotVisible: "(?s).*ann.*"
+- assertNotVisible: "(?s).*1 row.*"
 - tapOn: "Favorites"
 - tapOn: "Run"
 - extendedWaitUntil:
-    visible: "(?s).*ann.*"
+    visible: "(?s).*1 row.*"
     timeout: 20000
 - takeScreenshot: db-favorites-ran
 
