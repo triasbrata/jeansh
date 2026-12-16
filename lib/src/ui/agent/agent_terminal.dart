@@ -125,7 +125,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     final want = _wanted, channel = _channel;
     if (want == null || channel == null || want == _sent) return;
     _sent = want;
-    resizeTerminalChannel(channel, want.$1, want.$2);
+//    resizeTerminalChannel(channel, want.$1, want.$2);
   }
 
   @override
