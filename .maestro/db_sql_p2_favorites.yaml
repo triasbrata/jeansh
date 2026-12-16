@@ -8,8 +8,10 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Favorites"
     timeout: 15000
-- tapOn: "SELECT …"
+- tapOn:
+    point: 50%, 28%
 - inputText: "select name as fav_col from people where id = 1"
+- assertVisible: ".*fav_col.*"
 
 # Negative: Cancel keeps nothing.
 - tapOn: "Save"

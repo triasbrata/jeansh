@@ -330,6 +330,23 @@ void main() {
       expect(lines, contains('action database favorite save'));
     });
 
+    testWidgets('the toolbar wraps on a phone, nothing overflows', (
+      tester,
+    ) async {
+      final e = _Engine();
+      await _open(
+        tester,
+        e,
+        favorites: InMemoryFavoriteQueries(),
+        history: InMemoryQueryHistory(),
+      );
+      tester.view.physicalSize = const Size(360, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(_btn('Favorites'), findsOneWidget);
+      expect(tester.getRect(_btn('Favorites')).right, lessThanOrEqualTo(360));
+    });
+
     testWidgets('with no store there are no favorite buttons', (tester) async {
       await _open(tester, _Engine());
       expect(_btn('Favorites'), findsNothing);

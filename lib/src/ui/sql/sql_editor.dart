@@ -485,8 +485,10 @@ class SqlEditorState extends State<SqlEditor> {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: Row(
+            child: Wrap(
               spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TuiButton(
                   label: 'Run',
@@ -507,7 +509,6 @@ class SqlEditorState extends State<SqlEditor> {
                     variant: TuiButtonVariant.ghost,
                     onPressed: cancel,
                   ),
-                const Spacer(),
                 if (widget.favorites != null) ...[
                   TuiButton(
                     label: 'Save',
