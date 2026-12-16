@@ -997,8 +997,11 @@ void main() {
         await t.tap(find.byKey(const ValueKey('mongo-run-pipeline')));
         await t.pumpAndSettle();
         expect(find.textContaining('30 documents'), findsOneWidget);
+        // The stage previews end in a $limit; Run's own command does not.
         final sent = fake.log
-            .lastWhere((l) => l.$2.containsKey('aggregate'))
+            .lastWhere(
+              (l) => l.$2.containsKey('aggregate') && l.$2['maxTimeMS'] == null,
+            )
             .$2;
         expect(sent['pipeline'], [
           {
