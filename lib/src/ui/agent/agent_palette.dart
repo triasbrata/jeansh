@@ -76,10 +76,11 @@ class _AgentPaletteState extends State<AgentPalette> {
 
   bool get _typing => _text.text.trim().isNotEmpty;
 
-  // The first row of the empty palette, and the only one when the words
-  // typed are part of "import": the action, not an agent.
+  // The action, as the first row, only when the words typed are part of
+  // "import claude sessions": with nothing typed Enter opens the first recent
+  // agent, as it always did.
   bool get _importRow =>
-      !_typing ||
+      _typing &&
       'import claude sessions'.contains(_text.text.trim().toLowerCase());
 
   int get _count =>

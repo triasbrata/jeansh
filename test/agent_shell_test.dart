@@ -763,8 +763,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the palette offers Import Claude sessions…, which opens the '
-        'import dialog (#538)', (tester) async {
+    testWidgets('the palette offers Import Claude sessions… once "import" is typed, '
+        'and it opens the import dialog (#538)', (tester) async {
       final h = _Harness();
       h.host.importGroups = [
         {
@@ -784,6 +784,13 @@ void main() {
       ];
       await _pump(tester, h);
       await palette(tester);
+      // Nothing typed: the agents only, so Enter still opens the first.
+      expect(find.byKey(const ValueKey('palette-import')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'import',
+      );
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('palette-import')));
       await tester.pumpAndSettle();
