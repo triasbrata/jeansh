@@ -128,6 +128,7 @@ void main() {
     );
 
     // Run puts it in the box and runs it.
+    await _dtap(tester, _dlg('Close'), 'Close');
     await _type(tester, 'select 1');
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
     await _dtap(tester, _dlg('Run'), 'Run favorite');
