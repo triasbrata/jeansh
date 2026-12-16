@@ -6612,7 +6612,7 @@ touch '${done.path}'
       await ladeForgetConsent();
       await adeLaunch(tester);
       // The hint is not on Home, nor is anything installed yet.
-      expect(find.textContaining('Open from other devices'), findsNothing);
+      expect(find.byKey(const ValueKey('other-devices-info')), findsNothing);
       expect(await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'), contains('No such file'));
       await ladeOpen(tester);
       expect(ladeConsent(), findsOneWidget);
@@ -6629,7 +6629,11 @@ touch '${done.path}'
         contains('"version":"1.2.3"'),
         reason: 'the real agent, in the same place a server has it',
       );
-      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('other-devices-info')),
+        findsOneWidget,
+        reason: 'the info icon beside the status chip',
+      );
       await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
       await adeSend(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
@@ -6814,7 +6818,11 @@ touch '${done.path}'
       );
       final version = await Process.run(ladeWinExe, ['version']);
       expect('${version.stdout}', contains('"version":"1.2.3"'));
-      expect(find.textContaining('Open from other devices'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('other-devices-info')),
+        findsOneWidget,
+        reason: 'the info icon beside the status chip',
+      );
       // No tmux here, so no terminal dock.
       expect(find.byType(AgentTerminalDock), findsNothing);
       try {
