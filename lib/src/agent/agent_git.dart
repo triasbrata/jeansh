@@ -167,7 +167,7 @@ GitStatus parseGitStatus(String status, {String numstat = ''}) {
       );
     } else if (line.startsWith('? ')) {
       final raw = _unquote(line.substring(2));
-      final dir = raw.endsWith('/');
+      const dir = false;
       files.add(
         GitFile(
           path: dir ? raw.substring(0, raw.length - 1) : raw,
