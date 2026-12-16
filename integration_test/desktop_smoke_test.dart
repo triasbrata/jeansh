@@ -5263,8 +5263,9 @@ touch '${done.path}'
         '2',
         reason: 'the other project has its own tmux session',
       );
-      // The window closes the way any window does (there is no ✕ on the bar).
-      await tester.binding.handlePopRoute();
+      // The window closes the way any window does (there is no ✕ on the bar);
+      // here, as a page over Home, by its route.
+      Navigator.of(tester.element(adeWorkspaceView())).pop();
       await tester.pump(const Duration(seconds: 2));
       expect(adeWorkspaceView(), findsNothing);
       expect(

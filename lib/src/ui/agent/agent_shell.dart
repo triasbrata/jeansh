@@ -19,6 +19,7 @@ import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
+import '../agent_window.dart' show OtherDevicesInfo;
 import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
 import '../tui.dart';
@@ -1008,6 +1009,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         '${agentsLabel(agents)}',
               tone: TuiTextTone.muted,
             ),
+            if (widget.session.host.id == localHostId) const OtherDevicesInfo(),
           ],
         ],
       ),

@@ -173,13 +173,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
               inTab: (_) {},
             ),
           );
-      if (widget.host.id != localHostId) return view;
-      return Column(
-        children: [
-          Expanded(child: view),
-          const OtherDevicesHint(),
-        ],
-      );
+      return view;
     }
     return switch (_phase) {
       _Phase.declined => _Notice(
@@ -297,45 +291,49 @@ class _Notice extends StatelessWidget {
 }
 
 /// What this machine's Agent window tells about reaching its workspaces from
-/// a phone or another computer: they live where a server's do, so an ordinary
-/// SSH host with Agent mode opens them live. Jeansh turns none of it on.
-class OtherDevicesHint extends StatefulWidget {
-  const OtherDevicesHint({super.key});
+/// a phone or another computer, as an ⓘ beside the status chip: they live where
+/// a server's do, so an ordinary SSH host with Agent mode opens them live.
+/// Jeansh turns none of it on. Hover or a tap shows the steps.
+class OtherDevicesInfo extends StatelessWidget {
+  const OtherDevicesInfo({super.key});
 
-  @override
-  State<OtherDevicesHint> createState() => _OtherDevicesHintState();
-}
-
-class _OtherDevicesHintState extends State<OtherDevicesHint> {
-  bool _shown = true;
+  static const steps = [
+    'Turn on Remote Login (macOS), sshd (Linux) or OpenSSH Server (Windows).',
+    'Add this machine as a host, with Agent mode on.',
+    'Open it from the other device.',
+  ];
 
   @override
   Widget build(BuildContext context) {
-    if (!_shown) return const SizedBox.shrink();
     final p = TermulThemeData.of(context).palette;
-    return Material(
-      color: p.bg,
+    final style = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: p.text);
+    return Tooltip(
+      key: const ValueKey('other-devices-info'),
+      triggerMode: TooltipTriggerMode.tap,
+      showDuration: const Duration(seconds: 12),
+      waitDuration: const Duration(milliseconds: 200),
+      constraints: const BoxConstraints(maxWidth: 360),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border.all(color: p.border),
+      ),
+      richMessage: TextSpan(
+        style: style,
+        children: [
+          const TextSpan(
+            text: 'Open from other devices\n',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          for (var i = 0; i < steps.length; i++)
+            TextSpan(text: '${i + 1}. ${steps[i]}\n'),
+          const TextSpan(text: 'Jeansh does not turn it on.'),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Open from other devices: turn on Remote Login (macOS), sshd '
-                '(Linux) or OpenSSH Server (Windows), then add this machine as '
-                'a host with Agent mode. Jeansh does not turn it on.',
-                key: const ValueKey('other-devices-hint'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Hide this hint',
-              iconSize: 16,
-              onPressed: () => setState(() => _shown = false),
-              icon: const Icon(Icons.close),
-            ),
-          ],
-        ),
+        padding: const EdgeInsets.all(4),
+        child: Icon(Icons.info_outline, size: 16, color: p.muted),
       ),
     );
   }

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -198,6 +199,19 @@ void main() {
     expect(find.text('WORKSPACES · on the server'), findsNothing);
     expect(find.text('This machine · 4 agents'), findsOneWidget);
     expect(find.textContaining('SSH connection'), findsNothing);
+    // The info icon beside the chip: a tap shows the steps, in a list.
+    final info = find.byKey(const ValueKey('other-devices-info'));
+    expect(info, findsOneWidget);
+    expect(find.textContaining('Remote Login'), findsNothing);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Open from other devices'), findsOneWidget);
+    expect(find.textContaining('1. Turn on Remote Login'), findsOneWidget);
+    expect(
+      find.textContaining('3. Open it from the other device'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Jeansh does not turn it on'), findsOneWidget);
     await _end(tester);
   });
 
@@ -231,6 +245,11 @@ void main() {
     );
     expect(find.byTooltip('Close'), findsNothing);
     expect(find.byIcon(Icons.close), findsNothing);
+    expect(
+      find.byKey(const ValueKey('other-devices-info')),
+      findsNothing,
+      reason: 'an SSH host has no such icon',
+    );
     await tester.tap(search);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
