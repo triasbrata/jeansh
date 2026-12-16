@@ -808,6 +808,12 @@ class _FavoriteNameDialogState extends State<_FavoriteNameDialog> {
   late final _name = TextEditingController(text: widget.initial);
 
   @override
+  void initState() {
+    super.initState();
+    _name.addListener(() => setState(() {}));
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     super.dispose();

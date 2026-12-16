@@ -60,6 +60,15 @@ class _DdlFormState extends State<_DdlForm> {
   late final _on = {for (final t in widget.ticks) t.key: t.initial};
 
   @override
+  void initState() {
+    super.initState();
+    // The buttons follow the text however it got there.
+    for (final c in _text.values) {
+      c.addListener(() => setState(() {}));
+    }
+  }
+
+  @override
   void dispose() {
     for (final c in _text.values) {
       c.dispose();

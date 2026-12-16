@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
+import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
 
 import 'db_ui_support.dart';
 
@@ -58,6 +59,10 @@ Future<void> _longPress(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle(dbStep);
 }
 
+/// A button of the open dialog, not the page's one behind it.
+Finder _dlg(String label) =>
+    find.descendant(of: find.byType(TuiDialog).last, matching: dbButton(label));
+
 Future<String> _mysql(String sql) async {
   final r = await Process.run('docker', [
     'exec',
@@ -98,17 +103,17 @@ void main() {
     await dbUntil(tester, () => dbOn(_key('favorite-name')), 'the name box');
     expect(dbOn(dbHas('fav_col')), isTrue); // the SQL is shown with it
     await _setText(tester, _key('favorite-name'), 'Secret favourite name');
-    await dbTap(tester, dbButton('Cancel'), 'Cancel');
+    await dbTap(tester, _dlg('Cancel'), 'Cancel');
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
     await dbUntil(tester, () => dbOn(_key('favorites-empty')), 'empty list');
     expect(dbOn(dbHas('Secret favourite name')), isFalse);
-    await dbTap(tester, dbButton('Close'), 'Close');
+    await dbTap(tester, _dlg('Close'), 'Close');
 
     // Positive: Save keeps it, the list shows it.
     await dbTap(tester, dbButton('Save'), 'Save favorite');
     await dbUntil(tester, () => dbOn(_key('favorite-name')), 'the name box');
     await _setText(tester, _key('favorite-name'), 'Secret favourite name');
-    await dbTap(tester, dbButton('Save').last, 'Save');
+    await dbTap(tester, _dlg('Save'), 'Save');
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
     await dbUntil(
@@ -120,25 +125,25 @@ void main() {
     // Run puts it in the box and runs it.
     await _type(tester, 'select 1');
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
-    await dbTap(tester, dbButton('Run'), 'Run favorite');
+    await dbTap(tester, _dlg('Run'), 'Run favorite');
     await dbUntil(tester, () => dbOn(dbHas('fav_col', exact: true)), 'result');
     expect(dbOn(dbHas('person1', exact: true)), isTrue);
 
     // Rename.
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
-    await dbTap(tester, dbButton('Rename'), 'Rename');
+    await dbTap(tester, _dlg('Rename'), 'Rename');
     await dbUntil(tester, () => dbOn(_key('favorite-name')), 'the name box');
     await _setText(tester, _key('favorite-name'), 'Renamed');
-    await dbTap(tester, dbButton('Save').last, 'Save');
+    await dbTap(tester, _dlg('Save'), 'Save');
     await dbUntil(tester, () => dbOn(dbHas('Renamed', exact: true)), 'renamed');
     expect(dbOn(dbHas('Secret favourite name')), isFalse);
 
     // Delete.
     await dbTap(tester, dbButton('Delete'), 'Delete');
     await tester.pumpAndSettle(dbStep);
-    await dbTap(tester, dbButton('Delete').last, 'Confirm delete');
+    await dbTap(tester, _dlg('Delete'), 'Confirm delete');
     await dbUntil(tester, () => dbOn(_key('favorites-empty')), 'empty again');
-    await dbTap(tester, dbButton('Close'), 'Close');
+    await dbTap(tester, _dlg('Close'), 'Close');
 
     final log = appLog.current.split('\n').skip(mark).join('\n');
     expect(log, isNot(contains('Secret favourite name')));
@@ -155,11 +160,11 @@ void main() {
     await dbTap(tester, dbButton('Save'), 'Save favorite');
     await dbUntil(tester, () => dbOn(_key('favorite-name')), 'the name box');
     await _setText(tester, _key('favorite-name'), 'PG only');
-    await dbTap(tester, dbButton('Save').last, 'Save');
+    await dbTap(tester, _dlg('Save'), 'Save');
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
     await dbUntil(tester, () => dbOn(dbHas('PG only', exact: true)), 'listed');
-    await dbTap(tester, dbButton('Close'), 'Close');
+    await dbTap(tester, _dlg('Close'), 'Close');
 
     // The same app, MySQL: nothing there.
     await dbLaunchWith(tester, [
@@ -211,7 +216,7 @@ void main() {
     await dbTap(tester, dbButton('Column'), 'Add column');
     await dbUntil(tester, () => dbOn(_key('ddl-name')), 'the form');
     await _form(tester, {'name': 'paid_at', 'type': 'timestamptz'});
-    await dbTap(tester, dbButton('Add'), 'Add');
+    await dbTap(tester, _dlg('Add'), 'Add');
     await dbUntil(tester, () => dbOn(dbHas('1 structure change')), 'pending');
     expect(await columns(), 'id,name,legacy'); // nothing sent yet
 
@@ -227,7 +232,7 @@ void main() {
       ),
       isTrue,
     );
-    await dbTap(tester, dbButton('Close'), 'Close');
+    await dbTap(tester, _dlg('Close'), 'Close');
     expect(await columns(), 'id,name,legacy');
 
     // Discard: still nothing.
@@ -240,19 +245,19 @@ void main() {
     await dbTap(tester, dbButton('Column'), 'Add column');
     await dbUntil(tester, () => dbOn(_key('ddl-name')), 'the form');
     await _form(tester, {'name': 'paid_at', 'type': 'timestamptz'});
-    await dbTap(tester, dbButton('Add'), 'Add');
+    await dbTap(tester, _dlg('Add'), 'Add');
     await dbUntil(tester, () => dbOn(dbHas('1 structure change')), 'pending');
     await dbTap(tester, dbButton('Apply').first, 'Apply');
     await dbUntil(tester, () => dbOn(_key('ddl-review')), 'the review');
     expect(dbOn(_key('ddl-review-note')), isFalse); // no MySQL warning
-    await dbTap(tester, dbButton('Cancel'), 'Cancel');
+    await dbTap(tester, _dlg('Cancel'), 'Cancel');
     await tester.pumpAndSettle(dbStep);
     expect(await columns(), 'id,name,legacy');
 
     // Apply for real.
     await dbTap(tester, dbButton('Apply').first, 'Apply');
     await dbUntil(tester, () => dbOn(_key('ddl-review')), 'the review');
-    await dbTap(tester, dbButton('Apply').last, 'Apply');
+    await dbTap(tester, _dlg('Apply'), 'Apply');
     await dbUntil(tester, () => dbOn(dbHas('paid_at', exact: true)), 'added');
     expect(await columns(), 'id,name,legacy,paid_at');
     expect(dbOn(dbHas('structure change')), isFalse);
@@ -269,7 +274,7 @@ void main() {
     await tester.tap(dbHas('Rename column…', exact: true).first);
     await dbUntil(tester, () => dbOn(_key('ddl-name')), 'the form');
     await _form(tester, {'name': 'title'});
-    await dbTap(tester, dbButton('Rename'), 'Rename');
+    await dbTap(tester, _dlg('Rename'), 'Rename');
     await tester.pumpAndSettle(dbStep);
 
     await _longPress(
@@ -279,7 +284,7 @@ void main() {
     await tester.tap(dbHas('Change type…', exact: true).first);
     await dbUntil(tester, () => dbOn(_key('ddl-type')), 'the form');
     await _form(tester, {'type': 'varchar(40)'});
-    await dbTap(tester, dbButton('Change'), 'Change');
+    await dbTap(tester, _dlg('Change'), 'Change');
     await tester.pumpAndSettle(dbStep);
 
     await _longPress(
@@ -299,7 +304,7 @@ void main() {
     expect(dbOn(dbHas('RENAME COLUMN "name" TO "title"')), isTrue);
     expect(dbOn(dbHas('TYPE varchar(40)')), isTrue);
     expect(dbOn(dbHas('DROP INDEX "public"."e2e_struct_name"')), isTrue);
-    await dbTap(tester, dbButton('Apply').last, 'Apply');
+    await dbTap(tester, _dlg('Apply'), 'Apply');
     await dbUntil(tester, () => dbOn(dbHas('title', exact: true)), 'renamed');
     expect(await columns(), 'id,title,legacy');
     expect(
@@ -334,7 +339,7 @@ void main() {
     await dbTap(tester, dbButton('Apply').first, 'Apply');
     await dbUntil(tester, () => dbOn(_key('ddl-review')), 'the review');
     expect(dbOn(dbHas('DROP COLUMN "legacy"')), isTrue);
-    await dbTap(tester, dbButton('Apply').last, 'Apply');
+    await dbTap(tester, _dlg('Apply'), 'Apply');
     // The safety layer asks before anything runs.
     await tester.pumpAndSettle(dbStep);
     expect(await columns(), 'id,name,legacy');
@@ -375,12 +380,12 @@ void main() {
     await dbTap(tester, dbButton('Column'), 'Add column');
     await dbUntil(tester, () => dbOn(_key('ddl-name')), 'the form');
     await _form(tester, {'name': 'b', 'type': 'int'});
-    await dbTap(tester, dbButton('Add'), 'Add');
+    await dbTap(tester, _dlg('Add'), 'Add');
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbButton('Column'), 'Add column');
     await dbUntil(tester, () => dbOn(_key('ddl-name')), 'the form');
     await _form(tester, {'name': 'c', 'type': 'int'});
-    await dbTap(tester, dbButton('Add'), 'Add');
+    await dbTap(tester, _dlg('Add'), 'Add');
     await tester.pumpAndSettle(dbStep);
     await dbTap(tester, dbButton('Apply').first, 'Apply');
     await dbUntil(tester, () => dbOn(_key('ddl-review')), 'the review');
@@ -389,7 +394,7 @@ void main() {
     expect(await _mysql("show columns from e2e_struct like 'b'"), isEmpty);
     // Make the second one fail: it exists by the time it runs.
     await _mysql('alter table e2e_struct add column c int');
-    await dbTap(tester, dbButton('Apply').last, 'Apply');
+    await dbTap(tester, _dlg('Apply'), 'Apply');
     await dbUntil(tester, () => dbOn(_key('ddl-outcome')), 'the outcome');
     expect(dbOn(dbHas('1 of 2 statements were made')), isTrue);
     expect(dbOn(dbHas('They stay')), isTrue);
