@@ -6250,7 +6250,11 @@ touch '${done.path}'
         () => recents.evaluate().isNotEmpty,
         'Recently opened',
       );
-      expect(recents, findsOneWidget);
+      expect(
+        find.byKey(ValueKey('recent-$adeAlpha/notes')),
+        findsNothing,
+        reason: 'a folder is never a recent one',
+      );
       expect(
         find.byKey(ValueKey('recent-$adeAlpha/notes/one.txt')),
         findsOneWidget,
