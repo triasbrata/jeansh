@@ -378,27 +378,23 @@ class _AgentTabViewState extends State<AgentTabView> {
                 key: identical(entries[i], _target) ? _targetKey : null,
                 color: identical(entries[i], _flash) ? p.selection : null,
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 820),
-                    child: drawAgentEntry(
-                      _linked(entries[i]),
-                      onTapLink: _link,
-                      question: (q) => ChatAskCard(
-                        key: ObjectKey(q.ask),
-                        ask: q.ask,
-                        hint: chat.askHint(q.ask),
-                        onAnswer: (ask, answers) =>
-                            chat.answerAsk(ask, answers),
-                        onDecline: chat.declineAsk,
-                      ),
-                      permission: (r) => PermissionCard(
-                        key: ObjectKey(r),
-                        request: r,
-                        onAllow: () => chat.allow(r),
-                        onDeny: () => chat.deny(r),
-                      ),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: drawAgentEntry(
+                    _linked(entries[i]),
+                    onTapLink: _link,
+                    question: (q) => ChatAskCard(
+                      key: ObjectKey(q.ask),
+                      ask: q.ask,
+                      hint: chat.askHint(q.ask),
+                      onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
+                      onDecline: chat.declineAsk,
+                    ),
+                    permission: (r) => PermissionCard(
+                      key: ObjectKey(r),
+                      request: r,
+                      onAllow: () => chat.allow(r),
+                      onDeny: () => chat.deny(r),
                     ),
                   ),
                 ),

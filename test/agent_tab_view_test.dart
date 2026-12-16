@@ -588,4 +588,37 @@ void main() {
     await tester.tap(find.text('RETRY'));
     expect(retried, 1);
   });
+
+  testWidgets('the conversation fills a wide tab: the answer to its width, '
+      'the user\'s bubble at the real right edge', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(2200, 900);
+    addTearDown(tester.view.reset);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.ev({
+      'relay': 'user',
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': 'hi there'},
+      },
+    });
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'text', 'text': 'An answer that is long enough. ' * 40},
+        ],
+      },
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    final answer = tester.getRect(find.byType(MarkdownBody).last);
+    expect(answer.width, greaterThan(2000), reason: 'not a 820 px column');
+    final bubble = tester.getRect(
+      find.textContaining('hi there', findRichText: true).first,
+    );
+    expect(bubble.right, greaterThan(2100), reason: 'right edge, not 900');
+  });
 }
