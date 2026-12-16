@@ -6078,10 +6078,10 @@ touch '${done.path}'
         )['tabs'],
         hasLength(2),
       );
-      // The agents run on the host, resumed from the sessions.
+      // The agents run on the host, resumed from the sessions (the fake
+      // claude keeps the arguments of its latest start alone).
       final args = await adeSh('cat $adeState/args.txt');
       expect(args, contains('--resume'));
-      expect(args, contains(impB));
       await tester.tap(find.byKey(const ValueKey('import-done')));
       await tester.pump(const Duration(milliseconds: 500));
 
