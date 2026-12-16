@@ -6,6 +6,7 @@ import 'package:sshbox/src/db/redis_ops.dart';
 import 'package:sshbox/src/db/redis_stream.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
 import 'package:sshbox/src/db/wire.dart' show DbException;
+import 'package:sshbox/src/ui/redis/redis_key_panel.dart';
 import 'package:sshbox/src/ui/redis/redis_stream_view.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -470,4 +471,48 @@ void main() {
       );
     });
   });
+
+  testWidgets('in the key panel a write refreshes the header and leaves the '
+      'Consumer groups tab open', (t) async {
+    final c = _Client();
+    final ops = _Ops(c);
+    await t.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RedisKeyPanel(
+            ops: ops,
+            gate: _Gate(),
+            keyName: 'jobs',
+            dirty: ValueNotifier(false),
+            onChanged: () {},
+            onGone: ({String? renamedTo}) {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(ops.infos, 1);
+    expect(find.byKey(const ValueKey('stream-entries')), findsOneWidget);
+    await _groups(t);
+    await t.tap(find.byKey(const ValueKey('stream-xack-1002-0')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('stream-send')));
+    await t.pumpAndSettle();
+    expect(ops.infos, 2);
+    // Still the groups tab, with the entry gone from pending.
+    expect(find.byKey(const ValueKey('stream-groups')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stream-pending-1002-0')), findsNothing);
+  });
+}
+
+class _Ops extends RedisOps {
+  _Ops(super.client);
+  var infos = 0;
+  @override
+  Future<RedisKeyInfo> info(String key) async {
+    infos++;
+    return (type: 'stream', ttlMs: null, bytes: 64, length: 250);
+  }
 }

@@ -117,6 +117,19 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
     ], after: _reloadAfterWrite);
   }
 
+  /// The header's counts again, with the view under it left as it is.
+  void _refreshInfo() {
+    widget.onChanged();
+    unawaited(() async {
+      try {
+        final info = await widget.ops.info(widget.keyName);
+        if (mounted) setState(() => _info = info);
+      } catch (_) {
+        // The header keeps what it had.
+      }
+    }());
+  }
+
   void _reloadAfterWrite() {
     widget.onChanged();
     unawaited(_load());
@@ -313,7 +326,7 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
               ops: widget.ops,
               gate: widget.gate,
               keyName: widget.keyName,
-              onChanged: _reloadAfterWrite,
+              onChanged: _refreshInfo,
             ),
             _ => Center(
               child: Padding(
