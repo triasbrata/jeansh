@@ -105,6 +105,17 @@ flow() {
   for try in 1 2; do
     maestro_watched "$out" "${maestro_env[@]}" "$@" ".maestro/$name.yaml"
     rc=$?
+    # Maestro ended with an error before running a single step -- no step done
+    # and none failed -- which is the driver or the device not being ready,
+    # not the flow: run 49693238052's connect_and_keybar ended 11 s after it
+    # started with nothing but its name. Once more; a flow that ran a step and
+    # failed is never run again.
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$try" = 1 ] &&
+      ! tr '\r' '\n' <"$out" | grep -qE '\.\.\. (COMPLETED|FAILED|WARNED|SKIPPED)'; then
+      echo "::warning::$name: Maestro ended (exit $rc) before any step ran; once more"
+      tr '\r' '\n' <"$out" | grep -v '^[[:space:]]*$' | tail -5
+      continue
+    fi
     [ "$rc" -eq 124 ] || break
     local at
     at=$(tr '\r' '\n' <"$out" | grep -v '^[[:space:]]*$' | tail -1)
