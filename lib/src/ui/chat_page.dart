@@ -4160,19 +4160,19 @@ class _FolderPickerState extends State<FolderPicker> {
         : await _expand(widget.start);
     if (!mounted) return;
     if (start != null && start.isNotEmpty) {
-      if (await _show(start, 'start')) return;
+      if (await _show(start, 'start', initial: true)) return;
     }
     final home = await _homeOf();
-    if (home != null && await _show(home, 'home')) return;
-    await _show('/', 'root');
+    if (home != null && await _show(home, 'home', initial: true)) return;
+    await _show('/', 'root', initial: true);
   }
 
   /// Lists [path]; when that fails, the closest folder above it that can be
   /// listed, with one line saying so. False when nothing could be listed.
-  Future<bool> _show(String path, String why) async {
+  Future<bool> _show(String path, String why, {bool initial = false}) async {
     final first = await _list(path);
     if (first.entries != null) {
-      _put(path, first.entries!, null);
+      _put(path, first.entries!, null, initial: initial);
       return true;
     }
     if (why != 'start') return false;
@@ -4188,6 +4188,7 @@ class _FolderPickerState extends State<FolderPicker> {
           got.entries!,
           '$path cannot be opened (${_why(first.error!)}) Showing the '
           'closest folder above it, $up.',
+          initial: initial,
         );
         return true;
       }
@@ -4212,11 +4213,19 @@ class _FolderPickerState extends State<FolderPicker> {
     }
   }
 
-  void _put(String path, List<RemoteEntry> entries, String? note) {
+  /// [initial]: the first listing, which arrives some time after the dialog is
+  /// up. Whatever was typed meanwhile stays in the field, so a path typed at
+  /// once is not replaced by the folder the dialog opened on.
+  void _put(
+    String path,
+    List<RemoteEntry> entries,
+    String? note, {
+    bool initial = false,
+  }) {
     if (!mounted) return;
     setState(() {
       _at = path;
-      _path.text = path;
+      if (!initial || _path.text == widget.start) _path.text = path;
       _error = note;
       _folders = [
         for (final entry in entries)
