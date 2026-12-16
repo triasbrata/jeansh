@@ -5265,7 +5265,9 @@ touch '${done.path}'
       );
       // The window closes the way any window does (there is no ✕ on the bar);
       // here, as a page over Home, by its route.
-      Navigator.of(tester.element(adeWorkspaceView())).pop();
+      await tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .maybePop();
       await tester.pump(const Duration(seconds: 2));
       expect(adeWorkspaceView(), findsNothing);
       expect(
