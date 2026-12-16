@@ -1635,9 +1635,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final plan = _plan();
     final view = _view;
     if (plan == null || view == null || _running) return;
-    if (!await showDdlReview(context, plan, table: view.table) || !mounted) {
-      return;
-    }
+    if (!mounted) return;
     // Nothing that changes structure goes out before the safety layer has
     // seen exactly what it is.
     final gate = widget.gate;
