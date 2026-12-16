@@ -5265,10 +5265,15 @@ touch '${done.path}'
       );
       // The window closes the way any window does (there is no ✕ on the bar);
       // here, as a page over Home, by its route.
-      await tester
-          .state<NavigatorState>(find.byType(Navigator).first)
-          .maybePop();
-      await tester.pump(const Duration(seconds: 2));
+      for (var i = 0; i < 4 && adeWorkspaceView().evaluate().isNotEmpty; i++) {
+        final page = find.byType(AgentWindowPage);
+        final nav = page.evaluate().isNotEmpty
+            ? Navigator.of(tester.element(page.first))
+            : tester.state<NavigatorState>(find.byType(Navigator).first);
+        debugPrint('ade close: pop $i, can pop ${nav.canPop()}');
+        await nav.maybePop();
+        await tester.pump(const Duration(seconds: 1));
+      }
       expect(adeWorkspaceView(), findsNothing);
       expect(
         await adeSh('$tmux ls'),
