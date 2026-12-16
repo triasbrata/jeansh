@@ -26,6 +26,7 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import 'agent_dialogs.dart';
+import 'agent_import.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
 import '../../files/file_browser.dart' show FileBrowser, RemoteEntryKind;
@@ -739,6 +740,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.create(name: made.name, path: made.path));
   }
 
+  Future<void> _importSessions() => showImportSessions(context, ws: _ws);
+
   Future<void> _newProject(String wsId) async {
     final made = await askNameAndFolder(
       context,
@@ -899,7 +902,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       recent: recents,
     );
     search.dispose();
-    if (choice != null && mounted) {
+    if (choice == importChoice) {
+      if (mounted) await _importSessions();
+    } else if (choice != null && mounted) {
       openAgent(choice.ws, choice.tab, choice.uuid);
     }
   }
@@ -1119,6 +1124,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onToggle: (id) => _setOpen(id, !_expanded.contains(id)),
       onSetOpen: _setOpen,
       onNewWorkspace: _newWorkspace,
+      onImport: _importSessions,
       onNewProject: _newProject,
       onRename: _renameWorkspace,
       onDelete: _deleteWorkspace,
@@ -1774,6 +1780,7 @@ class _WorkspaceSection extends StatelessWidget {
     required this.onToggle,
     required this.onSetOpen,
     required this.onNewWorkspace,
+    required this.onImport,
     required this.onNewProject,
     required this.onRename,
     required this.onDelete,
@@ -1793,6 +1800,7 @@ class _WorkspaceSection extends StatelessWidget {
   final ValueChanged<String> onToggle;
   final void Function(String id, bool open) onSetOpen;
   final VoidCallback onNewWorkspace;
+  final VoidCallback onImport;
   final ValueChanged<String> onNewProject;
   final ValueChanged<Workspace> onRename;
   final ValueChanged<Workspace> onDelete;
@@ -1843,6 +1851,25 @@ class _WorkspaceSection extends StatelessWidget {
                   child: const TuiText(
                     '+ New workspace',
                     tone: TuiTextTone.green,
+                    size: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              InkWell(
+                key: const ValueKey('import-sessions'),
+                onTap: onImport,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: p.border),
+                  ),
+                  child: const TuiText(
+                    'Import Claude sessions…',
+                    tone: TuiTextTone.muted,
                     size: 12,
                   ),
                 ),

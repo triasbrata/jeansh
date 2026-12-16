@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'agent_cli.dart';
+import 'agent_import.dart';
 import 'workspace.dart';
 
 /// The workspaces of one host as an Agent mode window shows them: read from
@@ -334,6 +335,117 @@ class AgentWorkspaces extends ChangeNotifier {
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;
+  }
+
+  /// Imports Claude Code [picks] into the workspace [wsId], or into a new one
+  /// named [newName] (issue #538): a project for each folder (one with the
+  /// same path reused), an agent tab for each session. A finished session is
+  /// resumed by `import adopt`; one still running is added as a tab and left
+  /// alone, never stopped. A session that will not come in is listed with the
+  /// reason and the others still do. The workspace is written once, at the
+  /// end, with only what came in.
+  Future<ImportOutcome> importSessions(
+    List<ImportSession> picks, {
+    String? wsId,
+    String? newName,
+  }) async {
+    final existing = wsId == null
+        ? null
+        : _workspaces.where((w) => w.id == wsId).firstOrNull;
+    if (existing == null && (newName == null || newName.trim().isEmpty)) {
+      return const ImportOutcome(error: 'Pick a workspace, or name a new one.');
+    }
+    final base =
+        existing ??
+        Workspace(
+          id: uniqueAgentId(
+            agentIdFrom(newName!, fallback: 'workspace'),
+            _workspaces.map((w) => w.id),
+          ),
+          name: newName.trim(),
+        );
+    final plan = planImport(base, picks);
+    final failures = <ImportFailure>[];
+    final started = <ImportStep>[];
+    final kept = <ImportStep>[];
+    for (final step in plan.steps) {
+      final s = step.session;
+      if (s.live) {
+        // Running elsewhere: a tab, nothing started, nothing stopped.
+        kept.add(step);
+        continue;
+      }
+      try {
+        await cli.importAdopt(
+          session: s.sessionId,
+          ws: base.id,
+          tab: step.tab,
+          name: s.name,
+        );
+        started.add(step);
+      } catch (e) {
+        failures.add(ImportFailure(s.title, '$e'));
+      }
+    }
+    final ok = {for (final s in [...started, ...kept]) s.tab};
+    // The draft minus the tabs that did not come in, and the new projects
+    // left empty by that.
+    var draft = plan.draft;
+    for (final p in draft.projects.toList()) {
+      final tabs = [
+        for (final t in p.tabs)
+          if (ok.contains(t.id) || base.allTabs.any((b) => b.id == t.id)) t,
+      ];
+      final isNew = base.project(p.id) == null;
+      draft = isNew && tabs.isEmpty
+          ? draft.copyWith(
+              projects: [
+                for (final q in draft.projects)
+                  if (q.id != p.id) q,
+              ],
+            )
+          : draft.withProject(p.copyWith(tabs: tabs));
+    }
+    if (ok.isEmpty) {
+      return ImportOutcome(failures: failures, workspaceName: base.name);
+    }
+    try {
+      final stored = await cli.put(
+        draft,
+        ifUpdated: existing?.updated ?? 'new',
+      );
+      _workspaces = existing == null
+          ? [..._workspaces, stored]
+          : [for (final w in _workspaces) w.id == base.id ? stored : w];
+      _selected = base.id;
+      final first = [...started, ...kept].first;
+      _selectedProject = first.project;
+      _selectedTab = first.tab;
+      for (final s in started) {
+        _states = {..._states, '${base.id}/${s.tab}': 'running'};
+      }
+      _changed();
+    } on WorkspaceConflict {
+      // Another device moved the workspace on: nothing is saved, and what was
+      // resumed is let go again.
+      for (final s in started) {
+        try {
+          await cli.stop(base.id, s.tab);
+        } catch (_) {}
+      }
+      await _conflicted();
+      return const ImportOutcome(
+        error:
+            'The workspace was changed from another device. Nothing was imported; try again.',
+      );
+    }
+    return ImportOutcome(
+      imported: ok.length,
+      projects: {for (final s in [...started, ...kept]) s.project}.length,
+      failures: failures,
+      keptRunning: kept.length,
+      workspaceName: base.name,
+    );
   }
 
   /// Points a project at another folder of the host, for every device. Its
