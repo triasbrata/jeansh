@@ -161,8 +161,8 @@ void main() {
       ),
     );
 
-    testWidgets('connects with no sheet, shows the other-devices hint with '
-        'the window, and the hint can be hidden', (tester) async {
+    testWidgets('connects with no sheet and has no footer hint: that is the '
+        'top bar\'s info icon now', (tester) async {
       LiveSession? seen;
       await tester.pumpWidget(
         local(
@@ -178,12 +178,8 @@ void main() {
       expect(seen?.host.id, localHostId);
       expect(seen?.isConnected, isTrue);
       expect(find.text('body'), findsOneWidget);
-      expect(find.textContaining('Open from other devices'), findsOneWidget);
-      expect(find.textContaining('Remote Login'), findsOneWidget);
-      await tester.tap(find.byTooltip('Hide this hint'));
-      await tester.pump();
       expect(find.textContaining('Open from other devices'), findsNothing);
-      expect(find.text('body'), findsOneWidget);
+      expect(find.byTooltip('Hide this hint'), findsNothing);
     });
 
     testWidgets('a saved host\'s window has no such hint', (tester) async {

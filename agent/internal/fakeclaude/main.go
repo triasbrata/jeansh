@@ -204,7 +204,9 @@ func main() {
 					if !started {
 						started = true
 						cmu.Lock()
-						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake", "permissionMode": mode})
+						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake", "permissionMode": mode,
+							"slash_commands": []string{"compact", "clear", "login", "model", "deploy-check", "release-notes"},
+							"skills":         []string{"deploy-check", "release-notes"}})
 						cmu.Unlock()
 					}
 					remember(text)
