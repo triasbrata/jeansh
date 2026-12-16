@@ -6772,14 +6772,18 @@ touch '${done.path}'
       // gesture binding here, which ignores a view it does not know.
       final binding = IntegrationTestWidgetsFlutterBinding.instance;
       binding.shouldPropagateDevicePointerEvents = true;
-      addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
-      await tester.tap(_homeCard(adeLabel));
-      await _until(
-        tester,
-        () => ui.PlatformDispatcher.instance.views.length == before + 1,
-        'a second window for the Agent mode host',
-        timeout: const Duration(seconds: 30),
-      );
+      try {
+        await tester.tap(_homeCard(adeLabel));
+        await _until(
+          tester,
+          () => ui.PlatformDispatcher.instance.views.length == before + 1,
+          'a second window for the Agent mode host',
+          timeout: const Duration(seconds: 30),
+        );
+      } finally {
+        // Unset before the test ends: the framework checks it.
+        binding.shouldPropagateDevicePointerEvents = false;
+      }
     },
   );
 
