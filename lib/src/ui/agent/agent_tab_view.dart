@@ -2,13 +2,21 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../agent/agent_attach.dart';
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_cli.dart' show AgentCommands;
 import '../../agent/agent_files.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
+import '../../files/file_browser.dart';
+import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
@@ -17,8 +25,15 @@ import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
+import '../terminal_paste.dart' show clipboardImage;
+import 'agent_composer_extras.dart';
 import '../toast.dart';
 import '../tui.dart';
+
+/// What the attach button opens when a test has no system picker to drive; the
+/// system's own where null.
+@visibleForTesting
+Future<List<({String path, String name})>> Function()? agentPickFilesOverride;
 
 /// What a tab view is told about the tab it shows.
 class AgentTabContext {
@@ -38,11 +53,25 @@ class AgentTabContext {
     this.onChangeFolder,
     this.onTypeInTerminal,
     this.openChannel,
+    this.files,
+    this.run,
+    this.pickFiles,
+    this.clipboardPicture,
   });
 
   /// How a command is run on the host, for what the tab writes there (a
   /// token); the session's own where null.
   final Future<CommandChannel> Function(String command)? openChannel;
+
+  /// Where a file attached to a message goes up to, and how a command is run
+  /// on the host (the project's file list for `@`). Null where there are none.
+  final FileBrowser? files;
+  final Future<String> Function(String command)? run;
+
+  /// What the attach button opens and where a paste looks for a picture; the
+  /// system's own where null. For tests, which have no picker or clipboard.
+  final Future<List<({String path, String name})>> Function()? pickFiles;
+  final Future<({String path, String name})?> Function()? clipboardPicture;
 
   final LiveSession session;
   final Workspace workspace;
@@ -99,6 +128,18 @@ class _AgentTabViewState extends State<AgentTabView> {
   final _targetKey = GlobalKey();
   ChatEntry? _flash;
   Timer? _flashTimer;
+
+  /// What is attached to the message being written.
+  final List<ComposerAttachment> _attached = [];
+  bool _dropping = false;
+  bool _excluded = false;
+
+  /// The project's files for `@`, read once when one is first typed.
+  ProjectFiles? _projectFiles;
+  bool _filesLoading = false;
+  String? _filesError;
+  MentionQuery? _mention;
+  int _mentionAt = 0;
   int _minBuilt = 1 << 30;
   int _maxBuilt = -1;
 
@@ -108,6 +149,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   void initState() {
     super.initState();
     _chat?.addListener(_onChat);
+    _text.addListener(_onText);
     _maybeReveal();
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
@@ -198,6 +240,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   void dispose() {
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
+    _text.removeListener(_onText);
     _scroll.dispose();
     _text.dispose();
     _focus.dispose();
@@ -218,6 +261,279 @@ class _AgentTabViewState extends State<AgentTabView> {
     _seen = n;
   }
 
+  // --- Attachments and @ --------------------------------------------------
+
+  List<String> get _mentionMatches =>
+      _projectFiles?.matching(_mention?.query ?? '') ?? const [];
+
+  bool get _mentionOpen => _mention != null && _attachable;
+
+  bool get _attachable => _chat != null && widget.tabContext.chat != null;
+
+  void _onText() {
+    final sel = _text.selection;
+    final at = sel.isValid && sel.isCollapsed
+        ? mentionAt(_text.text, sel.baseOffset)
+        : null;
+    final changed =
+        at?.start != _mention?.start ||
+        at?.query != _mention?.query ||
+        (at == null) != (_mention == null);
+    if (!changed) return;
+    setState(() {
+      _mention = at;
+      _mentionAt = 0;
+    });
+    if (at != null && _projectFiles == null && !_filesLoading) _loadFiles();
+  }
+
+  Future<void> _loadFiles() async {
+    final run = widget.tabContext.run;
+    if (run == null) {
+      setState(() => _filesError = 'this host cannot list files');
+      return;
+    }
+    setState(() {
+      _filesLoading = true;
+      _filesError = null;
+    });
+    try {
+      final out = await run(
+        AgentCommands.files(widget.tabContext.project.path),
+      );
+      if (!mounted) return;
+      setState(() => _projectFiles = ProjectFiles.parse(out));
+    } on Object catch (error) {
+      if (mounted) setState(() => _filesError = '$error');
+    } finally {
+      if (mounted) setState(() => _filesLoading = false);
+    }
+  }
+
+  void _pickMention(String path) {
+    final m = _mention;
+    if (m == null) return;
+    final value = applyMention(_text.value, m, path);
+    _text.value = value;
+    _focus.requestFocus();
+  }
+
+  /// ↑ ↓ Enter Tab Esc while `@` is open, as the slash list takes them.
+  KeyEventResult _onMentionKey(FocusNode node, KeyEvent event) {
+    if (!_mentionOpen || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      setState(() => _mention = null);
+      return KeyEventResult.handled;
+    }
+    final matches = _mentionMatches;
+    if (matches.isEmpty) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      final step = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      setState(() => _mentionAt = (_mentionAt + step) % matches.length);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.tab) {
+      _pickMention(matches[_mentionAt.clamp(0, matches.length - 1)]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _refuse(String why) {
+    if (!mounted) return;
+    showToast(
+      context,
+      why,
+      type: TuiToastType.warning,
+      duration: const Duration(seconds: 5),
+    );
+  }
+
+  /// The attach button: any file. A picture becomes an image block, any other
+  /// file goes up to the host and is named in the text.
+  Future<void> _pickFiles() async {
+    final picked = <({String path, String name})>[];
+    final custom = widget.tabContext.pickFiles ?? agentPickFilesOverride;
+    if (custom != null) {
+      picked.addAll(await custom());
+    } else {
+      for (final file in await FilePicker.pickFiles()) {
+        final path = file.path;
+        if (path == null) {
+          _refuse('${file.name} is not on this device to send.');
+          continue;
+        }
+        picked.add((path: path, name: file.name));
+      }
+    }
+    await _attach(picked);
+  }
+
+  Future<void> _dropped(DropDoneDetails details) async {
+    setState(() => _dropping = false);
+    final files = <({String path, String name})>[];
+    for (final item in details.files) {
+      if (FileSystemEntity.isDirectorySync(item.path)) {
+        _refuse(
+          '${item.name} is a folder: type @ to name one of the project’s.',
+        );
+        continue;
+      }
+      files.add((path: item.path, name: item.name));
+    }
+    await _attach(files);
+  }
+
+  /// A paste of a picture from the clipboard; anything else is the field's.
+  Future<bool> _pasteImage() async {
+    try {
+      final image =
+          await (widget.tabContext.clipboardPicture ?? clipboardImage)();
+      if (image == null) return false;
+      await _attach([image]);
+    } on PlatformException catch (error) {
+      _refuse(
+        error.message ?? 'The picture on the clipboard could not be taken.',
+      );
+    }
+    return true;
+  }
+
+  Future<void> _attach(List<({String path, String name})> files) async {
+    if (!_attachable) {
+      return _refuse('Not attached to the agent yet.');
+    }
+    for (final file in files) {
+      if (!mounted) return;
+      try {
+        final f = File(file.path);
+        final size = await f.length();
+        final head = await f
+            .openRead(0, 16)
+            .fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+        if (imageMediaType(Uint8List.fromList(head)) != null) {
+          final image = await prepareImage(await f.readAsBytes(), file.name);
+          if (mounted) {
+            setState(() => _attached.add(ComposerAttachment.picture(image)));
+          }
+        } else {
+          await _attachFile(f, file.name, size);
+        }
+      } on AttachException catch (error) {
+        _refuse(error.message);
+      } on FileSystemException catch (error) {
+        _refuse('${file.name} could not be read: ${error.message}');
+      }
+    }
+  }
+
+  Future<void> _attachFile(File file, String name, int size) async {
+    final t = widget.tabContext;
+    final files = t.files;
+    if (files == null) {
+      return _refuse('Files cannot be attached to this host.');
+    }
+    if (size > confirmUploadBytes) {
+      final ok = await showTuiConfirmDialog(
+        context,
+        title: 'upload a large file',
+        message: 'Upload $name (${humanSize(size)}) to the project?',
+        detail: 'It goes to ${uploadFolder(t.project.path)} on the host.',
+        confirmLabel: 'Upload',
+      );
+      if (!ok || !mounted) return;
+    }
+    final safe = uploadFileName(name);
+    final stamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
+      36,
+    );
+    final folder = uploadFolder(t.project.path);
+    final remote = '$folder/$stamp-$safe';
+    final relative = '.jeansh/uploads/$stamp-$safe';
+    final item = ComposerAttachment.file(
+      name: name,
+      size: size,
+      uploading: true,
+    );
+    setState(() => _attached.add(item));
+    try {
+      for (final dir in [
+        folder.substring(0, folder.length - '/uploads'.length),
+        folder,
+      ]) {
+        try {
+          await files.makeDirectory(dir);
+        } on FileBrowserException {
+          // It is there already, or the upload says what is wrong.
+        }
+      }
+      await files.upload(file.path, remote);
+      await _excludeUploads();
+      if (!mounted) return;
+      setState(() {
+        item.uploading = false;
+        item.mention = '@$relative';
+      });
+      _insertAtCaret('@$relative ');
+    } on FileBrowserException catch (error) {
+      if (mounted) {
+        setState(() => _attached.remove(item));
+        _refuse('$name was not uploaded: ${error.message}');
+      }
+    }
+  }
+
+  /// The first upload into a repository puts `.jeansh/` in its own
+  /// .git/info/exclude, so uploads stay out of the Git panel and commits.
+  /// Said nowhere if it fails: the upload is what was asked for.
+  Future<void> _excludeUploads() async {
+    final run = widget.tabContext.run;
+    if (_excluded || run == null) return;
+    _excluded = true;
+    try {
+      await run(
+        AgentCommands.exclude(widget.tabContext.project.path, '.jeansh/'),
+      );
+    } on Object {
+      _excluded = false;
+    }
+  }
+
+  void _insertAtCaret(String insert) {
+    final v = _text.value;
+    final sel = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    final before = v.text.substring(0, sel.start);
+    final apart = before.isNotEmpty && !RegExp(r'\s$').hasMatch(before);
+    final text = '${apart ? ' ' : ''}$insert';
+    _text.value = TextEditingValue(
+      text: v.text.replaceRange(sel.start, sel.end, text),
+      selection: TextSelection.collapsed(offset: sel.start + text.length),
+    );
+  }
+
+  void _removeAttachment(ComposerAttachment item) {
+    setState(() => _attached.remove(item));
+    final token = item.mention;
+    if (token != null) {
+      final text = _text.text;
+      final at = text.indexOf(token);
+      if (at >= 0) {
+        final end = at + token.length;
+        final cut = end < text.length && text[end] == ' ' ? end + 1 : end;
+        _text.value = TextEditingValue(
+          text: text.replaceRange(at, cut, ''),
+          selection: TextSelection.collapsed(offset: at),
+        );
+      }
+    }
+  }
+
   /// `/login` was typed: shown the sign-in card instead of sending it, which a
   /// stream-json session cannot take.
   bool _loginCard = false;
@@ -226,8 +542,15 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (chat == null) return;
     final text = _text.text;
-    if (text.trim().isEmpty) return;
-    if (text.trim() == '/login') {
+    final images = [
+      for (final a in _attached)
+        if (a.image != null) a.image!,
+    ];
+    if (_attached.any((a) => a.uploading)) {
+      return _refuse('Wait for the upload to finish.');
+    }
+    if (text.trim().isEmpty && images.isEmpty) return;
+    if (images.isEmpty && text.trim() == '/login') {
       _text.clear();
       setState(() => _loginCard = true);
       return;
@@ -236,7 +559,9 @@ class _AgentTabViewState extends State<AgentTabView> {
     // stream session: said, never sent for Claude to take as words.
     final typed = RegExp(r'^/([A-Za-z0-9][A-Za-z0-9:._-]*)')
         .firstMatch(text.trim());
-    if (typed != null && SlashCommand.opensDialog(typed.group(1)!)) {
+    if (images.isEmpty &&
+        typed != null &&
+        SlashCommand.opensDialog(typed.group(1)!)) {
       showToast(
         context,
         '/${typed.group(1)} is not available here: it opens a dialog in the '
@@ -245,8 +570,12 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
       return;
     }
-    if (chat.send(text)) {
+    if (chat.sendWith(text, images)) {
       _text.clear();
+      setState(() {
+        _attached.clear();
+        _mention = null;
+      });
       _follow = true;
       _focus.requestFocus();
     } else {
@@ -275,6 +604,34 @@ class _AgentTabViewState extends State<AgentTabView> {
       e is ChatSaid && !e.mine && widget.tabContext.onPeek != null
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
+
+  /// On a desktop, files dropped on the tab are attached, as the button does.
+  Widget _dropTarget(Widget child) {
+    if (!isDesktop) return child;
+    final p = TermulThemeData.of(context).palette;
+    return DropTarget(
+      enable: _attachable,
+      onDragEntered: (_) => setState(() => _dropping = true),
+      onDragExited: (_) => setState(() => _dropping = false),
+      onDragDone: _dropped,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          if (_dropping)
+            IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('drop-highlight'),
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.08),
+                  border: Border.all(color: p.accent, width: 2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -378,7 +735,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final p = TermulThemeData.of(context).palette;
     final entries = chat.entries;
-    return Column(
+    final body = Column(
       children: [
         Expanded(
           child: ListView.builder(
@@ -431,6 +788,16 @@ class _AgentTabViewState extends State<AgentTabView> {
             },
           ),
         _StatusLine(chat: chat),
+        if (_mentionOpen)
+          MentionList(
+            matches: _mentionMatches,
+            at: _mentionAt,
+            onPick: _pickMention,
+            truncated: _projectFiles?.truncated ?? false,
+            loading: _filesLoading && _projectFiles == null,
+            failed: _projectFiles == null ? _filesError : null,
+          ),
+        AttachStrip(items: _attached, onRemove: _removeAttachment),
         SlashCommandMenu(
           controller: _text,
           commands: chat.slashCommands == null
@@ -446,12 +813,31 @@ class _AgentTabViewState extends State<AgentTabView> {
             ),
             child: Row(
               children: [
+                IconButton(
+                  key: const ValueKey('attach-button'),
+                  tooltip: 'Attach a file or picture',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  onPressed: _pickFiles,
+                  icon: const Icon(Icons.add),
+                ),
+                const SizedBox(width: 4),
                 Expanded(
-                  child: TuiInput(
-                    controller: _text,
-                    focusNode: _focus,
-                    hint: 'Message ${t.tab.name}…',
-                    onSubmitted: (_) => _send(),
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onMentionKey,
+                    child: Actions(
+                      actions: {
+                        PasteTextIntent: _PasteImageOrText(_pasteImage),
+                      },
+                      child: TuiInput(
+                        controller: _text,
+                        focusNode: _focus,
+                        hint: 'Message ${t.tab.name}…',
+                        onSubmitted: (_) => _send(),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -521,6 +907,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         ?widget.terminal?.call(context, t),
       ],
     );
+    return _dropTarget(body);
   }
 }
 
@@ -976,5 +1363,24 @@ class PermissionCard extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Paste in the box: a picture on the clipboard is attached, and the field's
+/// own text paste happens only when there was none.
+class _PasteImageOrText extends Action<PasteTextIntent> {
+  _PasteImageOrText(this.take);
+
+  final Future<bool> Function() take;
+
+  @override
+  Object? invoke(PasteTextIntent intent) {
+    final text = callingAction;
+    unawaited(
+      take().then((took) {
+        if (!took) text?.invoke(intent);
+      }),
+    );
+    return null;
   }
 }

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../chat/claude_chat.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
+import 'agent_attach.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
 
@@ -330,6 +331,14 @@ class AgentChat extends ChangeNotifier {
       'type': 'user',
       'message': {'role': 'user', 'content': clean},
     });
+  }
+
+  /// Sends [text] with [images] as one message: each picture an image block
+  /// ahead of the text block, as Claude Code takes them. A message may be only
+  /// pictures. False when there is nothing to send or no live attach.
+  bool sendWith(String text, List<AttachedImage> images) {
+    if (images.isEmpty) return send(text);
+    return _write(userMessage(text.trim(), images));
   }
 
   bool _respond(String requestId, Map<String, Object?> response) => _write({
@@ -862,13 +871,46 @@ class AgentChat extends ChangeNotifier {
       return;
     }
     if (content is! List) return;
+    // The pictures of a message the user wrote go with its text; the relay
+    // leaves a picture's bytes out of a message too big to echo whole.
+    var pictures = <ChatPicture>[];
+    var omitted = 0;
+    for (final block in content) {
+      if (block is! Map<String, dynamic> || block['type'] != 'image') continue;
+      final source = block['source'];
+      final data = source is Map ? source['data'] : null;
+      if (data is String && data.isNotEmpty) {
+        try {
+          pictures.add(
+            ChatPicture(
+              bytes: base64Decode(data),
+              name: 'picture ${pictures.length + 1}',
+              number: pictures.length + 1,
+            ),
+          );
+          continue;
+        } on FormatException {
+          // Counted as left out.
+        }
+      }
+      omitted++;
+    }
+    final mine = fromRelay || transcript;
     for (final block in content) {
       if (block is! Map<String, dynamic>) continue;
       switch (block['type']) {
         case 'text':
           final t = block['text'];
-          if (t is String && t.trim().isNotEmpty && (fromRelay || transcript)) {
-            _entries.add(ChatSaid(t, mine: true));
+          if (t is String && t.trim().isNotEmpty && mine) {
+            _entries.add(
+              ChatSaid(
+                omitted > 0 ? '$t\n\n${_omittedNote(omitted)}' : t,
+                mine: true,
+                pictures: pictures,
+              ),
+            );
+            pictures = const [];
+            omitted = 0;
           }
         case 'tool_result':
           final id = block['tool_use_id'];
@@ -895,7 +937,19 @@ class AgentChat extends ChangeNotifier {
           }
       }
     }
+    if (mine && (pictures.isNotEmpty || omitted > 0)) {
+      _entries.add(
+        ChatSaid(
+          omitted > 0 ? _omittedNote(omitted) : '',
+          mine: true,
+          pictures: pictures,
+        ),
+      );
+    }
   }
+
+  static String _omittedNote(int n) =>
+      '[${n == 1 ? 'a picture' : '$n pictures'} sent, not shown here]';
 
   static String _resultText(Object? content) {
     final text = switch (content) {

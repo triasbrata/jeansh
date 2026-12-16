@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_attach.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -193,6 +194,60 @@ void main() {
     expect(line['message']['content'], 'hello');
     chat.dispose();
   });
+
+  test(
+    'a message with a picture is image blocks ahead of its text, and the '
+    'echo shows it with its picture; one with the bytes left out says so',
+    () async {
+      final (chat, a, _) = await _open();
+      final img = AttachedImage(
+        name: 'a.png',
+        mediaType: 'image/png',
+        bytes: Uint8List.fromList(base64Decode(_onePixel)),
+      );
+      expect(chat.sendWith('what is this?', [img]), isTrue);
+      expect(chat.sendWith('', [img]), isTrue, reason: 'a picture alone');
+      final content = (a.written.first['message'] as Map)['content'] as List;
+      expect((content[0] as Map)['type'], 'image');
+      expect(((content[0] as Map)['source'] as Map)['data'], _onePixel);
+      expect((content[1] as Map)['text'], 'what is this?');
+      expect(((a.written.last['message'] as Map)['content'] as List).length, 1);
+      // The relay's echo of the first, as the log holds it.
+      a.logged('user', {'by': 'mac', 'message': a.written.first});
+      // And one whose pictures the relay left out of a message too big.
+      a.logged('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'image',
+                'source': {
+                  'type': 'base64',
+                  'media_type': 'image/png',
+                  'data': '',
+                  'omitted': true,
+                },
+              },
+              {'type': 'text', 'text': 'and this'},
+            ],
+          },
+        },
+      });
+      await a.flush();
+      final said = chat.entries.whereType<ChatSaid>().toList();
+      expect(said.length, 2);
+      expect(said[0].text, 'what is this?');
+      expect(said[0].pictures.length, 1);
+      expect(said[0].pictures.single.bytes, isNotEmpty);
+      expect(said[1].text, startsWith('and this'));
+      expect(said[1].text, contains('a picture sent, not shown here'));
+      expect(said[1].pictures, isEmpty);
+      chat.dispose();
+    },
+  );
 
   group('the permission card', () {
     Future<(AgentChat, _Attach, ChatPermissionRequest)> ask() async {
@@ -597,3 +652,7 @@ void main() {
     chat.dispose();
   });
 }
+
+// A 1×1 PNG.
+const _onePixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

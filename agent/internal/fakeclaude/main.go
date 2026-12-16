@@ -28,6 +28,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -201,6 +202,9 @@ func main() {
 					}
 				case "user":
 					text, _ := m.Message.Content.(string)
+					if blocks, isList := m.Message.Content.([]any); isList {
+						text = blocksText(blocks)
+					}
 					if !started {
 						started = true
 						cmu.Lock()
@@ -385,4 +389,26 @@ func subcommand(args []string) {
 		fmt.Fprintln(f, args[1])
 		f.Close()
 	}
+}
+
+// blocksText is a user message given as content blocks, as text: the text
+// blocks joined by a newline, and each image as "[image MEDIA-TYPE N bytes]"
+// where N is the length of its decoded data, so a test can see what arrived.
+func blocksText(blocks []any) string {
+	var parts []string
+	for _, b := range blocks {
+		blk, _ := b.(map[string]any)
+		switch blk["type"] {
+		case "text":
+			if t, ok := blk["text"].(string); ok {
+				parts = append(parts, t)
+			}
+		case "image":
+			src, _ := blk["source"].(map[string]any)
+			data, _ := src["data"].(string)
+			raw, _ := base64.StdEncoding.DecodeString(data)
+			parts = append(parts, fmt.Sprintf("[image %v %d bytes]", src["media_type"], len(raw)))
+		}
+	}
+	return strings.Join(parts, "\n")
 }

@@ -62,6 +62,10 @@ func run(args []string) int {
 		return cmdGitProbe(rest)
 	case "gitdiff":
 		return cmdGitDiff(rest)
+	case "exclude":
+		return cmdExclude(rest)
+	case "files":
+		return cmdFiles(rest)
 	case "gitlist":
 		return cmdGitList(rest)
 	}
@@ -79,6 +83,7 @@ func usage() int {
   import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
+  files --cwd DIR [--max N] | exclude --cwd DIR --pattern P
   ws list | get ID | put ID [--if-updated TS] | delete ID`)
 	return 2
 }

@@ -91,6 +91,15 @@ class AgentCommands {
   static String gitDiff(String folder, String file) =>
       '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
 
+  /// Keeps [pattern] out of the repository's status through its own
+  /// .git/info/exclude; nothing in a folder that is no repository.
+  static String exclude(String folder, String pattern) =>
+      '$program exclude --cwd ${agentQuote(folder)} --pattern ${agentQuote(pattern)}';
+
+  /// What the composer's "@" offers: the project's files, one a line.
+  static String files(String folder, {int max = 5000}) =>
+      '$program files --cwd ${agentQuote(folder)} --max $max';
+
   /// The Claude Code sessions on the host, by folder (issue #538).
   static String importList() => '$program import list';
 

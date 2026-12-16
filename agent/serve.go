@@ -1061,6 +1061,10 @@ func (s *server) userInput(c *client, line []byte) {
 	ev := map[string]any{"relay": "user", "by": c.label}
 	if len(line) <= userEchoLimit {
 		ev["message"] = json.RawMessage(line)
+	} else if lean, ok := withoutImageData(line); ok && len(lean) <= userEchoLimit {
+		// A picture's bytes are claude's alone; the log and the other devices
+		// get the message with each picture's data left out.
+		ev["message"] = json.RawMessage(lean)
 	} else {
 		ev["truncated"] = true
 	}
@@ -1247,4 +1251,35 @@ func claudeVersion(claude string) string {
 		cmd.Process.Kill()
 		return ""
 	}
+}
+
+// withoutImageData is the user line with the base64 of every image block taken
+// out of its source and "omitted" set, so a message with pictures can still be
+// echoed whole. False when the line has no image block or is not a message.
+func withoutImageData(line []byte) ([]byte, bool) {
+	var m map[string]any
+	if json.Unmarshal(line, &m) != nil {
+		return nil, false
+	}
+	msg, _ := m["message"].(map[string]any)
+	blocks, _ := msg["content"].([]any)
+	found := false
+	for _, b := range blocks {
+		blk, _ := b.(map[string]any)
+		if blk["type"] != "image" {
+			continue
+		}
+		if src, ok := blk["source"].(map[string]any); ok {
+			if _, has := src["data"]; has {
+				src["data"] = ""
+				src["omitted"] = true
+				found = true
+			}
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	out, err := json.Marshal(m)
+	return out, err == nil
 }

@@ -1231,6 +1231,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   _revealUuid = null;
                 },
                 onPeek: _peekPath,
+                files: _browser,
+                run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
                 onRetry: () => _retryStart(ws.id, sel.tab.id),
                 onChangeFolder: () => _changeFolder(ws, sel.project),
