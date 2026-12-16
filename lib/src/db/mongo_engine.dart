@@ -277,6 +277,30 @@ class MongoEngine {
     );
   }
 
+  /// Up to [size] documents picked at random, for reading a collection's
+  /// shape. `$sample` is a read.
+  Future<List<Map<String, Object?>>> sample(
+    String db,
+    String collection, {
+    int size = 1000,
+  }) async {
+    final reply = await _run(db, {
+      'aggregate': collection,
+      'pipeline': [
+        {
+          r'$sample': {'size': size},
+        },
+      ],
+      'cursor': {'batchSize': size},
+      'maxTimeMS': 20000,
+    });
+    final batch = (reply['cursor'] as Map?)?['firstBatch'] as List? ?? const [];
+    return [
+      for (final d in batch)
+        if (d is Map<String, Object?>) d,
+    ];
+  }
+
   /// The collection's indexes, with sizes and use where the server says.
   Future<List<MongoIndex>> indexes(String db, String collection) async {
     final reply = await _run(db, {'listIndexes': collection});

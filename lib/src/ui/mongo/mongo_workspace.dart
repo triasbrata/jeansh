@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,11 +17,12 @@ import '../toast.dart';
 import 'mongo_doc_editor.dart';
 import 'mongo_doc_views.dart';
 import 'mongo_indexes.dart';
+import 'mongo_schema_tab.dart';
 import 'mongo_shell_tabs.dart';
 
 enum MongoView { list, json, table }
 
-enum _Tab { documents, aggregate, indexes, command }
+enum _Tab { documents, aggregate, schema, indexes, command }
 
 const mongoPageSizes = [10, 25, 50, 100];
 
@@ -61,6 +63,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   var _phoneList = true;
   var _tab = _Tab.documents;
   var _indexesOpened = false;
+  var _schemaOpened = false;
   var _view = MongoView.list;
 
   final _filter = TextEditingController();
@@ -266,6 +269,17 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   Future<void> _go(int skip) async {
     if (!await mayDrop()) return;
     await _read(skip: skip < 0 ? 0 : skip);
+  }
+
+  /// A slice of the Schema tab: its filter goes in the query bar and the
+  /// Documents tab runs it.
+  void _filterFromSchema(Map<String, Object?> filter) {
+    setState(() {
+      _tab = _Tab.documents;
+      _filter.text = jsonEncode(filter);
+    });
+    _recheck();
+    if (_problems.isEmpty) unawaited(_findNow());
   }
 
   Future<void> _findNow() async {
@@ -620,6 +634,15 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 db: _db!,
                 collection: _coll!,
               ),
+              if (_schemaOpened)
+                MongoSchema(
+                  engine: widget.engine,
+                  db: _db!,
+                  collection: _coll!,
+                  onFilter: _filterFromSchema,
+                )
+              else
+                const SizedBox.shrink(),
               if (_indexesOpened)
                 MongoIndexes(
                   engine: widget.engine,
@@ -672,6 +695,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             options: const [
               (_Tab.documents, 'Documents'),
               (_Tab.aggregate, 'Aggregate'),
+              (_Tab.schema, 'Schema'),
               (_Tab.indexes, 'Indexes'),
               (_Tab.command, 'Command'),
             ],
@@ -681,6 +705,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
               setState(() {
                 _tab = t;
                 if (t == _Tab.indexes) _indexesOpened = true;
+                if (t == _Tab.schema) _schemaOpened = true;
               });
             },
           ),

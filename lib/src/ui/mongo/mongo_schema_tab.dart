@@ -1,0 +1,254 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../db/mongo_engine.dart';
+import '../../db/mongo_schema.dart';
+import '../termul/components.dart';
+import '../termul/termul_palette.dart';
+import '../termul/termul_theme.dart';
+
+/// The Schema tab: a random sample of the collection read into one bar per
+/// field, its slices the types (or, for a field taking few values, the values)
+/// with their share, and how often the field is missing. A slice or the
+/// missing mark fills the Documents tab's filter through [onFilter].
+class MongoSchema extends StatefulWidget {
+  const MongoSchema({
+    super.key,
+    required this.engine,
+    required this.db,
+    required this.collection,
+    required this.onFilter,
+    this.sampleSize = 1000,
+  });
+
+  final MongoEngine engine;
+  final String db;
+  final String collection;
+
+  /// Given a Find filter as JSON text.
+  final void Function(Map<String, Object?> filter) onFilter;
+  final int sampleSize;
+
+  @override
+  State<MongoSchema> createState() => _MongoSchemaState();
+}
+
+class _MongoSchemaState extends State<MongoSchema> {
+  SchemaReport? _report;
+  String? _error;
+  var _loading = true;
+  var _ms = 0;
+  var _attempt = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _attempt++;
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final mine = ++_attempt;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final watch = Stopwatch()..start();
+    try {
+      final docs = await widget.engine.sample(
+        widget.db,
+        widget.collection,
+        size: widget.sampleSize,
+      );
+      if (!mounted || mine != _attempt) return;
+      setState(() {
+        _report = analyzeSchema(docs);
+        _ms = watch.elapsedMilliseconds;
+      });
+    } catch (e) {
+      if (!mounted || mine != _attempt) return;
+      setState(() => _error = '$e');
+    }
+    if (mounted && mine == _attempt) setState(() => _loading = false);
+  }
+
+  static const _slice = [
+    Color(0xFF8AA8F2),
+    Color(0xFFA6E3A1),
+    Color(0xFFCBA6F7),
+    Color(0xFF94E2D5),
+    Color(0xFFF9E2AF),
+    Color(0xFFF38BA8),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final mono = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 12.5,
+      color: p.text,
+    );
+    if (_loading) {
+      return Center(
+        key: const ValueKey('schema-sampling'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 12,
+          children: [
+            const TuiSpinner(),
+            Text(
+              'Sampling ${widget.sampleSize} documents…',
+              style: TextStyle(color: p.muted),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Padding(
+        key: const ValueKey('schema-error'),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            Text(_error!, style: TextStyle(color: p.red)),
+            TuiButton(
+              key: const ValueKey('schema-retry'),
+              label: 'Try again',
+              logName: 'Mongo schema retry',
+              onPressed: _load,
+            ),
+          ],
+        ),
+      );
+    }
+    final r = _report!;
+    if (r.sampled == 0) {
+      return Center(
+        key: const ValueKey('schema-empty'),
+        child: Text(
+          '${widget.collection} has no documents to read.',
+          style: TextStyle(color: p.muted),
+        ),
+      );
+    }
+    return ListView(
+      key: const ValueKey('schema-report'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Sample of ${r.sampled} random document'
+                '${r.sampled == 1 ? '' : 's'} · ${(_ms / 1000).toStringAsFixed(1)} s',
+                key: const ValueKey('schema-note'),
+                style: TextStyle(color: p.muted, fontSize: 12),
+              ),
+            ),
+            TuiButton(
+              key: const ValueKey('schema-resample'),
+              label: 'Sample again',
+              logName: 'Mongo schema resample',
+              variant: TuiButtonVariant.ghost,
+              onPressed: _load,
+            ),
+          ],
+        ),
+        for (final f in r.fields) ...[
+          const SizedBox(height: 14),
+          Text(f.path, style: mono.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 320,
+                height: 14,
+                child: ClipRect(
+                  child: Row(
+                    children: [
+                      for (final (i, s) in f.segments.indexed)
+                        Expanded(
+                          flex: s.count,
+                          child: ColoredBox(
+                            color: _slice[i % _slice.length],
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      if (f.missing > 0)
+                        Expanded(
+                          flex: f.missing,
+                          child: ColoredBox(
+                            color: p.red.withValues(alpha: .7),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              for (final (i, s) in f.segments.indexed)
+                _chip(
+                  key: ValueKey('schema-${f.path}-slice-$i'),
+                  text: '${s.label} ${_pct(f.share(s.count))}',
+                  color: _slice[i % _slice.length],
+                  onTap: () => widget.onFilter(s.filter),
+                  p: p,
+                ),
+              if (f.missing > 0)
+                _chip(
+                  key: ValueKey('schema-${f.path}-missing'),
+                  text: 'missing ${_pct(f.share(f.missing))}',
+                  color: p.red,
+                  onTap: () => widget.onFilter(f.missingFilter),
+                  p: p,
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  static String _pct(double share) {
+    final v = share * 100;
+    if (v > 0 && v < 1) return '<1%';
+    return '${v.round()}%';
+  }
+
+  Widget _chip({
+    required Key key,
+    required String text,
+    required Color color,
+    required VoidCallback onTap,
+    required TermulPalette p,
+  }) => Tooltip(
+    message: 'Filter the documents by this',
+    child: InkWell(
+      key: key,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontFamily: TermulFonts.mono,
+            fontSize: 12.5,
+            color: color,
+          ),
+        ),
+      ),
+    ),
+  );
+}
