@@ -432,6 +432,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return false;
     }
     if (key == LogicalKeyboardKey.keyT) {
+      return false;
       // New agent. Not Shift+T, and, where Ctrl+T is the shell's own
       // (transpose), not while a terminal has the focus.
       if (keys.isShiftPressed || !mounted || !WindowKey.of(context)) {
