@@ -172,6 +172,12 @@ String _type(SqlDialect d, String value) {
 DdlPlan buildDdl(SqlDialect d, SqlTableInfo info, List<DdlChange> changes) {
   final table = d.qualified(info.schema, info.name);
   String q(String n) => d.quote(n);
+  // SQLite names the schema on the index, never on the table it is on.
+  String createIndex(String name, bool unique, List<String> columns) =>
+      'CREATE ${unique ? 'UNIQUE ' : ''}INDEX '
+      '${d == SqlDialect.sqlite ? d.qualified(info.schema, name) : q(name)} '
+      'ON ${d == SqlDialect.sqlite ? q(info.name) : table} '
+      '(${columns.map(q).join(', ')});';
   final cols = [for (final c in info.columns) _Col(c, c.name)];
   var indexes = [...info.indexes];
   final added = <SqlIndexInfo>[];
@@ -284,10 +290,7 @@ DdlPlan buildDdl(SqlDialect d, SqlTableInfo info, List<DdlChange> changes) {
           unique: change.unique,
         );
         added.add(index);
-        statements.add(
-          'CREATE ${change.unique ? 'UNIQUE ' : ''}INDEX ${q(name)} '
-          'ON $table (${change.columns.map(q).join(', ')});',
-        );
+        statements.add(createIndex(name, change.unique, change.columns));
       case DropIndex():
         final hit = [
           ...indexes,
@@ -356,8 +359,7 @@ DdlPlan buildDdl(SqlDialect d, SqlTableInfo info, List<DdlChange> changes) {
           ),
           ...added.where((i) => !indexes.any((x) => x.name == i.name)),
         ])
-          'CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${q(i.name)} '
-              'ON $table (${i.columns.map(q).join(', ')});',
+          createIndex(i.name, i.unique, i.columns),
       ]);
     notes.add(
       'SQLite cannot change a column type in place, so the table is '

@@ -117,7 +117,7 @@ void main() {
         'ALTER TABLE "main"."invoices" RENAME COLUMN "status" TO "state";',
         'ALTER TABLE "main"."invoices" DROP COLUMN "legacy_flag";',
         'DROP INDEX "idx_customer";',
-        'CREATE INDEX "idx_s" ON "main"."invoices" ("state");',
+        'CREATE INDEX "main"."idx_s" ON "invoices" ("state");',
       ]);
       expect(plan.notes, isEmpty);
     });
@@ -140,7 +140,7 @@ void main() {
             'SELECT "id", "customer_id", "status" FROM "main"."invoices";',
         'DROP TABLE "main"."invoices";',
         'ALTER TABLE "main"."invoices__rebuild" RENAME TO "invoices";',
-        'CREATE INDEX "idx_customer" ON "main"."invoices" ("customer_id");',
+        'CREATE INDEX "main"."idx_customer" ON "invoices" ("customer_id");',
       ]);
       expect(plan.notes.single, contains('rebuilt'));
       expect(plan.notes.single, contains('AUTOINCREMENT'));
