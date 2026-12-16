@@ -127,3 +127,43 @@ const claudeInstallWindows =
     windows
     ? (command: claudeInstallWindows, name: 'https://claude.ai/install.ps1')
     : (command: claudeInstallUnix, name: 'https://claude.ai/install.sh');
+
+/// The bare version in what `claude --version` or the relay's record holds:
+/// "2.1.347 (Claude Code)" is 2.1.347. Null when there is none.
+String? cleanClaudeVersion(String? raw) {
+  if (raw == null) return null;
+  final m = RegExp(r'\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.]+)?').firstMatch(raw);
+  return m?.group(0);
+}
+
+/// How the card names the claude: path then version, or with no path
+/// (an agent started before the relay recorded one) "Claude Code 2.1.347".
+String describeClaude(String? path, String? version) {
+  final v = cleanClaudeVersion(version);
+  if (path != null && path.isNotEmpty) return v == null ? path : '$path · $v';
+  return v == null ? '' : 'Claude Code $v';
+}
+
+/// What a login shell of the person's runs `claude --version` as now, over
+/// [open] (an exec channel). Null when it says nothing usable in time.
+Future<String?> currentClaudeVersion(
+  Future<CommandChannel> Function(String command) open,
+) async {
+  try {
+    final channel = await open('"\$SHELL" -lc \'claude --version\' 2>&1');
+    final buffer = StringBuffer();
+    final done = Completer<void>();
+    final sub = channel.output.listen(
+      (b) => buffer.write(utf8.decode(b, allowMalformed: true)),
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await done.future.timeout(const Duration(seconds: 10), onTimeout: () {});
+    await sub.cancel();
+    channel.close();
+    return cleanClaudeVersion(buffer.toString());
+  } catch (_) {
+    return null;
+  }
+}

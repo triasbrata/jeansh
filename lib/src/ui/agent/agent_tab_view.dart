@@ -411,11 +411,8 @@ class _AgentTabViewState extends State<AgentTabView> {
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
-            claude: [
-              if (chat.claudePath != null) chat.claudePath!,
-              if (chat.claudeVersion != null && chat.claudeVersion!.isNotEmpty)
-                '(${chat.claudeVersion})',
-            ].join(' '),
+            claude: describeClaude(chat.claudePath, chat.claudeVersion),
+            startedVersion: cleanClaudeVersion(chat.claudeVersion),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
             onRetry: () {
@@ -522,10 +519,15 @@ class _SignInCard extends StatefulWidget {
     required this.onRetry,
     required this.open,
     this.claude = '',
+    this.startedVersion,
   });
 
   /// The claude the relay started, as it reported it: path and version.
   final String claude;
+
+  /// The version this agent was started with, to say when a fresh start would
+  /// run another one.
+  final String? startedVersion;
   final String host;
   final LoginHost kind;
   final void Function(String text)? onType;
@@ -540,6 +542,17 @@ class _SignInCardState extends State<_SignInCard> {
   final _token = TextEditingController();
   String? _note;
   bool _saving = false;
+  String? _current;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startedVersion != null) {
+      currentClaudeVersion(widget.open).then((v) {
+        if (mounted) setState(() => _current = v);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -587,6 +600,18 @@ class _SignInCardState extends State<_SignInCard> {
             tone: TuiTextTone.muted,
             size: 12,
           ),
+          if (_current != null &&
+              widget.startedVersion != null &&
+              _current != widget.startedVersion) ...[
+            const SizedBox(height: 4),
+            TuiText(
+              'Started with ${widget.startedVersion}; Retry restarts with the '
+              'current claude ($_current).',
+              tone: TuiTextTone.muted,
+              size: 12,
+              key: const ValueKey('claude-version-differs'),
+            ),
+          ],
           const SizedBox(height: 4),
           TuiText(
             'Sign in opens claude in the terminal below, for its normal '
