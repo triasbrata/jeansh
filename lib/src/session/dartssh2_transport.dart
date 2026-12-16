@@ -663,11 +663,16 @@ class _Dartssh2Session
         pty: SSHPtyConfig(width: columns, height: rows),
       ),
     );
-    return (
+    final channel = (
       output: session.stdout,
       write: session.write,
       close: session.channel.destroy,
     );
+    registerTerminalResize(
+      channel,
+      (columns, rows) => session.resizeTerminal(columns, rows),
+    );
+    return channel;
   }
 
   /// A direct-tcpip channel on the connection the shell holds — through the

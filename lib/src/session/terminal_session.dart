@@ -147,6 +147,25 @@ abstract class TerminalChannelCapable {
   });
 }
 
+/// How a terminal opened by [TerminalChannelCapable.openTerminal] is told it
+/// has a new size: kept apart from [CommandChannel], a record every transport
+/// builds, so that nothing else changes. Keyed by the channel's output stream.
+final Expando<void Function(int columns, int rows)> _terminalResizers =
+    Expando('terminal resizers');
+
+/// Registers how [channel] is resized, for [resizeTerminalChannel].
+void registerTerminalResize(
+  CommandChannel channel,
+  void Function(int columns, int rows) resize,
+) => _terminalResizers[channel.output] = resize;
+
+/// Gives the pty behind [channel] a new size, if it has one that can change.
+/// The program on it (tmux, a shell) hears SIGWINCH and redraws.
+void resizeTerminalChannel(CommandChannel channel, int columns, int rows) {
+  if (columns <= 0 || rows <= 0) return;
+  _terminalResizers[channel.output]?.call(columns, rows);
+}
+
 /// A TCP connection through the host — one [ForwardCapable.forward] made
 /// from it, or one made to a port it listens on for us: the bytes the far
 /// end sends, and a sink for ours whose close says we are done.

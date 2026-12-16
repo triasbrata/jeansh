@@ -77,7 +77,11 @@ String terminalCreateCommand(String name, String folder) => _script(
 /// [folder].
 String terminalAttachCommand(String name, String folder) => _script(
   'n=\$1; $_folder'
-  r'exec "$t" -u new-session -A -s "$n" -c "$d"',
+  // window-size latest, for this session only: the window follows the client
+  // that last moved, so a dock dragged taller grows the pane even while
+  // another device keeps a smaller client attached.
+  r'exec "$t" -u new-session -A -s "$n" -c "$d" \; '
+  r'set-option window-size latest',
   [name, folder],
 );
 

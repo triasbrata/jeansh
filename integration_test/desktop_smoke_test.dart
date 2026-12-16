@@ -5279,6 +5279,50 @@ touch '${done.path}'
     },
   );
 
+  // The pane follows the dock: tmux's window is as tall as the terminal view,
+  // whatever made the view taller (here Ctrl+Shift+J, which maximizes it).
+  _test(
+    'agent mode: a terminal made taller gives its tmux window more rows, and '
+    'back',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const tmux = 'env -u TMUX_TMPDIR tmux';
+      Future<int> rows() async {
+        final out = await adeSh(
+          "$tmux display-message -p -t \"\$($tmux ls -F '#{session_name}' | "
+          "grep ^ade_ | head -1)\" '#{window_height}'",
+        );
+        return int.tryParse(out.trim()) ?? 0;
+      }
+
+      var before = 0;
+      for (var i = 0; i < 40 && before == 0; i++) {
+        before = await rows();
+        if (before == 0) await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(before, greaterThan(2), reason: 'no tmux window to measure');
+      await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
+      var tall = before;
+      for (var i = 0; i < 40 && tall <= before; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        tall = await rows();
+      }
+      expect(
+        tall,
+        greaterThan(before),
+        reason: 'tmux still has $before rows after the terminal grew',
+      );
+      await tester.tap(_label('Show conversation'));
+      var back = tall;
+      for (var i = 0; i < 40 && back >= tall; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        back = await rows();
+      }
+      expect(back, lessThan(tall), reason: 'and back when it shrank');
+    },
+  );
+
   _test(
     'agent mode: the terminal folds with Ctrl+J, maximizes with Ctrl+Shift+J '
     'leaving a bar to bring the conversation back, and a new tab makes a '

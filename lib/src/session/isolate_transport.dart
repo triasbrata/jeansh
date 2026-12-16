@@ -233,6 +233,12 @@ class _Server {
       case 'channelEnd':
         await _channelEnd(args[0]! as int);
         return null;
+      case 'channelResize':
+        final held = _channels[args[0]! as int];
+        if (held is CommandChannel) {
+          resizeTerminalChannel(held, args[1]! as int, args[2]! as int);
+        }
+        return null;
 
       case 'listen':
         return _listen(args[0]! as int, args[1]! as String, args[2]! as int);
@@ -836,11 +842,16 @@ class _ProxySession
   }) async {
     final key =
         await _wire.call('openTerminal', [command, columns, rows]) as int;
-    return (
+    final channel = (
       output: _wire.stream('channelOut', [key]).cast<Uint8List>(),
       write: (Uint8List data) => _wire.call('channelIn', [key, data]).ignore(),
       close: () => _wire.call('channelEnd', [key]).ignore(),
     );
+    registerTerminalResize(
+      channel,
+      (c, r) => _wire.call('channelResize', [key, c, r]).ignore(),
+    );
+    return channel;
   }
 
   @override

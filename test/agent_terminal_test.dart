@@ -104,17 +104,24 @@ class _Ptys {
   /// What was typed into the ptys, in order.
   final typed = <String>[];
 
+  /// The size each pty opened at, and every size it was told of afterwards.
+  final openedAt = <(int, int)>[];
+  final resized = <(int, int)>[];
+
   Future<CommandChannel> open(String command, int cols, int rows) async {
     final name =
         RegExp(r"sh '(ade_[^']+)'").firstMatch(command)?.group(1) ?? command;
     opened.add(name);
     final c = StreamController<Uint8List>();
     controllers.add(c);
-    return (
+    openedAt.add((cols, rows));
+    final channel = (
       output: c.stream,
-      write: (data) => typed.add(utf8.decode(data)),
+      write: (Uint8List data) => typed.add(utf8.decode(data)),
       close: () => closed.add(name),
     );
+    registerTerminalResize(channel, (c, r) => resized.add((c, r)));
+    return channel;
   }
 }
 
@@ -251,10 +258,60 @@ void main() {
       '[ade_blur_svc_1]',
       '[-c]',
       '[${weird.path}]',
+      // window-size latest for this session: it follows the client that moved.
+      '[;]',
+      '[set-option]',
+      '[window-size]',
+      '[latest]',
     ]);
     expect(File('${dir.path}/pwned').existsSync(), isFalse);
-    expect((await run('n', '~')).last, '[${home.path}]');
-    expect((await run('n', '/no/such/folder')).last, '[${home.path}]');
+    String folderOf(List<String> args) => args[args.indexOf('[-c]') + 1];
+    expect(folderOf(await run('n', '~')), '[${home.path}]');
+    expect(folderOf(await run('n', '/no/such/folder')), '[${home.path}]');
+  });
+
+  testWidgets('the pty follows the view: a dock made taller tells the pty its '
+      'new rows, once, after it settles; a fold and unfold lands on the same '
+      'size', (tester) async {
+    agentTerminalResizeDelay = const Duration(milliseconds: 30);
+    addTearDown(
+      () => agentTerminalResizeDelay = const Duration(milliseconds: 120),
+    );
+    _size(tester, const Size(900, 900));
+    final ptys = _Ptys();
+    Widget app(double height) => MaterialApp(
+      theme: jeanshTheme(TermulPalette.paper),
+      home: Scaffold(
+        body: SizedBox(
+          height: height,
+          child: AgentTerminalView(
+            name: 'ade_blur_svc_1',
+            folder: '/srv/svc',
+            open: ptys.open,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(300));
+    await _frames(tester, 10);
+    final (cols0, rows0) = ptys.openedAt.single;
+    expect(ptys.resized, isEmpty, reason: 'nothing changed yet');
+    // Dragged taller in steps.
+    for (final h in [340.0, 420.0, 520.0]) {
+      await tester.pumpWidget(app(h));
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    await _frames(tester, 6);
+    expect(ptys.resized, isNotEmpty, reason: 'the pty was not told');
+    final (cols1, rows1) = ptys.resized.last;
+    expect(rows1, greaterThan(rows0));
+    expect(cols1, cols0);
+    expect(ptys.resized.length, 1, reason: 'a drag is one size, not a frame');
+    // Back to the first height: told again, to the size it opened at.
+    await tester.pumpWidget(app(300));
+    await _frames(tester, 6);
+    expect(ptys.resized.last, (cols0, rows0));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a terminal view opens its pty once, at the size the view had, '
