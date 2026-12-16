@@ -33,9 +33,6 @@ void _trace(String what) {
   if (_e2eTrace) debugPrint('e2e-trace: $what');
 }
 
-/// How long closing an attach may take before it is let go: a close that
-/// never answered left the new chat at "Sending…" for good.
-const _closeLimit = Duration(seconds: 3);
 
 /// One line of the transcript.
 sealed class ChatEntry {}
@@ -4592,20 +4589,14 @@ class ClaudeChat extends ChangeNotifier {
       }
     } finally {
       _trace('closing');
-      // Bounded: whatever the host does, the message does not stay "Sending…"
-      // behind a close that never answers.
+      // Not waited for: whatever the host does, the message does not stay
+      // "Sending…" behind a close that never answers, and no timer is left
+      // running for a test or a closed tab to find.
+      unawaited(screen.cancel().then<void>((_) {}, onError: (Object _) {}));
       try {
-        await screen.cancel().timeout(_closeLimit);
-      } on TimeoutException {
-        appLog.add('chat: attach screen did not close');
-        _trace('screen cancel timed out');
-      }
-      // The attach goes; the session keeps running either way.
-      try {
-        await Future.sync(terminal.close).timeout(_closeLimit);
-      } on TimeoutException {
+        terminal.close();
+      } catch (_) {
         appLog.add('chat: attach did not close');
-        _trace('terminal close timed out');
       }
       _trace('closed');
     }
