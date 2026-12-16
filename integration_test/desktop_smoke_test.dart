@@ -6085,10 +6085,13 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('import-done')));
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Again: those three are already in a workspace and cannot be picked.
-      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      // Again, from Ctrl+P (the rail's button is below the fold of a long
+      // rail): those three are already in a workspace and cannot be picked.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('palette-import')));
       await _until(
         tester,
         () => find.text('Already in Imported').evaluate().length == 3,
