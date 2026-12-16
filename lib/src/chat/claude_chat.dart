@@ -24,6 +24,19 @@ export 'slash_commands.dart';
 /// counted rather than kept.
 const _resultLimit = 4000;
 
+/// A trace of a new chat's attach, in the device log as `e2e-trace`, for the
+/// e2e build alone (--dart-define=JEANSH_E2E_TRACE=true): off, nothing is
+/// printed. Never a word the user typed, only where the attach is.
+const _e2eTrace = bool.fromEnvironment('JEANSH_E2E_TRACE');
+
+void _trace(String what) {
+  if (_e2eTrace) debugPrint('e2e-trace attach: $what');
+}
+
+/// How long closing an attach may take before it is let go: a close that
+/// never answered left the new chat at "Sending…" for good.
+const _closeLimit = Duration(seconds: 3);
+
 /// One line of the transcript.
 sealed class ChatEntry {}
 
@@ -4521,6 +4534,7 @@ class ClaudeChat extends ChangeNotifier {
         return _undelivered(said, 'Not typed: ${_draftWhy(agent)}');
       }
       final parts = segments(said.text, paths);
+      _trace('up, ${parts.length} parts');
       // Counted from what the line already shows, and with every
       // `[Image #N]` typed as text: a picture goes on once there is one more
       // than those, never at a count text of the user's own could make.
@@ -4539,6 +4553,7 @@ class ClaudeChat extends ChangeNotifier {
           chips += _anyChip.allMatches(part.keys).length;
         }
       }
+      _trace('typed, line=${inputLine(shown)?.length}');
       await Future<void>.delayed(const Duration(milliseconds: 500));
       // Typed, and the chat has moved on since: not sent with Enter, which
       // would answer in a session nobody is looking at.
@@ -4555,6 +4570,7 @@ class ClaudeChat extends ChangeNotifier {
             '${_draftWhy(agent, meanwhile: true)} It is in its input line at '
             'the terminal.');
       }
+      _trace('writing Enter');
       terminal.write(Uint8List.fromList(const [13]));
       if (!confirm) {
         said.delivery = null;
@@ -4571,9 +4587,23 @@ class ClaudeChat extends ChangeNotifier {
             '`claude attach $id` to see.', transient: true);
       }
     } finally {
-      await screen.cancel();
+      _trace('closing');
+      // Bounded: whatever the host does, the message does not stay "Sending…"
+      // behind a close that never answers.
+      try {
+        await screen.cancel().timeout(_closeLimit);
+      } on TimeoutException {
+        appLog.add('chat: attach screen did not close');
+        _trace('screen cancel timed out');
+      }
       // The attach goes; the session keeps running either way.
-      terminal.close();
+      try {
+        await Future.sync(terminal.close).timeout(_closeLimit);
+      } on TimeoutException {
+        appLog.add('chat: attach did not close');
+        _trace('terminal close timed out');
+      }
+      _trace('closed');
     }
   }
 
