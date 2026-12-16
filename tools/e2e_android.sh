@@ -2533,7 +2533,7 @@ chat_images() {
   # chat's, and none here is the stand-in's.
   echo "the new session's transcript, its last lines:"
   # Where the attach process wrote it: under its own folder, whichever it is.
-  sudo find "/home/$SSH_USER/.claude/projects" -name 'e2e0000a-*.jsonl' \
+  sudo find /home /root /tmp -name 'e2e0000a-*.jsonl' -not -path '*/node_modules/*' \
     -exec tail -n 6 {} + 2>&1 | cut -c1-300
   sudo python3 - "$log" <<'PY' || { echo "::error::step 3 failed"; status=1; }
 import json, sys

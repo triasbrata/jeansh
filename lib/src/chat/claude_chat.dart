@@ -30,7 +30,7 @@ const _resultLimit = 4000;
 const _e2eTrace = bool.fromEnvironment('JEANSH_E2E_TRACE');
 
 void _trace(String what) {
-  if (_e2eTrace) debugPrint('e2e-trace attach: $what');
+  if (_e2eTrace) debugPrint('e2e-trace: $what');
 }
 
 /// How long closing an attach may take before it is let go: a close that
@@ -3606,6 +3606,7 @@ class ClaudeChat extends ChangeNotifier {
     final held = pid == null && (running || agent.liveWithoutPid);
     if (waitForTranscript) {
       final found = await _awaitTranscript(agent.sessionId);
+      _trace('continue: transcript found=$found');
       if (_disposed || _pickedFrom != agent.sessionId) return;
       if (!found) {
         // Started, and nothing written after every look: said, not left
@@ -3629,6 +3630,7 @@ class ClaudeChat extends ChangeNotifier {
       keepRunning: pid != null,
       wait: waitForTranscript,
     );
+    _trace('continue: history from=${read?.from} carry=${read?.carry.length}');
     if (_disposed) return;
     // The task list, from the session's own store, whatever the history said.
     unawaited(_readTasks());
@@ -4079,6 +4081,7 @@ class ClaudeChat extends ChangeNotifier {
     required List<int> carry,
   }) async {
     if (_disposed) return;
+    _trace('follow: from=$from');
     final CommandChannel channel;
     try {
       channel = await open(
@@ -4110,6 +4113,7 @@ class ClaudeChat extends ChangeNotifier {
   void _onFollowed(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
+    _trace('followed: ${text.length} chars');
     if (text == 'sshbox:ended') {
       _sessionGone = true;
       return;
