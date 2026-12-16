@@ -15,6 +15,7 @@ import '../../agent/agent_login.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -231,6 +232,19 @@ class _AgentTabViewState extends State<AgentTabView> {
       setState(() => _loginCard = true);
       return;
     }
+    // A command the CLI keeps for its terminal (a dialog) cannot run in a
+    // stream session: said, never sent for Claude to take as words.
+    final typed = RegExp(r'^/([A-Za-z0-9][A-Za-z0-9:._-]*)')
+        .firstMatch(text.trim());
+    if (typed != null && SlashCommand.opensDialog(typed.group(1)!)) {
+      showToast(
+        context,
+        '/${typed.group(1)} is not available here: it opens a dialog in the '
+        "terminal. Run it in the project's terminal.",
+        type: TuiToastType.warning,
+      );
+      return;
+    }
     if (chat.send(text)) {
       _text.clear();
       _follow = true;
@@ -417,78 +431,91 @@ class _AgentTabViewState extends State<AgentTabView> {
             },
           ),
         _StatusLine(chat: chat),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: p.border)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TuiInput(
-                  controller: _text,
-                  focusNode: _focus,
-                  hint: 'Message ${t.tab.name}…',
-                  onSubmitted: (_) => _send(),
+        SlashCommandMenu(
+          controller: _text,
+          commands: chat.slashCommands == null
+              ? const AsyncSnapshot.nothing()
+              : AsyncSnapshot.withData(
+                  ConnectionState.done,
+                  chat.slashCommands!,
                 ),
-              ),
-              const SizedBox(width: 8),
-              if (chat.permission != null) ...[
-                // Claude's mode, changed for every device: live, or for Bypass
-                // by the relay starting Claude again with --resume.
-                ModeChip(
-                  mode: chat.permission!,
-                  enabled: chat.canChange,
-                  disabledHint: 'Not attached to the agent.',
-                  onPick: (mode) async {
-                    if (mode == chat.permission) return;
-                    if (mode == ChatPermission.bypass &&
-                        !await confirmBypass(context, restarts: true)) {
-                      return;
-                    }
-                    if (!chat.setPermission(mode) && context.mounted) {
-                      showToast(
-                        context,
-                        'Not changed: not attached to the agent yet.',
-                        type: TuiToastType.warning,
-                      );
-                    }
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: p.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TuiInput(
+                    controller: _text,
+                    focusNode: _focus,
+                    hint: 'Message ${t.tab.name}…',
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (chat.permission != null) ...[
+                  // Claude's mode, changed for every device: live, or for Bypass
+                  // by the relay starting Claude again with --resume.
+                  ModeChip(
+                    mode: chat.permission!,
+                    enabled: chat.canChange,
+                    disabledHint: 'Not attached to the agent.',
+                    onPick: (mode) async {
+                      if (mode == chat.permission) return;
+                      if (mode == ChatPermission.bypass &&
+                          !await confirmBypass(context, restarts: true)) {
+                        return;
+                      }
+                      if (!chat.setPermission(mode) && context.mounted) {
+                        showToast(
+                          context,
+                          'Not changed: not attached to the agent yet.',
+                          type: TuiToastType.warning,
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                InfoChip(
+                  listenable: chat,
+                  onPickModel: (alias) => chat.setModel(alias),
+                  onPickEffort: (level) {
+                    if (level != null) chat.setEffort(level);
+                  },
+                  info: () {
+                    final id = chat.modelId ?? t.tab.model;
+                    return ComposerInfo(
+                      modelId: id,
+                      modelName:
+                          ChatModel.shortName(id) ??
+                          ChatModel.shortName(chat.modelAlias),
+                      modelAlias: chat.modelAlias,
+                      effort: chat.effort,
+                      contextTokens: chat.context?.recounting ?? false
+                          ? null
+                          : chat.context?.tokens,
+                      contextWindow: chat.context?.window,
+                      tokensIn: chat.tokensIn,
+                      tokensOut: chat.tokensOut,
+                      costUsd: chat.costUsd,
+                      limits: chat.quota?.windows ?? const [],
+                      title: t.tab.name,
+                      canPickModel: chat.canChange,
+                      canPickEffort: chat.canChange,
+                    );
                   },
                 ),
                 const SizedBox(width: 8),
+                TuiButton(
+                  label: 'Send',
+                  logName: 'Agent send',
+                  onPressed: _send,
+                ),
               ],
-              InfoChip(
-                listenable: chat,
-                onPickModel: (alias) => chat.setModel(alias),
-                onPickEffort: (level) {
-                  if (level != null) chat.setEffort(level);
-                },
-                info: () {
-                  final id = chat.modelId ?? t.tab.model;
-                  return ComposerInfo(
-                    modelId: id,
-                    modelName:
-                        ChatModel.shortName(id) ??
-                        ChatModel.shortName(chat.modelAlias),
-                    modelAlias: chat.modelAlias,
-                    effort: chat.effort,
-                    contextTokens: chat.context?.recounting ?? false
-                        ? null
-                        : chat.context?.tokens,
-                    contextWindow: chat.context?.window,
-                    tokensIn: chat.tokensIn,
-                    tokensOut: chat.tokensOut,
-                    costUsd: chat.costUsd,
-                    limits: chat.quota?.windows ?? const [],
-                    title: t.tab.name,
-                    canPickModel: chat.canChange,
-                    canPickEffort: chat.canChange,
-                  );
-                },
-              ),
-              const SizedBox(width: 8),
-              TuiButton(label: 'Send', logName: 'Agent send', onPressed: _send),
-            ],
+            ),
           ),
         ),
         ?widget.terminal?.call(context, t),

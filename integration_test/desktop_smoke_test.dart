@@ -5825,6 +5825,29 @@ touch '${done.path}'
     },
   );
 
+  // The agent's own init event lists its slash commands, and "/" in the box
+  // shows them (the fake claude lists compact, clear, login, model and two
+  // skills): the dialogs and /login are not offered.
+  _test(
+    'agent mode: / in the agent box lists the commands of its session',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        '/',
+      );
+      await adeWait(tester, find.text('/deploy-check'), 'the slash menu');
+      expect(find.text('/compact'), findsOneWidget);
+      expect(find.text('/release-notes'), findsOneWidget);
+      expect(find.text('/model'), findsNothing);
+      expect(find.text('/login'), findsNothing);
+    },
+  );
+
   // A host with no claude: the agent finds none by the login shell's lookup, and
   // the tab offers to install Claude Code (never on its own: the click asks, and
   // this test cancels it). With claude back, Retry starts the agent.

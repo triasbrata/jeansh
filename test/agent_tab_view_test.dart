@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
@@ -620,5 +621,74 @@ void main() {
       find.textContaining('hi there', findRichText: true).first,
     );
     expect(bubble.right, greaterThan(2100), reason: 'right edge, not 900');
+  });
+
+  group('the slash menu in the agent box', () {
+    Future<(AgentChat, _Wire)> withInit(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': 'fake',
+        'slash_commands': [
+          'compact',
+          'clear',
+          'login',
+          'model',
+          'deploy-check',
+          'release-notes',
+        ],
+        'skills': ['deploy-check', 'release-notes'],
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      return (chat, wire);
+    }
+
+    testWidgets('/ lists the session\'s own commands, never the dialogs; '
+        'typing narrows; Enter puts one in the box', (tester) async {
+      final (chat, wire) = await withInit(tester);
+      await tester.enterText(find.byType(EditableText), '/');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('/compact'), findsOneWidget);
+      expect(find.text('/deploy-check'), findsOneWidget);
+      expect(find.text('/release-notes'), findsOneWidget);
+      expect(
+        find.text('Summarize the conversation to free up context'),
+        findsOneWidget,
+      );
+      expect(find.text('/model'), findsNothing, reason: 'a dialog command');
+      expect(find.text('/login'), findsNothing, reason: 'our sign-in card');
+      await tester.enterText(find.byType(EditableText), '/dep');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('/deploy-check'), findsOneWidget);
+      expect(find.text('/compact'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        startsWith('/deploy-check'),
+      );
+      expect(wire.written, isEmpty, reason: 'picking sends nothing');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a command that opens a dialog is said, never sent', (
+      tester,
+    ) async {
+      final (chat, wire) = await withInit(tester);
+      await tester.enterText(find.byType(EditableText), '/model opus');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.textContaining('/model is not available here'),
+        findsOneWidget,
+      );
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
