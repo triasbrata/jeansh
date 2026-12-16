@@ -17,6 +17,7 @@ import '../../agent/agent_search.dart';
 import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
@@ -991,7 +992,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           ),
           if (wide)
             TuiText(
-              '1 SSH connection · $agents agents',
+              widget.session.host.id == localHostId
+                  ? 'This machine · ${agentsLabel(agents)}'
+                  : '1 SSH connection · ${agentsLabel(agents)}',
               tone: TuiTextTone.muted,
               size: 11,
             ),
@@ -1011,6 +1014,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Widget _rail({required bool showAgents}) {
     final p = TermulThemeData.of(context).palette;
     final workspaces = _WorkspaceSection(
+      onThisMachine: widget.session.host.id == localHostId,
       ws: _ws,
       expanded: _expanded,
       statusOf: statusOf,
@@ -1598,8 +1602,11 @@ class _WorkspaceSection extends StatelessWidget {
     required this.onRemoveProject,
     required this.onChangeFolder,
     required this.isMissing,
+    this.onThisMachine = false,
   });
 
+  /// The Local shell's agents: the rail says "on this machine".
+  final bool onThisMachine;
   final void Function(Workspace, AgentProject) onChangeFolder;
   final bool Function(AgentProject) isMissing;
   final AgentWorkspaces ws;
@@ -1618,7 +1625,11 @@ class _WorkspaceSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('WORKSPACES · on the server'),
+        _SectionHeader(
+          onThisMachine
+              ? 'WORKSPACES · on this machine'
+              : 'WORKSPACES · on the server',
+        ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1657,10 +1668,10 @@ class _WorkspaceSection extends StatelessWidget {
                   ),
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(6, 10, 6, 6),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
                 child: TuiText(
-                  'Workspaces live on the server, so every device sees them.',
+                  onThisMachine ? 'Workspaces live on this machine.' : 'Workspaces live on the server, so every device sees them.',
                   tone: TuiTextTone.muted,
                   size: 11,
                 ),
@@ -1743,7 +1754,7 @@ class _WorkspaceSection extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       TuiText(
-                        '${w.projects.length} projects · $agents agents',
+                        '${w.projects.length} projects · ${agentsLabel(agents)}',
                         tone: TuiTextTone.muted,
                         size: 11,
                       ),
@@ -1813,7 +1824,7 @@ class _WorkspaceSection extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 TuiText(
-                  '${project.path} · ${counts.agents} agents'
+                  '${project.path} · ${agentsLabel(counts.agents)}'
                   '${counts.sleeping > 0 ? ' · ${counts.sleeping} sleeping' : ''}',
                   tone: TuiTextTone.muted,
                   size: 11,

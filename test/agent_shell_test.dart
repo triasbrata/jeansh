@@ -10,6 +10,8 @@ import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
+import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
+import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
@@ -63,12 +65,12 @@ class _Harness {
   final chats = <String, AgentChat>{};
   final closed = <int>[];
 
-  _Harness() {
+  _Harness({HostProfile profile = _host}) {
     host.files['blur'] = _ws();
     host.states['blur/media-ui'] = 'sleeping';
     host.states['blur/svc-auth-backend'] = 'running';
     ws = AgentWorkspaces(AgentCli(host.run));
-    session = SessionManager().create(_host);
+    session = SessionManager().create(profile);
   }
 
   /// What a test draws for a tab instead of the plain text, to reach the
@@ -179,6 +181,31 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  testWidgets('on This machine the rail and the top bar say so, and one agent '
+      'is "1 agent"', (tester) async {
+    final h = _Harness(
+      profile: const HostProfile(
+        id: localHostId,
+        label: 'This machine',
+        host: 'localhost',
+        username: 'me',
+        agentMode: true,
+      ),
+    );
+    await _pump(tester, h);
+    expect(find.text('WORKSPACES · on this machine'), findsOneWidget);
+    expect(find.text('WORKSPACES · on the server'), findsNothing);
+    expect(find.text('This machine · 4 agents'), findsOneWidget);
+    expect(find.textContaining('SSH connection'), findsNothing);
+    await _end(tester);
+  });
+
+  test('agentsLabel keeps the singular', () {
+    expect(agentsLabel(0), '0 agents');
+    expect(agentsLabel(1), '1 agent');
+    expect(agentsLabel(2), '2 agents');
+  });
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     agentLayout.reset();
@@ -192,7 +219,7 @@ void main() {
     await _pump(tester, h);
     expect(find.text('blurface'), findsOneWidget);
     expect(find.text('2 projects · 4 agents'), findsOneWidget);
-    expect(find.text('/srv/svc-auth · 1 agents'), findsOneWidget);
+    expect(find.text('/srv/svc-auth · 1 agent'), findsOneWidget);
     expect(
       find.text('/home/me/dev/media · 3 agents · 1 sleeping'),
       findsOneWidget,
