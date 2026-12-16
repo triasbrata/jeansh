@@ -1,0 +1,39 @@
+# Adds the SQLite file ~/e2e-p2.db (made on the host by tools/e2e_android.sh's
+# db_sql_p2 block: people(id pk, name, legacy), two rows, an index on name)
+# as a database, opens it and its people table, on a phone.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Add"
+- tapOn: "Database"
+- extendedWaitUntil:
+    visible: "New database"
+    timeout: 10000
+- tapOn: "SQLite"
+- tapOn: "Host"
+- tapOn: '(?s).*${HOST_LABEL}.*'
+- tapOn: "File on the host"
+- inputText: "~/e2e-p2.db"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "SQLite.*"
+    timeout: 15000
+- tapOn: "SQLite.*"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "people"
+    timeout: 30000
+- tapOn: "people"
+- extendedWaitUntil:
+    visible: "Structure"
+    timeout: 20000
