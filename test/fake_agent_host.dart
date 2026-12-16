@@ -19,6 +19,11 @@ class FakeAgentHost {
   Duration startDelay = Duration.zero;
   final _settingUp = <String>{};
 
+  /// What `import list` answers: Claude Code's sessions by folder, as the
+  /// agent prints them; and the session ids `import adopt` refuses, with why.
+  List<Map<String, dynamic>> importGroups = [];
+  final Map<String, String> adoptRefusals = {};
+
   /// The next start fails with this message.
   String? failNextStart;
 
@@ -55,6 +60,19 @@ class FakeAgentHost {
       doc['updated'] = 'u${++_stamp}';
       files[id] = doc;
       return jsonEncode(doc);
+    }
+    if (command.endsWith(' import list')) {
+      return jsonEncode({'groups': importGroups});
+    }
+    final adopt = RegExp(
+      r"import adopt --session '([^']+)' --ws '([^']+)' --tab '([^']+)'",
+    ).firstMatch(command);
+    if (adopt != null) {
+      final refused = adoptRefusals[adopt.group(1)];
+      if (refused != null) return jsonEncode({'error': refused});
+      final key = '${adopt.group(2)}/${adopt.group(3)}';
+      states.putIfAbsent(key, () => 'running');
+      return jsonEncode({'session_id': adopt.group(1), 'agent': key});
     }
     if (command.endsWith('ws list')) {
       return jsonEncode({'workspaces': files.values.toList()});

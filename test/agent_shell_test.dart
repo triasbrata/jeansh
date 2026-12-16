@@ -636,6 +636,46 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('the palette offers Import Claude sessions…, which opens the '
+        'import dialog (#538)', (tester) async {
+      final h = _Harness();
+      h.host.importGroups = [
+        {
+          'cwd': '/srv/x',
+          'sessions': [
+            {
+              'id': '',
+              'sessionId': 'dddddddd-0000-4000-8000-000000000004',
+              'name': 'old work',
+              'startedAt': 1700000000000,
+              'state': 'done',
+              'live': false,
+              'busy': false,
+            },
+          ],
+        },
+      ];
+      await _pump(tester, h);
+      await palette(tester);
+      expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('palette-import')));
+      await tester.pumpAndSettle();
+      expect(find.text('old work'), findsOneWidget);
+      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the rail has an Import Claude sessions… button that opens '
+        'the same dialog (#538)', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('import-filter')), findsNothing);
+      expect(find.textContaining('no sessions'), findsOneWidget);
+      await _end(tester);
+    });
+
     testWidgets('a hit opens a sleeping agent without waking it, and tells '
         'the tab which message to go to', (tester) async {
       final h = _Harness();

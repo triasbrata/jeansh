@@ -5996,6 +5996,115 @@ touch '${done.path}'
     },
   );
 
+  // ---- #538: Import Claude sessions ----------------------------------------
+  const impA = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+  const impB = 'bbbbbbbb-0000-4000-8000-0000000000b2';
+  const impC = 'cccccccc-0000-4000-8000-0000000000c3';
+  const impRows =
+      '['
+      '{"id":"","sessionId":"$impA","cwd":"$adeHome/work/imp-svc","name":"fix login",'
+      '"kind":"interactive","startedAt":1700000200000,"state":"done"},'
+      '{"id":"","sessionId":"$impB","cwd":"$adeHome/work/imp-media","name":"tests",'
+      '"kind":"interactive","startedAt":1700000100000,"state":"done"},'
+      '{"id":"","sessionId":"$impC","cwd":"$adeHome/work/imp-media","name":"ui",'
+      '"kind":"interactive","startedAt":1700000000000,"state":"done"}'
+      ']';
+
+  _test(
+    'agent mode: Import Claude sessions: three sessions in two folders go '
+    'into a new workspace as two projects and three agents, and a second '
+    'look shows them as already in it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSh(
+        'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
+        "printf '%s' '$impRows' > $adeState/agents.json",
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('import-session-$impA'))
+            .evaluate()
+            .isNotEmpty,
+        'the sessions of the host',
+      );
+      expect(find.text('$adeHome/work/imp-media'), findsOneWidget);
+      for (final id in [impA, impB, impC]) {
+        await tester.tap(find.byKey(ValueKey('import-session-$id')));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-target-new')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byKey(const ValueKey('import-new-name')),
+        'Imported',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('import-run')));
+      await _until(
+        tester,
+        () => find
+            .text('Imported 3 sessions into 2 projects')
+            .evaluate()
+            .isNotEmpty,
+        'the summary',
+        timeout: const Duration(seconds: 60),
+      );
+      final file = jsonDecode(
+        await adeSh('cat $adeWsDir/imported.json'),
+      ) as Map<String, dynamic>;
+      final projects = (file['projects'] as List).cast<Map<String, dynamic>>();
+      expect(projects.map((p) => p['path']).toSet(), {
+        '$adeHome/work/imp-svc',
+        '$adeHome/work/imp-media',
+      });
+      expect(
+        [
+          for (final p in projects)
+            for (final t in (p['tabs'] as List).cast<Map<String, dynamic>>())
+              t['session'],
+        ]..sort(),
+        [impA, impB, impC],
+      );
+      expect(
+        projects.firstWhere(
+          (p) => '${p['path']}'.endsWith('imp-media'),
+        )['tabs'],
+        hasLength(2),
+      );
+      // The agents run on the host, resumed from the sessions.
+      final args = await adeSh('cat $adeState/args.txt');
+      expect(args, contains('--resume'));
+      expect(args, contains(impB));
+      await tester.tap(find.byKey(const ValueKey('import-done')));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Again: those three are already in a workspace and cannot be picked.
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () => find.text('Already in Imported').evaluate().length == 3,
+        'the sessions marked as already imported',
+      );
+      await tester.tap(find.byKey(const ValueKey('import-session-$impA')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester
+            .widget<TuiButton>(find.byKey(const ValueKey('import-next')))
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
   _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',
