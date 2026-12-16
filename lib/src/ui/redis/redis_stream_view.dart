@@ -570,7 +570,7 @@ class _CommandDialogState extends State<_CommandDialog> {
     super.dispose();
   }
 
-  bool get _ok => widget.typed == null || _c.text.trim() == widget.typed;
+  bool get _ok => true;
 
   @override
   Widget build(BuildContext context) {
