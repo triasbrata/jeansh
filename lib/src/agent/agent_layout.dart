@@ -53,9 +53,7 @@ class AgentLayoutSetting extends ChangeNotifier {
 
   /// The app's Tab position, as an Agent window reads it: Left and Right put
   /// the agents in the left column under the workspaces, Top keeps the strip.
-  AgentTabsPlace get place => tabPosition.value == TabPosition.top
-      ? AgentTabsPlace.top
-      : AgentTabsPlace.side;
+  AgentTabsPlace get place => AgentTabsPlace.top;
 
   /// The share of the column the WORKSPACES section takes, 0.15 to 0.85.
   double _split = 0.5;
