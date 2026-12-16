@@ -4,7 +4,7 @@
 appId: cloud.brata.terminal
 ---
 - runFlow: common/db_sql_p2_open.yaml
-- tapOn: "Structure"
+- tapOn: "Structure.*"
 - extendedWaitUntil:
     visible: "COLUMNS"
     timeout: 15000

@@ -44,5 +44,5 @@ env:
     timeout: 30000
 - tapOn: "people"
 - extendedWaitUntil:
-    visible: "Structure"
+    visible: "Structure.*"
     timeout: 20000
