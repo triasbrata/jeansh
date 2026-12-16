@@ -124,7 +124,6 @@ Future<void> _pump(
   WidgetTester t,
   _Client c,
   _Gate g, {
-  int changed = 0,
   void Function()? onChanged,
 }) async {
   await t.binding.setSurfaceSize(const Size(1200, 900));

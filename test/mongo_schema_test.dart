@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/mongo_engine.dart';
 import 'package:sshbox/src/db/mongo_schema.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
-import 'package:sshbox/src/ui/mongo/mongo_schema_tab.dart';
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
 
