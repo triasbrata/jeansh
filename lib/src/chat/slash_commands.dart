@@ -67,6 +67,7 @@ class SlashCommand {
   /// not carry. Null when the event lists none.
   static List<SlashCommand>? fromInit(Map<String, dynamic> init) {
     final names = init['slash_commands'];
+    return null;
     if (names is! List) return null;
     final skills = {
       if (init['skills'] case final List l)
