@@ -677,6 +677,12 @@ class AgentChat extends ChangeNotifier {
   String? _modelId;
   ChatPermission? get permission => _permission;
   ChatPermission? _permission;
+
+  /// The slash commands this session's own init event listed, for the box's
+  /// menu: null until it has.
+  List<SlashCommand>? get slashCommands => _slashCommands;
+  List<SlashCommand>? _slashCommands;
+
   double? get costUsd => _costUsd;
   double? _costUsd;
   int? get tokensIn => _tokensIn;
@@ -693,6 +699,9 @@ class AgentChat extends ChangeNotifier {
         if (model is String && model.isNotEmpty) _modelId = model;
         _permission =
             ChatPermission.reported(ev['permissionMode']) ?? _permission;
+        if (ev['subtype'] == 'init') {
+          _slashCommands = SlashCommand.fromInit(ev) ?? _slashCommands;
+        }
       case 'assistant':
         final message = ev['message'];
         _context = ChatContext.from(message) ?? _context;

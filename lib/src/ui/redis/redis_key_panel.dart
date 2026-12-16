@@ -10,6 +10,7 @@ import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../toast.dart';
 import '../tui.dart';
 import 'redis_model.dart';
+import 'redis_stream_view.dart';
 import 'redis_support.dart';
 
 /// What a key shows on the right of the browser: the header (name, type,
@@ -114,6 +115,19 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
     await _run([
       ['EXPIRE', key, '$seconds'],
     ], after: _reloadAfterWrite);
+  }
+
+  /// The header's counts again, with the view under it left as it is.
+  void _refreshInfo() {
+    widget.onChanged();
+    unawaited(() async {
+      try {
+        final info = await widget.ops.info(widget.keyName);
+        if (mounted) setState(() => _info = info);
+      } catch (_) {
+        // The header keeps what it had.
+      }
+    }());
   }
 
   void _reloadAfterWrite() {
@@ -306,6 +320,13 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
               kind: TableKind.of(info.type),
               dirty: widget.dirty,
               onSaved: _reloadAfterWrite,
+            ),
+            'stream' => RedisStreamView(
+              key: ValueKey('s${widget.keyName}$_generation'),
+              ops: widget.ops,
+              gate: widget.gate,
+              keyName: widget.keyName,
+              onChanged: _refreshInfo,
             ),
             _ => Center(
               child: Padding(

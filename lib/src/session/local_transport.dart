@@ -832,13 +832,17 @@ class _LocalSession
 
     _channels.add(close);
     unawaited(pty.exitCode.then((_) => _channels.remove(close)));
-    return (
+    final channel = (
       output: pty.output,
       write: (Uint8List data) {
         if (!closed) pty.write(data);
       },
       close: close,
     );
+    registerTerminalResize(channel, (columns, rows) {
+      if (!closed) pty.resize(rows, columns);
+    });
+    return channel;
   }
 
   @override

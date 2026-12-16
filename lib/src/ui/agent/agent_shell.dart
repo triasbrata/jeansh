@@ -17,7 +17,9 @@ import '../../agent/agent_search.dart';
 import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
+import '../agent_window.dart' show OtherDevicesInfo;
 import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
 import '../tui.dart';
@@ -983,24 +985,32 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               icon: const Icon(Icons.folder_outlined, size: 18),
               onPressed: _ws.selectedTab == null ? null : _openFilesPage,
             ),
-          IconButton(
-            tooltip: 'Search',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.search, size: 18),
-            onPressed: () => unawaited(_palette()),
-          ),
           if (wide)
-            TuiText(
-              '1 SSH connection · $agents agents',
-              tone: TuiTextTone.muted,
-              size: 11,
+            _SearchButton(
+              shortcut: defaultTargetPlatform == TargetPlatform.macOS
+                  ? '⌘P'
+                  : 'Ctrl+P',
+              onTap: () => unawaited(_palette()),
+            )
+          else
+            IconButton(
+              tooltip: 'Search agents and conversations',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.search, size: 18),
+              onPressed: () => unawaited(_palette()),
             ),
-          IconButton(
-            tooltip: 'Close',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.close, size: 16),
-            onPressed: widget.onClose,
-          ),
+          if (wide) ...[
+            const SizedBox(width: 12),
+            TuiBadge(
+              key: const ValueKey('agent-status-chip'),
+              label: widget.session.host.id == localHostId
+                  ? 'This machine · ${agentsLabel(agents)}'
+                  : '${widget.session.host.displayName} · SSH · '
+                        '${agentsLabel(agents)}',
+              tone: TuiTextTone.muted,
+            ),
+            if (widget.session.host.id == localHostId) const OtherDevicesInfo(),
+          ],
         ],
       ),
     );
@@ -1011,6 +1021,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Widget _rail({required bool showAgents}) {
     final p = TermulThemeData.of(context).palette;
     final workspaces = _WorkspaceSection(
+      onThisMachine: widget.session.host.id == localHostId,
       ws: _ws,
       expanded: _expanded,
       statusOf: statusOf,
@@ -1436,6 +1447,13 @@ class _TabStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
+          IconButton(
+            key: const ValueKey('agent-new'),
+            tooltip: 'New agent',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add, size: 18),
+            onPressed: onNew,
+          ),
           Expanded(
             child: ListView(
               scrollDirection: Axis.horizontal,
@@ -1455,12 +1473,6 @@ class _TabStrip extends StatelessWidget {
                 ...extra,
               ],
             ),
-          ),
-          IconButton(
-            tooltip: 'New agent',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add, size: 18),
-            onPressed: onNew,
           ),
         ],
       ),
@@ -1545,9 +1557,8 @@ class _TabChip extends StatelessWidget {
 // ---- the rail's two sections ------------------------------------------------
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text, {this.trailing});
+  const _SectionHeader(this.text);
   final String text;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1555,7 +1566,6 @@ class _SectionHeader extends StatelessWidget {
     child: Row(
       children: [
         Expanded(child: TuiText(text, tone: TuiTextTone.muted, size: 11)),
-        ?trailing,
       ],
     ),
   );
@@ -1585,6 +1595,50 @@ class _SplitHandle extends StatelessWidget {
   }
 }
 
+/// The search as a field-like button: what it searches and how to reach it.
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({required this.shortcut, required this.onTap});
+
+  final String shortcut;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Tooltip(
+      message: 'Search agents and conversations',
+      child: InkWell(
+        key: const ValueKey('agent-search'),
+        onTap: onTap,
+        child: Container(
+          width: 320,
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            border: Border.all(color: p.border),
+            color: p.bg,
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.search, size: 14),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: TuiText(
+                  'Search agents and conversations…',
+                  tone: TuiTextTone.muted,
+                  size: 11,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TuiText(shortcut, tone: TuiTextTone.dim, size: 11),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _WorkspaceSection extends StatelessWidget {
   const _WorkspaceSection({
     required this.ws,
@@ -1598,8 +1652,11 @@ class _WorkspaceSection extends StatelessWidget {
     required this.onRemoveProject,
     required this.onChangeFolder,
     required this.isMissing,
+    this.onThisMachine = false,
   });
 
+  /// The Local shell's agents: the rail says "on this machine".
+  final bool onThisMachine;
   final void Function(Workspace, AgentProject) onChangeFolder;
   final bool Function(AgentProject) isMissing;
   final AgentWorkspaces ws;
@@ -1618,7 +1675,11 @@ class _WorkspaceSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader('WORKSPACES · on the server'),
+        _SectionHeader(
+          onThisMachine
+              ? 'WORKSPACES · on this machine'
+              : 'WORKSPACES · on the server',
+        ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1657,10 +1718,10 @@ class _WorkspaceSection extends StatelessWidget {
                   ),
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(6, 10, 6, 6),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
                 child: TuiText(
-                  'Workspaces live on the server, so every device sees them.',
+                  onThisMachine ? 'Workspaces live on this machine.' : 'Workspaces live on the server, so every device sees them.',
                   tone: TuiTextTone.muted,
                   size: 11,
                 ),
@@ -1743,7 +1804,7 @@ class _WorkspaceSection extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       TuiText(
-                        '${w.projects.length} projects · $agents agents',
+                        '${w.projects.length} projects · ${agentsLabel(agents)}',
                         tone: TuiTextTone.muted,
                         size: 11,
                       ),
@@ -1813,7 +1874,7 @@ class _WorkspaceSection extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 TuiText(
-                  '${project.path} · ${counts.agents} agents'
+                  '${project.path} · ${agentsLabel(counts.agents)}'
                   '${counts.sleeping > 0 ? ' · ${counts.sleeping} sleeping' : ''}',
                   tone: TuiTextTone.muted,
                   size: 11,
@@ -1857,19 +1918,22 @@ class _AgentsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionHeader(
-          'AGENTS',
-          trailing: IconButton(
-            tooltip: 'New agent',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add, size: 16),
-            onPressed: onNew,
-          ),
-        ),
+        const _SectionHeader('AGENTS'),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             children: [
+              // First, before the agents: where a new one is looked for.
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  key: const ValueKey('agent-new'),
+                  tooltip: 'New agent',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add, size: 16),
+                  onPressed: onNew,
+                ),
+              ),
               for (final e in entries)
                 Builder(
                   builder: (context) {

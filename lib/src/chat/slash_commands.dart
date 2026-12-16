@@ -40,6 +40,60 @@ class SlashCommand {
       !_dialogs.contains(name) &&
       (group != SlashGroup.builtIn || _runs.contains(name));
 
+  /// Whether `/name` is one the CLI keeps for its terminal (a dialog), which a
+  /// stream session cannot take: never sent from an agent tab either.
+  static bool opensDialog(String name) => _dialogs.contains(name);
+
+  /// Whether [name] is one of the CLI's own commands that this knows.
+  static bool isKnownBuiltIn(String name) =>
+      _dialogs.contains(name) || _runs.contains(name);
+
+  /// What the init event does not say about the commands this knows.
+  static const _known = {
+    'compact': 'Summarize the conversation to free up context',
+    'clear': 'Start over with an empty conversation',
+    'context': 'Show what fills the context window',
+    'color': "Set the session's prompt-bar colour",
+    'init': 'Create a CLAUDE.md for this project',
+    'security-review': 'Review the pending changes for security problems',
+    'code-review': 'Review the current changes',
+    'simplify': 'Review changed code for reuse and simplification',
+    'debug': 'Debug a problem with Claude',
+    'recap': 'Recap what happened so far',
+  };
+
+  /// The commands in a session's own `init` event: its `slash_commands` names
+  /// and the `skills` among them, with no descriptions, which the event does
+  /// not carry. Null when the event lists none.
+  static List<SlashCommand>? fromInit(Map<String, dynamic> init) {
+    final names = init['slash_commands'];
+    if (names is! List) return null;
+    final skills = {
+      if (init['skills'] case final List l)
+        for (final s in l)
+          if (s is String) s,
+    };
+    final seen = <String>{};
+    final out = <SlashCommand>[];
+    for (final n in names) {
+      if (n is! String || !_nameShape.hasMatch(n) || !seen.add(n)) continue;
+      out.add(
+        SlashCommand(
+          name: n,
+          description: _known[n] ?? '',
+          group: isKnownBuiltIn(n)
+              ? SlashGroup.builtIn
+              : n.contains(':')
+              ? SlashGroup.plugins
+              : skills.contains(n)
+              ? SlashGroup.skills
+              : SlashGroup.yours,
+        ),
+      );
+    }
+    return out;
+  }
+
   /// Built-ins, and their aliases, that open a dialog or may: measured, or
   /// terminal-only. Never offered or sent, whatever the row says, since a
   /// command file of the same name may still reach the built-in.

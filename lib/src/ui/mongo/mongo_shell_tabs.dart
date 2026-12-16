@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import '../../db/mongo_engine.dart';
+import '../../db/mongo_format.dart';
 import '../../db/mongo_json.dart';
 import '../../db/safety/safety_gate.dart';
 import '../../db/wire.dart' show DbException;
 import '../termul/components.dart';
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'mongo_doc_editor.dart' show MongoProblemSnippet;
@@ -121,6 +124,15 @@ class _MongoAggregateState extends State<MongoAggregate> {
   final _stages = <TextEditingController>[];
   final _focuses = <FocusNode>[];
 
+  /// Whether each stage is part of the pipeline; an off stage stays as typed.
+  final _on = <bool>[];
+
+  /// What each stage's output looks like, read a moment after any change.
+  final _previews = <_Preview>[];
+  int? _selected;
+  Timer? _debounce;
+  var _previewAttempt = 0;
+
   /// The stage typed in last: where focus goes back to after a run.
   var _lastEdited = 0;
   MongoCommandResult? _result;
@@ -129,6 +141,8 @@ class _MongoAggregateState extends State<MongoAggregate> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
+    _previewAttempt++;
     for (final c in _stages) {
       c.dispose();
     }
@@ -142,7 +156,11 @@ class _MongoAggregateState extends State<MongoAggregate> {
   ({List<JsonProblem?> problems, Map<String, Object?>? command}) _read() {
     final problems = <JsonProblem?>[];
     final pipeline = <Map<String, Object?>>[];
-    for (final c in _stages) {
+    for (final (i, c) in _stages.indexed) {
+      if (!_on[i]) {
+        problems.add(null);
+        continue;
+      }
       if (c.text.trim().isEmpty) {
         problems.add(const JsonProblem('This stage is empty', 0, 1, 1));
         continue;
@@ -154,7 +172,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
         problems.add(e);
       }
     }
-    final ok = _stages.isNotEmpty && problems.every((p) => p == null);
+    final ok = pipeline.isNotEmpty && problems.every((p) => p == null);
     return (
       problems: problems,
       command: ok
@@ -167,6 +185,184 @@ class _MongoAggregateState extends State<MongoAggregate> {
               r'$db': widget.db,
             }
           : null,
+    );
+  }
+
+  void _changed() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), _preview);
+    setState(() {
+      for (var i = 0; i < _previews.length; i++) {
+        _previews[i] = const _Preview.waiting();
+      }
+    });
+  }
+
+  /// Each enabled stage's first documents, read through the pipeline up to
+  /// and including it, with a `$limit` on the end. Stops at the first stage
+  /// that fails: the ones after it say they were not run. A pipeline that
+  /// writes is never previewed past its `$out` or `$merge`.
+  Future<void> _preview() async {
+    final mine = ++_previewAttempt;
+    final parsed = <Map<String, Object?>?>[];
+    final bad = <int>{};
+    for (final (i, c) in _stages.indexed) {
+      if (!_on[i]) {
+        parsed.add(null);
+        continue;
+      }
+      try {
+        parsed.add(parseJsonObject(c.text));
+      } on JsonProblem {
+        parsed.add(null);
+        bad.add(i);
+      }
+    }
+    final prefix = <Map<String, Object?>>[];
+    var stopped = false;
+    void put(int i, _Preview v) {
+      if (!mounted || mine != _previewAttempt || i >= _previews.length) return;
+      setState(() => _previews[i] = v);
+    }
+
+    for (var i = 0; i < parsed.length; i++) {
+      if (!_on[i]) {
+        put(i, const _Preview.off());
+        continue;
+      }
+      if (stopped) {
+        put(i, const _Preview.notRun());
+        continue;
+      }
+      if (bad.contains(i)) {
+        put(i, const _Preview.notRun('this stage does not read yet'));
+        stopped = true;
+        continue;
+      }
+      final stage = parsed[i]!;
+      prefix.add(stage);
+      if (stage.containsKey(r'$out') || stage.containsKey(r'$merge')) {
+        put(i, const _Preview.writes());
+        stopped = true;
+        continue;
+      }
+      put(i, const _Preview.running());
+      try {
+        final r = await widget.engine.runCommand(widget.db, {
+          'aggregate': widget.collection,
+          'pipeline': [
+            ...prefix,
+            {r'$limit': mongoPreviewLimit},
+          ],
+          'cursor': <String, Object?>{},
+          'maxTimeMS': 10000,
+          r'$db': widget.db,
+        });
+        if (!mounted || mine != _previewAttempt) return;
+        put(i, _Preview.ok(r.documents));
+      } on DbException catch (e) {
+        if (!mounted || mine != _previewAttempt) return;
+        put(i, _Preview.error(e.message));
+        stopped = true;
+      }
+    }
+  }
+
+  int? get _shownStage {
+    if (_stages.isEmpty) return null;
+    final s = _selected;
+    if (s != null && s < _stages.length) return s;
+    for (var i = _stages.length - 1; i >= 0; i--) {
+      if (_on[i]) return i;
+    }
+    return null;
+  }
+
+  Widget _status(int i, TermulPalette p) {
+    final v = _previews[i];
+    final (text, color) = switch (v.kind) {
+      _PreviewKind.waiting || _PreviewKind.running => ('→ reading…', p.muted),
+      _PreviewKind.ok =>
+        v.docs.length >= mongoPreviewLimit
+            ? ('→ $mongoPreviewLimit+ documents', p.muted)
+            : (
+                '→ ${v.docs.length} document${v.docs.length == 1 ? '' : 's'}',
+                p.muted,
+              ),
+      _PreviewKind.error => ('→ failed: ${v.message}', p.red),
+      _PreviewKind.off => ('→ off: left out of the pipeline', p.dim),
+      _PreviewKind.notRun => (
+        '→ not run${v.message == null ? '' : ': ${v.message}'}',
+        p.dim,
+      ),
+      _PreviewKind.writes => (
+        '→ writes: not previewed, it only runs with Run',
+        p.yellow,
+      ),
+    };
+    return InkWell(
+      key: ValueKey('stage-status-$i'),
+      onTap: () => setState(() => _selected = i),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 2),
+        child: Text(text, style: TextStyle(color: color, fontSize: 12)),
+      ),
+    );
+  }
+
+  Widget _panel(TermulPalette p) {
+    final i = _shownStage;
+    final mono = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 12.5,
+      color: p.text,
+    );
+    return Container(
+      key: const ValueKey('stage-preview'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.deep,
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
+        children: [
+          Text(
+            i == null ? 'STAGE RESULT' : 'STAGE ${i + 1} RESULT',
+            key: const ValueKey('stage-preview-title'),
+            style: TextStyle(color: p.green, fontSize: 11, letterSpacing: 1),
+          ),
+          if (i == null)
+            Text('Add a stage to see what it produces.', style: mono)
+          else
+            switch (_previews[i].kind) {
+              _PreviewKind.ok =>
+                _previews[i].docs.isEmpty
+                    ? Text('No documents.', style: mono)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final d in _previews[i].docs.take(8))
+                            Text(
+                              mongoValueText(d, max: 120),
+                              style: mono,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          if (_previews[i].docs.length > 8)
+                            Text('…', style: mono),
+                        ],
+                      ),
+              _PreviewKind.error => Text(
+                _previews[i].message ?? 'Failed',
+                style: mono.copyWith(color: p.red),
+              ),
+              _ => Text('Nothing to show for this stage.', style: mono),
+            },
+        ],
+      ),
     );
   }
 
@@ -198,16 +394,56 @@ class _MongoAggregateState extends State<MongoAggregate> {
     _focuses[_lastEdited.clamp(0, _focuses.length - 1)].requestFocus();
   }
 
+  /// The stage cards, with what the chosen stage produces beside them on a
+  /// wide window and under them on a narrow one.
+  Widget _split(bool wide, TermulPalette p, Widget list) {
+    if (!wide) {
+      return Flexible(
+        flex: 0,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(child: list),
+            if (_stages.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: _panel(p),
+              ),
+          ],
+        ),
+      );
+    }
+    return Flexible(
+      flex: 0,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: list),
+          SizedBox(
+            width: 360,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 20, 12, 8),
+              child: _panel(p),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final read = _read();
+    final wide = MediaQuery.sizeOf(context).width >= 900;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Flexible(
-          flex: 0,
-          child: ConstrainedBox(
+        _split(
+          wide,
+          p,
+          ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(context).height * 0.45,
             ),
@@ -248,8 +484,10 @@ class _MongoAggregateState extends State<MongoAggregate> {
                                 autocorrect: false,
                                 enableSuggestions: false,
                                 errorText: read.problems[i]?.toString(),
-                                onChanged: (_) =>
-                                    setState(() => _lastEdited = i),
+                                onChanged: (_) {
+                                  _lastEdited = i;
+                                  _changed();
+                                },
                               ),
                               if (read.problems[i] != null &&
                                   c.text.trim().isNotEmpty)
@@ -257,19 +495,43 @@ class _MongoAggregateState extends State<MongoAggregate> {
                                   text: c.text,
                                   problem: read.problems[i]!,
                                 ),
+                              _status(i, p),
                             ],
                           ),
                         ),
                         Padding(
                           padding: const EdgeInsets.only(top: 22, left: 6),
-                          child: TuiButton(
-                            label: '✕',
-                            logName: 'Remove stage',
-                            variant: TuiButtonVariant.ghost,
-                            onPressed: () => setState(() {
-                              _stages.removeAt(i).dispose();
-                              _focuses.removeAt(i).dispose();
-                            }),
+                          child: Column(
+                            spacing: 6,
+                            children: [
+                              Tooltip(
+                                message: _on[i]
+                                    ? 'Stage ${i + 1} is on: tap to leave it out'
+                                    : 'Stage ${i + 1} is off: tap to put it back',
+                                child: TuiSwitch(
+                                  key: ValueKey('stage-on-$i'),
+                                  value: _on[i],
+                                  logName: 'Mongo stage on or off',
+                                  onChanged: (v) {
+                                    _on[i] = v;
+                                    _changed();
+                                  },
+                                ),
+                              ),
+                              TuiButton(
+                                label: '✕',
+                                logName: 'Remove stage',
+                                variant: TuiButtonVariant.ghost,
+                                onPressed: () {
+                                  _stages.removeAt(i).dispose();
+                                  _focuses.removeAt(i).dispose();
+                                  _on.removeAt(i);
+                                  _previews.removeAt(i);
+                                  _selected = null;
+                                  _changed();
+                                },
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -306,11 +568,13 @@ class _MongoAggregateState extends State<MongoAggregate> {
                       ],
                     );
                     if (template != null) {
-                      setState(() {
-                        _stages.add(TextEditingController(text: template));
-                        _focuses.add(FocusNode());
-                        _lastEdited = _stages.length - 1;
-                      });
+                      _stages.add(TextEditingController(text: template));
+                      _focuses.add(FocusNode());
+                      _on.add(true);
+                      _previews.add(const _Preview.waiting());
+                      _selected = null;
+                      _lastEdited = _stages.length - 1;
+                      _changed();
                     }
                   },
                 ),
@@ -478,4 +742,29 @@ class _MongoCommandState extends State<MongoCommand> {
       ],
     );
   }
+}
+
+/// Documents a stage's preview reads at most; a stage that gives more says
+/// "20+".
+const mongoPreviewLimit = 20;
+
+enum _PreviewKind { waiting, running, ok, error, off, notRun, writes }
+
+/// What one stage of the pipeline gave when previewed.
+class _Preview {
+  const _Preview._(this.kind, this.docs, this.message);
+  const _Preview.waiting() : this._(_PreviewKind.waiting, const [], null);
+  const _Preview.running() : this._(_PreviewKind.running, const [], null);
+  const _Preview.off() : this._(_PreviewKind.off, const [], null);
+  const _Preview.writes() : this._(_PreviewKind.writes, const [], null);
+  const _Preview.notRun([String? why])
+    : this._(_PreviewKind.notRun, const [], why);
+  const _Preview.error(String message)
+    : this._(_PreviewKind.error, const [], message);
+  const _Preview.ok(List<Map<String, Object?>> docs)
+    : this._(_PreviewKind.ok, docs, null);
+
+  final _PreviewKind kind;
+  final List<Map<String, Object?>> docs;
+  final String? message;
 }

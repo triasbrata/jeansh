@@ -15,6 +15,7 @@ import '../../agent/agent_login.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -231,6 +232,19 @@ class _AgentTabViewState extends State<AgentTabView> {
       setState(() => _loginCard = true);
       return;
     }
+    // A command the CLI keeps for its terminal (a dialog) cannot run in a
+    // stream session: said, never sent for Claude to take as words.
+    final typed = RegExp(r'^/([A-Za-z0-9][A-Za-z0-9:._-]*)')
+        .firstMatch(text.trim());
+    if (typed != null && SlashCommand.opensDialog(typed.group(1)!)) {
+      showToast(
+        context,
+        '/${typed.group(1)} is not available here: it opens a dialog in the '
+        "terminal. Run it in the project's terminal.",
+        type: TuiToastType.warning,
+      );
+      return;
+    }
     if (chat.send(text)) {
       _text.clear();
       _follow = true;
@@ -378,27 +392,23 @@ class _AgentTabViewState extends State<AgentTabView> {
                 key: identical(entries[i], _target) ? _targetKey : null,
                 color: identical(entries[i], _flash) ? p.selection : null,
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 820),
-                    child: drawAgentEntry(
-                      _linked(entries[i]),
-                      onTapLink: _link,
-                      question: (q) => ChatAskCard(
-                        key: ObjectKey(q.ask),
-                        ask: q.ask,
-                        hint: chat.askHint(q.ask),
-                        onAnswer: (ask, answers) =>
-                            chat.answerAsk(ask, answers),
-                        onDecline: chat.declineAsk,
-                      ),
-                      permission: (r) => PermissionCard(
-                        key: ObjectKey(r),
-                        request: r,
-                        onAllow: () => chat.allow(r),
-                        onDeny: () => chat.deny(r),
-                      ),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: drawAgentEntry(
+                    _linked(entries[i]),
+                    onTapLink: _link,
+                    question: (q) => ChatAskCard(
+                      key: ObjectKey(q.ask),
+                      ask: q.ask,
+                      hint: chat.askHint(q.ask),
+                      onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
+                      onDecline: chat.declineAsk,
+                    ),
+                    permission: (r) => PermissionCard(
+                      key: ObjectKey(r),
+                      request: r,
+                      onAllow: () => chat.allow(r),
+                      onDeny: () => chat.deny(r),
                     ),
                   ),
                 ),
@@ -411,11 +421,8 @@ class _AgentTabViewState extends State<AgentTabView> {
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,
             kind: loginHostOf(t.session.host.os),
-            claude: [
-              if (chat.claudePath != null) chat.claudePath!,
-              if (chat.claudeVersion != null && chat.claudeVersion!.isNotEmpty)
-                '(${chat.claudeVersion})',
-            ].join(' '),
+            claude: describeClaude(chat.claudePath, chat.claudeVersion),
+            startedVersion: cleanClaudeVersion(chat.claudeVersion),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
             onRetry: () {
@@ -424,78 +431,91 @@ class _AgentTabViewState extends State<AgentTabView> {
             },
           ),
         _StatusLine(chat: chat),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: p.border)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TuiInput(
-                  controller: _text,
-                  focusNode: _focus,
-                  hint: 'Message ${t.tab.name}…',
-                  onSubmitted: (_) => _send(),
+        SlashCommandMenu(
+          controller: _text,
+          commands: chat.slashCommands == null
+              ? const AsyncSnapshot.nothing()
+              : AsyncSnapshot.withData(
+                  ConnectionState.done,
+                  chat.slashCommands!,
                 ),
-              ),
-              const SizedBox(width: 8),
-              if (chat.permission != null) ...[
-                // Claude's mode, changed for every device: live, or for Bypass
-                // by the relay starting Claude again with --resume.
-                ModeChip(
-                  mode: chat.permission!,
-                  enabled: chat.canChange,
-                  disabledHint: 'Not attached to the agent.',
-                  onPick: (mode) async {
-                    if (mode == chat.permission) return;
-                    if (mode == ChatPermission.bypass &&
-                        !await confirmBypass(context, restarts: true)) {
-                      return;
-                    }
-                    if (!chat.setPermission(mode) && context.mounted) {
-                      showToast(
-                        context,
-                        'Not changed: not attached to the agent yet.',
-                        type: TuiToastType.warning,
-                      );
-                    }
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: p.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TuiInput(
+                    controller: _text,
+                    focusNode: _focus,
+                    hint: 'Message ${t.tab.name}…',
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (chat.permission != null) ...[
+                  // Claude's mode, changed for every device: live, or for Bypass
+                  // by the relay starting Claude again with --resume.
+                  ModeChip(
+                    mode: chat.permission!,
+                    enabled: chat.canChange,
+                    disabledHint: 'Not attached to the agent.',
+                    onPick: (mode) async {
+                      if (mode == chat.permission) return;
+                      if (mode == ChatPermission.bypass &&
+                          !await confirmBypass(context, restarts: true)) {
+                        return;
+                      }
+                      if (!chat.setPermission(mode) && context.mounted) {
+                        showToast(
+                          context,
+                          'Not changed: not attached to the agent yet.',
+                          type: TuiToastType.warning,
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                InfoChip(
+                  listenable: chat,
+                  onPickModel: (alias) => chat.setModel(alias),
+                  onPickEffort: (level) {
+                    if (level != null) chat.setEffort(level);
+                  },
+                  info: () {
+                    final id = chat.modelId ?? t.tab.model;
+                    return ComposerInfo(
+                      modelId: id,
+                      modelName:
+                          ChatModel.shortName(id) ??
+                          ChatModel.shortName(chat.modelAlias),
+                      modelAlias: chat.modelAlias,
+                      effort: chat.effort,
+                      contextTokens: chat.context?.recounting ?? false
+                          ? null
+                          : chat.context?.tokens,
+                      contextWindow: chat.context?.window,
+                      tokensIn: chat.tokensIn,
+                      tokensOut: chat.tokensOut,
+                      costUsd: chat.costUsd,
+                      limits: chat.quota?.windows ?? const [],
+                      title: t.tab.name,
+                      canPickModel: chat.canChange,
+                      canPickEffort: chat.canChange,
+                    );
                   },
                 ),
                 const SizedBox(width: 8),
+                TuiButton(
+                  label: 'Send',
+                  logName: 'Agent send',
+                  onPressed: _send,
+                ),
               ],
-              InfoChip(
-                listenable: chat,
-                onPickModel: (alias) => chat.setModel(alias),
-                onPickEffort: (level) {
-                  if (level != null) chat.setEffort(level);
-                },
-                info: () {
-                  final id = chat.modelId ?? t.tab.model;
-                  return ComposerInfo(
-                    modelId: id,
-                    modelName:
-                        ChatModel.shortName(id) ??
-                        ChatModel.shortName(chat.modelAlias),
-                    modelAlias: chat.modelAlias,
-                    effort: chat.effort,
-                    contextTokens: chat.context?.recounting ?? false
-                        ? null
-                        : chat.context?.tokens,
-                    contextWindow: chat.context?.window,
-                    tokensIn: chat.tokensIn,
-                    tokensOut: chat.tokensOut,
-                    costUsd: chat.costUsd,
-                    limits: chat.quota?.windows ?? const [],
-                    title: t.tab.name,
-                    canPickModel: chat.canChange,
-                    canPickEffort: chat.canChange,
-                  );
-                },
-              ),
-              const SizedBox(width: 8),
-              TuiButton(label: 'Send', logName: 'Agent send', onPressed: _send),
-            ],
+            ),
           ),
         ),
         ?widget.terminal?.call(context, t),
@@ -522,10 +542,15 @@ class _SignInCard extends StatefulWidget {
     required this.onRetry,
     required this.open,
     this.claude = '',
+    this.startedVersion,
   });
 
   /// The claude the relay started, as it reported it: path and version.
   final String claude;
+
+  /// The version this agent was started with, to say when a fresh start would
+  /// run another one.
+  final String? startedVersion;
   final String host;
   final LoginHost kind;
   final void Function(String text)? onType;
@@ -540,6 +565,17 @@ class _SignInCardState extends State<_SignInCard> {
   final _token = TextEditingController();
   String? _note;
   bool _saving = false;
+  String? _current;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startedVersion != null) {
+      currentClaudeVersion(widget.open).then((v) {
+        if (mounted) setState(() => _current = v);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -587,6 +623,18 @@ class _SignInCardState extends State<_SignInCard> {
             tone: TuiTextTone.muted,
             size: 12,
           ),
+          if (_current != null &&
+              widget.startedVersion != null &&
+              _current != widget.startedVersion) ...[
+            const SizedBox(height: 4),
+            TuiText(
+              'Started with ${widget.startedVersion}; Retry restarts with the '
+              'current claude ($_current).',
+              tone: TuiTextTone.muted,
+              size: 12,
+              key: const ValueKey('claude-version-differs'),
+            ),
+          ],
           const SizedBox(height: 4),
           TuiText(
             'Sign in opens claude in the terminal below, for its normal '
