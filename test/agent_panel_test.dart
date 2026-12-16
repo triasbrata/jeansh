@@ -48,10 +48,17 @@ Map<String, dynamic> _ws() => {
 class _Files implements FileBrowser {
   final files = <String, String>{};
   final reads = <String>[];
+  final dirs = <String>{};
 
   @override
   Future<RemoteText> readText(String path, {int maxBytes = 0}) async {
     reads.add(path);
+    if (dirs.contains(path)) {
+      throw const FileBrowserException(
+        'That is a directory, not a file.',
+        fault: FileBrowserFault.notText,
+      );
+    }
     final text = files[path];
     if (text == null) throw const FileBrowserException('No such file.');
     return (text: text, stamp: (modified: null, size: text.length));
@@ -129,6 +136,7 @@ class _Harness {
   final editors = <String>[];
   String gitProbe = 'NOGIT\n';
   String diffText = '';
+  String listText = '';
   final recent = <String>[];
   late final AgentWorkspaces ws;
   late final LiveSession session;
@@ -158,6 +166,7 @@ class _Harness {
       pollEvery: const Duration(days: 1),
       gitRun: (command) async {
         gitCommands.add(command);
+        if (command.contains('-uall')) return listText;
         return command.contains('GITSTATUS') ? gitProbe : diffText;
       },
       editor: (context, path, line, close) {
@@ -466,6 +475,99 @@ void main() {
       expect(
         prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
         ['/srv/svc/b.go', '/srv/svc/a.go'],
+      );
+      await _end(tester);
+    });
+  });
+
+  group('untracked folders in the Git list', () {
+    testWidgets('a folder is a folder: icon, a trailing /, it opens inline to '
+        'its files, a file peeks, and only the file is a recent one', (
+      tester,
+    ) async {
+      final h = _Harness()..gitRepo(status: '? .claude/\n? my dir/');
+      h.listText = '?? .claude/a.md\n?? .claude/sub/b.md\n';
+      h.files.files['/srv/svc/.claude/a.md'] = 'hello a';
+      await _pump(tester, h);
+      expect(find.text('.claude/'), findsOneWidget);
+      expect(
+        find.text('my dir/'),
+        findsOneWidget,
+        reason: 'a path with a space',
+      );
+      expect(find.byIcon(Icons.folder_outlined), findsNWidgets(2));
+      await tester.tap(_k('git-.claude'));
+      await tester.pumpAndSettle();
+      expect(h.files.reads, isEmpty, reason: 'a folder is never read');
+      expect(find.text('That is a directory, not a file.'), findsNothing);
+      expect(_k('git-file-.claude/a.md'), findsOneWidget);
+      expect(_k('git-file-.claude/sub/b.md'), findsOneWidget);
+      expect(
+        h.gitCommands.where((c) => c.contains('-uall')).single,
+        contains(".claude"),
+      );
+      await tester.tap(_k('git-file-.claude/a.md'));
+      await tester.pumpAndSettle();
+      expect(find.text('hello a'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to the list'));
+      await tester.pumpAndSettle();
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
+        ['/srv/svc/.claude/a.md'],
+        reason: 'recents get the file and never the folder',
+      );
+      await tester.tap(_k('git-.claude'));
+      await tester.pumpAndSettle();
+      expect(_k('git-file-.claude/a.md'), findsNothing, reason: 'folds again');
+      await _end(tester);
+    });
+
+    testWidgets('a long folder shows 200 and says how many more', (
+      tester,
+    ) async {
+      final h = _Harness()..gitRepo(status: '? big/');
+      h.listText = [for (var i = 0; i < 230; i++) '?? big/f$i.txt'].join('\n');
+      await _pump(tester, h);
+      await tester.tap(_k('git-big'));
+      await tester.pumpAndSettle();
+      expect(_k('git-more'), findsOneWidget);
+      expect(find.text('+30 more'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a submodule says so and opens nothing', (tester) async {
+      final h = _Harness()
+        ..gitRepo(status: '1 .M S.M. 160000 160000 160000 a b libs/dep');
+      await _pump(tester, h);
+      expect(find.text('submodule'), findsOneWidget);
+      await tester.tap(_k('git-libs/dep'));
+      await tester.pumpAndSettle();
+      expect(h.files.reads, isEmpty);
+      expect(find.byTooltip('Back to the list'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a directory peeked at anyway shows its listing, not an '
+        'error, and is not a recent one', (tester) async {
+      final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
+      h.listText = '?? docs/x.md\n';
+      h.files.dirs.add('/srv/svc/docs');
+      // A folder an older version had put in Recently opened.
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.files.recent.box.blur.svc-main': ['/srv/svc/docs'],
+      });
+      await _pump(tester, h);
+      await tester.tap(_k('recent-/srv/svc/docs'));
+      await tester.pumpAndSettle();
+      expect(find.text('That is a directory, not a file.'), findsNothing);
+      expect(_k('peek-folder'), findsOneWidget);
+      expect(_k('git-file-docs/x.md'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
+        ['/srv/svc/docs'],
+        reason: 'nothing new was recorded',
       );
       await _end(tester);
     });

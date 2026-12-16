@@ -85,10 +85,17 @@ class AgentCommands {
   /// itself, where there is no sh to run [gitProbeCommand]'s script (Windows).
   static String gitProbe(String folder) =>
       '$program gitprobe --cwd ${agentQuote(folder)}';
+  static String gitList(String folder, String dir) =>
+      '$program gitlist --cwd ${agentQuote(folder)} --dir ${agentQuote(dir)}';
   static String gitDiff(String folder, String file) =>
       '$program gitdiff --cwd ${agentQuote(folder)} --file ${agentQuote(file)}';
 
   /// What the composer's "@" offers: the project's files, one a line.
+  /// Keeps [pattern] out of the repository's status through its own
+  /// .git/info/exclude; nothing in a folder that is no repository.
+  static String exclude(String folder, String pattern) =>
+      '$program exclude --cwd ${agentQuote(folder)} --pattern ${agentQuote(pattern)}';
+
   static String files(String folder, {int max = 5000}) =>
       '$program files --cwd ${agentQuote(folder)} --max $max';
 

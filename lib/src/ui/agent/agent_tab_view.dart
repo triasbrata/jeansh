@@ -132,6 +132,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// What is attached to the message being written.
   final List<ComposerAttachment> _attached = [];
   bool _dropping = false;
+  bool _excluded = false;
 
   /// The project's files for `@`, read once when one is first typed.
   ProjectFiles? _projectFiles;
@@ -471,6 +472,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         }
       }
       await files.upload(file.path, remote);
+      await _excludeUploads();
       if (!mounted) return;
       setState(() {
         item.uploading = false;
@@ -482,6 +484,22 @@ class _AgentTabViewState extends State<AgentTabView> {
         setState(() => _attached.remove(item));
         _refuse('$name was not uploaded: ${error.message}');
       }
+    }
+  }
+
+  /// The first upload into a repository puts `.jeansh/` in its own
+  /// .git/info/exclude, so uploads stay out of the Git panel and commits.
+  /// Said nowhere if it fails: the upload is what was asked for.
+  Future<void> _excludeUploads() async {
+    final run = widget.tabContext.run;
+    if (_excluded || run == null) return;
+    _excluded = true;
+    try {
+      await run(
+        AgentCommands.exclude(widget.tabContext.project.path, '.jeansh/'),
+      );
+    } on Object {
+      _excluded = false;
     }
   }
 

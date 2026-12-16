@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -30,12 +32,16 @@ class _Client implements RedisClient {
   final sent = <List<String>>[];
   bool failXinfo = false;
   bool groups = true;
+  String? xlenError;
+  Completer<void>? xlenGate;
   var stuckIdleMs = 47 * 60000;
 
   @override
   Future<Object?> command(List<String> a) async {
     switch (a.first) {
       case 'XLEN':
+        await xlenGate?.future;
+        if (xlenError != null) throw DbException(xlenError!);
         return entries.length;
       case 'XRANGE':
         final from = a[2] == '-' ? '0-0' : a[2];
@@ -125,9 +131,12 @@ Future<void> _pump(
   _Client c,
   _Gate g, {
   void Function()? onChanged,
+  Size size = const Size(1200, 900),
+  bool settle = true,
 }) async {
-  await t.binding.setSurfaceSize(const Size(1200, 900));
-  addTearDown(() => t.binding.setSurfaceSize(null));
+  t.view.physicalSize = size;
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -140,7 +149,7 @@ Future<void> _pump(
       ),
     ),
   );
-  await t.pumpAndSettle();
+  if (settle) await t.pumpAndSettle();
 }
 
 Future<void> _groups(WidgetTester t) async {
@@ -258,6 +267,81 @@ void main() {
     testWidgets('an empty stream says so', (t) async {
       await _pump(t, _Client(n: 0), _Gate());
       expect(find.byKey(const ValueKey('stream-empty')), findsOneWidget);
+      expect(find.text('jobs has no entries'), findsOneWidget);
+      // One group keeps its place in it.
+      expect(
+        find.text(
+          'Length 0. Consumer groups keep their last delivered ID (1 group).',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('stream-entries')), findsNothing);
+    });
+
+    testWidgets('while XRANGE is read, the skeleton names the command', (
+      t,
+    ) async {
+      final c = _Client()..xlenGate = Completer<void>();
+      await _pump(t, c, _Gate(), settle: false);
+      await t.pump();
+      expect(find.byKey(const ValueKey('stream-loading')), findsOneWidget);
+      expect(find.text('○ XRANGE jobs - + COUNT 100…'), findsOneWidget);
+      c.xlenGate!.complete();
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stream-loading')), findsNothing);
+      expect(find.byKey(const ValueKey('stream-entries')), findsOneWidget);
+    });
+
+    testWidgets('a key that is no longer a stream says it changed type', (
+      t,
+    ) async {
+      var changed = 0;
+      await _pump(
+        t,
+        _Client()
+          ..xlenError =
+              'WRONGTYPE Operation against a key holding the wrong kind of '
+              'value',
+        _Gate(),
+        onChanged: () => changed++,
+      );
+      expect(find.byKey(const ValueKey('stream-error')), findsOneWidget);
+      expect(find.text('jobs changed type'), findsOneWidget);
+      expect(find.textContaining('WRONGTYPE'), findsOneWidget);
+      expect(find.byKey(const ValueKey('db-error-copy')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('stream-error-refresh')));
+      expect(changed, 1);
+      expect(find.byKey(const ValueKey('stream-empty')), findsNothing);
+    });
+
+    testWidgets('any other failure offers Try again, which reads once more', (
+      t,
+    ) async {
+      final c = _Client()..xlenError = 'LOADING Redis is starting';
+      await _pump(t, c, _Gate());
+      expect(find.text('The entries could not be read'), findsOneWidget);
+      expect(find.text('jobs changed type'), findsNothing);
+      c.xlenError = null;
+      await t.tap(find.byKey(const ValueKey('stream-error-retry')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stream-entries')), findsOneWidget);
+    });
+
+    testWidgets('on a phone each entry is a card: its id, then its fields on '
+        'one line', (t) async {
+      await _pump(t, _Client(n: 3), _Gate(), size: const Size(400, 800));
+      final card = find.byKey(const ValueKey('stream-row-1001-0'));
+      expect(card, findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.text('job invoice · n 1')),
+        findsOneWidget,
+      );
+      // The second tab is named for the width it has.
+      expect(find.text('Groups'), findsOneWidget);
+      expect(find.text('Consumer groups'), findsNothing);
+      // No table header on a phone.
+      expect(find.text('id'), findsNothing);
+      expect(t.getSize(card).width, greaterThan(360));
     });
 
     testWidgets('XDEL shows its exact command, wants the ID typed, then goes '
@@ -380,12 +464,14 @@ void main() {
       await _pump(t, _Client()..groups = false, _Gate());
       await _groups(t);
       expect(find.byKey(const ValueKey('stream-no-groups')), findsOneWidget);
+      expect(find.text('jobs has no consumer groups'), findsOneWidget);
     });
 
     testWidgets('a failing XINFO shows its error', (t) async {
       await _pump(t, _Client()..failXinfo = true, _Gate());
       await _groups(t);
       expect(find.textContaining('NOGROUP'), findsOneWidget);
+      expect(find.byKey(const ValueKey('db-error-copy')), findsOneWidget);
     });
 
     testWidgets('XACK shows the exact command and goes through the gate', (

@@ -100,3 +100,49 @@ func cmdFiles(args []string) int {
 	os.Stdout.WriteString(b.String())
 	return 0
 }
+
+// `exclude` keeps a pattern out of a repository's status without touching the
+// user's files: it is added to the repository's own .git/info/exclude (never
+// a .gitignore), once. A folder that is in no work tree is left alone.
+func cmdExclude(args []string) int {
+	flags := newFlags("exclude")
+	cwd := flags.String("cwd", "", "")
+	pattern := flags.String("pattern", "", "")
+	if err := flags.Parse(args); err != nil || *cwd == "" || *pattern == "" ||
+		strings.ContainsAny(*pattern, "\n\r") {
+		return fail(2, "exclude: --cwd and --pattern are required")
+	}
+	dir, ok := gitFolder(*cwd)
+	if !ok {
+		return 1
+	}
+	if in, err := runGit(dir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(in)) != "true" {
+		return 0
+	}
+	out, err := runGit(dir, "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return 0
+	}
+	path := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	have, _ := os.ReadFile(path)
+	for _, l := range strings.Split(string(have), "\n") {
+		if strings.TrimSpace(l) == *pattern {
+			return 0
+		}
+	}
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fail(1, "exclude: %v", err)
+	}
+	defer f.Close()
+	line := *pattern + "\n"
+	if len(have) > 0 && !strings.HasSuffix(string(have), "\n") {
+		line = "\n" + line
+	}
+	f.WriteString(line)
+	return 0
+}

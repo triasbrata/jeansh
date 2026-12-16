@@ -4981,7 +4981,7 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5197,7 +5197,7 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('terminal-tab-1')), findsOneWidget);
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5244,7 +5244,7 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5394,9 +5394,65 @@ touch '${done.path}'
     },
   );
 
+  // Ctrl+T (⌘T on a Mac) opens New agent in the window, and the + sits right
+  // of the last tab, as a browser's does.
   _test(
-    'agent mode: Move tabs to the side gives WORKSPACES and AGENTS with a '
-    'divider, and the split and the side are kept after a restart',
+    'agent mode: Ctrl+T opens New agent and the + sits right of the last tab',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final plus = find.byKey(const ValueKey('agent-new'));
+      expect(plus, findsOneWidget);
+      final last = adeTabs().evaluate().length - 1;
+      expect(
+        tester.getRect(plus).left,
+        greaterThanOrEqualTo(tester.getRect(adeTabs().at(last)).right - 1),
+        reason: 'right of the last tab',
+      );
+      expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
+      expect(find.byType(TuiDialog), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await adeWait(tester, find.byType(TuiDialog), 'the New agent dialog');
+      expect(_label('Add agent'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+    },
+  );
+
+  // A workspace is an accordion in the rail: its name or chevron shuts it and
+  // opens it, and the state is kept when the app is opened again.
+  _test(
+    'agent mode: a workspace in the rail opens and shuts, and stays as it was '
+    'left after a restart',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final project = adeKeyed('project-');
+      expect(project, findsWidgets);
+      await tester.tap(adeKeyed('chevron-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(project, findsNothing, reason: 'shut');
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await _until(
+        tester,
+        () => adeKeyed('workspace-').evaluate().isNotEmpty,
+        'the rail again',
+      );
+      expect(project, findsNothing, reason: 'still shut after the restart');
+      await tester.tap(adeKeyed('chevron-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(project, findsWidgets, reason: 'open again');
+    },
+  );
+
+  _test(
+    'agent mode: Tab position Left gives WORKSPACES and AGENTS with a divider '
+    'and Top puts the agents back, with the split and the side kept after a '
+    'restart',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -5407,23 +5463,44 @@ touch '${done.path}'
       expect(_label('Move tabs to the side'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await adeWait(tester, _label('Tabs'), 'Settings');
-      await tester.tap(_label('Tabs').first);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeWait(tester, _label('Side'), 'Agent tabs: Side');
-      await tester.tap(_label('Side'));
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pump(const Duration(milliseconds: 600));
+      Future<void> toggleSettings() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      // One switch, the app's Tab position, moves the agents too, live.
+      Future<void> position(String label) async {
+        await toggleSettings();
+        await adeWait(tester, _label('Tabs'), 'Settings');
+        await tester.tap(_label('Tabs').first);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(_label('Agent tabs'), findsNothing);
+        await adeWait(tester, _label(label), 'Tab position: $label');
+        await tester.tap(_label(label));
+        await tester.pump(const Duration(milliseconds: 500));
+        await toggleSettings();
+      }
+
+      await position('Left');
       await _until(
         tester,
         () => adeStatus('AGENTS').evaluate().isNotEmpty,
         'the AGENTS section',
+      );
+      await position('Top');
+      await _until(
+        tester,
+        () => adeStatus('AGENTS').evaluate().isEmpty,
+        'the agents back on top',
+      );
+      expect(adeTabs(), findsWidgets);
+      await position('Left');
+      await _until(
+        tester,
+        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        'the AGENTS section again',
       );
       expect(adeStatus('WORKSPACES'), findsOneWidget);
       final handle = find.byKey(const ValueKey('agent-split-handle'));
@@ -5478,7 +5555,7 @@ touch '${done.path}'
       ]);
 
       // A second agent that is stopped by its own exit.
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5647,7 +5724,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5777,7 +5854,7 @@ touch '${done.path}'
       // Its folder goes, as a home that is not the one the path was typed for
       // would not have it.
       await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -5968,7 +6045,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       // The generated name is the field's hint, and the name may stay empty.
       expect(find.text('Agent 1'), findsOneWidget);
@@ -6010,7 +6087,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find
@@ -6195,6 +6272,60 @@ touch '${done.path}'
     },
   );
 
+  // An untracked folder is a folder in GIT: a click lists its files inline, a
+  // file peeks, and Recently opened gets the file and never the folder.
+  _test(
+    'agent mode: an untracked folder is a folder in GIT that opens inline, and '
+    'recents get the file and not the folder',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSh(
+        "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
+        'echo second > notes/two.txt',
+      );
+      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
+      await tester.tap(find.byTooltip('Refresh'));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('git-notes')),
+        'the folder row in GIT',
+      );
+      expect(find.text('notes/'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('git-notes')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('git-file-notes/one.txt')),
+        'the folder\'s first file',
+      );
+      expect(
+        find.byKey(const ValueKey('git-file-notes/two.txt')),
+        findsOneWidget,
+      );
+      expect(find.text('That is a directory, not a file.'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('git-file-notes/one.txt')));
+      await adeWait(tester, inPanel('first'), 'the peeked file');
+      await tester.tap(find.byTooltip('Back to the list'));
+      await tester.pump(const Duration(milliseconds: 500));
+      final recents = adeKeyed('recent-');
+      await _until(
+        tester,
+        () => recents.evaluate().isNotEmpty,
+        'Recently opened',
+      );
+      expect(
+        find.byKey(ValueKey('recent-$adeAlpha/notes')),
+        findsNothing,
+        reason: 'a folder is never a recent one',
+      );
+      expect(
+        find.byKey(ValueKey('recent-$adeAlpha/notes/one.txt')),
+        findsOneWidget,
+        reason: 'the file, and not the folder',
+      );
+    },
+  );
+
   _test(
     'agent mode: a git project shows its branch, a changed and a new file, a '
     'click opens the diff, and a folder that is no repository has no Git '
@@ -6252,7 +6383,7 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byTooltip('New agent').last);
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(
         find

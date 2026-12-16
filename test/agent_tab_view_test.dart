@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/files/file_browser.dart';
@@ -952,21 +953,30 @@ void main() {
       final (chat, wire) = await _chat();
       final notes = await blob(tester, 'my notes (v2).txt', 1536);
       final browser = _Browser();
+      final ran = <String>[];
       await tester.pumpWidget(
         _view(
           chat,
           files: browser,
+          run: (c) async {
+            ran.add(c);
+            return '';
+          },
           pickFiles: () async => [
             (path: notes.path, name: 'my notes (v2).txt'),
+            (path: notes.path, name: 'again.txt'),
           ],
         ),
       );
       await tester.enterText(find.byType(EditableText), 'read ');
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
-      expect(browser.made, ['/srv/svc/.jeansh', '/srv/svc/.jeansh/uploads']);
+      expect(browser.made.take(2), [
+        '/srv/svc/.jeansh',
+        '/srv/svc/.jeansh/uploads',
+      ]);
       expect(
-        browser.uploaded.single.$2,
+        browser.uploaded.first.$2,
         matches(r'^/srv/svc/\.jeansh/uploads/[0-9a-z]+-my_notes__v2_\.txt$'),
       );
       final text = tester
@@ -975,16 +985,22 @@ void main() {
           .text;
       expect(
         text,
-        matches(r'^read @\.jeansh/uploads/[0-9a-z]+-my_notes__v2_\.txt $'),
+        matches(
+          r'^read @\.jeansh/uploads/[0-9a-z]+-my_notes__v2_\.txt '
+          r'@\.jeansh/uploads/[0-9a-z]+-again\.txt $',
+        ),
       );
       expect(find.text('my notes (v2).txt'), findsOneWidget);
-      expect(find.text('1.5 KB'), findsOneWidget);
+      expect(ran.where((c) => c.contains('exclude')).toList(), [
+        '$agentProgramToken exclude --cwd \'/srv/svc\' --pattern \'.jeansh/\'',
+      ], reason: 'once, for two uploads');
+      expect(find.text('1.5 KB'), findsNWidgets(2));
 
       await tester.tap(find.byTooltip('Remove my notes (v2).txt'));
       await tester.pump();
       expect(
         tester.widget<EditableText>(find.byType(EditableText)).controller.text,
-        'read ',
+        matches(r'^read @\.jeansh/uploads/[0-9a-z]+-again\.txt $'),
       );
       expect(wire.written, isEmpty);
       chat.dispose();

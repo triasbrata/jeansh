@@ -24,6 +24,7 @@ import '../chat_page.dart' show FolderPicker;
 import '../toast.dart';
 import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
+import '../title_bar.dart';
 import 'agent_dialogs.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
@@ -32,6 +33,7 @@ import '../../files/local_file_browser.dart' show windowsLocalBrowser;
 import '../file_editor_page.dart' show FileEditorPage;
 
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_tab_view.dart';
 import 'agent_terminal.dart';
@@ -129,7 +131,47 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ),
       );
   final Map<String, AgentChat> _chats = {};
+
+  /// The workspaces open in the rail (an accordion: several may be), kept for
+  /// next time per host.
   final Set<String> _expanded = {};
+  String? _railSelected;
+  bool _railLoaded = false;
+  bool _railStored = false;
+  String get _railKey => 'sshbox.agent.rail.open.${widget.session.host.id}';
+
+  Future<void> _loadRail() async {
+    List<String>? saved;
+    try {
+      saved = (await SharedPreferences.getInstance()).getStringList(_railKey);
+    } catch (_) {}
+    if (!mounted) return;
+    _railLoaded = true;
+    _railStored = saved != null;
+    setState(() {
+      _expanded.addAll(saved ?? const []);
+      // Nothing kept yet: the one picked is open, as it always was.
+      final id = _ws.selectedId;
+      if (!_railStored && id != null) _expanded.add(id);
+    });
+  }
+
+  void _saveRail() {
+    unawaited(() async {
+      try {
+        await (await SharedPreferences.getInstance()).setStringList(
+          _railKey,
+          _expanded.toList(),
+        );
+      } catch (_) {}
+    }());
+  }
+
+  void _setOpen(String id, bool open) {
+    setState(() => open ? _expanded.add(id) : _expanded.remove(id));
+    _saveRail();
+  }
+
   final Map<String, Future<void>> _starting = {};
   late final AgentRecent _recent =
       widget.recent ?? AgentRecent(widget.session.host.id);
@@ -363,6 +405,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
+  bool _terminalFocused() {
+    final focus = FocusManager.instance.primaryFocus?.context;
+    return focus?.findAncestorWidgetOfExactType<AgentTerminalView>() != null;
+  }
+
   /// Cmd+P (Ctrl+P elsewhere), heard whatever has the focus: a shortcut
   /// bound under the page's focus is lost the moment the focused widget goes
   /// (an agent that stops takes its composer along) and the focus falls to
@@ -372,7 +419,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyB &&
-        key != LogicalKeyboardKey.keyJ) {
+        key != LogicalKeyboardKey.keyJ &&
+        key != LogicalKeyboardKey.keyT) {
       return false;
     }
     final keys = HardwareKeyboard.instance;
@@ -382,6 +430,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ? !keys.isMetaPressed || keys.isControlPressed
         : !keys.isControlPressed || keys.isMetaPressed) {
       return false;
+    }
+    if (key == LogicalKeyboardKey.keyT) {
+      // New agent. Not Shift+T, and, where Ctrl+T is the shell's own
+      // (transpose), not while a terminal has the focus.
+      if (keys.isShiftPressed || !mounted || !WindowKey.of(context)) {
+        return false;
+      }
+      if (ModalRoute.of(context)?.isCurrent == false) return false;
+      if (!mac && _terminalFocused()) return false;
+      unawaited(_newAgent());
+      return true;
     }
     // P is the palette, Shift+B the panel, J and Shift+J the terminal; the
     // other pairs are not ours.
@@ -429,6 +488,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
     unawaited(agentLayout.load());
+    unawaited(_loadRail());
     unawaited(_ws.load().then((_) => _openSelected()));
     _poll = Timer.periodic(widget.pollEvery, (_) {
       if (widget.session.isConnected) unawaited(_ws.refreshStates());
@@ -501,8 +561,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _ws.notice = null;
       showToast(context, notice, type: TuiToastType.warning);
     }
+    // Picking another workspace opens it; the one that was picked stays as
+    // it was left, open or shut.
     final id = _ws.selectedId;
-    if (id != null) _expanded.add(id);
+    if (id != null && id != _railSelected && _railLoaded) {
+      if (_railSelected != null || !_railStored) {
+        if (_expanded.add(id)) _saveRail();
+      }
+    }
+    _railSelected = id;
     _tick.value++;
     setState(() {});
     _openSelected();
@@ -852,7 +919,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _noWake.add(key);
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
-    _expanded.add(wsId);
+    _setOpen(wsId, true);
     _ws.selectProject(wsId, project.id);
     _ws.selectTab(tabId);
   }
@@ -884,7 +951,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 backgroundColor: p.sidebar,
                 child: SafeArea(child: _rail(showAgents: false)),
               ),
+        // On a desktop the header is the title bar's own row, so nothing is
+        // kept clear above it.
         body: SafeArea(
+          top: !drawsInTitleBar,
           child: Column(
             children: [
               _header(wide),
@@ -948,9 +1018,30 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Widget _header(bool wide) {
     final p = TermulThemeData.of(context).palette;
     final agents = _ws.workspaces.fold<int>(0, (n, w) => n + w.allTabs.length);
+    // Compact: ~38 high, in the window's title row on a desktop, clear of the
+    // Mac's buttons at the left and the Windows and Linux ones at the right.
+    return ValueListenableBuilder(
+      valueListenable: titleBar,
+      builder: (context, measured, _) => _headerRow(wide, p, agents, measured),
+    );
+  }
+
+  Widget _headerRow(
+    bool wide,
+    TermulPalette p,
+    int agents,
+    ({double inset, double height}) measured,
+  ) {
+    final band = drawsInTitleBar
+        ? (drawsWindowButtons ? windowButtonsHeight : measured.height)
+        : 0.0;
+    final inset = drawsInTitleBar && !drawsWindowButtons ? measured.inset : 0.0;
+    final right = drawsWindowButtons ? WindowButtons.width : 0.0;
+    final height = band > 38 ? band : 38.0;
     return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      key: const ValueKey('agent-header'),
+      height: height,
+      padding: EdgeInsets.fromLTRB(10 + inset, 0, 10 + right, 0),
       decoration: BoxDecoration(
         color: p.sidebar,
         border: Border(bottom: BorderSide(color: p.border)),
@@ -1025,9 +1116,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ws: _ws,
       expanded: _expanded,
       statusOf: statusOf,
-      onToggle: (id) => setState(
-        () => _expanded.contains(id) ? _expanded.remove(id) : _expanded.add(id),
-      ),
+      onToggle: (id) => _setOpen(id, !_expanded.contains(id)),
+      onSetOpen: _setOpen,
       onNewWorkspace: _newWorkspace,
       onNewProject: _newProject,
       onRename: _renameWorkspace,
@@ -1382,6 +1472,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       AgentTabView(tabContext: tab);
 }
 
+/// The + of the agent list, with the key that does the same.
+String get newAgentTooltip =>
+    'New agent (${defaultTargetPlatform == TargetPlatform.macOS ? '⌘T' : 'Ctrl+T'})';
+
 typedef AgentEntryRef = ({AgentProject project, AgentTab tab});
 
 String _glyph(AgentTabStatus s) => switch (s) {
@@ -1449,13 +1543,6 @@ class _TabStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          IconButton(
-            key: const ValueKey('agent-new'),
-            tooltip: 'New agent',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add, size: 18),
-            onPressed: onNew,
-          ),
           Expanded(
             child: ListView(
               scrollDirection: Axis.horizontal,
@@ -1473,6 +1560,14 @@ class _TabStrip extends StatelessWidget {
                     onRemove: () => onRemove(e),
                   ),
                 ...extra,
+                // Right of the last tab, as a browser puts it.
+                IconButton(
+                  key: const ValueKey('agent-new'),
+                  tooltip: newAgentTooltip,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add, size: 18),
+                  onPressed: onNew,
+                ),
               ],
             ),
           ),
@@ -1641,12 +1736,45 @@ class _SearchButton extends StatelessWidget {
   }
 }
 
+/// A row that takes the focus when it is pressed, so the keys that follow
+/// (← and →) go to it, and tells them to its [onKeyEvent].
+class _RowFocus extends StatefulWidget {
+  const _RowFocus({required this.onKeyEvent, required this.child});
+  final KeyEventResult Function(FocusNode node, KeyEvent event) onKeyEvent;
+  final Widget child;
+
+  @override
+  State<_RowFocus> createState() => _RowFocusState();
+}
+
+class _RowFocusState extends State<_RowFocus> {
+  final _node = FocusNode(debugLabel: 'workspace row');
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: _node,
+    onKeyEvent: widget.onKeyEvent,
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _node.requestFocus(),
+      child: widget.child,
+    ),
+  );
+}
+
 class _WorkspaceSection extends StatelessWidget {
   const _WorkspaceSection({
     required this.ws,
     required this.expanded,
     required this.statusOf,
     required this.onToggle,
+    required this.onSetOpen,
     required this.onNewWorkspace,
     required this.onNewProject,
     required this.onRename,
@@ -1665,6 +1793,7 @@ class _WorkspaceSection extends StatelessWidget {
   final Set<String> expanded;
   final AgentTabStatus Function(String wsId, String tabId) statusOf;
   final ValueChanged<String> onToggle;
+  final void Function(String id, bool open) onSetOpen;
   final VoidCallback onNewWorkspace;
   final ValueChanged<String> onNewProject;
   final ValueChanged<Workspace> onRename;
@@ -1688,7 +1817,7 @@ class _WorkspaceSection extends StatelessWidget {
             children: [
               for (final w in ws.workspaces) ...[
                 _workspaceRow(context, w),
-                if (expanded.contains(w.id) || ws.selectedId == w.id) ...[
+                if (expanded.contains(w.id)) ...[
                   for (final project in w.projects)
                     _projectRow(context, w, project),
                   _plainRow(
@@ -1754,7 +1883,7 @@ class _WorkspaceSection extends StatelessWidget {
   Widget _workspaceRow(BuildContext context, Workspace w) {
     final p = TermulThemeData.of(context).palette;
     final selected = ws.selectedId == w.id && ws.selectedProjectId == null;
-    final open = expanded.contains(w.id) || ws.selectedId == w.id;
+    final open = expanded.contains(w.id);
     final agents = w.allTabs.length;
     return TuiContextMenuRegion<String>(
       entries: const [
@@ -1766,54 +1895,81 @@ class _WorkspaceSection extends StatelessWidget {
         button: true,
         selected: selected,
         label: 'Workspace ${w.name}',
-        child: InkWell(
-          key: ValueKey('workspace-${w.id}'),
-          onTap: () {
-            ws.selectWorkspace(w.id);
-            if (!expanded.contains(w.id)) onToggle(w.id);
+        child: _RowFocus(
+          onKeyEvent: (node, event) {
+            if (event is! KeyDownEvent) return KeyEventResult.ignored;
+            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              onSetOpen(w.id, false);
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+              onSetOpen(w.id, true);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
           },
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
-            decoration: BoxDecoration(
-              color: selected ? p.selection : null,
-              border: Border(
-                left: BorderSide(
-                  color: selected ? p.green : Colors.transparent,
-                  width: 3,
+          child: InkWell(
+            key: ValueKey('workspace-${w.id}'),
+            // The name selects (all its agents) and opens it; on the one already
+            // picked it opens and shuts it. The chevron always toggles.
+            onTap: () {
+              final picked =
+                  ws.selectedId == w.id && ws.selectedProjectId == null;
+              if (picked) {
+                onToggle(w.id);
+              } else {
+                ws.selectWorkspace(w.id);
+                onSetOpen(w.id, true);
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
+              decoration: BoxDecoration(
+                color: selected ? p.selection : null,
+                border: Border(
+                  left: BorderSide(
+                    color: selected ? p.green : Colors.transparent,
+                    width: 3,
+                  ),
                 ),
               ),
-            ),
-            child: Row(
-              children: [
-                InkWell(
-                  onTap: () => onToggle(w.id),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: TuiText(
-                      open ? '▾' : '▸',
-                      tone: TuiTextTone.muted,
-                      size: 12,
+              child: Row(
+                children: [
+                  InkWell(
+                    onTap: () => onToggle(w.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: AnimatedRotation(
+                        key: ValueKey('chevron-${w.id}'),
+                        turns: open ? 0.25 : 0,
+                        duration: const Duration(milliseconds: 120),
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: p.muted,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TuiText(
-                        w.name,
-                        bold: selected,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      TuiText(
-                        '${w.projects.length} projects · ${agentsLabel(agents)}',
-                        tone: TuiTextTone.muted,
-                        size: 11,
-                      ),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TuiText(
+                          w.name,
+                          bold: selected,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        TuiText(
+                          '${w.projects.length} projects · ${agentsLabel(agents)}',
+                          tone: TuiTextTone.muted,
+                          size: 11,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1925,17 +2081,6 @@ class _AgentsSection extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             children: [
-              // First, before the agents: where a new one is looked for.
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  key: const ValueKey('agent-new'),
-                  tooltip: 'New agent',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.add, size: 16),
-                  onPressed: onNew,
-                ),
-              ),
               for (final e in entries)
                 Builder(
                   builder: (context) {
@@ -2005,6 +2150,17 @@ class _AgentsSection extends StatelessWidget {
                   },
                 ),
               ...extra,
+              // At the end of the list, where the next one goes.
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  key: const ValueKey('agent-new'),
+                  tooltip: newAgentTooltip,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add, size: 16),
+                  onPressed: onNew,
+                ),
+              ),
             ],
           ),
         ),

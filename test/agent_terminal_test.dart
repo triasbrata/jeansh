@@ -482,6 +482,27 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('closing the last terminal leaves a said empty state with a '
+        'way to make one, never a bare mark', (tester) async {
+      final tmux = _Tmux();
+      final h = _Harness(tmux: tmux);
+      await _pump(tester, h);
+      await tester.longPress(_k('terminal-tab-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close…'));
+      await _frames(tester, 10);
+      expect(tmux.killed, ['ade_blur_svc_1']);
+      expect(find.text('…'), findsNothing);
+      expect(_k('terminal-empty'), findsOneWidget);
+      expect(find.text('No terminal in this project yet.'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('New terminal'));
+      await _frames(tester, 10);
+      expect(_k('terminal-empty'), findsNothing);
+      expect(tmux.created, ['ade_blur_svc_1', 'ade_blur_svc_1']);
+      expect(find.text('Terminal 1'), findsOneWidget);
+      await _end(tester);
+    });
+
     testWidgets('closing a terminal with something running asks first', (
       tester,
     ) async {

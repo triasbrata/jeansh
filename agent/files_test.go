@@ -109,3 +109,56 @@ func TestWithoutImageData(t *testing.T) {
 		t.Error("not json")
 	}
 }
+
+func TestExcludeIsLocalAndOnce(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	r := newRig(t)
+	repo := filepath.Join(r.home, "repo")
+	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
+	c := exec.Command("git", "init", "-q", "-b", "main")
+	c.Dir = repo
+	if o, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%s", o)
+	}
+	os.MkdirAll(filepath.Join(repo, ".jeansh", "uploads"), 0o755)
+	os.WriteFile(filepath.Join(repo, ".jeansh", "uploads", "a.txt"), []byte("x"), 0o644)
+	status := func() string {
+		c := exec.Command("git", "status", "--porcelain", "-uall")
+		c.Dir = repo
+		o, _ := c.CombinedOutput()
+		return string(o)
+	}
+	if !strings.Contains(status(), ".jeansh") {
+		t.Fatalf("not untracked to begin with: %q", status())
+	}
+	// From a subfolder too, twice: one line.
+	for _, dir := range []string{repo, filepath.Join(repo, "sub"), repo} {
+		if out, code := r.run(nil, "exclude", "--cwd", dir, "--pattern", ".jeansh/"); code != 0 {
+			t.Fatalf("exclude %d %s", code, out)
+		}
+	}
+	if strings.Contains(status(), ".jeansh") {
+		t.Errorf("still in the status: %q", status())
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if n := strings.Count(string(b), ".jeansh/"); n != 1 {
+		t.Errorf("%d lines in exclude: %q", n, b)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".gitignore")); err == nil {
+		t.Error("a .gitignore was made")
+	}
+	// Not a repository: nothing written, nothing failed.
+	plain := filepath.Join(r.home, "plain")
+	os.MkdirAll(plain, 0o755)
+	if _, code := r.run(nil, "exclude", "--cwd", plain, "--pattern", ".jeansh/"); code != 0 {
+		t.Errorf("plain folder: %d", code)
+	}
+	if ents, _ := os.ReadDir(plain); len(ents) != 0 {
+		t.Errorf("plain folder was written to: %v", ents)
+	}
+	if _, code := r.run(nil, "exclude", "--cwd", repo); code != 2 {
+		t.Errorf("no pattern: %d", code)
+	}
+}
