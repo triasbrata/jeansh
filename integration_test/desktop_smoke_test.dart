@@ -5407,7 +5407,7 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await adeWait(tester, find.byType(TuiDialog), 'the New agent dialog');
-      expect(find.text('Project'), findsOneWidget);
+      expect(find.bySemanticsLabel('Add agent'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
     },
