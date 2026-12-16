@@ -18,9 +18,7 @@ appId: cloud.brata.terminal
 - tapOn: "Type"
 - inputText: "integer"
 - hideKeyboard
-- tapOn:
-    text: "Add"
-    index: 1
+- tapOn: "Add"
 - extendedWaitUntil:
     visible: "1 structure change"
     timeout: 10000
@@ -41,9 +39,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Apply 1 DDL statement.*"
     timeout: 10000
-- tapOn:
-    text: "Apply"
-    index: 1
+- tapOn: "Apply"
 - extendedWaitUntil:
     visible: "paid_at"
     timeout: 20000

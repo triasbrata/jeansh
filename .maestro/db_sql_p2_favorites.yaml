@@ -4,7 +4,7 @@
 appId: cloud.brata.terminal
 ---
 - runFlow: common/db_sql_p2_open.yaml
-- tapOn: "SQL"
+- tapOn: '(?s)SQL(?!ite).*'
 - extendedWaitUntil:
     visible: "Favorites"
     timeout: 15000
@@ -36,9 +36,7 @@ appId: cloud.brata.terminal
 - tapOn: "Name"
 - inputText: "Kept name"
 - hideKeyboard
-- tapOn:
-    text: "Save"
-    index: 1
+- tapOn: "Save"
 - tapOn: "Favorites"
 - extendedWaitUntil:
     visible: "Kept name"
@@ -46,9 +44,7 @@ appId: cloud.brata.terminal
 - assertNotVisible: "No favorites yet.*"
 
 # Run puts it in the box and runs it.
-- tapOn:
-    text: "Run"
-    index: 0
+- tapOn: "Run"
 - extendedWaitUntil:
     visible: "fav_col"
     timeout: 20000
@@ -62,17 +58,13 @@ appId: cloud.brata.terminal
 - eraseText: 40
 - inputText: "Renamed one"
 - hideKeyboard
-- tapOn:
-    text: "Save"
-    index: 1
+- tapOn: "Save"
 - extendedWaitUntil:
     visible: "Renamed one"
     timeout: 10000
 - assertNotVisible: "Kept name"
 - tapOn: "Delete"
-- tapOn:
-    text: "Delete"
-    index: 1
+- tapOn: "Delete"
 - extendedWaitUntil:
     visible: "No favorites yet.*"
     timeout: 10000
