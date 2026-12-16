@@ -1,4 +1,3 @@
-import '../agent/agent_layout.dart';
 import '../db/safety/safety_prefs.dart';
 import 'duplicate_tab.dart';
 import 'tab_order.dart';
@@ -2616,34 +2615,8 @@ class _TabsSection extends StatelessWidget {
                 'Left and right list the tabs down the side, where a drag on '
                 'the divider sets the width. A narrow window, such as a '
                 'phone, keeps them on top. Drag a tab to put it where you '
-                'want it.',
-              ),
-            ],
-          ),
-        ),
-        SettingAnchor(
-          id: 'tabs.agent',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 20),
-              const _Label('Agent tabs'),
-              ListenableBuilder(
-                listenable: agentLayout,
-                builder: (context, _) => TuiSelect<AgentTabsPlace>(
-                  options: const [
-                    (AgentTabsPlace.top, 'Top'),
-                    (AgentTabsPlace.side, 'Side'),
-                  ],
-                  value: agentLayout.place,
-                  onChanged: agentLayout.choose,
-                ),
-              ),
-              const _Note(
-                'In an Agent mode window: the agents as a strip over the '
-                'conversation, or as a section of the left column under the '
-                'workspaces, with a divider to drag. Only on this device; a '
-                'phone keeps its drawer and tabs row.',
+                'want it. An Agent mode window follows it too: Left or Right '
+                'puts its agents in the left column under the workspaces.',
               ),
             ],
           ),
@@ -2658,10 +2631,7 @@ class _TabsSection extends StatelessWidget {
                 valueListenable: duplicateTab,
                 builder: (context, mode, _) => TuiSelect<DuplicateTabMode>(
                   options: const [
-                    (
-                      DuplicateTabMode.run,
-                      'Same folder and run the program',
-                    ),
+                    (DuplicateTabMode.run, 'Same folder and run the program'),
                     (DuplicateTabMode.empty, 'Empty'),
                   ],
                   value: mode,
@@ -2736,9 +2706,8 @@ class _TrustRow extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: TermulThemeData.of(context).palette.text,
-            ),
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(color: TermulThemeData.of(context).palette.text),
           ),
         ),
         const SizedBox(width: 8),

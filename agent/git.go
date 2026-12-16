@@ -63,6 +63,29 @@ func cmdGitProbe(args []string) int {
 	return 0
 }
 
+// cmdGitList prints what git status says is under --dir, one path a line as
+// `status --porcelain -uall` writes it, at most 1000 lines: the files of an
+// untracked folder, which status shows collapsed as `dir/`.
+func cmdGitList(args []string) int {
+	fs := newFlags("gitlist")
+	cwd := fs.String("cwd", "", "")
+	dirArg := fs.String("dir", "", "")
+	if err := fs.Parse(args); err != nil || *cwd == "" || *dirArg == "" {
+		return fail(2, "gitlist: --cwd and --dir are required")
+	}
+	dir, ok := gitFolder(*cwd)
+	if !ok {
+		return 1
+	}
+	out, _ := runGit(dir, "status", "--porcelain", "-uall", "--", *dirArg)
+	lines := strings.SplitAfter(string(out), "\n")
+	if len(lines) > 1000 {
+		lines = lines[:1000]
+	}
+	os.Stdout.WriteString(strings.Join(lines, ""))
+	return 0
+}
+
 // cmdGitDiff prints the diff of --file against HEAD, staged and unstaged
 // together, as git writes it, at most 400 KB of it.
 func cmdGitDiff(args []string) int {

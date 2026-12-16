@@ -357,6 +357,35 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     await _terminals.close(tab);
   }
 
+  /// No terminal to show: still reading the host's, or none yet, or the last
+  /// one was closed. Said, with a way to make one, never a bare mark.
+  Widget _emptyDock() {
+    if (!_terminals.loaded) {
+      return const Center(
+        child: TuiText('Reading the terminals…', tone: TuiTextTone.muted),
+      );
+    }
+    return Center(
+      key: const ValueKey('terminal-empty'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TuiText(
+            'No terminal in this project yet.',
+            tone: TuiTextTone.muted,
+          ),
+          const SizedBox(height: 8),
+          TuiButton(
+            label: 'New terminal',
+            variant: TuiButtonVariant.ghost,
+            logName: 'Agent new terminal',
+            onPressed: () => unawaited(_add()),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -388,7 +417,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       child: TuiText(_terminals.error!, tone: TuiTextTone.red),
                     )
                   : shown.isEmpty
-                  ? const Center(child: TuiText('…', tone: TuiTextTone.muted))
+                  ? _emptyDock()
                   : IndexedStack(
                       index: shown
                           .indexWhere((t) => t.n == current?.n)

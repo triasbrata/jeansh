@@ -20,6 +20,7 @@ import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -491,7 +492,7 @@ void main() {
     expect(find.textContaining('Move tabs'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    // Settings' "Agent tabs" choice is what moves them.
+    // The app's Tab position is what moves them (there is no second switch).
     unawaited(agentLayout.choose(AgentTabsPlace.side));
     await tester.pumpAndSettle();
     expect(agentLayout.place, AgentTabsPlace.side);
@@ -512,12 +513,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(agentLayout.split, greaterThan(before));
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('sshbox.agent.tabs.place'), 'side');
+    expect(prefs.getString('sshbox.tabs.position'), 'left');
     expect(prefs.getDouble('sshbox.agent.tabs.split'), agentLayout.split);
 
     // A fresh start reads both back.
     final kept = agentLayout.split;
     agentLayout.reset();
+    await tabPosition.load();
     await agentLayout.load();
     expect(agentLayout.place, AgentTabsPlace.side);
     expect(agentLayout.split, kept);
@@ -539,10 +541,33 @@ void main() {
     await _end(tester);
   });
 
+  testWidgets('the window follows the app\'s Tab position live: left puts the '
+      'agents in the rail under the workspaces with + first, right too, top '
+      'puts them back', (tester) async {
+    final h = _Harness();
+    await _pump(tester, h);
+    expect(find.text('AGENTS'), findsNothing);
+    for (final side in [TabPosition.left, TabPosition.right]) {
+      unawaited(tabPosition.choose(side));
+      await tester.pumpAndSettle();
+      expect(find.text('AGENTS'), findsOneWidget, reason: side.name);
+      final plus = tester.getRect(find.byKey(const ValueKey('agent-new')));
+      expect(plus.top, lessThan(tester.getRect(_tab('svc-auth-backend')).top));
+      expect(
+        tester.getRect(find.text('WORKSPACES · on the server')).top,
+        lessThan(tester.getRect(find.text('AGENTS')).top),
+      );
+    }
+    unawaited(tabPosition.choose(TabPosition.top));
+    await tester.pumpAndSettle();
+    expect(find.text('AGENTS'), findsNothing);
+    await _end(tester);
+  });
+
   testWidgets('a phone keeps the drawer and the tabs row whatever the choice', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({'sshbox.agent.tabs.place': 'side'});
+    tabPosition.value = TabPosition.left;
     final h = _Harness();
     _size(tester, const Size(400, 800));
     await tester.pumpWidget(h.app());
