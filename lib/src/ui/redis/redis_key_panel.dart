@@ -10,6 +10,7 @@ import '../../db/safety/safety_gate.dart' hide SqlDialect;
 import '../toast.dart';
 import '../tui.dart';
 import 'redis_model.dart';
+import 'redis_stream_view.dart';
 import 'redis_support.dart';
 
 /// What a key shows on the right of the browser: the header (name, type,
@@ -306,6 +307,13 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
               kind: TableKind.of(info.type),
               dirty: widget.dirty,
               onSaved: _reloadAfterWrite,
+            ),
+            'stream' => RedisStreamView(
+              key: ValueKey('s${widget.keyName}$_generation'),
+              ops: widget.ops,
+              gate: widget.gate,
+              keyName: widget.keyName,
+              onChanged: _reloadAfterWrite,
             ),
             _ => Center(
               child: Padding(

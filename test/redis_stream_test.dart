@@ -1,0 +1,473 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/db/redis.dart';
+import 'package:sshbox/src/db/redis_ops.dart';
+import 'package:sshbox/src/db/redis_stream.dart';
+import 'package:sshbox/src/db/safety/safety_gate.dart' hide SqlDialect;
+import 'package:sshbox/src/db/wire.dart' show DbException;
+import 'package:sshbox/src/ui/redis/redis_stream_view.dart';
+import 'package:sshbox/src/ui/tui.dart';
+
+/// A stream of [n] entries, ids `1000-0` … , with one group of three
+/// consumers, one of which holds entries and has been idle a long time.
+class _Client implements RedisClient {
+  _Client({int n = 250}) {
+    for (var i = 0; i < n; i++) {
+      entries.add([
+        '${1000 + i}-0',
+        'job',
+        i.isEven ? 'refund' : 'invoice',
+        'n',
+        '$i',
+      ]);
+    }
+  }
+
+  final entries = <List<String>>[];
+  final pendingIds = <String>['1002-0', '1003-0'];
+  final sent = <List<String>>[];
+  bool failXinfo = false;
+  bool groups = true;
+  var stuckIdleMs = 47 * 60000;
+
+  @override
+  Future<Object?> command(List<String> a) async {
+    switch (a.first) {
+      case 'XLEN':
+        return entries.length;
+      case 'XRANGE':
+        final from = a[2] == '-' ? '0-0' : a[2];
+        final count = int.parse(a[5]);
+        bool ge(String x, String y) {
+          final xs = x.split('-'), ys = y.split('-');
+          final c = int.parse(xs[0]).compareTo(int.parse(ys[0]));
+          return c != 0
+              ? c > 0
+              : int.parse(xs[1]) >= int.parse(ys.length > 1 ? ys[1] : '0');
+        }
+
+        return [
+          for (final e in entries.where((e) => ge(e[0], from)).take(count))
+            [e[0], e.sublist(1)],
+        ];
+      case 'XINFO':
+        if (failXinfo) throw const DbException('NOGROUP No such key');
+        if (a[1] == 'GROUPS') {
+          return groups
+              ? [
+                  [
+                    'name',
+                    'workers',
+                    'consumers',
+                    3,
+                    'pending',
+                    414,
+                    'last-delivered-id',
+                    '1002-0',
+                  ],
+                ]
+              : <Object?>[];
+        }
+        return [
+          ['name', 'worker-1', 'pending', 0, 'idle', 400],
+          ['name', 'worker-2', 'pending', 2, 'idle', 1100],
+          ['name', 'worker-3', 'pending', 412, 'idle', stuckIdleMs],
+        ];
+      case 'XPENDING':
+        return [
+          for (final id in pendingIds) [id, 'worker-3', 2820000, 3],
+        ];
+    }
+    throw StateError('unexpected $a');
+  }
+
+  @override
+  Future<List<Object?>> transaction(List<List<String>> commands) async {
+    sent.addAll(commands);
+    for (final c in commands) {
+      if (c.first == 'XDEL') entries.removeWhere((e) => c.contains(e[0]));
+      if (c.first == 'XACK') pendingIds.removeWhere(c.contains);
+    }
+    return [for (final _ in commands) 1];
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _Gate implements DbSafetyGate {
+  bool allow = true;
+  final checked = <String>[];
+  @override
+  DbConnection get connection =>
+      DbConnection(id: 'c', kind: DbKind.redis, hostId: 'h', port: 6379);
+  @override
+  DbSafety get safety => const DbSafety();
+  @override
+  Future<GateResult> check(
+    List<PlannedCommand> commands, {
+    int? affectedRows,
+  }) async {
+    checked.addAll([for (final c in commands) c.text]);
+    return allow
+        ? GateResult.ok
+        : const GateResult(GateOutcome.blockedReadOnly, 'Read-only');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+Future<void> _pump(
+  WidgetTester t,
+  _Client c,
+  _Gate g, {
+  int changed = 0,
+  void Function()? onChanged,
+}) async {
+  await t.binding.setSurfaceSize(const Size(1200, 900));
+  addTearDown(() => t.binding.setSurfaceSize(null));
+  await t.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: RedisStreamView(
+          ops: RedisOps(c),
+          gate: g,
+          keyName: 'jobs',
+          onChanged: onChanged ?? () {},
+        ),
+      ),
+    ),
+  );
+  await t.pumpAndSettle();
+}
+
+Future<void> _groups(WidgetTester t) async {
+  await t.tap(find.text('Consumer groups'));
+  await t.pumpAndSettle();
+}
+
+void main() {
+  group('the reads', () {
+    test('XRANGE pages by id and says where the next page starts', () async {
+      final ops = RedisOps(_Client());
+      final a = await ops.streamPage('jobs', count: 100);
+      expect(a.entries, hasLength(100));
+      expect(a.entries.first.id, '1000-0');
+      expect(a.entries.first.fields, [('job', 'refund'), ('n', '0')]);
+      expect(a.next, '1099-1');
+      final b = await ops.streamPage('jobs', start: a.next!, count: 100);
+      expect(b.entries.first.id, '1100-0');
+      final c = await ops.streamPage('jobs', start: '1200-1', count: 100);
+      expect(c.entries, hasLength(50));
+      expect(c.next, isNull);
+      expect(a.entries.first.time, DateTime.utc(1970, 1, 1, 0, 0, 1));
+    });
+
+    test(
+      'groups, consumers and pending are read from XINFO and XPENDING',
+      () async {
+        final ops = RedisOps(_Client());
+        final g = (await ops.streamGroups('jobs')).single;
+        expect(
+          (g.name, g.consumers, g.pending, g.lastDelivered),
+          ('workers', 3, 414, '1002-0'),
+        );
+        final cs = await ops.streamConsumers('jobs', 'workers');
+        expect(cs.map((c) => (c.name, c.pending)), [
+          ('worker-1', 0),
+          ('worker-2', 2),
+          ('worker-3', 412),
+        ]);
+        final p = await ops.streamPending('jobs', 'workers');
+        expect(p.first.id, '1002-0');
+        expect((p.first.consumer, p.first.deliveries), ('worker-3', 3));
+      },
+    );
+
+    test('the writes are built as the exact commands', () {
+      expect(xackCommand('jobs', 'g', ['1-0', '2-0']), [
+        'XACK',
+        'jobs',
+        'g',
+        '1-0',
+        '2-0',
+      ]);
+      expect(xclaimCommand('jobs', 'g', 'w2', ['1-0']), [
+        'XCLAIM',
+        'jobs',
+        'g',
+        'w2',
+        '0',
+        '1-0',
+      ]);
+      expect(xdelCommand('jobs', ['1-0']), ['XDEL', 'jobs', '1-0']);
+      expect(nextStreamId('5-9'), '5-10');
+      expect(nextStreamId('5'), '5-1');
+    });
+  });
+
+  group('Entries', () {
+    testWidgets('ID and fields as columns, a hundred to a page, paged', (
+      t,
+    ) async {
+      final c = _Client();
+      await _pump(t, c, _Gate());
+      expect(find.text('id'), findsOneWidget);
+      expect(find.text('job'), findsWidgets);
+      expect(find.text('1000-0'), findsOneWidget);
+      expect(find.text('1100-0'), findsNothing);
+      expect(
+        t.widget<Text>(find.byKey(const ValueKey('stream-pages'))).data,
+        '1 / 3',
+      );
+      expect(
+        t.widget<Text>(find.byKey(const ValueKey('stream-footer'))).data,
+        'XRANGE per 100 entries · 250 entries',
+      );
+      expect(
+        t
+            .widget<TuiButton>(find.byKey(const ValueKey('stream-prev')))
+            .onPressed,
+        isNull,
+      );
+      await t.tap(find.byKey(const ValueKey('stream-next')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stream-row-1100-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stream-row-1000-0')), findsNothing);
+      expect(
+        t.widget<Text>(find.byKey(const ValueKey('stream-pages'))).data,
+        '2 / 3',
+      );
+      await t.tap(find.byKey(const ValueKey('stream-next')));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<TuiButton>(find.byKey(const ValueKey('stream-next')))
+            .onPressed,
+        isNull,
+      );
+      await t.tap(find.byKey(const ValueKey('stream-prev')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('stream-prev')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stream-row-1000-0')), findsOneWidget);
+    });
+
+    testWidgets('an empty stream says so', (t) async {
+      await _pump(t, _Client(n: 0), _Gate());
+      expect(find.byKey(const ValueKey('stream-empty')), findsOneWidget);
+    });
+
+    testWidgets('XDEL shows its exact command, wants the ID typed, then goes '
+        'through the gate', (t) async {
+      final c = _Client(n: 5);
+      final g = _Gate();
+      var changed = 0;
+      await _pump(t, c, g, onChanged: () => changed++);
+      await t.tap(find.byKey(const ValueKey('stream-xdel-1001-0')));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('stream-command')),
+            )
+            .data,
+        'XDEL jobs 1001-0',
+      );
+      // Send waits for the ID.
+      Finder send() => find.byKey(const ValueKey('stream-send'));
+      expect(t.widget<TuiButton>(send()).onPressed, isNull);
+      await t.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('stream-typed')),
+          matching: find.byType(TextField),
+        ),
+        '1002-0',
+      );
+      await t.pump();
+      expect(t.widget<TuiButton>(send()).onPressed, isNull);
+      await t.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('stream-typed')),
+          matching: find.byType(TextField),
+        ),
+        '1001-0',
+      );
+      await t.pump();
+      expect(t.widget<TuiButton>(send()).onPressed, isNotNull);
+      expect(c.sent, isEmpty);
+      await t.tap(send());
+      await t.pumpAndSettle();
+      expect(g.checked, ['XDEL jobs 1001-0']);
+      expect(c.sent, [
+        ['XDEL', 'jobs', '1001-0'],
+      ]);
+      expect(changed, 1);
+      // The list was read again without it.
+      expect(find.byKey(const ValueKey('stream-row-1001-0')), findsNothing);
+      expect(find.byKey(const ValueKey('stream-row-1002-0')), findsOneWidget);
+    });
+
+    testWidgets('Cancel sends nothing and asks nothing', (t) async {
+      final c = _Client(n: 3);
+      final g = _Gate();
+      await _pump(t, c, g);
+      await t.tap(find.byKey(const ValueKey('stream-xdel-1000-0')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('stream-cancel')));
+      await t.pumpAndSettle();
+      expect(g.checked, isEmpty);
+      expect(c.sent, isEmpty);
+    });
+
+    testWidgets('a refusal by the gate sends nothing and leaves the entry', (
+      t,
+    ) async {
+      final c = _Client(n: 3);
+      final g = _Gate()..allow = false;
+      await _pump(t, c, g);
+      await t.tap(find.byKey(const ValueKey('stream-xdel-1000-0')));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('stream-typed')),
+          matching: find.byType(TextField),
+        ),
+        '1000-0',
+      );
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('stream-send')));
+      await t.pumpAndSettle();
+      expect(g.checked, ['XDEL jobs 1000-0']);
+      expect(c.sent, isEmpty);
+      expect(find.byKey(const ValueKey('stream-row-1000-0')), findsOneWidget);
+    });
+  });
+
+  group('Consumer groups', () {
+    testWidgets('consumers with pending and idle, and the stuck one named', (
+      t,
+    ) async {
+      await _pump(t, _Client(), _Gate());
+      await _groups(t);
+      expect(
+        find.byKey(const ValueKey('stream-consumer-worker-3')),
+        findsOneWidget,
+      );
+      expect(find.text('pending 412'), findsOneWidget);
+      expect(find.text('idle 47 min'), findsOneWidget);
+      expect(
+        t.widget<Text>(find.byKey(const ValueKey('stream-stuck'))).data,
+        'worker-3 has held 412 entries for 47 min: the queue is stuck here.',
+      );
+      expect(
+        find.byKey(const ValueKey('stream-pending-1002-0')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a consumer idle only a moment is not called stuck', (t) async {
+      final c = _Client()..stuckIdleMs = 20000;
+      await _pump(t, c, _Gate());
+      await _groups(t);
+      expect(find.byKey(const ValueKey('stream-stuck')), findsNothing);
+      expect(find.text('idle 20.0 s'), findsOneWidget);
+    });
+
+    testWidgets('no groups, and an error, are said', (t) async {
+      await _pump(t, _Client()..groups = false, _Gate());
+      await _groups(t);
+      expect(find.byKey(const ValueKey('stream-no-groups')), findsOneWidget);
+    });
+
+    testWidgets('a failing XINFO shows its error', (t) async {
+      await _pump(t, _Client()..failXinfo = true, _Gate());
+      await _groups(t);
+      expect(find.textContaining('NOGROUP'), findsOneWidget);
+    });
+
+    testWidgets('XACK shows the exact command and goes through the gate', (
+      t,
+    ) async {
+      final c = _Client();
+      final g = _Gate();
+      await _pump(t, c, g);
+      await _groups(t);
+      await t.tap(find.byKey(const ValueKey('stream-xack-1002-0')));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('stream-command')),
+            )
+            .data,
+        'XACK jobs workers 1002-0',
+      );
+      // No ID to type for an acknowledge.
+      expect(find.byKey(const ValueKey('stream-typed')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('stream-send')));
+      await t.pumpAndSettle();
+      expect(g.checked, ['XACK jobs workers 1002-0']);
+      expect(c.sent, [
+        ['XACK', 'jobs', 'workers', '1002-0'],
+      ]);
+      expect(find.byKey(const ValueKey('stream-pending-1002-0')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('stream-pending-1003-0')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('XCLAIM asks which consumer, shows the command, and is gated', (
+      t,
+    ) async {
+      final c = _Client();
+      final g = _Gate();
+      await _pump(t, c, g);
+      await _groups(t);
+      await t.tap(find.byKey(const ValueKey('stream-xclaim-1003-0')));
+      await t.pumpAndSettle();
+      // The first consumer that is not the holder is suggested.
+      expect(find.text('worker-1'), findsWidgets);
+      await t.tap(find.widgetWithText(TuiButton, 'NEXT'));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('stream-command')),
+            )
+            .data,
+        'XCLAIM jobs workers worker-1 0 1003-0',
+      );
+      await t.tap(find.byKey(const ValueKey('stream-send')));
+      await t.pumpAndSettle();
+      expect(g.checked, ['XCLAIM jobs workers worker-1 0 1003-0']);
+      expect(c.sent.single, [
+        'XCLAIM',
+        'jobs',
+        'workers',
+        'worker-1',
+        '0',
+        '1003-0',
+      ]);
+    });
+
+    testWidgets('a refused XACK sends nothing', (t) async {
+      final c = _Client();
+      final g = _Gate()..allow = false;
+      await _pump(t, c, g);
+      await _groups(t);
+      await t.tap(find.byKey(const ValueKey('stream-xack-1002-0')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('stream-send')));
+      await t.pumpAndSettle();
+      expect(c.sent, isEmpty);
+      expect(
+        find.byKey(const ValueKey('stream-pending-1002-0')),
+        findsOneWidget,
+      );
+    });
+  });
+}
