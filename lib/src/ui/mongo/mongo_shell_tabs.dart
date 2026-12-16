@@ -262,7 +262,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
         put(i, _Preview.ok(r.documents));
       } on DbException catch (e) {
         if (!mounted || mine != _previewAttempt) return;
-        put(i, _Preview.error(e.message));
+        put(i, const _Preview.ok([]));
         stopped = true;
       }
     }
