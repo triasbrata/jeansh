@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,7 @@ import 'package:sshbox/src/db/mongo_engine.dart';
 import 'package:sshbox/src/db/mongo_schema.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
+import 'package:sshbox/src/ui/mongo/mongo_schema_tab.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'support/fake_mongo.dart';
@@ -170,17 +172,93 @@ void main() {
       }, authSource: 'admin');
       await open(t, e);
       expect(find.byKey(const ValueKey('schema-sampling')), findsOneWidget);
-      expect(find.text('Sampling 1000 documents…'), findsOneWidget);
+      expect(
+        find.text(r'○ Sampling 1,000 documents ($sample)'),
+        findsOneWidget,
+      );
       gate.complete();
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('schema-sampling')), findsNothing);
       expect(find.byKey(const ValueKey('schema-report')), findsOneWidget);
     });
 
+    testWidgets('Cancel gives up the sample and Analyze reads it again', (
+      t,
+    ) async {
+      final gate = Completer0();
+      final fake = fakeUsers([user(1)]);
+      final e = MongoEngine((db, c) async {
+        if (c.containsKey('aggregate')) await gate.future;
+        return fake.run(db, c);
+      }, authSource: 'admin');
+      await open(t, e);
+      await t.tap(find.byKey(const ValueKey('schema-cancel')));
+      await t.pump();
+      expect(find.byKey(const ValueKey('schema-cancelled')), findsOneWidget);
+      expect(find.byKey(const ValueKey('schema-sampling')), findsNothing);
+      // The sample arriving late changes nothing.
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('schema-report')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('schema-retry')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('schema-report')), findsOneWidget);
+    });
+
+    testWidgets('a failure that is not a refusal gets the general line', (
+      t,
+    ) async {
+      final e = MongoEngine((db, c) async {
+        if (c.containsKey('aggregate'))
+          throw const DbException('socket closed');
+        return fakeUsers([user(1)]).run(db, c);
+      }, authSource: 'admin');
+      await open(t, e);
+      await t.pumpAndSettle();
+      expect(find.textContaining('could not be read'), findsOneWidget);
+      expect(find.textContaining('not run aggregate'), findsNothing);
+    });
+
+    testWidgets('on a phone the bar takes the width, the slices one line '
+        'under it', (t) async {
+      final fake = fakeUsers([
+        for (var i = 1; i <= 10; i++)
+          user(i, email: i == 10 ? null : 'a$i@x.id'),
+      ]);
+      SharedPreferences.setMockInitialValues({});
+      t.view.physicalSize = const Size(400, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MongoSchema(
+              engine: MongoEngine(fake.run, authSource: 'admin'),
+              db: 'shop',
+              collection: 'users',
+              onFilter: (_) {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final bar = find.byKey(const ValueKey('schema-bar-email'));
+      expect(t.getSize(bar).width, greaterThan(340));
+      // email: string 90% and missing 10% sit on one line, apart by a dot.
+      final a = t.getTopLeft(find.textContaining('string 90%'));
+      final b = t.getTopLeft(find.textContaining('missing 10%'));
+      expect(a.dy, b.dy);
+    });
+
     testWidgets('an empty collection says so', (t) async {
       await open(t, MongoEngine(fakeUsers([]).run, authSource: 'admin'));
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('schema-empty')), findsOneWidget);
+      expect(find.text('users has no documents'), findsOneWidget);
+      expect(
+        find.text('Schema analysis needs at least one document.'),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('schema-report')), findsNothing);
     });
 
@@ -195,7 +273,20 @@ void main() {
       }, authSource: 'admin');
       await open(t, e);
       await t.pumpAndSettle();
-      expect(find.textContaining('not authorized on shop'), findsOneWidget);
+      // The server's words in the banner, Copy beside them, and what it means.
+      expect(
+        t.widget<Text>(find.byKey(const ValueKey('db-error-text'))).data,
+        'not authorized on shop',
+      );
+      expect(find.byKey(const ValueKey('db-error-copy')), findsOneWidget);
+      expect(find.text('No schema shown'), findsOneWidget);
+      expect(
+        find.text(
+          'Your user can read documents one by one but not run aggregate '
+          'on users.',
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('schema-report')), findsNothing);
       fail = false;
       await t.tap(find.byKey(const ValueKey('schema-retry')));

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../db/mongo_engine.dart';
 import '../../db/mongo_schema.dart';
+import '../db_states.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -38,6 +39,7 @@ class _MongoSchemaState extends State<MongoSchema> {
   SchemaReport? _report;
   String? _error;
   var _loading = true;
+  var _cancelled = false;
   var _ms = 0;
   var _attempt = 0;
 
@@ -57,6 +59,7 @@ class _MongoSchemaState extends State<MongoSchema> {
     final mine = ++_attempt;
     setState(() {
       _loading = true;
+      _cancelled = false;
       _error = null;
     });
     final watch = Stopwatch()..start();
@@ -78,6 +81,27 @@ class _MongoSchemaState extends State<MongoSchema> {
     if (mounted && mine == _attempt) setState(() => _loading = false);
   }
 
+  /// Gives up on the sample being read; what comes back is ignored.
+  void _cancel() {
+    _attempt++;
+    setState(() {
+      _loading = false;
+      _cancelled = true;
+    });
+  }
+
+  static String _thousands(int n) => n.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (m) => '${m[1]},',
+  );
+
+  Widget _analyze() => TuiButton(
+    key: const ValueKey('schema-retry'),
+    label: 'Analyze',
+    logName: 'Mongo schema analyze',
+    onPressed: _load,
+  );
+
   static const _slice = [
     Color(0xFF8AA8F2),
     Color(0xFFA6E3A1),
@@ -96,48 +120,62 @@ class _MongoSchemaState extends State<MongoSchema> {
       color: p.text,
     );
     if (_loading) {
-      return Center(
+      return KeyedSubtree(
         key: const ValueKey('schema-sampling'),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 12,
-          children: [
-            const TuiSpinner(),
-            Text(
-              'Sampling ${widget.sampleSize} documents…',
-              style: TextStyle(color: p.muted),
-            ),
-          ],
+        child: DbSkeleton(
+          caption:
+              'Sampling ${_thousands(widget.sampleSize)} documents (\$sample)',
+          trailing: TuiButton(
+            key: const ValueKey('schema-cancel'),
+            label: 'Cancel',
+            logName: 'Mongo schema cancel',
+            variant: TuiButtonVariant.ghost,
+            onPressed: _cancel,
+          ),
+          rows: 5,
         ),
+      );
+    }
+    if (_cancelled) {
+      return DbStateMessage(
+        key: const ValueKey('schema-cancelled'),
+        icon: Icons.block,
+        title: 'Sampling cancelled',
+        text: 'Nothing was read from ${widget.collection}.',
+        action: _analyze(),
       );
     }
     if (_error != null) {
-      return Padding(
+      final denied = _error!.toLowerCase().contains('not authorized');
+      return Column(
         key: const ValueKey('schema-error'),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 10,
-          children: [
-            Text(_error!, style: TextStyle(color: p.red)),
-            TuiButton(
-              key: const ValueKey('schema-retry'),
-              label: 'Try again',
-              logName: 'Mongo schema retry',
-              onPressed: _load,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DbErrorBanner(message: _error!),
+          Expanded(
+            child: DbStateMessage(
+              icon: Icons.close,
+              error: true,
+              title: 'No schema shown',
+              text: denied
+                  ? 'Your user can read documents one by one but not run '
+                        'aggregate on ${widget.collection}.'
+                  : 'The sample could not be read. Check the message above, '
+                        'then analyze again.',
+              action: _analyze(),
             ),
-          ],
-        ),
+          ),
+        ],
       );
     }
     final r = _report!;
+    final narrow = dbNarrow(context);
     if (r.sampled == 0) {
-      return Center(
+      return DbStateMessage(
         key: const ValueKey('schema-empty'),
-        child: Text(
-          '${widget.collection} has no documents to read.',
-          style: TextStyle(color: p.muted),
-        ),
+        icon: Icons.data_object,
+        title: '${widget.collection} has no documents',
+        text: 'Schema analysis needs at least one document.',
       );
     }
     return ListView(
@@ -167,59 +205,85 @@ class _MongoSchemaState extends State<MongoSchema> {
           const SizedBox(height: 14),
           Text(f.path, style: mono.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          Wrap(
-            spacing: 12,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 320,
-                height: 14,
-                child: ClipRect(
-                  child: Row(
-                    children: [
-                      for (final (i, s) in f.segments.indexed)
-                        Expanded(
-                          flex: s.count,
-                          child: ColoredBox(
-                            color: _slice[i % _slice.length],
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                      if (f.missing > 0)
-                        Expanded(
-                          flex: f.missing,
-                          child: ColoredBox(
-                            color: p.red.withValues(alpha: .7),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              for (final (i, s) in f.segments.indexed)
-                _chip(
-                  key: ValueKey('schema-${f.path}-slice-$i'),
-                  text: '${s.label} ${_pct(f.share(s.count))}',
-                  color: _slice[i % _slice.length],
-                  onTap: () => widget.onFilter(s.filter),
-                  p: p,
-                ),
-              if (f.missing > 0)
-                _chip(
-                  key: ValueKey('schema-${f.path}-missing'),
-                  text: 'missing ${_pct(f.share(f.missing))}',
-                  color: p.red,
-                  onTap: () => widget.onFilter(f.missingFilter),
-                  p: p,
-                ),
-            ],
-          ),
+          _field(f, p, narrow),
         ],
       ],
     );
   }
+
+  /// One field's bar and the slices that name it. On a phone the bar takes
+  /// the width and the slices read as one line under it.
+  Widget _field(SchemaField f, TermulPalette p, bool narrow) {
+    final bar = SizedBox(
+      key: ValueKey('schema-bar-${f.path}'),
+      width: narrow ? null : 320,
+      height: 14,
+      child: ClipRect(
+        child: Row(
+          children: [
+            for (final (i, s) in f.segments.indexed)
+              Expanded(
+                flex: s.count,
+                child: ColoredBox(
+                  color: _slice[i % _slice.length],
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            if (f.missing > 0)
+              Expanded(
+                flex: f.missing,
+                child: ColoredBox(
+                  color: p.red.withValues(alpha: .7),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    final legend = Wrap(
+      spacing: narrow ? 0 : 12,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final (i, s) in f.segments.indexed) ...[
+          if (narrow && i > 0) _dot(p),
+          _chip(
+            key: ValueKey('schema-${f.path}-slice-$i'),
+            text: '${s.label} ${_pct(f.share(s.count))}',
+            color: _slice[i % _slice.length],
+            onTap: () => widget.onFilter(s.filter),
+            p: p,
+          ),
+        ],
+        if (f.missing > 0) ...[
+          if (narrow && f.segments.isNotEmpty) _dot(p),
+          _chip(
+            key: ValueKey('schema-${f.path}-missing'),
+            text: 'missing ${_pct(f.share(f.missing))}',
+            color: p.red,
+            onTap: () => widget.onFilter(f.missingFilter),
+            p: p,
+          ),
+        ],
+      ],
+    );
+    return narrow
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [bar, legend],
+          )
+        : Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [bar, legend],
+          );
+  }
+
+  Widget _dot(TermulPalette p) =>
+      Text(' · ', style: TextStyle(color: p.dim, fontSize: 12.5));
 
   static String _pct(double share) {
     final v = share * 100;
