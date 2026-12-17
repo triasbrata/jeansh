@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../db/history/mongo_query_history.dart';
 import '../../db/mongo_engine.dart';
 import '../../db/mongo_format.dart';
 import '../../db/mongo_json.dart';
@@ -16,6 +18,7 @@ import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'mongo_doc_editor.dart';
 import 'mongo_doc_views.dart';
+import 'mongo_history_panel.dart';
 import 'mongo_indexes.dart';
 import 'mongo_schema_tab.dart';
 import 'mongo_shell_tabs.dart';
@@ -36,6 +39,7 @@ class MongoWorkspace extends StatefulWidget {
     required this.engine,
     this.gate,
     this.prefsKey = 'default',
+    this.queryStore,
   });
 
   final MongoEngine engine;
@@ -46,6 +50,10 @@ class MongoWorkspace extends StatefulWidget {
 
   /// What the chosen view is remembered under: the connection's id.
   final String prefsKey;
+
+  /// Where each collection's recent and favorite queries are kept. Null: the
+  /// device's preferences.
+  final MongoQueryStore? queryStore;
 
   @override
   State<MongoWorkspace> createState() => MongoWorkspaceState();
@@ -80,6 +88,17 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   var _loading = false;
   var _attempt = 0;
 
+  late final MongoQueryStore _store =
+      widget.queryStore ?? PrefsMongoQueryStore();
+  List<MongoRecentQuery> _recentList = const [];
+  final _filterFocus = FocusNode();
+  final _filterLink = LayerLink();
+  final _filterKey = GlobalKey();
+  final _suggest = OverlayPortalController();
+  var _hi = -1;
+  var _suggestionsOff = false;
+  double _filterWidth = 520;
+
   var _pending = MongoPending();
   var _saving = false;
   int? _selected;
@@ -88,6 +107,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   void initState() {
     super.initState();
     _find.addListener(() => setState(() {}));
+    _filterFocus.addListener(_focusChanged);
     unawaited(_loadView());
     unawaited(_loadTree());
   }
@@ -95,6 +115,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   @override
   void dispose() {
     _attempt++;
+    _filterFocus.dispose();
     for (final c in [_find, _filter, _project, _sort, _skip]) {
       c.dispose();
     }
@@ -193,7 +214,9 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       _problems.clear();
       _page = null;
       _selected = null;
+      _recentList = const [];
     });
+    unawaited(_loadRecents());
     await _read(skip: 0);
   }
 
@@ -239,10 +262,11 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   /// sent.
   void _recheck() => _query(skip: 0);
 
-  Future<void> _read({int? skip}) async {
-    if (_db == null) return;
+  /// Whether the query ran without an error.
+  Future<bool> _read({int? skip}) async {
+    if (_db == null) return false;
     final q = _query(skip: skip);
-    if (q == null) return;
+    if (q == null) return false;
     final attempt = ++_attempt;
     setState(() {
       _loading = true;
@@ -250,19 +274,21 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     });
     try {
       final page = await widget.engine.find(q);
-      if (!mounted || attempt != _attempt) return;
+      if (!mounted || attempt != _attempt) return false;
       setState(() {
         _page = page;
         _shown = q;
         _loading = false;
         _selected = null;
       });
+      return true;
     } on DbException catch (e) {
-      if (!mounted || attempt != _attempt) return;
+      if (!mounted || attempt != _attempt) return false;
       setState(() {
         _error = e.message;
         _loading = false;
       });
+      return false;
     }
   }
 
@@ -283,8 +309,201 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   }
 
   Future<void> _findNow() async {
+    _suggestionsOff = true;
+    _syncSuggestions();
     if (!await mayDrop()) return;
-    await _read(skip: int.tryParse(_skip.text.trim()) ?? 0);
+    final ok = await _read(skip: int.tryParse(_skip.text.trim()) ?? 0);
+    if (ok) await _record();
+  }
+
+  // ---- query history ----------------------------------------------------
+
+  String? get _scope => _db == null || _coll == null
+      ? null
+      : mongoQueryScope(widget.prefsKey, _db!, _coll!);
+
+  Future<void> _loadRecents() async {
+    final scope = _scope;
+    if (scope == null) return;
+    try {
+      final r = await _store.recents(scope);
+      if (mounted && scope == _scope) setState(() => _recentList = r);
+    } on Object {
+      // History is a convenience: a store that will not read stays empty.
+    }
+  }
+
+  /// Keeps the query now shown, which ran without an error.
+  Future<void> _record() async {
+    final scope = _scope;
+    final q = _shown;
+    if (scope == null || q == null) return;
+    try {
+      final saved = MongoSavedQuery(
+        filter: jsonEncode(q.filter),
+        project: q.projection == null ? '' : jsonEncode(q.projection),
+        sort: q.sort == null ? '' : jsonEncode(q.sort),
+        size: q.size == 25 ? null : q.size,
+        skip: q.skip,
+      );
+      await _store.record(scope, saved);
+      await _loadRecents();
+    } on Object {
+      // Not being able to keep a query never costs the user the result.
+    }
+  }
+
+  /// Puts a kept query into the query bar.
+  void _fill(MongoSavedQuery q) {
+    setState(() {
+      _filter.text = q.filter;
+      _project.text = q.project;
+      _sort.text = q.sort;
+      _skip.text = q.skip == 0 ? '' : '${q.skip}';
+      if (q.size != null && mongoPageSizes.contains(q.size)) _size = q.size!;
+      if (q.project.isNotEmpty || q.sort.isNotEmpty || q.skip != 0) {
+        _options = true;
+      }
+    });
+    _recheck();
+  }
+
+  Future<void> _openHistory() async {
+    final scope = _scope;
+    if (scope == null) return;
+    final title = 'Queries in $_db.$_coll';
+    var closed = false;
+    late BuildContext sheet;
+    Widget panel() => MongoHistoryPanel(
+      store: _store,
+      scope: scope,
+      title: title,
+      onFill: _fill,
+      onRun: (q) {
+        _fill(q);
+        if (!closed) {
+          closed = true;
+          Navigator.of(sheet).pop();
+        }
+        unawaited(_findNow());
+      },
+    );
+    if (MediaQuery.sizeOf(context).width < 600) {
+      await showTuiSheet<void>(
+        context,
+        builder: (ctx) {
+          sheet = ctx;
+          return Flexible(child: panel());
+        },
+      );
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) {
+          sheet = ctx;
+          return TuiDialog(
+            title: 'History',
+            maxWidth: 620,
+            actions: [
+              TuiButton(
+                key: const ValueKey('history-close'),
+                label: 'Close',
+                logName: 'Mongo history close',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+            child: SizedBox(
+              height: (MediaQuery.sizeOf(ctx).height * .6).clamp(240.0, 460.0),
+              child: panel(),
+            ),
+          );
+        },
+      );
+    }
+    closed = true;
+    await _loadRecents();
+  }
+
+  // ---- suggestions while typing -----------------------------------------
+
+  /// The filters run here before, newest first, one each, narrowed by what
+  /// is typed.
+  List<MongoRecentQuery> get _suggestions {
+    final typed = _filter.text.replaceAll(RegExp(r'\s'), '').toLowerCase();
+    final seen = <String>{};
+    final out = <MongoRecentQuery>[];
+    for (final r in _recentList) {
+      final f = r.query.filter;
+      if (!seen.add(f)) continue;
+      final flat = f.replaceAll(RegExp(r'\s'), '').toLowerCase();
+      if (typed.isNotEmpty && (flat == typed || !flat.contains(typed))) {
+        continue;
+      }
+      out.add(r);
+      if (out.length == 8) break;
+    }
+    return out;
+  }
+
+  void _focusChanged() {
+    if (_filterFocus.hasFocus) {
+      _suggestionsOff = false;
+      _hi = -1;
+    }
+    _syncSuggestions();
+  }
+
+  void _syncSuggestions() {
+    if (!mounted) return;
+    final show =
+        _filterFocus.hasFocus && !_suggestionsOff && _suggestions.isNotEmpty;
+    if (show && !_suggest.isShowing) {
+      _suggest.show();
+    } else if (!show && _suggest.isShowing) {
+      _suggest.hide();
+    }
+    setState(() {});
+  }
+
+  void _pick(MongoRecentQuery r) {
+    setState(() {
+      _filter.text = r.query.filter;
+      _filter.selection = TextSelection.collapsed(offset: _filter.text.length);
+      _hi = -1;
+      _suggestionsOff = true;
+    });
+    _recheck();
+    _syncSuggestions();
+  }
+
+  KeyEventResult _suggestKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_suggest.isShowing) return KeyEventResult.ignored;
+    final list = _suggestions;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowDown) {
+      setState(() => _hi = (_hi + 1).clamp(0, list.length - 1));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp) {
+      setState(() => _hi = (_hi - 1).clamp(-1, list.length - 1));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.escape) {
+      _suggestionsOff = true;
+      _syncSuggestions();
+      return KeyEventResult.handled;
+    }
+    if ((k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.tab) &&
+        _hi >= 0 &&
+        _hi < list.length) {
+      _pick(list[_hi]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   // ---- editing ----------------------------------------------------------
@@ -744,18 +963,27 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       String name,
       String label,
       TextEditingController c,
-      String hint,
-    ) => Column(
+      String hint, {
+      FocusNode? focus,
+    }) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TuiField(
           label: label,
           controller: c,
           hint: hint,
+          focusNode: focus,
           autocorrect: false,
           enableSuggestions: false,
           errorText: _problems[name]?.toString(),
-          onChanged: (_) => _recheck(),
+          onChanged: (_) {
+            _recheck();
+            if (focus != null) {
+              _suggestionsOff = false;
+              _hi = -1;
+              _syncSuggestions();
+            }
+          },
           onSubmitted: (_) => _findNow(),
         ),
         if (_problems[name] != null && name != 'skip')
@@ -771,12 +999,86 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 22),
+                child: Tooltip(
+                  message: 'History and favorites',
+                  child: TuiButton(
+                    key: const ValueKey('mongo-history'),
+                    label: '◷ ▾',
+                    logName: 'Mongo history',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _openHistory,
+                  ),
+                ),
+              ),
               Expanded(
-                child: field(
-                  'filter',
-                  'Filter',
-                  _filter,
-                  '{ "status": "pending" }',
+                child: OverlayPortal(
+                  controller: _suggest,
+                  overlayChildBuilder: (_) {
+                    final narrow = MediaQuery.sizeOf(context).width < 600;
+                    if (narrow) {
+                      // On a phone the list takes the screen's width and
+                      // stands on the field, above the keyboard.
+                      final box =
+                          _filterKey.currentContext?.findRenderObject()
+                              as RenderBox?;
+                      final top = box == null || !box.attached
+                          ? 0.0
+                          : box.localToGlobal(Offset.zero).dy;
+                      return Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: MediaQuery.sizeOf(context).height - top,
+                        child: MongoSuggestionList(
+                          items: _suggestions,
+                          highlighted: _hi,
+                          onPick: _pick,
+                          now: DateTime.now(),
+                          preview: false,
+                          maxWidth: double.infinity,
+                        ),
+                      );
+                    }
+                    return CompositedTransformFollower(
+                      link: _filterLink,
+                      showWhenUnlinked: false,
+                      targetAnchor: Alignment.bottomLeft,
+                      followerAnchor: Alignment.topLeft,
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: MongoSuggestionList(
+                          items: _suggestions,
+                          highlighted: _hi,
+                          onPick: _pick,
+                          now: DateTime.now(),
+                          maxWidth: _filterWidth,
+                        ),
+                      ),
+                    );
+                  },
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      _filterWidth = box.maxWidth;
+                      return CompositedTransformTarget(
+                        link: _filterLink,
+                        child: KeyedSubtree(
+                          key: _filterKey,
+                          child: Focus(
+                            canRequestFocus: false,
+                            onKeyEvent: _suggestKey,
+                            child: field(
+                              'filter',
+                              'Filter',
+                              _filter,
+                              '{ "status": "pending" }',
+                              focus: _filterFocus,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
               Padding(
