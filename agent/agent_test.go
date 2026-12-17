@@ -67,6 +67,9 @@ func newRig(t *testing.T, extra ...string) *rig {
 	r.env = append(append(r.baseEnv(h),
 		"FAKE_CLAUDE_STATE="+r.state,
 		"JEANSH_AGENT_LINGER=300ms",
+		// Never into the machine's own tmux server: a test's relay lives
+		// where it was started unless a test asks otherwise.
+		"JEANSH_AGENT_VIA=direct",
 	), extra...)
 	t.Cleanup(func() {
 		var l struct {

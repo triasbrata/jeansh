@@ -515,6 +515,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String tabId, {
     String? permissionMode,
     bool fork = false,
+    String? via,
   }) {
     // One start of a tab at a time: a second `start` that finds the first
     // still setting the agent up is refused by the host.
@@ -525,6 +526,7 @@ class AgentWorkspaces extends ChangeNotifier {
           tabId,
           permissionMode: permissionMode,
           fork: fork,
+          via: via,
         ).whenComplete(() {
           // A block: a returned future would make this wait for itself.
           _starting.remove(key);
@@ -538,6 +540,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String tabId, {
     String? permissionMode,
     bool fork = false,
+    String? via,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.projectOfTab(tabId);
@@ -552,6 +555,7 @@ class AgentWorkspaces extends ChangeNotifier {
       permissionMode: _mode(permissionMode ?? tab.permission),
       resume: tab.session,
       fork: fork,
+      via: via,
     );
     // Already running or sleeping stays as it is: start is a no-op then.
     _states = {

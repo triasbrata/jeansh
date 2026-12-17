@@ -88,12 +88,15 @@ class AgentCommands {
     String? permissionMode,
     String? resume,
     bool fork = false,
+    String? via,
   }) =>
       '$program start --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --cwd ${agentQuote(cwd)} --name ${agentQuote(name)}'
       '${model == null || model.isEmpty ? '' : ' --model ${agentQuote(model)}'}'
       '${permissionMode == null || permissionMode.isEmpty ? '' : ' --permission-mode ${agentQuote(permissionMode)}'}'
       '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}'
+      // Where the relay is started from (see jeansh-agent's `--via`).
+      '${via == null || via.isEmpty ? '' : ' --via ${agentQuote(via)}'}'
       // A copy of a session that runs elsewhere, under an id of its own.
       '${fork ? ' -- --fork-session' : ''}';
 
@@ -282,6 +285,7 @@ class AgentCli {
     String? permissionMode,
     String? resume,
     bool fork = false,
+    String? via,
   }) async {
     final v = _json(
       await _run(
@@ -294,6 +298,7 @@ class AgentCli {
           permissionMode: permissionMode,
           resume: resume,
           fork: fork,
+          via: via,
         ),
       ),
     );

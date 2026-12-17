@@ -31,6 +31,7 @@ func cmdStart(args []string) int {
 	perm := fs.String("permission-mode", "", "")
 	resume := fs.String("resume", "", "")
 	idle := fs.String("idle", "", "")
+	via := fs.String("via", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "start: %v", err)
 	}
@@ -111,20 +112,29 @@ func cmdStart(args []string) int {
 	}
 	defer errf.Close()
 	var cmd *exec.Cmd
-	for _, attr := range daemonAttrs() {
-		cmd = exec.Command(self, sargs...)
-		cmd.Dir = dir
-		cmd.Stdout, cmd.Stderr = errf, errf
-		cmd.SysProcAttr = attr
-		if err = cmd.Start(); err == nil {
-			break
+	var exited <-chan struct{}
+	if tmux := findTmux(); launchVia(hostOS(), viaMode(*via), tmuxServerUp(tmux)) == viaTmux {
+		if gone, terr := startInTmux(tmux, dir, *ws, *tab, self, sargs); terr == nil {
+			exited = gone
 		}
 	}
-	if err != nil {
-		return fail(1, "start: %v", err)
+	if exited == nil {
+		for _, attr := range daemonAttrs() {
+			cmd = exec.Command(self, sargs...)
+			cmd.Dir = dir
+			cmd.Stdout, cmd.Stderr = errf, errf
+			cmd.SysProcAttr = attr
+			if err = cmd.Start(); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			return fail(1, "start: %v", err)
+		}
+		done := make(chan struct{})
+		go func() { cmd.Wait(); close(done) }()
+		exited = done
 	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
 
 	deadline := time.After(20 * time.Second)
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -133,7 +143,9 @@ func cmdStart(args []string) int {
 		select {
 		case <-tick.C:
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-				cmd.Process.Release()
+				if cmd != nil {
+					cmd.Process.Release()
+				}
 				return printJSON(map[string]any{"session_id": sid, "agent": agent})
 			}
 		case <-exited:

@@ -164,3 +164,15 @@ in order, also when the message arrived while claude was still going down. A
 failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
 exits; `start` without `--resume` then resumes the session from meta.
+
+## Where the relay starts (macOS and the Keychain)
+
+macOS keeps Claude Code's sign-in in the login Keychain, which follows the
+security session. A relay started from an SSH login (detached, ppid 1) cannot
+read it: its claude says "Not logged in" where the same claude in the user's own
+tmux is signed in. So `start` runs `_serve` as a session of the running tmux
+server (`tmux new-session -d -s jeansh-relay-<ws>-<tab>`) when `--via` /
+`JEANSH_AGENT_VIA` says `tmux`, or, by default (`auto`), on macOS when a tmux
+server is up. With no server, on other systems, or with `--via direct`, the relay
+is started as before. Only `JEANSH_*`, `CLAUDE_CONFIG_DIR`, `PATH` and `HOME` are
+passed on, never a secret.
