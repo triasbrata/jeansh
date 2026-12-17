@@ -381,7 +381,7 @@ class _Chip extends StatelessWidget {
         type: MaterialType.transparency,
         // The chip opens its preview; the ✕ beside it only takes it out.
         child: InkWell(
-          onTap: item.onOpen,
+          onTap: () {},
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
