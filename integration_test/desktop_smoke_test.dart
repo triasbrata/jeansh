@@ -6018,8 +6018,24 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await adeSend(tester, 'NOLOGIN');
+      Future<String> relayPid() async => (await adeSh(
+        '$adeHome/.local/share/jeansh/jeansh-agent list | '
+        '''grep -o '"pid": *[0-9]*' | head -1''',
+      )).trim();
       final card = find.byKey(const ValueKey('login-card'));
+      final before = await relayPid();
+      expect(before, isNotEmpty);
+      // The first "Not logged in" is not the card: the app starts the relay
+      // again (from tmux where the host has one, the same way where it has
+      // not) in case it only lacked the Keychain's session.
+      await adeSend(tester, 'NOLOGIN');
+      await _until(tester, () async {
+        final now = await relayPid();
+        return now.isNotEmpty && now != before;
+      }, 'the relay to be started again after the first Not logged in');
+      expect(card, findsNothing, reason: 'no card for the first one');
+      // Still signed out after that: now the card.
+      await adeSend(tester, 'NOLOGIN');
       await adeWait(tester, card, 'the sign-in card');
       expect(find.textContaining("Claude isn't signed in on"), findsOneWidget);
       expect(find.textContaining('Not logged in'), findsNothing);
