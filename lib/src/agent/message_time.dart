@@ -1,5 +1,5 @@
-// How a message's time is written in an agent's conversation: `16:46` beside
-// it, the whole of it in its tooltip, and a divider between days.
+// How a message's time is written in an agent's conversation: how long ago
+// under it, the whole of it in its tooltip, and a divider between days.
 
 const _weekdays = [
   'Monday',
@@ -26,12 +26,6 @@ const _months = [
 ];
 
 String _two(int n) => n.toString().padLeft(2, '0');
-
-/// `16:46`, local.
-String clock(DateTime at) {
-  final t = at.toLocal();
-  return '${_two(t.hour)}:${_two(t.minute)}';
-}
 
 /// The calendar day of [at], local, as a date with no time.
 DateTime dayOf(DateTime at) {
@@ -60,21 +54,35 @@ String dayLabel(DateTime at, DateTime now) {
   return '$name, ${day.day} $month$year';
 }
 
-/// `just now`, `5 min ago`, `8 h ago`, `3 d ago`: how long before [now].
-String relative(DateTime at, DateTime now) {
+/// `just now`, `5 minutes ago`, `8 hours ago`, `yesterday`, `3 days ago`: how
+/// long before [now]. Under a day it is by the clock; from a day on it is by
+/// the calendar, so 24 h 10 m across midnight is two days, not yesterday.
+String ago(DateTime at, DateTime now) {
   final d = now.difference(at);
   if (d.isNegative || d.inSeconds < 60) return 'just now';
-  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
-  if (d.inHours < 24) return '${d.inHours} h ago';
-  return '${d.inDays} d ago';
+  if (d.inMinutes < 60) {
+    final m = d.inMinutes;
+    return m == 1 ? '1 minute ago' : '$m minutes ago';
+  }
+  if (d.inHours < 24) {
+    final h = d.inHours;
+    return h == 1 ? '1 hour ago' : '$h hours ago';
+  }
+  final days = daysBetween(at.toLocal(), now.toLocal());
+  return days <= 1 ? 'yesterday' : '$days days ago';
 }
 
-/// `Thursday, 17 December 2026 · 16:46:12 · 8 h ago`: the tooltip.
-String fullTime(DateTime at, DateTime now) {
+/// `Thursday, 17 December 2026`: a day written out, for a divider's tooltip.
+String fullDate(DateTime at) {
   final t = at.toLocal();
   return '${_weekdays[t.weekday - 1]}, ${t.day} ${_months[t.month - 1]} '
-      '${t.year} · ${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)} · '
-      '${relative(at, now)}';
+      '${t.year}';
+}
+
+/// `Thursday, 17 December 2026 · 16:46:12`: the tooltip of a message's time.
+String fullTime(DateTime at) {
+  final t = at.toLocal();
+  return '${fullDate(at)} · ${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
 }
 
 /// The time in a record's `timestamp` or `ts`: ISO 8601, null for anything

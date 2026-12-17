@@ -7155,41 +7155,24 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      final clock = RegExp(r'^\d\d:\d\d$');
+      final ago = RegExp(r'^(just now|\d+ (minute|hour)s? ago)$');
       final times = find.byWidgetPredicate(
-        (w) => w is TuiText && clock.hasMatch(w.data),
+        (w) => w is TuiText && ago.hasMatch(w.data),
       );
-      // The message sent and the answer to it, each with a time.
+      // The message sent and the answer to it, each with how long ago.
       await adeWait(tester, times, 'a time under a message');
       expect(times.evaluate().length, greaterThanOrEqualTo(2));
-      final now = DateTime.now();
-      final shown = tester.widget<TuiText>(times.first).data;
-      expect(
-        shown,
-        matches(r'^\d\d:\d\d$'),
-      );
-      expect(
-        (int.parse(shown.substring(0, 2)) - now.hour).abs() <= 1 ||
-            now.hour == 0 ||
-            now.hour == 23,
-        isTrue,
-        reason: 'the local time, not UTC: $shown at ${now.hour}',
-      );
       expect(find.byType(DaySeparator), findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(times.first));
       await tester.pump(const Duration(seconds: 2));
+      final day = RegExp(r'^\w+day, \d+ \w+ \d{4} · \d\d:\d\d:\d\d$');
       expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Text &&
-              RegExp(
-                r'^\w+day, \d+ \w+ \d{4} · \d\d:\d\d:\d\d · (just now|\d+ min ago)$',
-              ).hasMatch(w.data ?? ''),
-        ),
+        find.byWidgetPredicate((w) => w is Text && day.hasMatch(w.data ?? '')),
         findsOneWidget,
+        reason: 'the tooltip is the time itself, with no "ago"',
       );
     },
   );

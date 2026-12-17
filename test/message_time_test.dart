@@ -4,14 +4,6 @@ import 'package:sshbox/src/agent/message_time.dart';
 void main() {
   final now = DateTime(2026, 12, 18, 12, 0, 0);
 
-  test('the clock is local, two digits', () {
-    expect(clock(DateTime(2026, 12, 17, 9, 5)), '09:05');
-    expect(clock(DateTime(2026, 12, 17, 16, 46, 12)), '16:46');
-    // A UTC time is shown as the local one.
-    final utc = DateTime(2026, 12, 17, 16, 46).toUtc();
-    expect(clock(utc), '16:46');
-  });
-
   test('a day is Today, Yesterday, then the date; the year only when it is '
       'not this year', () {
     expect(dayLabel(DateTime(2026, 12, 18, 0, 1), now), 'Today');
@@ -37,26 +29,64 @@ void main() {
     expect(daysBetween(late, early), 1);
   });
 
-  test('the full time has the weekday, the date, seconds and how long ago', () {
-    expect(
-      fullTime(
-        DateTime(2026, 12, 17, 16, 46, 12),
-        DateTime(2026, 12, 18, 0, 50),
-      ),
-      'Thursday, 17 December 2026 · 16:46:12 · 8 h ago',
-    );
-  });
+  test(
+    'the tooltip is the weekday, date and time with seconds; a divider\'s is '
+    'the date',
+    () {
+      expect(
+        fullTime(DateTime(2026, 12, 17, 16, 46, 12)),
+        'Thursday, 17 December 2026 · 16:46:12',
+      );
+      expect(
+        fullTime(DateTime(2026, 1, 2, 9, 5, 7)),
+        'Friday, 2 January 2026 · 09:05:07',
+      );
+      expect(
+        fullDate(DateTime(2026, 12, 17, 23, 59)),
+        'Thursday, 17 December 2026',
+      );
+      // A UTC time is written as the local one.
+      expect(
+        fullTime(DateTime(2026, 12, 17, 16, 46, 12).toUtc()),
+        'Thursday, 17 December 2026 · 16:46:12',
+      );
+    },
+  );
 
-  test('how long ago', () {
+  test('how long ago, in words', () {
     final at = DateTime(2026, 12, 18, 11, 0);
-    expect(relative(at, at.add(const Duration(seconds: 20))), 'just now');
-    expect(relative(at, at.add(const Duration(minutes: 5))), '5 min ago');
+    String at_(Duration d) => ago(at, at.add(d));
+    expect(at_(Duration.zero), 'just now');
+    expect(at_(const Duration(seconds: 59)), 'just now');
+    expect(at_(const Duration(seconds: 60)), '1 minute ago');
+    expect(at_(const Duration(minutes: 5)), '5 minutes ago');
+    expect(at_(const Duration(minutes: 59, seconds: 59)), '59 minutes ago');
+    expect(at_(const Duration(hours: 1)), '1 hour ago');
+    expect(at_(const Duration(hours: 8, minutes: 59)), '8 hours ago');
+    expect(at_(const Duration(hours: 23, minutes: 59)), '23 hours ago');
+    expect(ago(at, at.subtract(const Duration(minutes: 1))), 'just now');
+    // From a day on it is by the calendar.
     expect(
-      relative(at, at.add(const Duration(hours: 8, minutes: 59))),
-      '8 h ago',
+      ago(DateTime(2026, 12, 17, 11), DateTime(2026, 12, 18, 12)),
+      'yesterday',
     );
-    expect(relative(at, at.add(const Duration(days: 3))), '3 d ago');
-    expect(relative(at, at.subtract(const Duration(minutes: 1))), 'just now');
+    expect(
+      ago(DateTime(2026, 12, 17, 0, 5), DateTime(2026, 12, 18, 23, 0)),
+      'yesterday',
+    );
+    expect(
+      ago(DateTime(2026, 12, 16, 23, 55), DateTime(2026, 12, 18, 0, 5)),
+      '2 days ago',
+      reason: '24 h 10 m, but two calendar days',
+    );
+    expect(
+      ago(DateTime(2026, 12, 15, 9), DateTime(2026, 12, 18, 12)),
+      '3 days ago',
+    );
+    expect(
+      ago(DateTime(2025, 12, 18, 9), DateTime(2026, 12, 18, 12)),
+      '365 days ago',
+    );
   });
 
   test('only an ISO time is a time', () {

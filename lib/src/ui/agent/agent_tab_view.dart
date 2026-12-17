@@ -702,6 +702,7 @@ class _AgentTabViewState extends State<AgentTabView> {
           DaySeparator(
             key: ValueKey('day-${day.year}-${day.month}-${day.day}'),
             label: dayLabel(day, messageNow()),
+            tooltip: fullDate(day),
           ),
         child,
         if (at != null)

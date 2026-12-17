@@ -544,25 +544,55 @@ class MentionList extends StatelessWidget {
   }
 }
 
-/// A message's time, small and muted: `16:46`, and on a hover (a long press on
-/// a phone) the whole of it, `Thursday, 17 December 2026 · 16:46:12 · 8 h ago`.
-class MessageTime extends StatelessWidget {
+/// A message's time, small and muted, as how long ago it was: `just now`,
+/// `5 minutes ago`, `yesterday`. It goes on by itself, a minute at a time. A
+/// hover (a long press on a phone) gives the time itself, `Thursday, 17
+/// December 2026 · 16:46:12`.
+class MessageTime extends StatefulWidget {
   const MessageTime({super.key, required this.at});
 
   final DateTime at;
 
   @override
+  State<MessageTime> createState() => _MessageTimeState();
+}
+
+class _MessageTimeState extends State<MessageTime> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => TuiTooltip(
-    message: fullTime(at, messageNow()),
-    child: TuiText(clock(at), tone: TuiTextTone.dim, size: 10),
+    message: fullTime(widget.at),
+    child: TuiText(
+      ago(widget.at, messageNow()),
+      tone: TuiTextTone.dim,
+      size: 10,
+    ),
   );
 }
 
 /// The divider between days: a rule with the day centred on it.
 class DaySeparator extends StatelessWidget {
-  const DaySeparator({super.key, required this.label});
+  const DaySeparator({super.key, required this.label, this.tooltip});
 
   final String label;
+
+  /// The day written out, on a hover.
+  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -574,7 +604,10 @@ class DaySeparator extends StatelessWidget {
           Expanded(child: Divider(height: 1, color: p.border)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: TuiText(label, tone: TuiTextTone.dim, size: 11),
+            child: TuiTooltip(
+              message: tooltip ?? '',
+              child: TuiText(label, tone: TuiTextTone.dim, size: 11),
+            ),
           ),
           Expanded(child: Divider(height: 1, color: p.border)),
         ],

@@ -779,20 +779,20 @@ void main() {
       },
     });
 
-    testWidgets('a message has its time under it, at the right for the user\'s '
-        'and the left for Claude\'s; a hover says the whole of it', (
-      tester,
-    ) async {
+    testWidgets('a message has how long ago under it, at the right for the '
+        'user\'s and the left for Claude\'s; a hover gives the time itself, '
+        'and it goes on by a minute\'s tick', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
-      said(wire, DateTime(2026, 12, 17, 16, 46, 12), 'is it done?');
-      answer(wire, DateTime(2026, 12, 17, 16, 47, 3), 'nearly there');
+      said(wire, DateTime(2026, 12, 17, 11, 46, 12), 'is it done?');
+      answer(wire, DateTime(2026, 12, 18, 11, 56, 3), 'nearly there');
       await tester.pump(const Duration(milliseconds: 200));
-      final mine = find.text('16:46');
-      final hers = find.text('16:47');
+      final mine = find.text('yesterday');
+      final hers = find.text('3 minutes ago');
       expect(mine, findsOneWidget);
       expect(hers, findsOneWidget);
+      expect(find.textContaining('11:4'), findsNothing, reason: 'not HH:mm');
       expect(tester.getCenter(mine).dx, greaterThan(600), reason: 'right');
       expect(tester.getCenter(hers).dx, lessThan(600), reason: 'left');
       expect(
@@ -800,15 +800,26 @@ void main() {
         greaterThan(tester.getBottomLeft(find.text('is it done?')).dy - 2),
         reason: 'under the message',
       );
-      // A hover, as a mouse does it, shows the whole time.
+      // A hover shows the time, with no "ago" in it.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(mine));
       await tester.pump(const Duration(seconds: 2));
       expect(
-        find.text('Thursday, 17 December 2026 · 16:46:12 · 19 h ago'),
+        find.text('Thursday, 17 December 2026 · 11:46:12'),
         findsOneWidget,
       );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 2));
+
+      // A minute on, the words are new.
+      messageNow = () => now.add(const Duration(minutes: 3));
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('3 minutes ago'), findsNothing);
+      expect(find.text('6 minutes ago'), findsOneWidget);
+      messageNow = () => now.add(const Duration(hours: 5));
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('5 hours ago'), findsOneWidget);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -819,12 +830,9 @@ void main() {
       await tester.pumpWidget(_view(chat));
       answer(wire, DateTime(2026, 12, 18, 11, 30, 5), 'hello');
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.longPress(find.text('11:30'));
+      await tester.longPress(find.text('29 minutes ago'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(
-        find.text('Friday, 18 December 2026 · 11:30:05 · 29 min ago'),
-        findsOneWidget,
-      );
+      expect(find.text('Friday, 18 December 2026 · 11:30:05'), findsOneWidget);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -847,6 +855,12 @@ void main() {
       expect(find.text('Yesterday'), findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       expect(find.byType(DaySeparator), findsNWidgets(4));
+      // A divider says the whole date on a hover.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.text('Yesterday')));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Thursday, 17 December 2026'), findsOneWidget);
       // In order, top to bottom.
       double y(String t) => tester.getTopLeft(find.text(t)).dy;
       expect(y('Sun, 14 Dec 2025'), lessThan(y('last year')));
@@ -973,7 +987,7 @@ void main() {
       }
       expect(find.text('an old question'), findsOneWidget);
       expect(find.text('hidden meta'), findsNothing);
-      expect(find.text('08:15'), findsOneWidget);
+      expect(find.text('410 days ago'), findsOneWidget);
       expect(find.text('Mon, 3 Nov 2025'), findsOneWidget);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
