@@ -6304,10 +6304,11 @@ touch '${done.path}'
         timeout: const Duration(seconds: 60),
       );
       expect(await adeSh('cat $adeState/stops.log'), contains('bg6c3f'));
-      expect(
-        _textHas('three tests pass in the old session'),
-        findsWidgets,
-        reason: 'the conversation is still there',
+      await _until(
+        tester,
+        () => _textHas('three tests pass in the old session').evaluate().isNotEmpty,
+        'the conversation, still there once the agent runs here',
+        timeout: const Duration(seconds: 40),
       );
       await adeSend(tester, 'and now here');
       await adeAnswer(tester, 'echo: and now here');
