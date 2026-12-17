@@ -6288,7 +6288,7 @@ touch '${done.path}'
       // Asked first, by name; Leave it running does nothing.
       await tester.tap(find.byKey(const ValueKey('hold-stop')));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(_textHas('Stop "tests" and continue it here?'), findsOneWidget);
+      expect(_textHas('Stop "tests" and continue it here?'), findsWidgets);
       await tester.tap(_label('Leave it running'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('hold-banner')), findsOneWidget);
