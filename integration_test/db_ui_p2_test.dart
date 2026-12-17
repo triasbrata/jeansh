@@ -294,16 +294,31 @@ void main() {
       (w) => w.key.toString().contains('history-card-'),
     );
     expect(cards.evaluate().length, greaterThanOrEqualTo(2));
+    // The card of the pending query, found by what it shows.
+    final pendingCard = find.ancestor(
+      of: find.byWidgetPredicate(
+        (w) =>
+            w is RichText &&
+            w.text.toPlainText().contains('"status": "pending"'),
+      ),
+      matching: cards,
+    );
+    expect(
+      pendingCard.evaluate().length,
+      1,
+      reason:
+          'cards: ${[for (final e in cards.evaluate()) e.widget.key].join(' ')}',
+    );
     // The older card (pending) fills the bar on one tap and does not run.
     final olderRange = range();
-    await tester.ensureVisible(cards.at(1));
+    await tester.ensureVisible(pendingCard);
     await tester.pump(const Duration(milliseconds: 300));
-    await dbTap(tester, cards.at(1), 'the older card');
+    await dbTap(tester, pendingCard, 'the older card');
     expect(typed(), '{"status":"pending"}');
     expect(range(), olderRange, reason: 'one tap only fills');
     // A second tap runs it: thirty pending-or-done documents is a page of 25.
-    await tester.ensureVisible(cards.at(1));
-    await dbTap(tester, cards.at(1), 'the same card');
+    await tester.ensureVisible(pendingCard);
+    await dbTap(tester, pendingCard, 'the same card');
     await dbUntil(tester, () => range().startsWith('1–25'), 'its documents');
     expect(dbOn(find.byKey(const ValueKey('history-title'))), isFalse);
 
