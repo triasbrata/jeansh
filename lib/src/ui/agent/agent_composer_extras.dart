@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
+import '../../agent/message_time.dart';
 import '../composer_chips.dart' show showComposerPopup;
 import '../tui.dart';
 
@@ -539,6 +540,45 @@ class MentionList extends StatelessWidget {
         border: Border.all(color: p.border),
       ),
       child: Material(type: MaterialType.transparency, child: body),
+    );
+  }
+}
+
+/// A message's time, small and muted: `16:46`, and on a hover (a long press on
+/// a phone) the whole of it, `Thursday, 17 December 2026 · 16:46:12 · 8 h ago`.
+class MessageTime extends StatelessWidget {
+  const MessageTime({super.key, required this.at});
+
+  final DateTime at;
+
+  @override
+  Widget build(BuildContext context) => TuiTooltip(
+    message: fullTime(at, messageNow()),
+    child: TuiText(clock(at), tone: TuiTextTone.dim, size: 10),
+  );
+}
+
+/// The divider between days: a rule with the day centred on it.
+class DaySeparator extends StatelessWidget {
+  const DaySeparator({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(child: Divider(height: 1, color: p.border)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: TuiText(label, tone: TuiTextTone.dim, size: 11),
+          ),
+          Expanded(child: Divider(height: 1, color: p.border)),
+        ],
+      ),
     );
   }
 }

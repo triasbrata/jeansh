@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_cli.dart' show AgentCommands;
+import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
@@ -689,6 +690,37 @@ class _AgentTabViewState extends State<AgentTabView> {
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
 
+  /// [child] with the day's divider above it when [day] is set, and a message's
+  /// time under it: at the right for the user's, at the left for Claude's.
+  Widget _timed(ChatEntry e, DateTime? day, Widget child) {
+    final at = e is ChatSaid ? e.at : null;
+    if (day == null && at == null) return child;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (day != null)
+          DaySeparator(
+            key: ValueKey('day-${day.year}-${day.month}-${day.day}'),
+            label: dayLabel(day, messageNow()),
+          ),
+        child,
+        if (at != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Align(
+              alignment: (e as ChatSaid).mine
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              child: MessageTime(
+                key: ValueKey('time-${at.microsecondsSinceEpoch}'),
+                at: at,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   ChatEntry _withoutPictures(ChatEntry e) =>
       e is ChatSaid && e.mine && e.pictures.isNotEmpty
       ? (ChatSaid(e.text, mine: true)
@@ -872,6 +904,18 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final p = TermulThemeData.of(context).palette;
     final entries = chat.entries;
+    // The first message of each day carries the day's divider.
+    final days = List<DateTime?>.filled(entries.length, null);
+    DateTime? lastDay;
+    for (var k = 0; k < entries.length; k++) {
+      final e = entries[k];
+      if (e is! ChatSaid || e.at == null) continue;
+      final d = dayOf(e.at!);
+      if (d != lastDay) {
+        days[k] = d;
+        lastDay = d;
+      }
+    }
     final body = Column(
       children: [
         Expanded(
@@ -886,26 +930,30 @@ class _AgentTabViewState extends State<AgentTabView> {
                 key: identical(entries[i], _target) ? _targetKey : null,
                 color: identical(entries[i], _flash) ? p.selection : null,
                 padding: const EdgeInsets.only(bottom: 10),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: _withSent(
-                    entries[i],
-                    drawAgentEntry(
-                      _linked(_withoutPictures(entries[i])),
-                      onTapLink: _link,
-                      question: (q) => ChatAskCard(
-                        key: ObjectKey(q.ask),
-                        ask: q.ask,
-                        hint: chat.askHint(q.ask),
-                        onAnswer: (ask, answers) =>
-                            chat.answerAsk(ask, answers),
-                        onDecline: chat.declineAsk,
-                      ),
-                      permission: (r) => PermissionCard(
-                        key: ObjectKey(r),
-                        request: r,
-                        onAllow: () => chat.allow(r),
-                        onDeny: () => chat.deny(r),
+                child: _timed(
+                  entries[i],
+                  days[i],
+                  SizedBox(
+                    width: double.infinity,
+                    child: _withSent(
+                      entries[i],
+                      drawAgentEntry(
+                        _linked(_withoutPictures(entries[i])),
+                        onTapLink: _link,
+                        question: (q) => ChatAskCard(
+                          key: ObjectKey(q.ask),
+                          ask: q.ask,
+                          hint: chat.askHint(q.ask),
+                          onAnswer: (ask, answers) =>
+                              chat.answerAsk(ask, answers),
+                          onDecline: chat.declineAsk,
+                        ),
+                        permission: (r) => PermissionCard(
+                          key: ObjectKey(r),
+                          request: r,
+                          onAllow: () => chat.allow(r),
+                          onDeny: () => chat.deny(r),
+                        ),
                       ),
                     ),
                   ),

@@ -4,17 +4,21 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
+import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
+    show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -38,6 +42,13 @@ class _Wire {
       }
     },
     close: () {},
+  );
+
+  /// An event the relay stamped with the time it happened (UTC, as it does).
+  void evAt(DateTime local, Map<String, dynamic> ev) => out.add(
+    utf8.encode(
+      '${jsonEncode({'seq': ++seq, 'ev': ev, 'ts': local.toUtc().toIso8601String()})}\n',
+    ),
   );
 
   void ev(Map<String, dynamic> ev) =>
@@ -744,6 +755,229 @@ void main() {
     expect(find.text('and this one?'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('times, days and commands in the conversation', () {
+    final now = DateTime(2026, 12, 18, 12, 0, 0);
+    setUp(() => messageNow = () => now);
+    tearDown(() => messageNow = DateTime.now);
+
+    void said(_Wire w, DateTime at, String text) => w.evAt(at, {
+      'relay': 'user',
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': text},
+      },
+    });
+    void answer(_Wire w, DateTime at, String text) => w.evAt(at, {
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
+    });
+
+    testWidgets('a message has its time under it, at the right for the user\'s '
+        'and the left for Claude\'s; a hover says the whole of it', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, DateTime(2026, 12, 17, 16, 46, 12), 'is it done?');
+      answer(wire, DateTime(2026, 12, 17, 16, 47, 3), 'nearly there');
+      await tester.pump(const Duration(milliseconds: 200));
+      final mine = find.text('16:46');
+      final hers = find.text('16:47');
+      expect(mine, findsOneWidget);
+      expect(hers, findsOneWidget);
+      expect(tester.getCenter(mine).dx, greaterThan(600), reason: 'right');
+      expect(tester.getCenter(hers).dx, lessThan(600), reason: 'left');
+      expect(
+        tester.getTopLeft(mine).dy,
+        greaterThan(tester.getBottomLeft(find.text('is it done?')).dy - 2),
+        reason: 'under the message',
+      );
+      // A hover, as a mouse does it, shows the whole time.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(mine));
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.text('Thursday, 17 December 2026 · 16:46:12 · 19 h ago'),
+        findsOneWidget,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a long press shows it on a touch screen', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      answer(wire, DateTime(2026, 12, 18, 11, 30, 5), 'hello');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.longPress(find.text('11:30'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('Friday, 18 December 2026 · 11:30:05 · 29 min ago'),
+        findsOneWidget,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a divider opens each day: Today, Yesterday, a date, a date '
+        'with its year; none between two messages of one day, and across '
+        'midnight there is one', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, DateTime(2025, 12, 14, 9, 0), 'last year');
+      answer(wire, DateTime(2025, 12, 14, 9, 1), 'a reply');
+      said(wire, DateTime(2026, 12, 15, 9, 0), 'this year');
+      said(wire, DateTime(2026, 12, 17, 23, 50), 'before midnight');
+      said(wire, DateTime(2026, 12, 18, 0, 10), 'after midnight');
+      answer(wire, DateTime(2026, 12, 18, 0, 11), 'same day');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Sun, 14 Dec 2025'), findsOneWidget);
+      expect(find.text('Tue, 15 Dec'), findsOneWidget);
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.byType(DaySeparator), findsNWidgets(4));
+      // In order, top to bottom.
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
+      expect(y('Sun, 14 Dec 2025'), lessThan(y('last year')));
+      expect(y('last year'), lessThan(y('Tue, 15 Dec')));
+      expect(y('before midnight'), lessThan(y('Today')));
+      expect(y('Today'), lessThan(y('after midnight')));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a message with no time says none, and a day it has none for '
+        'gets no divider', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'from an old log'},
+          ],
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('from an old log'), findsOneWidget);
+      expect(find.byType(MessageTime), findsNothing);
+      expect(find.byType(DaySeparator), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a command Claude Code ran locally is a muted line, its '
+        'caveat is hidden, and what it printed is behind a toggle only when '
+        'there was something', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      final at = DateTime(2026, 12, 18, 11, 0);
+      said(
+        wire,
+        at,
+        '<local-command-caveat>Caveat: the messages below were generated by '
+        'the user while running local commands.</local-command-caveat>',
+      );
+      said(
+        wire,
+        at,
+        '<command-name>/exit</command-name>\n<command-message>exit'
+        '</command-message>\n<command-args></command-args>',
+      );
+      said(
+        wire,
+        at,
+        '<local-command-stdout>(no content)</local-command-stdout>',
+      );
+      said(
+        wire,
+        at,
+        '<command-name>/cost</command-name>\n<command-message>cost'
+        '</command-message>\n<command-args></command-args>',
+      );
+      said(
+        wire,
+        at,
+        '<local-command-stdout>Total cost: \$0.10</local-command-stdout>',
+      );
+      said(wire, at, 'a real message');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('local-command'), findsNothing);
+      expect(find.textContaining('command-name'), findsNothing);
+      expect(find.textContaining('Caveat'), findsNothing);
+      expect(find.text('/exit'), findsOneWidget);
+      expect(find.text('/cost'), findsOneWidget);
+      expect(find.text('a real message'), findsOneWidget);
+      // Only /cost printed anything.
+      expect(find.text('output'), findsOneWidget);
+      expect(find.text('Total cost: \$0.10'), findsNothing);
+      await tester.tap(find.text('output'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('command-output')), findsOneWidget);
+      expect(find.textContaining('Total cost: \$0.10'), findsOneWidget);
+      // Commands and the caveat carry no time of their own; the one real
+      // message does.
+      expect(find.byType(MessageTime), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('history read from the transcript carries its times, and its '
+        'meta lines are left out', (tester) async {
+      _big(tester);
+      final wire = _Wire();
+      final chat = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        sessionId: 'sess',
+        reconnectDelay: const Duration(days: 1),
+        history: (_) async => [
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u1',
+            'timestamp': DateTime(2025, 11, 3, 8, 15).toUtc().toIso8601String(),
+            'message': {'role': 'user', 'content': 'an old question'},
+          }),
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u2',
+            'isMeta': true,
+            'timestamp': DateTime(2025, 11, 3, 8, 16).toUtc().toIso8601String(),
+            'message': {'role': 'user', 'content': 'hidden meta'},
+          }),
+        ],
+      );
+      await chat.connect();
+      wire.relay('attached');
+      wire.relay('live');
+      answer(wire, DateTime(2026, 12, 18, 11, 0), 'live one');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpWidget(_view(chat, reveal: 'u1'));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(find.text('an old question'), findsOneWidget);
+      expect(find.text('hidden meta'), findsNothing);
+      expect(find.text('08:15'), findsOneWidget);
+      expect(find.text('Mon, 3 Nov 2025'), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('attachments: left, previewed, and three at most', () {

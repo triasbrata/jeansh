@@ -83,6 +83,8 @@ import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
+import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
+    show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
@@ -103,6 +105,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_text.dart' show TuiText;
 import 'package:sshbox/src/ui/termul/tui_side_list.dart' show TuiSideList;
 import 'package:sshbox/src/ui/settings_page.dart'
     show
@@ -7141,6 +7144,53 @@ touch '${done.path}'
       expect(text, '@.jeansh/uploads/$name ');
       await adeSend(tester, 'summarize $text');
       await adeAnswer(tester, 'echo: summarize @.jeansh/uploads/$name');
+    },
+  );
+
+  // The relay stamps every event it logs; the conversation shows each
+  // message's time under it and opens the day with a divider.
+  _test(
+    'agent mode: a message shows its time, a divider opens the day, and a '
+    'hover says the whole time',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final clock = RegExp(r'^\d\d:\d\d$');
+      final times = find.byWidgetPredicate(
+        (w) => w is TuiText && clock.hasMatch(w.data),
+      );
+      // The message sent and the answer to it, each with a time.
+      await adeWait(tester, times, 'a time under a message');
+      expect(times.evaluate().length, greaterThanOrEqualTo(2));
+      final now = DateTime.now();
+      final shown = tester.widget<TuiText>(times.first).data;
+      expect(
+        shown,
+        matches(r'^\d\d:\d\d$'),
+      );
+      expect(
+        (int.parse(shown.substring(0, 2)) - now.hour).abs() <= 1 ||
+            now.hour == 0 ||
+            now.hour == 23,
+        isTrue,
+        reason: 'the local time, not UTC: $shown at ${now.hour}',
+      );
+      expect(find.byType(DaySeparator), findsOneWidget);
+      expect(find.text('Today'), findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(times.first));
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              RegExp(
+                r'^\w+day, \d+ \w+ \d{4} · \d\d:\d\d:\d\d · (just now|\d+ min ago)$',
+              ).hasMatch(w.data ?? ''),
+        ),
+        findsOneWidget,
+      );
     },
   );
 

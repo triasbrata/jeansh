@@ -11,6 +11,7 @@ import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
+import 'message_time.dart';
 
 /// Where an Agent mode tab's attach stands.
 enum AgentLink {
@@ -506,15 +507,26 @@ class AgentChat extends ChangeNotifier {
     _eventSeq = seq is int ? seq : 0;
     final ev = decoded['ev'];
     if (ev is! Map<String, dynamic>) return;
+    final before = _entries.length;
     if (ev['relay'] is String) {
       _relay(ev['relay'] as String, ev);
     } else {
       _content(ev);
     }
+    _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
     notifyListeners();
   }
 
   int _eventSeq = 0;
+
+  /// What was said by the event just read is said at [at].
+  void _stamp(int from, DateTime? at) {
+    if (at == null) return;
+    for (var i = from; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (e is ChatSaid) e.at ??= at;
+    }
+  }
 
   void _relay(String kind, Map<String, dynamic> ev) {
     // Only the kind: what a device said is never logged.
@@ -717,9 +729,13 @@ class AgentChat extends ChangeNotifier {
       if (!t.startsWith('{')) continue;
       try {
         final v = jsonDecode(t);
-        if (v is Map<String, dynamic> && v['isSidechain'] != true) {
+        if (v is Map<String, dynamic> &&
+            v['isSidechain'] != true &&
+            v['isMeta'] != true) {
           if (v['type'] == 'user' || v['type'] == 'assistant') {
+            final before = _entries.length;
             _content(v, direct: true, transcript: true);
+            _stamp(before, parseStamp(v['timestamp']));
           }
           final m = v['type'] == 'assistant' ? v['message'] : null;
           final used = m is Map ? m['model'] : null;
@@ -968,6 +984,7 @@ class AgentChat extends ChangeNotifier {
     final content = message['content'];
     if (content is String) {
       if (fromRelay || transcript) {
+        if (_localCommand(content)) return;
         if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
         }
@@ -1005,6 +1022,7 @@ class AgentChat extends ChangeNotifier {
       switch (block['type']) {
         case 'text':
           final t = block['text'];
+          if (t is String && mine && _localCommand(t)) continue;
           if (t is String && t.trim().isNotEmpty && mine) {
             _entries.add(
               ChatSaid(
@@ -1050,6 +1068,29 @@ class AgentChat extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  /// What Claude Code records for a command run in its own terminal is not a
+  /// message of the user's: the caveat it adds is hidden, the command is a
+  /// line of its own, and what it printed goes under it. True for those.
+  bool _localCommand(String text) {
+    if (text.trimLeft().startsWith('<local-command-caveat>')) return true;
+    if (CommandTags.output(text) case final output?) {
+      final last = _entries.lastOrNull;
+      // "(no content)" is a command printing nothing.
+      final shown = output.trim() == '(no content)' ? '' : output;
+      if (last is ChatCommand && last.output == null) {
+        last.output = shown;
+      } else if (shown.isNotEmpty) {
+        _entries.add(ChatNotice(shown));
+      }
+      return true;
+    }
+    if (CommandTags.command(text) case final command?) {
+      _entries.add(ChatCommand(command.name, args: command.args));
+      return true;
+    }
+    return false;
   }
 
   static String _omittedNote(int n) =>
