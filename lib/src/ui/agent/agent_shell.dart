@@ -652,6 +652,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ..addListener(() => _turnWatch(wsId, tabId, chat))
         ..addListener(() => _nameWatch(wsId, tabId, chat))
         ..addListener(() => _bgWatch(wsId, tabId, chat))
+        ..addListener(() => _authWatch(wsId, tabId, chat))
         ..addListener(() => _sessionWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
@@ -802,6 +803,37 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _chats.remove(key)?.dispose();
       await _attach(wsId, tabId, recheck: true);
       _bgSwitching.remove(key);
+    });
+  }
+
+  /// `ws/tab`s whose relay was already moved into the user's tmux server for
+  /// "Not logged in": once, then the sign-in card.
+  final _authRetried = <String>{};
+
+  /// On a Mac the login Keychain follows the security session, which a relay
+  /// detached from an SSH login lacks: its claude says "Not logged in" where
+  /// the same claude in the user's tmux is signed in. Before showing the
+  /// sign-in card the relay is started again from tmux, once.
+  void _authWatch(String wsId, String tabId, AgentChat chat) {
+    final key = '$wsId/$tabId';
+    if (!chat.notSignedIn || !_authRetried.add(key)) return;
+    scheduleMicrotask(() async {
+      if (!mounted || _chats[key] != chat) return;
+      try {
+        await _ws.cli.stop(wsId, tabId);
+      } catch (_) {
+        // Not running any more: the start below begins it.
+      }
+      if (!mounted || _chats[key] != chat) return;
+      _chats.remove(key)?.dispose();
+      try {
+        await _ws.ensureStarted(wsId, tabId, via: 'tmux');
+      } catch (_) {
+        // The attach below says what is wrong.
+      }
+      if (!mounted) return;
+      setState(() {});
+      _openSelected();
     });
   }
 
@@ -1045,6 +1077,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   void _dropChat(String wsId, String tabId) {
     _holdTimers.remove('$wsId/$tabId')?.cancel();
+    _authRetried.remove('$wsId/$tabId');
     _chats.remove('$wsId/$tabId')?.dispose();
   }
 

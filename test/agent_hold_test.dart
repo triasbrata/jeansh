@@ -64,7 +64,8 @@ class _Harness {
   late final AgentWorkspaces ws;
   late final LiveSession session;
   final attached = <String>[];
-  final attach = _Attach();
+  final attaches = <_Attach>[_Attach()];
+  _Attach get attach => attaches.last;
 
   /// Makes the host's `start` fail the way a dropped connection does.
   Object? startThrows;
@@ -120,6 +121,7 @@ class _Harness {
       holdEvery: const Duration(milliseconds: 200),
       chatFor: (wsId, tab, sid) {
         attached.add('$wsId/${tab.id}/$sid');
+        if (attached.length > attaches.length) attaches.add(_Attach());
         return AgentChat(
           open: (_) async => attach.channel,
           ws: wsId,
@@ -297,6 +299,38 @@ void main() {
       ),
       findsWidgets,
     );
+    await _end(tester);
+  });
+
+  testWidgets('"Not logged in" first moves the relay into the tmux server and '
+      'only a second one shows the sign-in card', (tester) async {
+    final h = _Harness();
+    h.host.sessions[_bg]!['live'] = false;
+    await _pump(tester, h);
+    expect(h.attached, hasLength(1));
+    Map<String, dynamic> notIn() => {
+      'type': 'result',
+      'is_error': true,
+      'result': 'Not logged in · Please run /login',
+    };
+    h.attach.banner('attached');
+    h.attach.ev(notIn());
+    h.attach.banner('live');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    final stopAt = h.commands.indexWhere((c) => c.contains(' stop '));
+    final viaAt = h.commands.indexWhere((c) => c.contains("--via 'tmux'"));
+    expect(stopAt, isNonNegative, reason: 'the old relay is stopped first');
+    expect(viaAt, greaterThan(stopAt), reason: 'then started from tmux');
+    expect(_key('login-card'), findsNothing, reason: 'no card yet');
+    expect(h.attached, hasLength(2), reason: 'the tab is attached again');
+    // Signed out in tmux too: the card, and no second try.
+    final before = h.commands.where((c) => c.contains('--via')).length;
+    h.attach.ev(notIn());
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(_key('login-card'), findsOneWidget);
+    expect(h.commands.where((c) => c.contains('--via')).length, before);
     await _end(tester);
   });
 }
