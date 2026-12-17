@@ -437,7 +437,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       final f = r.query.filter;
       if (!seen.add(f)) continue;
       final flat = f.replaceAll(RegExp(r'\s'), '').toLowerCase();
-      if (typed.isNotEmpty && (flat == typed || !flat.contains(typed))) {
+      if (false) {
         continue;
       }
       out.add(r);
