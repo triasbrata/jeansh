@@ -252,6 +252,100 @@ void main() {
     expect(dbOn(dbHas('→ 2 docs')), isFalse);
   });
 
+  // ---- Query history and suggestions (DB-DOC-04) -----------------------------
+  dbTest('Mongo history: what ran is kept per collection, a card fills the '
+      'bar and a second tap runs it; suggestions narrow by the typed text', (
+    tester,
+  ) async {
+    await openMongo(tester, 'orders');
+    final filter = find.descendant(
+      of: find.byWidgetPredicate((w) => w is TuiField && w.label == 'Filter'),
+      matching: find.byType(TextField),
+    );
+    String typed() => (tester.widget<TextField>(filter).controller!.text);
+    String range() =>
+        (find.byKey(const ValueKey('mongo-range')).evaluate().first.widget
+                as Text)
+            .data!;
+    Future<void> find_(String json) async {
+      // A click into the bar first, as a person does: Find had the focus.
+      await tester.tap(filter);
+      await tester.pump(const Duration(milliseconds: 300));
+      await typeInto(tester, filter, json);
+      expect(typed(), json, reason: 'the bar holds what was typed');
+      await dbTap(tester, find.byKey(const ValueKey('mongo-find')), 'find');
+      await dbUntil(
+        tester,
+        () => dbOn(find.byKey(const ValueKey('mongo-range'))),
+        'the documents',
+      );
+    }
+
+    await find_('{"status":"pending"}');
+    await find_('{"n":{"\$gt":50}}');
+    await dbUntil(tester, () => range().startsWith('1–10'), 'ten documents');
+
+    // The panel lists both, newest first, with the collection in its title.
+    await dbTap(tester, find.byKey(const ValueKey('mongo-history')), 'History');
+    expect(dbOn(dbHas('Queries in shop.orders')), isTrue);
+    expect(dbOn(dbHas('just now')), isTrue);
+    expect(dbOn(find.byKey(const ValueKey('history-empty'))), isFalse);
+    final cards = find.byWidgetPredicate(
+      (w) => w is InkWell && w.key.toString().contains('history-card-'),
+    );
+    expect(cards.evaluate().length, greaterThanOrEqualTo(2));
+    // The card of the pending query, found by what it shows.
+    final pendingCard = find.ancestor(
+      of: find.byWidgetPredicate(
+        (w) =>
+            w is RichText &&
+            w.text.toPlainText().contains('"status": "pending"'),
+      ),
+      matching: cards,
+    );
+    expect(
+      pendingCard.evaluate().length,
+      1,
+      reason:
+          'cards: ${[for (final e in cards.evaluate()) e.widget.key].join(' ')}',
+    );
+    // The older card (pending) fills the bar on one tap and does not run.
+    final olderRange = range();
+    await tester.ensureVisible(pendingCard);
+    await tester.pump(const Duration(milliseconds: 300));
+    await dbTap(tester, pendingCard, 'the older card');
+    expect(typed(), '{"status":"pending"}');
+    expect(range(), olderRange, reason: 'one tap only fills');
+    // A second tap runs it: thirty pending-or-done documents is a page of 25.
+    await tester.ensureVisible(pendingCard);
+    await dbTap(tester, pendingCard, 'the same card');
+    await dbUntil(tester, () => range().startsWith('1–25'), 'its documents');
+    expect(dbOn(find.byKey(const ValueKey('history-title'))), isFalse);
+
+    // Suggestions: cleared, the field offers both; typed, it narrows.
+    await tester.tap(filter);
+    await typeInto(tester, filter, '');
+    expect(dbOn(find.byKey(const ValueKey('suggestions'))), isTrue);
+    expect(dbOn(dbHas('{ status: "pending" }', exact: true)), isTrue);
+    expect(dbOn(dbHas('{ n: { \$gt: 50 } }', exact: true)), isTrue);
+    await typeInto(tester, filter, '{"sta');
+    expect(dbOn(dbHas('{ status: "pending" }', exact: true)), isTrue);
+    expect(dbOn(dbHas('{ n: { \$gt: 50 } }', exact: true)), isFalse);
+    await typeInto(tester, filter, 'zzz');
+    expect(dbOn(find.byKey(const ValueKey('suggestions'))), isFalse);
+
+    // Another collection has none of them.
+    await dbTap(
+      tester,
+      find.byKey(const ValueKey('mongo-coll-shop.users')),
+      'the users collection',
+    );
+    await dbTap(tester, find.byKey(const ValueKey('mongo-history')), 'History');
+    expect(dbOn(dbHas('Queries in shop.users')), isTrue);
+    expect(dbOn(find.byKey(const ValueKey('history-empty'))), isTrue);
+    expect(dbOn(dbHas('{ status: "pending" }', exact: true)), isFalse);
+  });
+
   // ---- Redis stream viewer (DB-REDIS-09) -------------------------------------
   dbTest('Redis stream: entries with ID and fields, 100 to a page, paged', (
     tester,
