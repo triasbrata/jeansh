@@ -268,6 +268,9 @@ void main() {
                 as Text)
             .data!;
     Future<void> find_(String json) async {
+      // A click into the bar first, as a person does: Find had the focus.
+      await tester.tap(filter);
+      await tester.pump(const Duration(milliseconds: 300));
       await typeInto(tester, filter, json);
       expect(typed(), json, reason: 'the bar holds what was typed');
       await dbTap(tester, find.byKey(const ValueKey('mongo-find')), 'find');
