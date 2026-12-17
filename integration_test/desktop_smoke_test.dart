@@ -17816,6 +17816,14 @@ touch '${done.path}'
 
       // 0. Help on its own opens only its menu; Escape closes it.
       await help();
+      if (!shown(helpMenu) && !shown(tabMenu)) {
+        // The first real click after the window manager settles can only
+        // activate the window (v1.0.158's gate, run 50123010006, in the
+        // fourth shard-mate of a full run). A second click must open it.
+        // ignore: avoid_print
+        print('one-menu 0: the first click opened nothing, clicking again');
+        await help();
+      }
       check(
         '0',
         shown(helpMenu) && !shown(tabMenu),
