@@ -198,6 +198,9 @@ class AgentChat extends ChangeNotifier {
   // History after a gap: see [_onGap].
   bool _gapped = false;
   bool _replaying = true;
+
+  /// The log's replay is over: what arrives now is as it happens.
+  bool get caughtUp => !_replaying;
   bool _historyDone = true;
   final List<Map<String, dynamic>> _held = [];
 

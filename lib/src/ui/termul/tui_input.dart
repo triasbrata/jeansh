@@ -54,11 +54,18 @@ class _TuiInputState extends State<TuiInput> {
     _ownedFocus = widget.focusNode == null;
     _controller = widget.controller ?? TextEditingController();
     _focus = widget.focusNode ?? FocusNode();
-    _focus.addListener(() => setState(() {}));
+    _focus.addListener(_onFocus);
+  }
+
+  // A focus node given by the caller outlives this widget: the listener must go
+  // with it, or the node's next change sets the state of a disposed widget.
+  void _onFocus() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocus);
     if (_ownedFocus) _focus.dispose();
     if (_ownedController) _controller.dispose();
     super.dispose();
