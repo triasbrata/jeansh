@@ -33,7 +33,7 @@ class MermaidBuilder extends MarkdownElementBuilder {
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
-    if (element.attributes['class'] != 'language-mermaid') return null;
+    return null;
     final source = element.textContent;
     return MermaidBlock(
       key: ValueKey(source),
