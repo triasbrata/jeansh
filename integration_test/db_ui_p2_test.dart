@@ -269,6 +269,7 @@ void main() {
             .data!;
     Future<void> find_(String json) async {
       await typeInto(tester, filter, json);
+      expect(typed(), json, reason: 'the bar holds what was typed');
       await dbTap(tester, find.byKey(const ValueKey('mongo-find')), 'find');
       await dbUntil(
         tester,
