@@ -58,6 +58,8 @@ func run(args []string) int {
 		return cmdImport(rest)
 	case "search":
 		return cmdSearch(rest)
+	case "transcript":
+		return cmdTranscript(rest)
 	case "gitprobe":
 		return cmdGitProbe(rest)
 	case "gitdiff":
@@ -80,7 +82,8 @@ func usage() int {
   list   [--ws W]
   stop   --ws W --tab T
   sleep  --ws W --tab T | --all-idle
-  import list [--cwd P] | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
+  import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
+  transcript --session S [--max BYTES]
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P

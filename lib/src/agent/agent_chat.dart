@@ -30,6 +30,18 @@ enum AgentLink {
 
 typedef AgentOpen = Future<CommandChannel> Function(String command);
 
+/// A Claude session that still runs in the background elsewhere: claude will
+/// not resume it here, so the tab shows its conversation, read only, and says
+/// so, until it finishes or the person chooses what to do.
+class BackgroundHold {
+  const BackgroundHold({required this.session, this.id = '', this.busy = false});
+  final String session;
+
+  /// What `claude stop` takes; empty for a session in a terminal.
+  final String id;
+  final bool busy;
+}
+
 /// What `claude agents`' transcript holds of a session, read when the relay no
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
@@ -51,8 +63,22 @@ class AgentChat extends ChangeNotifier {
     this.sessionId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
+    this.hold,
+    this.holdPoll = const Duration(seconds: 5),
     int lastSeq = 0,
   }) : _lastSeq = lastSeq;
+
+  /// Set when the session runs in the background elsewhere: no attach is
+  /// opened, the transcript is read, and re-read as it grows.
+  final BackgroundHold? hold;
+  final Duration holdPoll;
+  Timer? _holdTimer;
+  int _heldLines = -1;
+
+  /// The relay said claude would not resume the session as it runs in the
+  /// background elsewhere: the tab is to become a held one.
+  bool get bgRefused => _bgRefused;
+  bool _bgRefused = false;
 
   final AgentOpen open;
   final String ws;
@@ -177,6 +203,11 @@ class AgentChat extends ChangeNotifier {
 
   /// Opens the attach, from just after the last seq seen.
   Future<void> connect() async {
+    if (hold != null) {
+      await _loadHeld();
+      _holdTimer ??= Timer.periodic(holdPoll, (_) => unawaited(_loadHeld()));
+      return;
+    }
     if (_disposed || _channel != null) return;
     _retry?.cancel();
     _link = AgentLink.connecting;
@@ -207,6 +238,35 @@ class AgentChat extends ChangeNotifier {
       _channel = null;
       _scheduleRetry();
     }
+  }
+
+  /// The held session's conversation, read from its transcript, again when it
+  /// has grown (the session goes on writing it elsewhere).
+  Future<void> _loadHeld() async {
+    final read = history;
+    final sid = sessionId;
+    _link = AgentLink.closed;
+    if (read == null || sid == null) {
+      notifyListeners();
+      return;
+    }
+    final List<String> lines;
+    try {
+      lines = await read(sid);
+    } catch (_) {
+      return;
+    }
+    if (_disposed || lines.length == _heldLines) return;
+    _heldLines = lines.length;
+    _entries
+      ..clear()
+      ..addAll(_parse(lines));
+    _tools
+      ..clear()
+      ..addEntries([
+        for (final e in _entries.whereType<ChatToolRun>()) MapEntry(e.id, e),
+      ]);
+    notifyListeners();
   }
 
   void _onDone() {
@@ -242,6 +302,7 @@ class AgentChat extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _holdTimer?.cancel();
     _retry?.cancel();
     unawaited(_lines?.cancel());
     _channel?.close();
@@ -439,6 +500,7 @@ class AgentChat extends ChangeNotifier {
     }
     final seq = decoded['seq'];
     if (seq is int && seq > _lastSeq) _lastSeq = seq;
+    _eventSeq = seq is int ? seq : 0;
     final ev = decoded['ev'];
     if (ev is! Map<String, dynamic>) return;
     if (ev['relay'] is String) {
@@ -448,6 +510,8 @@ class AgentChat extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  int _eventSeq = 0;
 
   void _relay(String kind, Map<String, dynamic> ev) {
     // Only the kind: what a device said is never logged.
@@ -474,6 +538,16 @@ class AgentChat extends ChangeNotifier {
         );
         _working = true;
       case 'started':
+        // The log begins with a session that was resumed: it was made
+        // elsewhere (imported), so what was said before is in the transcript
+        // and not here.
+        if (ev['resumed'] == true &&
+            _eventSeq <= 1 &&
+            !_gapped &&
+            history != null &&
+            sessionId != null) {
+          _onGap(ev);
+        }
         _notSignedIn = false;
         _claudePath = ev['claude_path'] as String?;
         _claudeVersion = ev['claude_version'] as String?;
@@ -513,7 +587,8 @@ class AgentChat extends ChangeNotifier {
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
-        _entries.add(ChatNotice('The agent has exited.'));
+        _entries.add(ChatNotice(_exitedText(ev), failed: ev['code'] != 0));
+        if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
         _entries.add(
           ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true),
@@ -534,6 +609,23 @@ class AgentChat extends ChangeNotifier {
       case 'restarted':
         break;
     }
+  }
+
+  /// Why the agent went, in words: never a bare "exited".
+  static String _exitedText(Map<String, dynamic> ev) {
+    if (ev['reason'] == 'running_in_background') {
+      return 'Claude would not resume this session here: it is running in '
+          'the background elsewhere.';
+    }
+    final said = ev['stderr'];
+    final code = ev['code'];
+    if (said is String && said.trim().isNotEmpty) {
+      return 'The agent has exited (code $code): ${said.trim()}';
+    }
+    final signal = ev['signal'];
+    if (signal is String) return 'The agent has exited (signal $signal).';
+    if (code == 0) return 'The agent has exited.';
+    return 'The agent has exited with code $code and said nothing.';
   }
 
   void _onAnswered(Map<String, dynamic> ev) {
@@ -616,6 +708,7 @@ class AgentChat extends ChangeNotifier {
     final savedTools = Map.of(_tools);
     _entries.clear();
     _tools.clear();
+    String? model;
     for (final line in lines) {
       final t = line.trim();
       if (!t.startsWith('{')) continue;
@@ -625,11 +718,19 @@ class AgentChat extends ChangeNotifier {
           if (v['type'] == 'user' || v['type'] == 'assistant') {
             _content(v, direct: true, transcript: true);
           }
+          final m = v['type'] == 'assistant' ? v['message'] : null;
+          final used = m is Map ? m['model'] : null;
+          if (used is String && used.isNotEmpty && !used.startsWith('<')) {
+            model = used;
+          }
         }
       } on FormatException {
         // A half line at the cut.
       }
     }
+    // The model the session last answered with, until Claude says its own: a
+    // tab opened on an old session shows it, not "Session".
+    _modelId ??= model;
     final parsed = List<ChatEntry>.of(_entries);
     _entries
       ..clear()

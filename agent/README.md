@@ -22,6 +22,8 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
 | `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
+| `import status --session S` | `{"found","live","busy","id","state","status","cwd"}`: whether the session is still alive (`claude` refuses to resume one that runs in the background, "running in the background (id)", unless `--fork-session`; pass it to `start` after `--`). `found:false` for a session `claude agents` does not know |
+| `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
 | `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input |
 
 Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
@@ -92,7 +94,7 @@ Relay events in the log: `started` (pid, session_id, resumed — clients clear
 pending asks), `user` (by, message: what a device sent, so the others see it),
 `answered` (request_id, by; `cancelled:true` when Claude cancelled it),
 `session_changed` (expected, actual: init reported another session id; meta is
-updated), `stopping`, `exited` (code, signal), `raw` (a non-JSON line of stdout).
+updated), `stopping`, `exited` (code, signal, and claude's last words as `stderr` and, for a session that runs in the background elsewhere, `reason: "running_in_background"`), `raw` (a non-JSON line of stdout).
 
 Input lines are Claude stream-json input, each checked to be one JSON object.
 Permissions: every control request from Claude goes to all clients; the first

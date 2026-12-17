@@ -51,6 +51,10 @@ class AgentTabContext {
     this.startError,
     this.onRetry,
     this.onChangeFolder,
+    this.onHoldWait,
+    this.onHoldFork,
+    this.onHoldStop,
+    this.holdWaiting = false,
     this.onTypeInTerminal,
     this.openChannel,
     this.files,
@@ -99,6 +103,13 @@ class AgentTabContext {
   final String? startError;
   final VoidCallback? onRetry;
   final VoidCallback? onChangeFolder;
+
+  /// A session that runs in the background elsewhere (the chat's `hold`): what
+  /// the banner's three buttons do, and whether Wait was pressed.
+  final VoidCallback? onHoldWait;
+  final VoidCallback? onHoldFork;
+  final VoidCallback? onHoldStop;
+  final bool holdWaiting;
 
   /// Types [text] into the project's terminal without Enter: what the sign-in
   /// card offers, so a password is only ever typed there.
@@ -787,127 +798,224 @@ class _AgentTabViewState extends State<AgentTabView> {
               chat.restart();
             },
           ),
-        _StatusLine(chat: chat),
-        if (_mentionOpen)
-          MentionList(
-            matches: _mentionMatches,
-            at: _mentionAt,
-            onPick: _pickMention,
-            truncated: _projectFiles?.truncated ?? false,
-            loading: _filesLoading && _projectFiles == null,
-            failed: _projectFiles == null ? _filesError : null,
-          ),
-        AttachStrip(items: _attached, onRemove: _removeAttachment),
-        SlashCommandMenu(
-          controller: _text,
-          commands: chat.slashCommands == null
-              ? const AsyncSnapshot.nothing()
-              : AsyncSnapshot.withData(
-                  ConnectionState.done,
-                  chat.slashCommands!,
-                ),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: p.border)),
+        if (chat.hold != null)
+          _HoldBanner(
+            key: const ValueKey('hold-banner'),
+            name: t.tab.name,
+            hold: chat.hold!,
+            waiting: t.holdWaiting,
+            onWait: t.onHoldWait,
+            onFork: t.onHoldFork,
+            onStop: t.onHoldStop,
+          )
+        else ...[
+          _StatusLine(chat: chat),
+          if (_mentionOpen)
+            MentionList(
+              matches: _mentionMatches,
+              at: _mentionAt,
+              onPick: _pickMention,
+              truncated: _projectFiles?.truncated ?? false,
+              loading: _filesLoading && _projectFiles == null,
+              failed: _projectFiles == null ? _filesError : null,
             ),
-            child: Row(
-              children: [
-                IconButton(
-                  key: const ValueKey('attach-button'),
-                  tooltip: 'Attach a file or picture',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 20,
-                  onPressed: _pickFiles,
-                  icon: const Icon(Icons.add),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: _onMentionKey,
-                    child: Actions(
-                      actions: {
-                        PasteTextIntent: _PasteImageOrText(_pasteImage),
-                      },
-                      child: TuiInput(
-                        controller: _text,
-                        focusNode: _focus,
-                        hint: 'Message ${t.tab.name}…',
-                        onSubmitted: (_) => _send(),
+          AttachStrip(items: _attached, onRemove: _removeAttachment),
+          SlashCommandMenu(
+            controller: _text,
+            commands: chat.slashCommands == null
+                ? const AsyncSnapshot.nothing()
+                : AsyncSnapshot.withData(
+                    ConnectionState.done,
+                    chat.slashCommands!,
+                  ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.border)),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const ValueKey('attach-button'),
+                    tooltip: 'Attach a file or picture',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 20,
+                    onPressed: _pickFiles,
+                    icon: const Icon(Icons.add),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _onMentionKey,
+                      child: Actions(
+                        actions: {
+                          PasteTextIntent: _PasteImageOrText(_pasteImage),
+                        },
+                        child: TuiInput(
+                          controller: _text,
+                          focusNode: _focus,
+                          hint: 'Message ${t.tab.name}…',
+                          onSubmitted: (_) => _send(),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                if (chat.permission != null) ...[
-                  // Claude's mode, changed for every device: live, or for Bypass
-                  // by the relay starting Claude again with --resume.
-                  ModeChip(
-                    mode: chat.permission!,
-                    enabled: chat.canChange,
-                    disabledHint: 'Not attached to the agent.',
-                    onPick: (mode) async {
-                      if (mode == chat.permission) return;
-                      if (mode == ChatPermission.bypass &&
-                          !await confirmBypass(context, restarts: true)) {
-                        return;
-                      }
-                      if (!chat.setPermission(mode) && context.mounted) {
-                        showToast(
-                          context,
-                          'Not changed: not attached to the agent yet.',
-                          type: TuiToastType.warning,
-                        );
-                      }
+                  const SizedBox(width: 8),
+                  if (chat.permission != null) ...[
+                    // Claude's mode, changed for every device: live, or for Bypass
+                    // by the relay starting Claude again with --resume.
+                    ModeChip(
+                      mode: chat.permission!,
+                      enabled: chat.canChange,
+                      disabledHint: 'Not attached to the agent.',
+                      onPick: (mode) async {
+                        if (mode == chat.permission) return;
+                        if (mode == ChatPermission.bypass &&
+                            !await confirmBypass(context, restarts: true)) {
+                          return;
+                        }
+                        if (!chat.setPermission(mode) && context.mounted) {
+                          showToast(
+                            context,
+                            'Not changed: not attached to the agent yet.',
+                            type: TuiToastType.warning,
+                          );
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  InfoChip(
+                    listenable: chat,
+                    onPickModel: (alias) => chat.setModel(alias),
+                    onPickEffort: (level) {
+                      if (level != null) chat.setEffort(level);
+                    },
+                    info: () {
+                      final id = chat.modelId ?? t.tab.model;
+                      return ComposerInfo(
+                        modelId: id,
+                        modelName:
+                            ChatModel.shortName(id) ??
+                            ChatModel.shortName(chat.modelAlias),
+                        modelAlias: chat.modelAlias,
+                        effort: chat.effort,
+                        contextTokens: chat.context?.recounting ?? false
+                            ? null
+                            : chat.context?.tokens,
+                        contextWindow: chat.context?.window,
+                        tokensIn: chat.tokensIn,
+                        tokensOut: chat.tokensOut,
+                        costUsd: chat.costUsd,
+                        limits: chat.quota?.windows ?? const [],
+                        title: t.tab.name,
+                        canPickModel: chat.canChange,
+                        canPickEffort: chat.canChange,
+                      );
                     },
                   ),
                   const SizedBox(width: 8),
+                  TuiButton(
+                    label: 'Send',
+                    logName: 'Agent send',
+                    onPressed: _send,
+                  ),
                 ],
-                InfoChip(
-                  listenable: chat,
-                  onPickModel: (alias) => chat.setModel(alias),
-                  onPickEffort: (level) {
-                    if (level != null) chat.setEffort(level);
-                  },
-                  info: () {
-                    final id = chat.modelId ?? t.tab.model;
-                    return ComposerInfo(
-                      modelId: id,
-                      modelName:
-                          ChatModel.shortName(id) ??
-                          ChatModel.shortName(chat.modelAlias),
-                      modelAlias: chat.modelAlias,
-                      effort: chat.effort,
-                      contextTokens: chat.context?.recounting ?? false
-                          ? null
-                          : chat.context?.tokens,
-                      contextWindow: chat.context?.window,
-                      tokensIn: chat.tokensIn,
-                      tokensOut: chat.tokensOut,
-                      costUsd: chat.costUsd,
-                      limits: chat.quota?.windows ?? const [],
-                      title: t.tab.name,
-                      canPickModel: chat.canChange,
-                      canPickEffort: chat.canChange,
-                    );
-                  },
-                ),
-                const SizedBox(width: 8),
-                TuiButton(
-                  label: 'Send',
-                  logName: 'Agent send',
-                  onPressed: _send,
-                ),
-              ],
+              ),
             ),
           ),
-        ),
+        ],
         ?widget.terminal?.call(context, t),
       ],
     );
     return _dropTarget(body);
+  }
+}
+
+/// "Running in the background elsewhere": a session claude would not resume
+/// here, shown read only with the three things that can be done about it.
+class _HoldBanner extends StatelessWidget {
+  const _HoldBanner({
+    super.key,
+    required this.name,
+    required this.hold,
+    required this.waiting,
+    required this.onWait,
+    required this.onFork,
+    required this.onStop,
+  });
+
+  final String name;
+  final BackgroundHold hold;
+  final bool waiting;
+  final VoidCallback? onWait;
+  final VoidCallback? onFork;
+  final VoidCallback? onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TuiText(
+            hold.busy
+                ? 'Running in the background elsewhere, working now.'
+                : 'Running in the background elsewhere.',
+            bold: true,
+            tone: TuiTextTone.accent,
+          ),
+          const SizedBox(height: 4),
+          TuiText(
+            waiting
+                ? 'Waiting: "$name" opens here when it finishes. What you read '
+                      'above follows it.'
+                : 'You are reading "$name" as it goes; it cannot be typed into '
+                      'from here while it runs there.',
+            tone: TuiTextTone.muted,
+            size: 12,
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TuiButton(
+                key: const ValueKey('hold-wait'),
+                label: waiting
+                    ? 'Waiting…'
+                    : 'Wait — it opens here when it finishes',
+                variant: TuiButtonVariant.ghost,
+                logName: 'Agent hold wait',
+                onPressed: waiting ? null : onWait,
+              ),
+              TuiButton(
+                key: const ValueKey('hold-fork'),
+                label: 'Fork a copy here',
+                variant: TuiButtonVariant.ghost,
+                logName: 'Agent hold fork',
+                onPressed: onFork,
+              ),
+              TuiButton(
+                key: const ValueKey('hold-stop'),
+                label: 'Stop it there and continue here…',
+                variant: TuiButtonVariant.danger,
+                logName: 'Agent hold stop',
+                onPressed: onStop,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 

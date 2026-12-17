@@ -514,6 +514,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String wsId,
     String tabId, {
     String? permissionMode,
+    bool fork = false,
   }) {
     // One start of a tab at a time: a second `start` that finds the first
     // still setting the agent up is refused by the host.
@@ -523,6 +524,7 @@ class AgentWorkspaces extends ChangeNotifier {
           wsId,
           tabId,
           permissionMode: permissionMode,
+          fork: fork,
         ).whenComplete(() {
           // A block: a returned future would make this wait for itself.
           _starting.remove(key);
@@ -535,6 +537,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String wsId,
     String tabId, {
     String? permissionMode,
+    bool fork = false,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.projectOfTab(tabId);
@@ -548,6 +551,7 @@ class AgentWorkspaces extends ChangeNotifier {
       model: tab.model,
       permissionMode: _mode(permissionMode ?? tab.permission),
       resume: tab.session,
+      fork: fork,
     );
     // Already running or sleeping stays as it is: start is a no-op then.
     _states = {
@@ -571,6 +575,24 @@ class AgentWorkspaces extends ChangeNotifier {
       _changed();
     }
     return session;
+  }
+
+  /// Keeps [session] as the Claude session of the tab, for every device: a
+  /// fork of a session that runs elsewhere has an id of its own.
+  Future<bool> setTabSession(String wsId, String tabId, String session) async {
+    final stored = await _mutate(wsId, (w) {
+      final p = w.projectOfTab(tabId);
+      if (p == null) return w;
+      return w.withProject(
+        p.copyWith(
+          tabs: [
+            for (final t in p.tabs)
+              t.id == tabId ? t.copyWith(session: session) : t,
+          ],
+        ),
+      );
+    });
+    return stored != null;
   }
 
   /// `default` is the absence of a flag.
