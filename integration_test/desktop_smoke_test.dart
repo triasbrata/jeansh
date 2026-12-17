@@ -7062,12 +7062,11 @@ touch '${done.path}'
         () => find.byKey(const ValueKey('picture-viewer')).evaluate().isEmpty,
         'the picture viewer to close',
       );
+      // Sent, so the composer's strip is empty and the only chip is the
+      // message's own.
       expect(
-        find.byWidgetPredicate(
-          (w) => w.key is ValueKey && _isChip(w.key),
-        ),
-        findsNothing,
-        reason: 'sent, so the strip is empty',
+        find.byWidgetPredicate((w) => w.key is ValueKey && _isChip(w.key)),
+        findsOneWidget,
       );
     },
   );
