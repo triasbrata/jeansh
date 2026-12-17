@@ -75,6 +75,7 @@ class AgentWorkspaceView extends StatefulWidget {
     @visibleForTesting this.browser,
     @visibleForTesting this.editor,
     this.pollEvery = const Duration(seconds: 5),
+    this.holdEvery = const Duration(seconds: 6),
   });
 
   final LiveSession session;
@@ -92,6 +93,10 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Makes the attach model of a tab; a test's own.
   final AgentChat Function(String wsId, AgentTab tab, String? session)? chatFor;
   final Duration pollEvery;
+
+  /// How often a session held because it runs in the background elsewhere is
+  /// asked whether it still does.
+  final Duration holdEvery;
 
   /// Opens a search channel; the host's by default.
   final AgentSearchOpen? searchOpen;
@@ -508,6 +513,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
     agentLayout.removeListener(_changed);
+    for (final t in _holdTimers.values) {
+      t.cancel();
+    }
     for (final chat in _chats.values) {
       chat.dispose();
     }
@@ -596,13 +604,30 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     });
   }
 
-  Future<void> _attach(String wsId, String tabId, {String? permission}) async {
+  Future<void> _attach(
+    String wsId,
+    String tabId, {
+    String? permission,
+    bool fork = false,
+    bool recheck = false,
+  }) async {
     if (_chats.containsKey('$wsId/$tabId')) return;
     try {
+      // A session that still runs in the background elsewhere is not resumed:
+      // claude refuses, and the tab would say only that the agent exited.
+      if (!fork) {
+        final hold = await _holdOf(wsId, tabId, recheck: recheck);
+        if (!mounted || _chats.containsKey('$wsId/$tabId')) return;
+        if (hold != null) {
+          _enterHold(wsId, tabId, hold);
+          return;
+        }
+      }
       final session = await _ws.ensureStarted(
         wsId,
         tabId,
         permissionMode: permission,
+        fork: fork,
       );
       if (!mounted) return;
       final tab = _ws.workspaces
@@ -619,20 +644,184 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             tab: tabId,
             device: agentDeviceName(),
             sessionId: session,
+            history: _ws.cli.transcript,
             canReconnect: () => widget.session.isConnected,
           );
       _chats['$wsId/$tabId'] = chat
         ..addListener(_changed)
         ..addListener(() => _turnWatch(wsId, tabId, chat))
-        ..addListener(() => _nameWatch(wsId, tabId, chat));
+        ..addListener(() => _nameWatch(wsId, tabId, chat))
+        ..addListener(() => _bgWatch(wsId, tabId, chat))
+        ..addListener(() => _sessionWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
       _startErrors.remove('$wsId/$tabId');
     } on AgentCliException catch (e) {
       _startFailed(wsId, tabId, e.message);
-    } catch (_) {
-      _startFailed(wsId, tabId, 'Could not start the agent on the host.');
+    } catch (e) {
+      // What went wrong, not a bare "could not start".
+      _startFailed(wsId, tabId, 'Could not start the agent on the host: $e');
     }
+  }
+
+  // ---- a session that runs in the background elsewhere ---------------------
+
+  /// `ws/tab`s waiting for the other session to finish (Wait pressed).
+  final _holdWaiting = <String>{};
+  final _holdTimers = <String, Timer>{};
+  final _bgSwitching = <String>{};
+  final _savingSession = <String>{};
+
+  /// The hold for the tab, when its Claude session is alive on the host and no
+  /// agent of this tab runs here; null otherwise or where it cannot be asked.
+  Future<BackgroundHold?> _holdOf(
+    String wsId,
+    String tabId, {
+    bool recheck = false,
+  }) async {
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    final session = tab?.session;
+    if (session == null) return null;
+    if (!recheck) {
+      final state = _ws.stateOf(wsId, tabId);
+      if (state == 'running' || state == 'sleeping') return null;
+    }
+    try {
+      final status = await _ws.cli.sessionStatus(session);
+      if (!status.live) return null;
+      return BackgroundHold(session: session, id: status.id, busy: status.busy);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _enterHold(String wsId, String tabId, BackgroundHold hold) {
+    final key = '$wsId/$tabId';
+    final chat = AgentChat(
+      open: widget.session.openChannel,
+      ws: wsId,
+      tab: tabId,
+      device: agentDeviceName(),
+      sessionId: hold.session,
+      history: _ws.cli.transcript,
+      hold: hold,
+    );
+    _chats[key] = chat..addListener(_changed);
+    _holdTimers[key]?.cancel();
+    _holdTimers[key] = Timer.periodic(
+      widget.holdEvery,
+      (_) => unawaited(_holdTick(wsId, tabId)),
+    );
+    setState(() {});
+    unawaited(chat.connect());
+  }
+
+  void _leaveHold(String key) {
+    _holdTimers.remove(key)?.cancel();
+    _holdWaiting.remove(key);
+    _chats.remove(key)?.dispose();
+  }
+
+  /// The other session finished: the tab becomes a normal agent, resumed.
+  Future<void> _holdTick(String wsId, String tabId) async {
+    final key = '$wsId/$tabId';
+    final held = _chats[key]?.hold;
+    if (held == null || !mounted) return;
+    try {
+      final status = await _ws.cli.sessionStatus(held.session);
+      if (status.live || !mounted || _chats[key]?.hold == null) return;
+    } catch (_) {
+      return;
+    }
+    _leaveHold(key);
+    setState(() {});
+    await _attach(wsId, tabId);
+  }
+
+  void _holdWait(String wsId, String tabId) {
+    setState(() => _holdWaiting.add('$wsId/$tabId'));
+  }
+
+  Future<void> _holdFork(String wsId, String tabId) async {
+    _leaveHold('$wsId/$tabId');
+    setState(() {});
+    await _attach(wsId, tabId, fork: true);
+  }
+
+  Future<void> _holdStop(Workspace w, AgentTab t) async {
+    final key = '${w.id}/${t.id}';
+    final hold = _chats[key]?.hold;
+    if (hold == null) return;
+    final ok = await showTuiConfirmDialog(
+      context,
+      title: 'stop it there',
+      message: 'Stop "${t.name}" and continue it here?',
+      detail:
+          '${hold.id.isEmpty ? 'The session' : 'Session ${hold.id}'} is '
+          '${hold.busy ? 'working right now: stopping it cuts its turn short. ' : 'running in the background: '}'
+          'Stopping it ends that process, and a question it is waiting on is '
+          'lost. The conversation is kept and goes on here.',
+      confirmLabel: hold.busy ? 'Stop it anyway' : 'Stop it',
+      cancelLabel: 'Leave it running',
+    );
+    if (!ok || !mounted) return;
+    try {
+      await _ws.cli.importAdopt(
+        session: hold.session,
+        ws: w.id,
+        tab: t.id,
+        stop: true,
+        force: hold.busy,
+      );
+    } catch (e) {
+      if (mounted) {
+        showToast(context, 'Not stopped: $e', type: TuiToastType.warning);
+      }
+      return;
+    }
+    if (!mounted) return;
+    _leaveHold(key);
+    setState(() {});
+    await _attach(w.id, t.id);
+  }
+
+  /// The relay said claude would not resume the session as it runs in the
+  /// background: the tab turns into a held one, never a bare "exited".
+  void _bgWatch(String wsId, String tabId, AgentChat chat) {
+    final key = '$wsId/$tabId';
+    if (!chat.bgRefused || !_bgSwitching.add(key)) return;
+    scheduleMicrotask(() async {
+      if (_chats[key] != chat) {
+        _bgSwitching.remove(key);
+        return;
+      }
+      _chats.remove(key)?.dispose();
+      await _attach(wsId, tabId, recheck: true);
+      _bgSwitching.remove(key);
+    });
+  }
+
+  /// A copy made of a session that runs elsewhere has a session id of its
+  /// own: kept in the workspace, for every device.
+  void _sessionWatch(String wsId, String tabId, AgentChat chat) {
+    final sid = chat.sessionId;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    if (sid == null || tab == null || tab.session == sid) return;
+    final key = '$wsId/$tabId';
+    if (!_savingSession.add(key)) return;
+    unawaited(
+      _ws
+          .setTabSession(wsId, tabId, sid)
+          .whenComplete(() => _savingSession.remove(key)),
+    );
   }
 
   /// A start the host refused: said in the tab, with Retry and Change
@@ -855,12 +1044,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   void _dropChat(String wsId, String tabId) {
+    _holdTimers.remove('$wsId/$tabId')?.cancel();
     _chats.remove('$wsId/$tabId')?.dispose();
   }
 
   void _dropChats(String wsId) {
     for (final key
         in _chats.keys.where((k) => k.startsWith('$wsId/')).toList()) {
+      _holdTimers.remove(key)?.cancel();
       _chats.remove(key)?.dispose();
     }
   }
@@ -1236,6 +1427,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
                 onRetry: () => _retryStart(ws.id, sel.tab.id),
                 onChangeFolder: () => _changeFolder(ws, sel.project),
+                onHoldWait: () => _holdWait(ws.id, sel.tab.id),
+                onHoldFork: () => _holdFork(ws.id, sel.tab.id),
+                onHoldStop: () => _holdStop(ws, sel.tab),
+                holdWaiting: _holdWaiting.contains('${ws.id}/${sel.tab.id}'),
                 onTypeInTerminal: (text) =>
                     _typeInTerminal(ws.id, sel.project.id, text),
               ),

@@ -13,6 +13,23 @@ class AgentCliException implements Exception {
   String toString() => message;
 }
 
+/// Whether a Claude session is alive on the host: claude refuses to resume one
+/// that runs in the background elsewhere.
+class ClaudeSessionStatus {
+  const ClaudeSessionStatus({
+    this.found = false,
+    this.live = false,
+    this.busy = false,
+    this.id = '',
+  });
+  final bool found;
+  final bool live;
+  final bool busy;
+
+  /// The background id `claude stop` takes; empty for a session in a terminal.
+  final String id;
+}
+
 /// The workspace on the host changed since it was read: reload it.
 class WorkspaceConflict extends AgentCliException {
   const WorkspaceConflict(this.updated)
@@ -70,12 +87,23 @@ class AgentCommands {
     String? model,
     String? permissionMode,
     String? resume,
+    bool fork = false,
   }) =>
       '$program start --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --cwd ${agentQuote(cwd)} --name ${agentQuote(name)}'
       '${model == null || model.isEmpty ? '' : ' --model ${agentQuote(model)}'}'
       '${permissionMode == null || permissionMode.isEmpty ? '' : ' --permission-mode ${agentQuote(permissionMode)}'}'
-      '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}';
+      '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}'
+      // A copy of a session that runs elsewhere, under an id of its own.
+      '${fork ? ' -- --fork-session' : ''}';
+
+  /// The conversation of a Claude session, as the lines of its transcript.
+  static String transcript(String session) =>
+      '$program transcript --session ${agentQuote(session)}';
+
+  /// Whether a Claude session is still alive on the host.
+  static String importStatus(String session) =>
+      '$program import status --session ${agentQuote(session)}';
 
   /// Search of the conversations of this host's agents; [query] after `--`
   /// so a query that starts with a dash is a query.
@@ -110,10 +138,13 @@ class AgentCommands {
     required String ws,
     required String tab,
     String? name,
+    bool stop = false,
+    bool force = false,
   }) =>
       '$program import adopt --session ${agentQuote(session)}'
       ' --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
-      '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}';
+      '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}'
+      '${stop ? ' --stop' : ''}${force ? ' --force' : ''}';
 
   static String attach(String ws, String tab, {int from = 0, String? label}) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
@@ -186,6 +217,8 @@ class AgentCli {
     required String ws,
     required String tab,
     String? name,
+    bool stop = false,
+    bool force = false,
   }) async {
     _json(
       await _run(
@@ -194,9 +227,30 @@ class AgentCli {
           ws: ws,
           tab: tab,
           name: name,
+          stop: stop,
+          force: force,
         ),
       ),
     );
+  }
+
+  /// Whether the Claude session is still alive on the host (never throws for
+  /// a session `claude agents` does not know: it is simply not alive).
+  Future<ClaudeSessionStatus> sessionStatus(String session) async {
+    final v = _json(await _run(AgentCommands.importStatus(session)));
+    return ClaudeSessionStatus(
+      found: v['found'] == true,
+      live: v['live'] == true,
+      busy: v['busy'] == true,
+      id: v['id'] is String ? v['id'] as String : '',
+    );
+  }
+
+  /// The lines of the session's transcript (the conversation only, its tail);
+  /// none for a session with no transcript.
+  Future<List<String>> transcript(String session) async {
+    final out = await _run(AgentCommands.transcript(session));
+    return const LineSplitter().convert(out);
   }
 
   Future<void> delete(String id) async {
@@ -227,6 +281,7 @@ class AgentCli {
     String? model,
     String? permissionMode,
     String? resume,
+    bool fork = false,
   }) async {
     final v = _json(
       await _run(
@@ -238,6 +293,7 @@ class AgentCli {
           model: model,
           permissionMode: permissionMode,
           resume: resume,
+          fork: fork,
         ),
       ),
     );

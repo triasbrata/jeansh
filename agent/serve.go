@@ -344,6 +344,10 @@ func (s *server) startChild(resume bool) error {
 	}
 	cargs = append(cargs, s.extra...)
 
+	var errFrom int64
+	if st, err := s.errf.Stat(); err == nil {
+		errFrom = st.Size()
+	}
 	cmd := exec.Command(s.claude, cargs...)
 	cmd.Dir = m.Cwd
 	// A long-lived sign-in the person saved for this host (claude setup-token):
@@ -401,6 +405,14 @@ func (s *server) startChild(resume bool) error {
 			}
 		}
 		ev["code"] = code
+		// Why it went, in claude's own words, when it said: an exit with no
+		// reason is the thing nobody can act on.
+		if tail := stderrSince(s.errf.Name(), errFrom); tail != "" {
+			ev["stderr"] = tail
+			if reasonBackground(tail) {
+				ev["reason"] = "running_in_background"
+			}
+		}
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
 		s.childAlive = false
@@ -1282,4 +1294,31 @@ func withoutImageData(line []byte) ([]byte, bool) {
 	}
 	out, err := json.Marshal(m)
 	return out, err == nil
+}
+
+// stderrSince reads what claude wrote to its stderr file since [from], its last
+// 600 bytes, trimmed.
+func stderrSince(path string, from int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= from {
+		return ""
+	}
+	start := from
+	if st.Size()-start > 600 {
+		start = st.Size() - 600
+	}
+	b := make([]byte, st.Size()-start)
+	n, _ := f.ReadAt(b, start)
+	return strings.TrimSpace(string(b[:n]))
+}
+
+// reasonBackground: claude refusing to resume a session that still runs as a
+// background session elsewhere.
+func reasonBackground(stderr string) bool {
+	return strings.Contains(stderr, "running in the background")
 }

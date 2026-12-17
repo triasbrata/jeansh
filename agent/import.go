@@ -66,6 +66,8 @@ func cmdImport(args []string) int {
 		return importList(args[1:])
 	case "adopt":
 		return importAdopt(args[1:])
+	case "status":
+		return importStatus(args[1:])
 	}
 	return fail(2, "import: unknown subcommand %q", args[0])
 }
@@ -115,6 +117,31 @@ func importList(args []string) int {
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Cwd < groups[j].Cwd })
 	return printJSON(map[string]any{"groups": groups})
+}
+
+// importStatus says whether a Claude Code session is still alive: what the
+// app asks before it starts a relay on it, since Claude refuses to resume a
+// session that runs in the background elsewhere.
+func importStatus(args []string) int {
+	fs := newFlags("import status")
+	session := fs.String("session", "", "")
+	if err := fs.Parse(args); err != nil {
+		return fail(2, "import status: %v", err)
+	}
+	if !validSession(*session) {
+		return fail(2, "import status: --session is not a session id")
+	}
+	rows, err := listClaudeAgents("")
+	if err != nil {
+		return fail(1, "import status: %v", err)
+	}
+	for _, r := range rows {
+		if r.SessionID == *session {
+			return printJSON(map[string]any{"found": true, "live": r.live(), "busy": r.busy(),
+				"id": r.ID, "state": r.State, "status": r.Status, "cwd": r.Cwd})
+		}
+	}
+	return printJSON(map[string]any{"found": false, "live": false, "busy": false})
 }
 
 // importAdopt resumes a Claude Code session as a jeansh-agent tab. A session

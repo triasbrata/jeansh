@@ -70,6 +70,20 @@ func main() {
 			sid = args[i+1]
 		}
 	}
+	resuming, forking := false, false
+	for _, a := range args {
+		resuming = resuming || a == "--resume"
+		forking = forking || a == "--fork-session"
+	}
+	if resuming && liveElsewhere(sid) {
+		if forking {
+			// A copy of it, under an id of its own.
+			sid = "f0f0f0f0-0000-4000-8000-" + sid[24:]
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: That session is running in the background (%s). Run `claude attach …` or `claude stop …` first to resume it here. Add --fork-session to branch off a copy instead.\n", sid[:8])
+			os.Exit(1)
+		}
+	}
 	initSID := sid
 	if o := os.Getenv("FAKE_CLAUDE_INIT_SID"); o != "" {
 		initSID = o
@@ -411,4 +425,27 @@ func blocksText(blocks []any) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// liveElsewhere says whether the session is listed as still running (the
+// agents file's status idle or busy, state blocked or working): what the real
+// claude refuses to resume without --fork-session.
+func liveElsewhere(session string) bool {
+	b, err := os.ReadFile(os.Getenv("FAKE_CLAUDE_AGENTS"))
+	if err != nil {
+		return false
+	}
+	var rows []map[string]any
+	if json.Unmarshal(b, &rows) != nil {
+		return false
+	}
+	for _, r := range rows {
+		if r["sessionId"] != session {
+			continue
+		}
+		st, _ := r["status"].(string)
+		state, _ := r["state"].(string)
+		return st == "idle" || st == "busy" || state == "blocked" || state == "working"
+	}
+	return false
 }

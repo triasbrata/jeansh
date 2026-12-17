@@ -24,6 +24,11 @@ class FakeAgentHost {
   List<Map<String, dynamic>> importGroups = [];
   final Map<String, String> adoptRefusals = {};
 
+  /// What `import status` answers by Claude session (a missing one is not
+  /// found), and what `transcript` prints: the lines of a transcript.
+  final Map<String, Map<String, dynamic>> sessions = {};
+  final Map<String, List<String>> transcripts = {};
+
   /// The next start fails with this message.
   String? failNextStart;
 
@@ -64,12 +69,30 @@ class FakeAgentHost {
     if (command.endsWith(' import list')) {
       return jsonEncode({'groups': importGroups});
     }
+    final status = RegExp(r"import status --session '([^']+)'").firstMatch(command);
+    if (status != null) {
+      return jsonEncode(
+        sessions[status.group(1)] ??
+            {'found': false, 'live': false, 'busy': false},
+      );
+    }
+    final transcript = RegExp(r"transcript --session '([^']+)'").firstMatch(command);
+    if (transcript != null) {
+      return (transcripts[transcript.group(1)] ?? const []).join('\n');
+    }
     final adopt = RegExp(
       r"import adopt --session '([^']+)' --ws '([^']+)' --tab '([^']+)'",
     ).firstMatch(command);
     if (adopt != null) {
       final refused = adoptRefusals[adopt.group(1)];
       if (refused != null) return jsonEncode({'error': refused});
+      final known = sessions[adopt.group(1)];
+      if (known != null && known['live'] == true) {
+        if (!command.contains('--stop')) {
+          return jsonEncode({'error': 'session is alive', 'live': true});
+        }
+        known['live'] = false;
+      }
       final key = '${adopt.group(2)}/${adopt.group(3)}';
       states.putIfAbsent(key, () => 'running');
       return jsonEncode({'session_id': adopt.group(1), 'agent': key});

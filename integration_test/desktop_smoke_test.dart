@@ -6198,6 +6198,203 @@ touch '${done.path}'
     },
   );
 
+  // ---- an imported session: history, and one that runs elsewhere -----------
+  const impBgRow =
+      '{"id":"bg6c3f","sessionId":"$impB","cwd":"$adeHome/work/imp-media",'
+      '"name":"tests","kind":"background","startedAt":1700000100000,'
+      '"state":"done","status":"idle"}';
+  const impDoneRow =
+      '{"id":"","sessionId":"$impA","cwd":"$adeHome/work/imp-svc",'
+      '"name":"fix login","kind":"interactive","startedAt":1700000200000,'
+      '"state":"done"}';
+
+  /// The import dialog, [ids] picked, into a new workspace [name], to Done.
+  Future<void> impImport(
+    WidgetTester tester,
+    List<String> ids,
+    String name,
+  ) async {
+    await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const ValueKey('import-sessions')));
+    await _until(
+      tester,
+      () => find.byKey(ValueKey('import-session-${ids.first}')).evaluate().isNotEmpty,
+      'the sessions of the host',
+    );
+    for (final id in ids) {
+      await tester.tap(find.byKey(ValueKey('import-session-$id')));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.tap(find.byKey(const ValueKey('import-next')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('import-target-new')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byKey(const ValueKey('import-new-name')), name);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('import-run')));
+    await _until(
+      tester,
+      () => find.byKey(const ValueKey('import-done')).evaluate().isNotEmpty,
+      'the import summary',
+      timeout: const Duration(seconds: 60),
+    );
+    await tester.tap(find.byKey(const ValueKey('import-done')));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Future<void> impTranscripts() => adeTranscript(impB, [
+    (role: 'user', uuid: 'iu1', content: 'run the whole suite'),
+    (
+      role: 'assistant',
+      uuid: 'ia1',
+      content: [
+        {'type': 'text', 'text': 'three tests pass in the old session'},
+      ],
+    ),
+  ]);
+
+  _test(
+    'agent mode: an imported session that runs in the background elsewhere '
+    'shows its history read only with a banner and starts no agent, and Stop '
+    'it there asks, stops it and goes on here',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSh(
+        'mkdir -p $adeHome/work/imp-media && '
+        "printf '%s' '[$impBgRow]' > $adeState/agents.json",
+      );
+      await impTranscripts();
+      await impImport(tester, [impB], 'Held');
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
+        'the banner for a session that runs elsewhere',
+        timeout: const Duration(seconds: 30),
+      );
+      expect(_textHas('three tests pass in the old session'), findsWidgets);
+      expect(_textHas('run the whole suite'), findsWidgets);
+      expect(_label('Running in the background elsewhere.'), findsOneWidget);
+      expect(_label('Fork a copy here'), findsOneWidget);
+      expect(_label('Send'), findsNothing, reason: 'nothing to type into');
+      expect(
+        await adeSh('ls $adeHome/.local/state/jeansh/agents/held 2>&1'),
+        contains('No such file'),
+        reason: 'no relay was started for it',
+      );
+      expect(await adeSh('cat $adeState/stops.log 2>&1'), isNot(contains('bg6c3f')));
+
+      // Asked first, by name; Leave it running does nothing.
+      await tester.tap(find.byKey(const ValueKey('hold-stop')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(_textHas('Stop "tests" and continue it here?'), findsOneWidget);
+      await tester.tap(_label('Leave it running'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('hold-banner')), findsOneWidget);
+      expect(await adeSh('cat $adeState/stops.log 2>&1'), isNot(contains('bg6c3f')));
+
+      await tester.tap(find.byKey(const ValueKey('hold-stop')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(_label('Stop it'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isEmpty,
+        'the banner to go once it was stopped',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(await adeSh('cat $adeState/stops.log'), contains('bg6c3f'));
+      expect(
+        _textHas('three tests pass in the old session'),
+        findsWidgets,
+        reason: 'the conversation is still there',
+      );
+      await adeSend(tester, 'and now here');
+      await adeAnswer(tester, 'echo: and now here');
+    },
+  );
+
+  _test(
+    'agent mode: Fork a copy here branches a session that runs elsewhere into '
+    'an agent of its own, and the tab keeps the copy\'s id',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSh(
+        'mkdir -p $adeHome/work/imp-media && '
+        "printf '%s' '[$impBgRow]' > $adeState/agents.json",
+      );
+      await impTranscripts();
+      await impImport(tester, [impB], 'Forked');
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
+        'the banner',
+        timeout: const Duration(seconds: 30),
+      );
+      await tester.tap(find.byKey(const ValueKey('hold-fork')));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isEmpty,
+        'the copy to open here',
+        timeout: const Duration(seconds: 60),
+      );
+      await adeSend(tester, 'from the copy');
+      await adeAnswer(tester, 'echo: from the copy');
+      await _until(tester, () async {
+        final f = jsonDecode(await adeSh('cat $adeWsDir/forked.json'))
+            as Map<String, dynamic>;
+        return adeAgents(f).any(
+          (a) => '${a['session']}'.startsWith('f0f0f0f0'),
+        );
+      }, "the copy's own session id in the workspace");
+      expect(
+        await adeSh('cat $adeState/stops.log 2>&1'),
+        isNot(contains('bg6c3f')),
+        reason: 'the original was never stopped',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: an imported session that is done resumes, with its history '
+    'from the transcript, and a message is answered',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSh(
+        'mkdir -p $adeHome/work/imp-svc && '
+        "printf '%s' '[$impDoneRow]' > $adeState/agents.json",
+      );
+      await adeTranscript(impA, [
+        (role: 'user', uuid: 'du1', content: 'why does login fail'),
+        (
+          role: 'assistant',
+          uuid: 'da1',
+          content: [
+            {'type': 'text', 'text': 'the cookie had no domain'},
+          ],
+        ),
+      ]);
+      await impImport(tester, [impA], 'Done');
+      await _until(
+        tester,
+        () => _textHas('the cookie had no domain').evaluate().isNotEmpty,
+        'the history of the session, read from its transcript',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(_textHas('why does login fail'), findsWidgets);
+      expect(find.byKey(const ValueKey('hold-banner')), findsNothing);
+      await adeSend(tester, 'thanks');
+      await adeAnswer(tester, 'echo: thanks');
+      expect(
+        _textHas('the cookie had no domain'),
+        findsWidgets,
+        reason: 'the history stays above the new messages',
+      );
+    },
+  );
+
   _test(
     'agent mode: an agent made with Accept edits keeps it in the workspace '
     'file and is started with --permission-mode acceptEdits after a reopen',
@@ -7177,6 +7374,80 @@ touch '${done.path}'
         containsAll([a, b]),
         reason: 'the two imported agents run on this machine',
       );
+    },
+  );
+
+  _test(
+    'local ade: an imported session that runs in the background shows its '
+    'history and a banner, and Stop it there continues it on This machine',
+    skip: ladeSkip ??
+        ((Platform.environment['FAKE_CLAUDE_AGENTS'] ?? '').isEmpty
+            ? "needs the job's FAKE_CLAUDE_AGENTS"
+            : null),
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      final row =
+          '[{"id":"bg6c3f","sessionId":"$impB","cwd":"$ladeHome/ade-proj/alpha",'
+          '"name":"tests","kind":"background","startedAt":1700000100000,'
+          '"state":"done","status":"idle"}]';
+      final dir = Directory('$ladeHome/.claude/projects/local')
+        ..createSync(recursive: true);
+      File('${dir.path}/$impB.jsonl').writeAsStringSync(
+        '${jsonEncode({
+          'type': 'user',
+          'uuid': 'lu1',
+          'message': {'role': 'user', 'content': 'run the whole suite'},
+        })}\n'
+        '${jsonEncode({
+          'type': 'assistant',
+          'uuid': 'la1',
+          'message': {
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'three tests pass in the old session'},
+            ],
+          },
+        })}\n',
+      );
+      await ladeSh("printf '%s' '$row' > \"\${FAKE_CLAUDE_AGENTS}\"");
+      await impImport(tester, [impB], 'Held');
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
+        'the banner on This machine',
+        timeout: const Duration(seconds: 30),
+      );
+      expect(_textHas('three tests pass in the old session'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('hold-stop')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(_label('Stop it'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('hold-banner')).evaluate().isEmpty,
+        'the banner to go once it was stopped',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(
+        await ladeSh('cat "\${FAKE_CLAUDE_STATE}/stops.log"'),
+        contains('bg6c3f'),
+      );
+      await adeSend(tester, 'and now here');
+      await adeAnswer(tester, 'echo: and now here');
     },
   );
 
