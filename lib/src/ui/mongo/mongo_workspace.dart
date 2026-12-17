@@ -413,7 +413,10 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 onPressed: () => Navigator.of(ctx).pop(),
               ),
             ],
-            child: SizedBox(height: 460, child: panel()),
+            child: SizedBox(
+              height: (MediaQuery.sizeOf(ctx).height * .6).clamp(240.0, 460.0),
+              child: panel(),
+            ),
           );
         },
       );

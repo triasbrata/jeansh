@@ -296,10 +296,13 @@ void main() {
     expect(cards.evaluate().length, greaterThanOrEqualTo(2));
     // The older card (pending) fills the bar on one tap and does not run.
     final olderRange = range();
+    await tester.ensureVisible(cards.at(1));
+    await tester.pump(const Duration(milliseconds: 300));
     await dbTap(tester, cards.at(1), 'the older card');
     expect(typed(), '{"status":"pending"}');
     expect(range(), olderRange, reason: 'one tap only fills');
     // A second tap runs it: thirty pending-or-done documents is a page of 25.
+    await tester.ensureVisible(cards.at(1));
     await dbTap(tester, cards.at(1), 'the same card');
     await dbUntil(tester, () => range().startsWith('1–25'), 'its documents');
     expect(dbOn(find.byKey(const ValueKey('history-title'))), isFalse);
