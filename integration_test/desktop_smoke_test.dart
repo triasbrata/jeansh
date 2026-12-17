@@ -7170,7 +7170,9 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 2));
       final day = RegExp(r'^\w+day, \d+ \w+ \d{4} · \d\d:\d\d:\d\d$');
       expect(
-        find.byWidgetPredicate((w) => w is Text && day.hasMatch(w.data ?? '')),
+        find.byWidgetPredicate(
+          (w) => w is RichText && day.hasMatch(w.text.toPlainText()),
+        ),
         findsOneWidget,
         reason: 'the tooltip is the time itself, with no "ago"',
       );
