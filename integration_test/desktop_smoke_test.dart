@@ -7047,8 +7047,18 @@ touch '${done.path}'
         tester,
         'echo: [image image/png ${_onePixelPng.length} bytes]',
       );
-      expect(find.bySemanticsLabel(RegExp('View picture 1')), findsOneWidget,
-          reason: 'the message shows its picture');
+      // The sent message shows its picture as a chip, which opens the viewer.
+      final sent = find.byKey(const ValueKey('attach-picture 1'));
+      expect(sent, findsOneWidget, reason: 'the message shows its picture');
+      await tester.tap(sent);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('picture-viewer')),
+        'the picture viewer',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
       expect(
         find.byWidgetPredicate(
           (w) => w.key is ValueKey && _isChip(w.key),
@@ -7079,6 +7089,21 @@ touch '${done.path}'
         find.byKey(const ValueKey('attach-ade-notes.txt')),
         'the file as a chip',
       );
+      // The chip starts at the composer's left edge, and opens the text.
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('attach-ade-notes.txt'))).dx,
+        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-ade-notes.txt')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('file-preview')),
+        'the file preview',
+      );
+      expect(find.textContaining('the notes', findRichText: true), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('file-preview')), findsNothing);
       final name = (await adeSh('ls $adeHome/work/alpha/.jeansh/uploads')).trim();
       expect(name, matches(r'^[0-9a-z]+-ade-notes\.txt$'));
       expect(

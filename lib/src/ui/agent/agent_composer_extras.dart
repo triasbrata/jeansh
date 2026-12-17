@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
+import '../composer_chips.dart' show showComposerPopup;
 import '../tui.dart';
 
 /// One thing attached to the message being written: a picture that goes as an
@@ -17,11 +21,17 @@ class ComposerAttachment {
     required this.size,
     this.mention,
     this.uploading = false,
+    this.localPath,
   }) : image = null;
 
   final AttachedImage? image;
   final String name;
   final int size;
+
+  /// The file on this device, for a preview of its text; and where it was put
+  /// on the host, relative to the project, once it is there.
+  String? localPath;
+  String? remotePath;
 
   /// The `@path` the file is named by in the text; null while it goes up.
   String? mention;
@@ -30,36 +40,332 @@ class ComposerAttachment {
   bool get isPicture => image != null;
 }
 
-/// The attachments above the box: a thumbnail for a picture, a name and size
-/// for a file, each with a button to take it out.
-class AttachStrip extends StatelessWidget {
-  const AttachStrip({super.key, required this.items, required this.onRemove});
+/// One chip in a strip: a composer attachment, or one in a sent message.
+class AttachItem {
+  const AttachItem({
+    required this.name,
+    required this.subtitle,
+    required this.onOpen,
+    this.thumb,
+    this.onRemove,
+    this.uploading = false,
+  });
 
-  final List<ComposerAttachment> items;
-  final ValueChanged<ComposerAttachment> onRemove;
+  final String name;
+
+  /// `1.5 KB`, or `1.5 KB · txt file` in the list.
+  final String subtitle;
+  final Uint8List? thumb;
+  final VoidCallback onOpen;
+
+  /// Null in a sent message, which cannot be taken back.
+  final VoidCallback? onRemove;
+  final bool uploading;
+}
+
+/// The most chips a strip shows; the rest are behind "+N more".
+const attachShown = 3;
+
+/// The attachments of a message, from the left (or the right for a sent one):
+/// up to [attachShown] chips, then "+N more" that opens the rest as a list.
+/// Rows of the list are as clickable as the chips, and what is taken out of it
+/// shows at once in the strip.
+class AttachStrip extends StatelessWidget {
+  const AttachStrip({
+    super.key,
+    required this.items,
+    this.changes,
+    this.alignment = Alignment.centerLeft,
+    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 0),
+  });
+
+  /// Read again on each [changes], since the list is open in a route of its
+  /// own while an item is taken out.
+  final List<AttachItem> Function() items;
+  final Listenable? changes;
+  final Alignment alignment;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: changes ?? _never,
+    builder: (context, _) {
+      final all = items();
+      if (all.isEmpty) return const SizedBox.shrink();
+      final more = all.length - attachShown;
+      return Padding(
+        padding: padding,
+        // From the edge of the composer, as the + button is, row after row; a
+        // Wrap alone is as narrow as its chips and is centred by its column.
+        child: Align(
+          alignment: alignment,
+          child: Wrap(
+            alignment: alignment == Alignment.centerRight
+                ? WrapAlignment.end
+                : WrapAlignment.start,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final item in all.take(attachShown)) _Chip(item: item),
+              if (more > 0)
+                Builder(
+                  builder: (chipContext) => _MoreChip(
+                    count: more,
+                    onTap: () => unawaited(
+                      showAttachmentList(
+                        context,
+                        anchor: chipContext,
+                        rest: () => items().skip(attachShown).toList(),
+                        changes: changes,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+final _never = ValueNotifier<int>(0);
+
+class _MoreChip extends StatelessWidget {
+  const _MoreChip({required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      button: true,
+      label: '$count more attachments',
+      excludeSemantics: true,
+      child: InkWell(
+        key: const ValueKey('attach-more'),
+        hoverColor: p.selection,
+        onTap: onTap,
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: p.panel,
+            border: Border.all(color: p.border),
+          ),
+          child: TuiText('+$count more', size: 12),
+        ),
+      ),
+    );
+  }
+}
+
+/// The attachments past the third, as the composer's Mode menu draws its
+/// choices: its panel, a small heading, and a row each — a thumbnail or an
+/// icon, the name, a line under it and a ✕. A popup over [anchor] on a window,
+/// a bottom sheet on a phone. ↑ ↓ move, Enter opens the one marked, Esc
+/// closes; it closes by itself when nothing is left past the third.
+Future<void> showAttachmentList(
+  BuildContext context, {
+  required BuildContext anchor,
+  required List<AttachItem> Function() rest,
+  Listenable? changes,
+}) => showComposerPopup<void>(
+  context,
+  anchor: anchor,
+  width: 380,
+  builder: (ctx, close) =>
+      _AttachmentList(rest: rest, changes: changes, close: () => close()),
+);
+
+class _AttachmentList extends StatefulWidget {
+  const _AttachmentList({
+    required this.rest,
+    required this.changes,
+    required this.close,
+  });
+
+  final List<AttachItem> Function() rest;
+  final Listenable? changes;
+  final VoidCallback close;
+
+  @override
+  State<_AttachmentList> createState() => _AttachmentListState();
+}
+
+class _AttachmentListState extends State<_AttachmentList> {
+  int _at = 0;
+  final _focus = FocusNode(debugLabel: 'attachment list');
+
+  @override
+  void initState() {
+    super.initState();
+    widget.changes?.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.changes?.removeListener(_changed);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    if (widget.rest().isEmpty) {
+      // Closed after this frame: the route may be mid-build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.close();
+      });
+    }
+    setState(() {});
+  }
+
+  void _open(AttachItem item) {
+    widget.close();
+    item.onOpen();
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final rows = widget.rest();
+    if (rows.isEmpty) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      final step = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      setState(() => _at = (_at + step) % rows.length);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _open(rows[_at.clamp(0, rows.length - 1)]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final rows = widget.rest();
+    final at = _at.clamp(0, rows.isEmpty ? 0 : rows.length - 1);
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: _key,
+      child: Column(
+        key: const ValueKey('attach-list'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final item in items)
-            _Chip(item: item, onRemove: () => onRemove(item)),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: TuiText('ATTACHMENTS', size: 10, tone: TuiTextTone.dim),
+          ),
+          for (var i = 0; i < rows.length; i++)
+            Semantics(
+              container: true,
+              button: true,
+              selected: i == at,
+              label: '${rows[i].name}. ${rows[i].subtitle}',
+              child: InkWell(
+                key: ValueKey('attach-row-${rows[i].name}'),
+                hoverColor: p.selection,
+                onTap: () => _open(rows[i]),
+                child: Container(
+                  color: i == at ? p.selection : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      _Thumb(item: rows[i], size: 32),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TuiText(
+                              rows[i].name,
+                              size: 13,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            TuiText(
+                              rows[i].subtitle,
+                              size: 11,
+                              tone: TuiTextTone.dim,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (rows[i].onRemove != null)
+                        IconButton(
+                          key: ValueKey('attach-row-remove-${rows[i].name}'),
+                          tooltip: 'Remove ${rows[i].name}',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 16,
+                          onPressed: rows[i].onRemove,
+                          icon: const Icon(Icons.close),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.item, required this.onRemove});
+class _Thumb extends StatelessWidget {
+  const _Thumb({required this.item, required this.size});
 
-  final ComposerAttachment item;
-  final VoidCallback onRemove;
+  final AttachItem item;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    if (item.thumb != null) {
+      return Image.memory(
+        item.thumb!,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        cacheWidth: (size * 2).round(),
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => SizedBox(
+          width: size,
+          height: size,
+          child: Icon(Icons.broken_image_outlined, color: p.dim),
+        ),
+      );
+    }
+    return SizedBox(
+      width: size,
+      height: size,
+      child: item.uploading
+          ? const Center(
+              child: SizedBox(width: 14, height: 14, child: TuiSpinner()),
+            )
+          : Icon(Icons.insert_drive_file_outlined, color: p.dim),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.item});
+
+  final AttachItem item;
 
   @override
   Widget build(BuildContext context) {
@@ -71,65 +377,53 @@ class _Chip extends StatelessWidget {
         color: p.panel,
         border: Border.all(color: p.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (item.isPicture)
-            Image.memory(
-              item.image!.bytes,
-              width: 44,
-              height: 44,
-              fit: BoxFit.cover,
-              cacheWidth: 88,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => SizedBox(
-                width: 44,
-                height: 44,
-                child: Icon(Icons.broken_image_outlined, color: p.dim),
-              ),
-            )
-          else
-            SizedBox(
-              width: 32,
-              height: 44,
-              child: item.uploading
-                  ? const Center(
-                      child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: TuiSpinner(),
+      child: Material(
+        type: MaterialType.transparency,
+        // The chip opens its preview; the ✕ beside it only takes it out.
+        child: InkWell(
+          onTap: item.onOpen,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Thumb(item: item, size: 44),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: item.onRemove == null ? 8 : 0,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TuiText(
+                        item.name,
+                        size: 12,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    )
-                  : Icon(Icons.insert_drive_file_outlined, color: p.dim),
-            ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TuiText(
-                  item.name,
-                  size: 12,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                      TuiText(
+                        item.uploading ? 'uploading…' : item.subtitle,
+                        tone: TuiTextTone.dim,
+                        size: 11,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-                TuiText(
-                  item.uploading ? 'uploading…' : humanSize(item.size),
-                  tone: TuiTextTone.dim,
-                  size: 11,
+              ),
+              if (item.onRemove != null)
+                IconButton(
+                  tooltip: 'Remove ${item.name}',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  onPressed: item.onRemove,
+                  icon: const Icon(Icons.close),
                 ),
-              ],
-            ),
+            ],
           ),
-          IconButton(
-            tooltip: 'Remove ${item.name}',
-            visualDensity: VisualDensity.compact,
-            iconSize: 16,
-            onPressed: onRemove,
-            icon: const Icon(Icons.close),
-          ),
-        ],
+        ),
       ),
     );
   }
