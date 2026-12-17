@@ -69,7 +69,7 @@ class MongoFavoriteQuery extends MongoRecentQuery {
 /// Where a store keeps one collection's queries: the connection, the
 /// database and the collection.
 String mongoQueryScope(String connectionId, String db, String collection) =>
-    '$connectionId\u0001$db\u0001$collection';
+    '$connectionId\u0001$db';
 
 const maxMongoRecents = 50;
 const maxMongoFavorites = 200;
