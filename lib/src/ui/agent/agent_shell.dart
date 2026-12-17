@@ -810,15 +810,33 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// "Not logged in": once, then the sign-in card.
   final _authRetried = <String>{};
 
+  /// ...and the ones whose second relay has not replayed its log yet: the card
+  /// waits, since the replay passes the old "Not logged in" again before the
+  /// new process's start clears it.
+  final _authRetrying = <String>{};
+  final _authFirst = <String, AgentChat>{};
+
   /// On a Mac the login Keychain follows the security session, which a relay
   /// detached from an SSH login lacks: its claude says "Not logged in" where
   /// the same claude in the user's tmux is signed in. Before showing the
   /// sign-in card the relay is started again from tmux, once.
   void _authWatch(String wsId, String tabId, AgentChat chat) {
     final key = '$wsId/$tabId';
+    if (_authRetrying.contains(key) &&
+        _authRetried.contains(key) &&
+        chat.caughtUp &&
+        !identical(_authFirst[key], chat)) {
+      _authRetrying.remove(key);
+      setState(() {});
+    }
     if (!chat.notSignedIn || !_authRetried.add(key)) return;
+    _authRetrying.add(key);
+    _authFirst[key] = chat;
     scheduleMicrotask(() async {
-      if (!mounted || _chats[key] != chat) return;
+      if (!mounted || _chats[key] != chat) {
+        _authRetrying.remove(key);
+        return;
+      }
       try {
         await _ws.cli.stop(wsId, tabId);
       } catch (_) {
@@ -1078,6 +1096,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   void _dropChat(String wsId, String tabId) {
     _holdTimers.remove('$wsId/$tabId')?.cancel();
     _authRetried.remove('$wsId/$tabId');
+    _authRetrying.remove('$wsId/$tabId');
     _chats.remove('$wsId/$tabId')?.dispose();
   }
 
@@ -1464,6 +1483,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 onHoldFork: () => _holdFork(ws.id, sel.tab.id),
                 onHoldStop: () => _holdStop(ws, sel.tab),
                 holdWaiting: _holdWaiting.contains('${ws.id}/${sel.tab.id}'),
+                signInRetrying: _authRetrying.contains('${ws.id}/${sel.tab.id}'),
                 onTypeInTerminal: (text) =>
                     _typeInTerminal(ws.id, sel.project.id, text),
               ),

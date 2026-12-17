@@ -55,6 +55,7 @@ class AgentTabContext {
     this.onHoldFork,
     this.onHoldStop,
     this.holdWaiting = false,
+    this.signInRetrying = false,
     this.onTypeInTerminal,
     this.openChannel,
     this.files,
@@ -110,6 +111,10 @@ class AgentTabContext {
   final VoidCallback? onHoldFork;
   final VoidCallback? onHoldStop;
   final bool holdWaiting;
+
+  /// The relay was just started again for "Not logged in": no card until the
+  /// new one has replayed its log.
+  final bool signInRetrying;
 
   /// Types [text] into the project's terminal without Enter: what the sign-in
   /// card offers, so a password is only ever typed there.
@@ -784,7 +789,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             },
           ),
         ),
-        if (chat.notSignedIn || _loginCard)
+        if ((chat.notSignedIn && !t.signInRetrying) || _loginCard)
           _SignInCard(
             key: const ValueKey('login-card'),
             host: t.session.host.displayName,

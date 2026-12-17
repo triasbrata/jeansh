@@ -326,6 +326,14 @@ void main() {
     expect(h.attached, hasLength(2), reason: 'the tab is attached again');
     // Signed out in tmux too: the card, and no second try.
     final before = h.commands.where((c) => c.contains('--via')).length;
+    // The new relay's log replays the old "Not logged in" and goes live: the
+    // card was waiting for that, and the replay alone does not bring it.
+    h.attach.banner('attached');
+    h.attach.ev(notIn());
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_key('login-card'), findsNothing, reason: 'not while it replays');
+    h.attach.banner('live');
+    await tester.pump(const Duration(milliseconds: 100));
     h.attach.ev(notIn());
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
