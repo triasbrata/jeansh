@@ -93,9 +93,11 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   List<MongoRecentQuery> _recentList = const [];
   final _filterFocus = FocusNode();
   final _filterLink = LayerLink();
+  final _filterKey = GlobalKey();
   final _suggest = OverlayPortalController();
   var _hi = -1;
   var _suggestionsOff = false;
+  double _filterWidth = 520;
 
   var _pending = MongoPending();
   var _saving = false;
@@ -307,6 +309,8 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   }
 
   Future<void> _findNow() async {
+    _suggestionsOff = true;
+    _syncSuggestions();
     if (!await mayDrop()) return;
     final ok = await _read(skip: int.tryParse(_skip.text.trim()) ?? 0);
     if (ok) await _record();
@@ -1010,42 +1014,67 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                   controller: _suggest,
                   overlayChildBuilder: (_) {
                     final narrow = MediaQuery.sizeOf(context).width < 600;
-                    return CompositedTransformFollower(
-                      link: _filterLink,
-                      showWhenUnlinked: false,
-                      targetAnchor: narrow
-                          ? Alignment.topLeft
-                          : Alignment.bottomLeft,
-                      followerAnchor: narrow
-                          ? Alignment.bottomLeft
-                          : Alignment.topLeft,
-                      child: Align(
-                        alignment: narrow
-                            ? Alignment.bottomLeft
-                            : Alignment.topLeft,
+                    if (narrow) {
+                      // On a phone the list takes the screen's width and
+                      // stands on the field, above the keyboard.
+                      final box =
+                          _filterKey.currentContext?.findRenderObject()
+                              as RenderBox?;
+                      final top = box == null || !box.attached
+                          ? 0.0
+                          : box.localToGlobal(Offset.zero).dy;
+                      return Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: MediaQuery.sizeOf(context).height - top,
                         child: MongoSuggestionList(
                           items: _suggestions,
                           highlighted: _hi,
                           onPick: _pick,
                           now: DateTime.now(),
-                          preview: !narrow,
+                          preview: false,
+                          maxWidth: double.infinity,
+                        ),
+                      );
+                    }
+                    return CompositedTransformFollower(
+                      link: _filterLink,
+                      showWhenUnlinked: false,
+                      targetAnchor: Alignment.bottomLeft,
+                      followerAnchor: Alignment.topLeft,
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: MongoSuggestionList(
+                          items: _suggestions,
+                          highlighted: _hi,
+                          onPick: _pick,
+                          now: DateTime.now(),
+                          maxWidth: _filterWidth,
                         ),
                       ),
                     );
                   },
-                  child: CompositedTransformTarget(
-                    link: _filterLink,
-                    child: Focus(
-                      canRequestFocus: false,
-                      onKeyEvent: _suggestKey,
-                      child: field(
-                        'filter',
-                        'Filter',
-                        _filter,
-                        '{ "status": "pending" }',
-                        focus: _filterFocus,
-                      ),
-                    ),
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      _filterWidth = box.maxWidth;
+                      return CompositedTransformTarget(
+                        link: _filterLink,
+                        child: KeyedSubtree(
+                          key: _filterKey,
+                          child: Focus(
+                            canRequestFocus: false,
+                            onKeyEvent: _suggestKey,
+                            child: field(
+                              'filter',
+                              'Filter',
+                              _filter,
+                              '{ "status": "pending" }',
+                              focus: _filterFocus,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),

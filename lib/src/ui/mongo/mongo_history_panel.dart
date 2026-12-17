@@ -493,6 +493,7 @@ class MongoSuggestionList extends StatelessWidget {
     required this.onPick,
     required this.now,
     this.preview = true,
+    this.maxWidth = 760,
   });
 
   final List<MongoRecentQuery> items;
@@ -500,6 +501,10 @@ class MongoSuggestionList extends StatelessWidget {
   final ValueChanged<MongoRecentQuery> onPick;
   final DateTime now;
   final bool preview;
+
+  /// No wider than the field it hangs from, so the buttons beside it stay
+  /// reachable.
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -557,10 +562,7 @@ class MongoSuggestionList extends StatelessWidget {
       elevation: 4,
       shape: Border.all(color: p.border),
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: 320,
-          maxWidth: preview ? 760 : 520,
-        ),
+        constraints: BoxConstraints(maxHeight: 320, maxWidth: maxWidth),
         child: preview
             ? Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

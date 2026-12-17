@@ -309,6 +309,8 @@ void main() {
     await typeInto(tester, filter, '{"sta');
     expect(dbOn(dbHas('{ status: "pending" }', exact: true)), isTrue);
     expect(dbOn(dbHas('{ n: { \$gt: 50 } }', exact: true)), isFalse);
+    await typeInto(tester, filter, 'zzz');
+    expect(dbOn(find.byKey(const ValueKey('suggestions'))), isFalse);
 
     // Another collection has none of them.
     await dbTap(

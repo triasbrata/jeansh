@@ -400,6 +400,26 @@ void main() {
       expect(find.byKey(const ValueKey('suggestions')), findsNothing);
     });
 
+    testWidgets('they hang no wider than the field, so Find stays reachable '
+        'and a find closes them', (t) async {
+      final r = await withRecents(t);
+      await focus(r);
+      final list = find.byKey(const ValueKey('suggestions'));
+      final field = find.byWidgetPredicate(
+        (w) => w is TuiField && w.label == 'Filter',
+      );
+      expect(
+        t.getTopRight(list).dx,
+        lessThanOrEqualTo(t.getTopRight(field).dx + 0.5),
+      );
+      // With a suggestion highlighted, Find still runs what is in the bar.
+      final before = finds(r.fake).length;
+      await t.tap(find.byKey(const ValueKey('mongo-find')));
+      await t.pumpAndSettle();
+      expect(finds(r.fake).length, before + 1);
+      expect(list, findsNothing);
+    });
+
     testWidgets('on a phone they sit above the field, with no preview', (
       t,
     ) async {
