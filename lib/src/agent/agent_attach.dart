@@ -289,3 +289,12 @@ TextEditingValue applyMention(
     ),
   );
 }
+
+/// The files named by `@.jeansh/uploads/<name>` in a sent message, in order:
+/// what the composer put there when a file was attached.
+List<String> uploadMentions(String text) => [
+  for (final m in RegExp(
+    r'(?:^|\s)@(\.jeansh/uploads/[A-Za-z0-9._-]+)',
+  ).allMatches(text))
+    m[1]!,
+];

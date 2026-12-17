@@ -1831,22 +1831,74 @@ Future<void> showPicture(
   BuildContext context,
   ImageProvider image,
   String name,
-) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (context) => Scaffold(
-      appBar: TuiAppBar(
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: 'Close',
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(),
+) {
+  // A window has room for a viewer over the page: Esc or a click outside
+  // closes it. A phone gets the whole screen.
+  if (MediaQuery.sizeOf(context).width >= pictureDialogFrom) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) {
+        final size = MediaQuery.sizeOf(context);
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Dialog(
+              key: const ValueKey('picture-viewer'),
+              insetPadding: const EdgeInsets.all(32),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: size.width * 0.8,
+                height: size.height * 0.8,
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(name, overflow: TextOverflow.ellipsis),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                      ],
+                    ),
+                    Expanded(child: PictureView(image: image)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (context) => Scaffold(
+        appBar: TuiAppBar(
+          automaticallyImplyLeading: false,
+          leading: IconButton(
+            tooltip: 'Close',
+            icon: const Icon(Icons.close),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          title: Text(name, overflow: TextOverflow.ellipsis),
         ),
-        title: Text(name, overflow: TextOverflow.ellipsis),
+        body: PictureView(image: image),
       ),
-      body: PictureView(image: image),
     ),
-  ),
-);
+  );
+}
+
+/// From this width a picture opens in a dialog over the page, below it on a
+/// screen of its own.
+const pictureDialogFrom = 700.0;
 
 /// The most pixels [PictureView] will draw a picture of.
 ///

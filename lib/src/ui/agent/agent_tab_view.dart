@@ -27,6 +27,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
 
@@ -144,6 +145,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   final List<ComposerAttachment> _attached = [];
   bool _dropping = false;
   bool _excluded = false;
+  final _attachTick = _Tick();
 
   /// The project's files for `@`, read once when one is first typed.
   ProjectFiles? _projectFiles;
@@ -430,6 +432,7 @@ class _AgentTabViewState extends State<AgentTabView> {
           final image = await prepareImage(await f.readAsBytes(), file.name);
           if (mounted) {
             setState(() => _attached.add(ComposerAttachment.picture(image)));
+            _attachTick.poke();
           }
         } else {
           await _attachFile(f, file.name, size);
@@ -469,8 +472,10 @@ class _AgentTabViewState extends State<AgentTabView> {
       name: name,
       size: size,
       uploading: true,
+      localPath: file.path,
     );
     setState(() => _attached.add(item));
+    _attachTick.poke();
     try {
       for (final dir in [
         folder.substring(0, folder.length - '/uploads'.length),
@@ -488,11 +493,14 @@ class _AgentTabViewState extends State<AgentTabView> {
       setState(() {
         item.uploading = false;
         item.mention = '@$relative';
+        item.remotePath = relative;
       });
+      _attachTick.poke();
       _insertAtCaret('@$relative ');
     } on FileBrowserException catch (error) {
       if (mounted) {
         setState(() => _attached.remove(item));
+        _attachTick.poke();
         _refuse('$name was not uploaded: ${error.message}');
       }
     }
@@ -530,6 +538,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _removeAttachment(ComposerAttachment item) {
     setState(() => _attached.remove(item));
+    _attachTick.poke();
     final token = item.mention;
     if (token != null) {
       final text = _text.text;
@@ -587,6 +596,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         _attached.clear();
         _mention = null;
       });
+      _attachTick.poke();
       _follow = true;
       _focus.requestFocus();
     } else {
@@ -596,6 +606,64 @@ class _AgentTabViewState extends State<AgentTabView> {
         type: TuiToastType.warning,
       );
     }
+  }
+
+  List<AttachItem> _composerItems() => [
+    for (final a in _attached)
+      AttachItem(
+        name: a.name,
+        subtitle: a.isPicture
+            ? humanSize(a.size)
+            : '${humanSize(a.size)} · ${fileTypeOf(a.name)}',
+        thumb: a.image?.bytes,
+        uploading: a.uploading,
+        onOpen: () => _previewAttachment(a),
+        onRemove: () => _removeAttachment(a),
+      ),
+  ];
+
+  /// A chip's preview: the picture, the file's text, or what it is.
+  void _previewAttachment(ComposerAttachment item) {
+    if (item.uploading) return;
+    final image = item.image;
+    unawaited(
+      showAttachmentPreview(
+        context,
+        AttachmentSource(
+          name: item.name,
+          size: item.size,
+          imageBytes: image?.bytes,
+          path: item.remotePath,
+          loadText: item.localPath == null
+              ? null
+              : () => readLocalText(item.localPath!),
+        ),
+      ),
+    );
+  }
+
+  /// An `@.jeansh/uploads/…` in a sent message, opened as its chip is.
+  Future<void> _previewUpload(String relative) async {
+    final t = widget.tabContext;
+    final files = t.files;
+    final name = relative.split('/').last;
+    int? size;
+    String? text;
+    if (files != null) {
+      final r = await readRemoteText(files, '${t.project.path}/$relative');
+      text = r.text;
+      size = r.size;
+    }
+    if (!mounted) return;
+    await showAttachmentPreview(
+      context,
+      AttachmentSource(
+        name: name,
+        size: size,
+        path: relative,
+        loadText: () async => text,
+      ),
+    );
   }
 
   void _link(String text, String? href, String title) {
@@ -615,6 +683,59 @@ class _AgentTabViewState extends State<AgentTabView> {
       e is ChatSaid && !e.mine && widget.tabContext.onPeek != null
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
+
+  ChatEntry _withoutPictures(ChatEntry e) =>
+      e is ChatSaid && e.mine && e.pictures.isNotEmpty
+      ? (ChatSaid(e.text, mine: true)
+          ..delivery = e.delivery
+          ..why = e.why)
+      : e;
+
+  /// A message the user sent, its attachments as chips above its bubble.
+  Widget _withSent(ChatEntry e, Widget bubble) {
+    if (e is! ChatSaid || !e.mine) return bubble;
+    final items = _sentItems(e);
+    if (items.isEmpty) return bubble;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        AttachStrip(
+          items: () => items,
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(top: 8, bottom: 6, left: 48),
+        ),
+        if (e.text.trim().isNotEmpty) bubble,
+      ],
+    );
+  }
+
+  /// What a sent message carried, as chips: its pictures and each file it
+  /// names by `@.jeansh/uploads/…`, opened as the composer's own.
+  List<AttachItem> _sentItems(ChatSaid said) => [
+    for (final (i, pic) in said.pictures.indexed)
+      if (pic.bytes != null)
+        AttachItem(
+          name: 'picture ${i + 1}',
+          subtitle: humanSize(pic.bytes!.length),
+          thumb: pic.bytes,
+          onOpen: () => unawaited(
+            showAttachmentPreview(
+              context,
+              AttachmentSource(
+                name: 'picture ${i + 1}',
+                size: pic.bytes!.length,
+                imageBytes: pic.bytes,
+              ),
+            ),
+          ),
+        ),
+    for (final path in uploadMentions(said.text))
+      AttachItem(
+        name: path.split('/').last,
+        subtitle: fileTypeOf(path.split('/').last),
+        onOpen: () => unawaited(_previewUpload(path)),
+      ),
+  ];
 
   /// On a desktop, files dropped on the tab are attached, as the button does.
   Widget _dropTarget(Widget child) {
@@ -762,21 +883,25 @@ class _AgentTabViewState extends State<AgentTabView> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: SizedBox(
                   width: double.infinity,
-                  child: drawAgentEntry(
-                    _linked(entries[i]),
-                    onTapLink: _link,
-                    question: (q) => ChatAskCard(
-                      key: ObjectKey(q.ask),
-                      ask: q.ask,
-                      hint: chat.askHint(q.ask),
-                      onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
-                      onDecline: chat.declineAsk,
-                    ),
-                    permission: (r) => PermissionCard(
-                      key: ObjectKey(r),
-                      request: r,
-                      onAllow: () => chat.allow(r),
-                      onDeny: () => chat.deny(r),
+                  child: _withSent(
+                    entries[i],
+                    drawAgentEntry(
+                      _linked(_withoutPictures(entries[i])),
+                      onTapLink: _link,
+                      question: (q) => ChatAskCard(
+                        key: ObjectKey(q.ask),
+                        ask: q.ask,
+                        hint: chat.askHint(q.ask),
+                        onAnswer: (ask, answers) =>
+                            chat.answerAsk(ask, answers),
+                        onDecline: chat.declineAsk,
+                      ),
+                      permission: (r) => PermissionCard(
+                        key: ObjectKey(r),
+                        request: r,
+                        onAllow: () => chat.allow(r),
+                        onDeny: () => chat.deny(r),
+                      ),
                     ),
                   ),
                 ),
@@ -819,7 +944,7 @@ class _AgentTabViewState extends State<AgentTabView> {
               loading: _filesLoading && _projectFiles == null,
               failed: _projectFiles == null ? _filesError : null,
             ),
-          AttachStrip(items: _attached, onRemove: _removeAttachment),
+          AttachStrip(items: _composerItems, changes: _attachTick),
           SlashCommandMenu(
             controller: _text,
             commands: chat.slashCommands == null
@@ -1491,4 +1616,8 @@ class _PasteImageOrText extends Action<PasteTextIntent> {
     );
     return null;
   }
+}
+
+class _Tick extends ChangeNotifier {
+  void poke() => notifyListeners();
 }

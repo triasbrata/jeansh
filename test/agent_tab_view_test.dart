@@ -740,17 +740,312 @@ void main() {
       },
     });
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.bySemanticsLabel(RegExp('View picture 1')), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('attach-picture 1')), findsNWidgets(2));
     expect(find.text('and this one?'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('attachments: left, previewed, and three at most', () {
+    Future<void> realIo(WidgetTester tester) async {
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<List<({String path, String name})>> texts(
+      WidgetTester tester,
+      int n, {
+      List<int>? bytes,
+    }) async {
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('preview'),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      final out = <({String path, String name})>[];
+      for (var i = 1; i <= n; i++) {
+        final f = File('${dir!.path}/f$i.txt');
+        await tester.runAsync(
+          () => f.writeAsBytes(bytes ?? 'line one of $i\nline two\n'.codeUnits),
+        );
+        out.add((path: f.path, name: 'f$i.txt'));
+      }
+      return out;
+    }
+
+    Future<void> attach(
+      WidgetTester tester,
+      AgentChat chat,
+      List<({String path, String name})> files, {
+      _Browser? browser,
+    }) async {
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser ?? _Browser(),
+          run: (_) async => '',
+          pickFiles: () async => files,
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+    }
+
+    testWidgets('chips start at the composer\'s left edge, where the + is, and '
+        'a tap on one opens the text of the file read-only; the ✕ does not', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 1));
+      final chip = find.byKey(const ValueKey('attach-f1.txt'));
+      expect(chip, findsOneWidget);
+      expect(
+        tester.getTopLeft(chip).dx,
+        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+        reason: 'chip x = composer x',
+      );
+      // The ✕ takes it out and shows no preview.
+      await tester.tap(find.byTooltip('Remove f1.txt'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('file-preview')), findsNothing);
+      expect(chip, findsNothing);
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-f1.txt')));
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
+      expect(
+        find.textContaining('line one of 1', findRichText: true),
+        findsOneWidget,
+      );
+      // Esc closes it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('file-preview')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a file that is no text shows its name, size, type and where '
+        'it went', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await attach(
+        tester,
+        chat,
+        await texts(tester, 1, bytes: [0, 1, 2, 3, 0, 255]),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-f1.txt')));
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-info')), findsOneWidget);
+      expect(find.text('6 B'), findsWidgets);
+      expect(find.text('txt file'), findsWidgets);
+      expect(find.textContaining('.jeansh/uploads/'), findsWidgets);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a picture chip opens the viewer; Esc closes it', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('p'),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      final shot = File('${dir!.path}/s.png');
+      await tester.runAsync(() => shot.writeAsBytes(base64Decode(_px)));
+      await tester.pumpWidget(
+        _view(chat, pickFiles: () async => [(path: shot.path, name: 's.png')]),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-s.png')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('five attachments are three chips and "+2 more"; the list '
+        'rows preview, their ✕ takes one out, and the +N goes at three', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 5));
+      for (final n in [1, 2, 3]) {
+        expect(find.byKey(ValueKey('attach-f$n.txt')), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('attach-f4.txt')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-f5.txt')), findsNothing);
+      expect(find.text('+2 more'), findsOneWidget);
+      // Three chips and the +N are one row from the left.
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('attach-f1.txt'))).dx,
+        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('ATTACHMENTS'), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-row-f4.txt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-row-f5.txt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-row-f3.txt')), findsNothing);
+
+      // ✕ in the list: one less, no preview, the count follows.
+      await tester.tap(find.byKey(const ValueKey('attach-row-remove-f4.txt')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('file-preview')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-row-f4.txt')), findsNothing);
+      // f5 moved up into the third place? No: f1 f2 f3 stay, f5 is the rest.
+      expect(find.text('+1 more'), findsOneWidget);
+
+      // A row opens the same preview as a chip.
+      await tester.tap(find.byKey(const ValueKey('attach-row-f5.txt')));
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
+      expect(
+        find.textContaining('line one of 5', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Take the last of the rest out from the list: it closes, no +N.
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('attach-row-remove-f5.txt')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('ATTACHMENTS'), findsNothing);
+      expect(find.byKey(const ValueKey('attach-more')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-f3.txt')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('in the list ↓ and Enter open the row marked; Esc closes it', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 5));
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
+      expect(
+        find.textContaining('line one of 5', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('ATTACHMENTS'), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone the rest is a bottom sheet', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 4));
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('ATTACHMENTS'), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-row-f4.txt')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a sent message shows its attachments the same way: three '
+        'and +2, each opening its preview', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final browser = _Browser()
+        ..texts['/srv/svc/.jeansh/uploads/aa-notes.txt'] = 'remote words\nmore';
+      await tester.pumpWidget(_view(chat, files: browser));
+      Map<String, dynamic> block() => {
+        'type': 'image',
+        'source': {'type': 'base64', 'media_type': 'image/png', 'data': _px},
+      };
+      wire.relay('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              block(),
+              block(),
+              block(),
+              block(),
+              {
+                'type': 'text',
+                'text': 'see @.jeansh/uploads/aa-notes.txt please',
+              },
+            ],
+          },
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('attach-picture 1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-picture 3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-picture 4')), findsNothing);
+      expect(find.text('+2 more'), findsOneWidget);
+      expect(
+        find.byTooltip('Remove picture 1'),
+        findsNothing,
+        reason: 'a sent message cannot be taken back',
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-picture 2')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The file is in the list; its row opens the text read from the host.
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.byKey(const ValueKey('attach-row-picture 4')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-row-aa-notes.txt')));
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
+      expect(
+        find.textContaining('remote words', findRichText: true),
+        findsOneWidget,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('the composer takes pictures, files and @', () {
     // Files are real IO, which finishes on the real event loop and is picked
     // up by the fake one a pump later, once for every step of the chain.
     Future<void> realIo(WidgetTester tester) async {
-      for (var i = 0; i < 12; i++) {
+      for (var i = 0; i < 40; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 40)),
         );
@@ -994,7 +1289,7 @@ void main() {
       expect(ran.where((c) => c.contains('exclude')).toList(), [
         '$agentProgramToken exclude --cwd \'/srv/svc\' --pattern \'.jeansh/\'',
       ], reason: 'once, for two uploads');
-      expect(find.text('1.5 KB'), findsNWidgets(2));
+      expect(find.text('1.5 KB · txt file'), findsNWidgets(2));
 
       await tester.tap(find.byTooltip('Remove my notes (v2).txt'));
       await tester.pump();
@@ -1067,6 +1362,16 @@ class _Browser implements FileBrowser {
 
   @override
   Future<void> makeDirectory(String path) async => made.add(path);
+
+  /// What a sent message's `@path` reads, by path.
+  final texts = <String, String>{};
+
+  @override
+  Future<RemoteText> readText(String path, {int maxBytes = 1 << 20}) async {
+    final t = texts[path];
+    if (t == null) throw const FileBrowserException('binary');
+    return (text: t, stamp: (modified: null, size: t.length));
+  }
 
   @override
   Future<void> upload(
