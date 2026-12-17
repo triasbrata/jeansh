@@ -7057,8 +7057,11 @@ touch '${done.path}'
         'the picture viewer',
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('picture-viewer')).evaluate().isEmpty,
+        'the picture viewer to close',
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w.key is ValueKey && _isChip(w.key),
@@ -7102,8 +7105,11 @@ touch '${done.path}'
       );
       expect(find.textContaining('the notes', findRichText: true), findsWidgets);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(find.byKey(const ValueKey('file-preview')), findsNothing);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('file-preview')).evaluate().isEmpty,
+        'the file preview to close',
+      );
       final name = (await adeSh('ls $adeHome/work/alpha/.jeansh/uploads')).trim();
       expect(name, matches(r'^[0-9a-z]+-ade-notes\.txt$'));
       expect(
