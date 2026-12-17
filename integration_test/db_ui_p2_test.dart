@@ -291,7 +291,7 @@ void main() {
     expect(dbOn(dbHas('just now')), isTrue);
     expect(dbOn(find.byKey(const ValueKey('history-empty'))), isFalse);
     final cards = find.byWidgetPredicate(
-      (w) => w.key.toString().contains('history-card-'),
+      (w) => w is InkWell && w.key.toString().contains('history-card-'),
     );
     expect(cards.evaluate().length, greaterThanOrEqualTo(2));
     // The card of the pending query, found by what it shows.
