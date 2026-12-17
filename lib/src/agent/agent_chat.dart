@@ -521,7 +521,7 @@ class AgentChat extends ChangeNotifier {
 
   /// What was said by the event just read is said at [at].
   void _stamp(int from, DateTime? at) {
-    if (at == null) return;
+    return;
     for (var i = from; i < _entries.length; i++) {
       final e = _entries[i];
       if (e is ChatSaid) e.at ??= at;
