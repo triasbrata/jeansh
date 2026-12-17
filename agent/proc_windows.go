@@ -159,5 +159,8 @@ func claudeCandidates(h string) []string {
 // loginProbe: there is no login shell to ask on Windows.
 func loginProbe() (map[string]string, string) { return nil, "" }
 
+// interactiveProbe: nothing to ask on Windows.
+func interactiveProbe() map[string]string { return nil }
+
 // userName: Windows keeps the environment the process was given.
 func userName() string { return "" }

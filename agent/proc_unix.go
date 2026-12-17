@@ -123,6 +123,29 @@ func loginProbe() (env map[string]string, claude string) {
 	return env, claude
 }
 
+// interactiveProbe runs the user's shell as an interactive login shell, as a
+// terminal of theirs does, and reads the variables it ends up with. It is
+// skipped (nil) when JEANSH_AGENT_LOGIN_ENV is off, with no SHELL, or when the
+// shell takes longer than 15 s.
+func interactiveProbe() map[string]string {
+	sh := os.Getenv("SHELL")
+	if sh == "" || os.Getenv("JEANSH_AGENT_LOGIN_ENV") == "off" {
+		return nil
+	}
+	script := `printf '\n` + interactiveMarker + `\n'; env -0 2>/dev/null || env`
+	cmd := exec.Command(sh, "-lic", script)
+	cmd.Stdin = nil
+	done := make(chan []byte, 1)
+	go func() { b, _ := cmd.Output(); done <- b }()
+	select {
+	case out := <-done:
+		return parseEnvDump(out)
+	case <-time.After(15 * time.Second):
+		cmd.Process.Kill()
+		return nil
+	}
+}
+
 // userName is the login name of the user the relay runs as, from the system
 // rather than from an environment a channel may not have set.
 func userName() string {

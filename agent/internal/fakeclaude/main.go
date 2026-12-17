@@ -287,6 +287,10 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 	if os.Getenv("FAKE_CLAUDE_NEED_ENV") != "" && (os.Getenv("USER") == "" || os.Getenv("HOME") == "") {
 		text = "NOLOGIN"
 	}
+	// A sign-in that lives in a variable the user's shell profile exports.
+	if n := os.Getenv("FAKE_CLAUDE_NEED_VAR"); n != "" && os.Getenv(n) == "" {
+		text = "NOLOGIN"
+	}
 	switch {
 	case strings.Contains(text, "NOLOGIN") && !signedIn():
 		// Claude Code not signed in, as the stream says it: an assistant

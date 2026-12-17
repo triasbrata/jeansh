@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -86,10 +88,119 @@ func buildChildEnv(base []string, login map[string]string, homeDir, userID strin
 	return out
 }
 
-// childEnv is the environment for claude: the relay's, completed.
+// childEnv is the environment for claude: the relay's, completed from the
+// login shell and then from the user's interactive login shell.
 func childEnv() []string {
 	login, _ := loginInfo()
-	return buildChildEnv(os.Environ(), login, home(), userName())
+	env := buildChildEnv(os.Environ(), login, home(), userName())
+	env, _ = mergeInteractiveEnv(env, interactiveInfo())
+	return env
+}
+
+// The variables of an interactive login shell (`$SHELL -lic`) that the relay's
+// environment lacks. A terminal of the user's runs ~/.zshrc and the profile,
+// where a token or a config folder claude needs may be exported; the relay,
+// started from an SSH exec channel or a tmux server, never sees them, and its
+// claude answers "Not logged in" where the same claude in the user's terminal
+// is signed in. Only what is absent is added, never what the relay already
+// has, and nothing that belongs to one terminal session. Values are used,
+// never logged: the names go to diag.log.
+var (
+	interactiveOnce  sync.Once
+	interactiveVars  map[string]string
+	interactiveAdded []string
+)
+
+func interactiveInfo() map[string]string {
+	interactiveOnce.Do(func() { interactiveVars = interactiveProbe() })
+	return interactiveVars
+}
+
+// interactiveNames are the names mergeInteractiveEnv added in this process.
+func interactiveNames() []string { return interactiveAdded }
+
+// neverMerged are the variables of one terminal session or of one login, which
+// the relay must not take from another.
+func neverMerged(k string) bool {
+	switch k {
+	case "PWD", "OLDPWD", "SHLVL", "_", "COLUMNS", "LINES", "TERM", "TERMCAP",
+		"SECURITYSESSIONID", "DISPLAY", "WINDOWID", "STY", "WINDOW", "TTY",
+		"SHELL_SESSION_ID", "SHELL_SESSIONS_DISABLE", "OSTYPE", "MAIL", "MANPATH",
+		"INFOPATH", "PATH", "HOME", "USER", "LOGNAME":
+		return true
+	}
+	for _, p := range []string{"TMUX", "SSH_", "XPC_", "__CF", "TERM_", "ITERM_", "VSCODE_",
+		"JEANSH_", "LC_SSHBOX", "KITTY_", "WEZTERM_", "ZELLIJ", "COLORTERM", "GPG_TTY",
+		"DBUS_", "XDG_SESSION", "XDG_RUNTIME", "XDG_VTNR", "XDG_SEAT", "BASH_FUNC_"} {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func validEnvName(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, c := range k {
+		switch {
+		case c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'):
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// interactiveMarker precedes the dump, so what a profile prints is ignored.
+const interactiveMarker = "JEANSH_ENV_BEGIN"
+
+// parseEnvDump reads what `env -0` (or, where that is not known, `env`) printed
+// after the marker.
+func parseEnvDump(out []byte) map[string]string {
+	i := bytes.Index(out, []byte(interactiveMarker+"\n"))
+	if i < 0 {
+		return nil
+	}
+	body := out[i+len(interactiveMarker)+1:]
+	sep := byte('\n')
+	if bytes.IndexByte(body, 0) >= 0 {
+		sep = 0
+	}
+	vars := map[string]string{}
+	for _, rec := range bytes.Split(body, []byte{sep}) {
+		k, v, ok := strings.Cut(string(rec), "=")
+		if !ok || !validEnvName(k) {
+			continue // a continuation line of a multi-line value, or noise
+		}
+		vars[k] = v
+	}
+	return vars
+}
+
+// mergeInteractiveEnv adds to env each variable of extra that env lacks.
+func mergeInteractiveEnv(env []string, extra map[string]string) ([]string, []string) {
+	have := map[string]bool{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		have[k] = true
+	}
+	var added []string
+	for k, v := range extra {
+		if have[k] || neverMerged(k) || v == "" {
+			continue
+		}
+		added = append(added, k)
+	}
+	sort.Strings(added)
+	out := append([]string(nil), env...)
+	for _, k := range added {
+		out = append(out, k+"="+extra[k])
+	}
+	interactiveAdded = added
+	return out, added
 }
 
 // diagnosis is one line for the agent's details: which claude was started and
