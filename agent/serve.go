@@ -385,6 +385,9 @@ func (s *server) startChild(resume bool) error {
 	diag := diagnosis(m.ClaudePath+" ("+m.ClaudeSource+")", m.ClaudeVersion, cmd.Env)
 	if f, err := os.OpenFile(filepath.Join(s.dir, "diag.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
 		f.WriteString(time.Now().UTC().Format(time.RFC3339) + " " + diag + "\n")
+		// Which variables came from the user's interactive login shell and
+		// not from the relay's environment: names only, never a value.
+		f.WriteString(time.Now().UTC().Format(time.RFC3339) + " interactive_login_env_added=" + strings.Join(interactiveNames(), ",") + "\n")
 		f.Close()
 	}
 	writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(cmd.Process.Pid)+"\n"))
