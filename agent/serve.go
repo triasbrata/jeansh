@@ -647,7 +647,11 @@ func (s *server) emitLocked(raw []byte) {
 	line = strconv.AppendUint(line, s.seq, 10)
 	line = append(line, `,"ev":`...)
 	line = append(line, raw...)
-	line = append(line, '}', '\n')
+	// When it happened, for a device to show beside the message; after the
+	// event so a reader looking for `"ev":{` at the start still finds it.
+	line = append(line, `,"ts":"`...)
+	line = append(line, now()...)
+	line = append(line, '"', '}', '\n')
 
 	if s.logSize > 0 && s.logSize+int64(len(line)) > s.maxLog {
 		s.rotateLocked()

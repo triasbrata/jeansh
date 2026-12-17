@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
+import '../../agent/message_time.dart';
 import '../composer_chips.dart' show showComposerPopup;
 import '../tui.dart';
 
@@ -539,6 +540,78 @@ class MentionList extends StatelessWidget {
         border: Border.all(color: p.border),
       ),
       child: Material(type: MaterialType.transparency, child: body),
+    );
+  }
+}
+
+/// A message's time, small and muted, as how long ago it was: `just now`,
+/// `5 minutes ago`, `yesterday`. It goes on by itself, a minute at a time. A
+/// hover (a long press on a phone) gives the time itself, `Thursday, 17
+/// December 2026 · 16:46:12`.
+class MessageTime extends StatefulWidget {
+  const MessageTime({super.key, required this.at});
+
+  final DateTime at;
+
+  @override
+  State<MessageTime> createState() => _MessageTimeState();
+}
+
+class _MessageTimeState extends State<MessageTime> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TuiTooltip(
+    message: fullTime(widget.at),
+    child: TuiText(
+      ago(widget.at, messageNow()),
+      tone: TuiTextTone.dim,
+      size: 10,
+    ),
+  );
+}
+
+/// The divider between days: a rule with the day centred on it.
+class DaySeparator extends StatelessWidget {
+  const DaySeparator({super.key, required this.label, this.tooltip});
+
+  final String label;
+
+  /// The day written out, on a hover.
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(child: Divider(height: 1, color: p.border)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: TuiTooltip(
+              message: tooltip ?? '',
+              child: TuiText(label, tone: TuiTextTone.dim, size: 11),
+            ),
+          ),
+          Expanded(child: Divider(height: 1, color: p.border)),
+        ],
+      ),
     );
   }
 }

@@ -3703,25 +3703,64 @@ class _ToolInput extends StatelessWidget {
 /// A slash command run in the session: the command as a chip on the user's
 /// side, and under it, when it ran in the CLI, what it printed, in the
 /// terminal's font as it printed it.
-class _CommandRow extends StatelessWidget {
+class _CommandRow extends StatefulWidget {
   const _CommandRow({required this.command});
 
   final ChatCommand command;
 
   @override
+  State<_CommandRow> createState() => _CommandRowState();
+}
+
+class _CommandRowState extends State<_CommandRow> {
+  bool _open = false;
+
+  /// What a command printed, or null when it printed nothing: Claude Code
+  /// records "(no content)" for that.
+  String? get _output {
+    final o = widget.command.output?.trim();
+    return o == null || o.isEmpty || o == '(no content)' ? null : o;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final output = command.output;
-    final typed = '/${command.name} ${command.args}'.trim();
+    final output = _output;
+    final typed = '/${widget.command.name} ${widget.command.args}'.trim();
+    // A command is the session's own business, not a message: a small muted
+    // line, and what it printed behind a toggle.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      key: ValueKey('command-$typed'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TuiBadge(label: typed, tone: TuiTextTone.accent),
-          if (output != null && output.trim().isNotEmpty) ...[
+          InkWell(
+            onTap: output == null ? null : () => setState(() => _open = !_open),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TuiText(typed, tone: TuiTextTone.dim, size: 12),
+                if (output != null) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    _open ? Icons.expand_less : Icons.expand_more,
+                    size: 14,
+                    color: p.dim,
+                  ),
+                  TuiText(
+                    _open ? 'hide output' : 'output',
+                    tone: TuiTextTone.dim,
+                    size: 11,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (output != null && _open) ...[
             const SizedBox(height: 4),
             Container(
+              key: const ValueKey('command-output'),
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
@@ -3733,7 +3772,7 @@ class _CommandRow extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: TermulFonts.mono,
                   fontSize: 12,
-                  color: p.text,
+                  color: p.dim,
                   height: 1.3,
                 ),
               ),
@@ -4194,9 +4233,7 @@ class _FolderPickerState extends State<FolderPicker> {
       }
     }
     if (mounted) {
-      setState(
-        () => _error = '$path cannot be opened: ${_why(first.error!)}',
-      );
+      setState(() => _error = '$path cannot be opened: ${_why(first.error!)}');
     }
     return false;
   }

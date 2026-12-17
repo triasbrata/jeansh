@@ -82,6 +82,10 @@ typedef PictureUpload = Future<String> Function(ChatPicture picture);
 class ChatSaid extends ChatEntry {
   ChatSaid(this.text, {required this.mine, this.pictures = const []});
 
+  /// When it was said, where the session says: Agent mode's relay stamps every
+  /// event and a transcript line carries its own.
+  DateTime? at;
+
   final String text;
 
   /// The pictures it carries, in the order of their `[Image #N]`.
