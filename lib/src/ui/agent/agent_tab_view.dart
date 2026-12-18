@@ -151,7 +151,14 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// The reader is at the bottom (within [bottomSlack]): new things scroll
   /// into view. Away from it, nothing ever moves the view.
-  bool _pinned = true;
+  bool _pinnedV = true;
+  bool get _pinned => _pinnedV;
+  set _pinned(bool v) {
+    if (v != _pinnedV) {
+      debugPrint('DBG pinned->$v at ${StackTrace.current.toString().split('\n').skip(1).take(3).join(' | ')}');
+    }
+    _pinnedV = v;
+  }
 
   /// Set while the view is being brought to the bottom, so that the settling
   /// of a list measured as it goes is not taken for the reader scrolling.
@@ -493,6 +500,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (chat == null || chat.entries.isEmpty) return;
     _restoreDone = true;
+    debugPrint('DBG applySaved saved=$_saved entries=${chat.entries.length}');
     // What was kept of another conversation under the same names is not this
     // one's place.
     final other =
