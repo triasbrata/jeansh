@@ -35,7 +35,7 @@ import '../toast.dart';
 import '../tui.dart';
 
 /// The most lines the message box grows to; past it the text scrolls inside.
-const composerMaxLines = 10;
+const composerMaxLines = 1;
 
 /// How near the bottom (in logical pixels) the reader counts as being at it.
 const bottomSlack = 40.0;
