@@ -415,6 +415,11 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
+	case strings.Contains(text, "SKIPPED"):
+		tool("Bash", map[string]any{"command": "ls skipped"}, true,
+			"<tool_use_error>This call has not run, because a message for you came first. Please address it and call again if it is still needed.</tool_use_error>")
+		tool("Read", map[string]any{"file_path": "/nope"}, true, "<tool_use_error>File does not exist.</tool_use_error>")
+		result("skipped done")
 	case strings.Contains(text, "SLOW"):
 		time.Sleep(1500 * time.Millisecond)
 		result("slow done")

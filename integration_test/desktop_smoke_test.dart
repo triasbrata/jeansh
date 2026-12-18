@@ -7422,6 +7422,24 @@ touch '${done.path}'
     },
   );
 
+  // What Claude Code did not run because a message came first is a grey note,
+  // and no tool_use_error tag is ever on screen.
+  _test(
+    'agent mode: a skipped tool call is a grey note, and no error tag shows',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'SKIPPED please');
+      await adeAnswer(tester, 'skipped done');
+      expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
+      expect(find.text('Skipped — a new message came first'), findsOneWidget);
+      expect(
+        find.textContaining('tool_use_error', findRichText: true),
+        findsNothing,
+      );
+    },
+  );
+
   _test(
     'agent mode: tapping an Agent mode host opens a second window, and a '
     'host with the switch off does not',

@@ -36,7 +36,11 @@ typedef AgentOpen = Future<CommandChannel> Function(String command);
 /// not resume it here, so the tab shows its conversation, read only, and says
 /// so, until it finishes or the person chooses what to do.
 class BackgroundHold {
-  const BackgroundHold({required this.session, this.id = '', this.busy = false});
+  const BackgroundHold({
+    required this.session,
+    this.id = '',
+    this.busy = false,
+  });
   final String session;
 
   /// What `claude stop` takes; empty for a session in a terminal.
@@ -1128,8 +1132,15 @@ class AgentChat extends ChangeNotifier {
           final result = _resultText(block['content']);
           final run = _tools[id];
           if (run != null) {
-            run.result = result;
-            run.failed = block['is_error'] == true;
+            final outcome = ToolOutcome.read(
+              result,
+              isError: block['is_error'] == true,
+            );
+            run
+              ..rawResult = result
+              ..result = outcome.text
+              ..skipped = outcome.skipped;
+            run.failed = outcome.failed;
             run.denied =
                 run.failed &&
                 (_deniedCalls.contains(id) || looksDenied(result));
