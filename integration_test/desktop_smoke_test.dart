@@ -5295,6 +5295,7 @@ touch '${done.path}'
         _label('Reset to automatic name'),
         'the menu with Reset to automatic name',
       );
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(_label('Reset to automatic name'));
       await adeWait(tester, chipNamed('Hello'), 'the automatic title');
       expect(
