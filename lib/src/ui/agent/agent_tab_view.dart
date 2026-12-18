@@ -455,7 +455,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     _applySaved();
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
-    if (_pinned || _stickNext) {
+    if (true) {
       _baseSaid = said;
       _unseen = 0;
       setState(() {});
