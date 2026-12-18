@@ -231,6 +231,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// measures what it builds as it goes, settles: the bottom is looked for
   /// again each frame until it stops moving.
   void _stick() {
+    debugPrint('DBG stick ready=$_savedReady done=$_restoreDone pinned=$_pinned sticking=$_sticking');
     if (!_savedReady || !_restoreDone) return;
     _sticking = true;
     var tries = 0;
@@ -241,6 +242,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         return;
       }
       final max = _scroll.position.maxScrollExtent;
+      debugPrint('DBG step max=$max px=${_scroll.position.pixels} tries=$tries');
       _scroll.jumpTo(max);
       if ((last != null && (last! - max).abs() < 1) || ++tries > 14) {
         _sticking = false;
