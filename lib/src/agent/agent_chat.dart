@@ -58,6 +58,8 @@ typedef AgentHistory = Future<List<String>> Function(String sessionId);
 /// from here, and only while it is [PermissionState.pending]; and it stops
 /// being answerable the moment the relay says `answered` for its request,
 /// whichever device that was.
+int agentChatLines = 0;
+
 class AgentChat extends ChangeNotifier {
   AgentChat({
     required this.open,
@@ -503,6 +505,7 @@ class AgentChat extends ChangeNotifier {
   /// One line of the attach's output.
   @visibleForTesting
   void handleLine(String line) {
+    agentChatLines++;
     final text = line.trim();
     if (text.isEmpty || !text.startsWith('{')) return;
     final Object? decoded;
