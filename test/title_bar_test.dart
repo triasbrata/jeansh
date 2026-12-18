@@ -286,6 +286,44 @@ void main() {
     expect(_windowCalls(asked), ['drag', 'maximize', 'drag']);
   }, variant: drawnButtons);
 
+  testWidgets('on a Mac a double-click on the strip\'s empty space asks the '
+      'window to do what System Settings says, and a double-click on a tab, '
+      'Home or + asks nothing', (tester) async {
+    final asked = _answerAsAMac(tester);
+    await watchTitleBar();
+    await _pumpStrip(tester);
+
+    await _click(tester, const Offset(700, 20));
+    await _click(tester, const Offset(701, 21));
+    expect(_windowCalls(asked), ['drag', 'titleDoubleClick']);
+    // Zoom toggles back on a second double-click.
+    await tester.pump(const Duration(seconds: 1));
+    await _click(tester, const Offset(700, 20));
+    await _click(tester, const Offset(700, 20));
+    expect(_windowCalls(asked), [
+      'drag',
+      'titleDoubleClick',
+      'drag',
+      'titleDoubleClick',
+    ]);
+
+    asked.clear();
+    for (final target in [
+      tester.getCenter(find.text('box')),
+      tester.getCenter(find.byTooltip('Home')),
+      tester.getCenter(find.byTooltip('New tab')),
+    ]) {
+      await tester.pump(const Duration(seconds: 1));
+      await _click(tester, target);
+      await _click(tester, target);
+    }
+    expect(
+      _windowCalls(asked),
+      isNot(anyOf(contains('titleDoubleClick'), contains('maximize'))),
+    );
+    expect(_drags(asked), 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a page over the tabs keeps the window buttons, and its band '
       'moves the window', (tester) async {
     final asked = _answerAsAMac(tester);
@@ -415,7 +453,13 @@ void main() {
 /// The window's channel asked for what moves or sizes the window, in order.
 List<String> _windowCalls(List<String> asked) => [
   for (final method in asked)
-    if (const {'drag', 'minimize', 'maximize', 'close'}.contains(method))
+    if (const {
+      'drag',
+      'minimize',
+      'maximize',
+      'close',
+      'titleDoubleClick',
+    }.contains(method))
       method,
 ];
 
