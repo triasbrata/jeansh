@@ -144,6 +144,9 @@ class AgentTabView extends StatefulWidget {
   State<AgentTabView> createState() => _AgentTabViewState();
 }
 
+String agentTabDebug = '';
+int _dbgChat = 0;
+
 class _AgentTabViewState extends State<AgentTabView> {
   final _scroll = ScrollController();
   final _text = TextEditingController();
@@ -444,6 +447,8 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   void _onChat() {
+    _dbgChat++;
+    agentTabDebug = 'onChat=$_dbgChat mounted=$mounted ready=$_savedReady done=$_restoreDone pinned=$_pinned entries=${_chat?.entries.length} stickNext=$_stickNext sticking=$_sticking restoring=$_restoring';
     if (!mounted) return;
     _applySaved();
     final n = _chat?.entries.length ?? 0;
