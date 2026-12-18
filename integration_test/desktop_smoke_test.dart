@@ -7527,18 +7527,7 @@ touch '${done.path}'
       expect((after.dy - before.dy).abs(), lessThan(2.5));
 
       // Away to another agent and back: the same place.
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'other',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().length >= 2,
