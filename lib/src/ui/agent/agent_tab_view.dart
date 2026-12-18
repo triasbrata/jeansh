@@ -529,8 +529,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       final now = _saidCount();
       _unseen = now > saved.said ? now - saved.said : 0;
     });
-    _restoring = true;
-    _restoreTo(entry, saved.offset, 0);
+    _stick();
   }
 
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
