@@ -14,6 +14,7 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
+import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
 import 'package:sshbox/src/session/local_transport.dart' show localHostId;
@@ -640,6 +641,119 @@ void main() {
     expect(find.text('AGENTS'), findsNothing);
     expect(shown(), ['svc-auth-backend', 'media-ui', 'media-tests']);
     await _end(tester);
+  });
+
+  group('the wake hooks (#569)', () {
+    Future<void> opens(WidgetTester tester, _Harness h) async {
+      SharedPreferences.setMockInitialValues({});
+      await _pump(tester, h);
+      await tester.pumpAndSettle();
+    }
+
+    Future<String?> answer() => AgentWakeHooks.answer('box');
+
+    testWidgets('the first time Agent mode opens on a host it asks, and '
+        'Install adds the hooks and is remembered', (tester) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      expect(
+        find.textContaining('Add a hook to ~/.claude/settings.json'),
+        findsOneWidget,
+      );
+      expect(
+        h.host.commands.where((c) => c.endsWith('hook install')),
+        isEmpty,
+        reason: 'nothing is written before the answer',
+      );
+      await tester.tap(find.text('INSTALL'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isTrue);
+      expect(await answer(), 'installed');
+      // Opened again: not asked again.
+      await _end(tester);
+      final again = _Harness();
+      again.host.hooksInstalled = false;
+      await _pump(tester, again);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(again.host.hooksInstalled, isFalse);
+      await _end(tester);
+    });
+
+    testWidgets('Not now writes nothing and is not asked again', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      await tester.tap(find.text('NOT NOW'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isFalse);
+      expect(
+        h.host.commands.where((c) => c.contains(' hook install')),
+        isEmpty,
+      );
+      expect(await answer(), 'declined');
+      await _end(tester);
+    });
+
+    testWidgets('a host whose jeansh-agent has no hooks, or that has them '
+        'already, is not asked', (tester) async {
+      final none = _Harness(); // hooksInstalled stays null: unknown command
+      await opens(tester, none);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(await answer(), isNull);
+      await _end(tester);
+      final have = _Harness();
+      have.host.hooksInstalled = true;
+      await opens(tester, have);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(await answer(), 'installed');
+      await _end(tester);
+    });
+
+    testWidgets('the alarm button installs after Not now, and removes later', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      await tester.tap(find.text('NOT NOW'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add a hook'), findsOneWidget);
+      await tester.tap(find.text('INSTALL'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isTrue);
+      expect(await answer(), 'installed');
+      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Remove it?'), findsOneWidget);
+      await tester.tap(find.text('REMOVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isFalse);
+      expect(await answer(), 'declined');
+      await _end(tester);
+    });
+
+    testWidgets('a settings.json that is not JSON is said, not forced', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      h.host.hookInstallError =
+          'hook install: settings.json is not valid JSON: it was not touched';
+      await opens(tester, h);
+      await tester.tap(find.text('INSTALL'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('not valid JSON'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      expect(h.host.hooksInstalled, isFalse);
+      expect(await answer(), isNull, reason: 'asked again next time');
+      await _end(tester);
+    });
   });
 
   group('renaming an agent (#565)', () {

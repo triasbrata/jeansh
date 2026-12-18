@@ -172,6 +172,39 @@ failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
 exits; `start` without `--resume` then resumes the session from meta.
 
+## Waking a sleeping agent for another session's message (#569)
+
+Claude Code sends a message by looking the receiver up in
+`~/.claude/sessions` and writing to the socket its entry names. A sleeping
+agent has no process and no entry, so the sender is told "No agent named X is
+reachable". Nothing is registered for it and no message passes through the
+relay; instead a hook on the **sender** wakes the agent first:
+
+- `hook presend` is a PreToolUse hook on `SendMessage`. It reads
+  `tool_input.to` (a name, or `name [ref]`, the ref cut), looks for a sleeping
+  or waking agent of this host with that name, tab id or `ws/tab`, sends its
+  relay `hello` with `cmd: "wake"` (the relay wakes as it does for a user
+  message, `--resume`), and waits until a `sessions/*.json` entry of the
+  agent's session answers a connection on its `messagingSocketPath` (10 s,
+  `JEANSH_AGENT_HOOK_WAIT`). It always exits 0, so a send is never blocked;
+  a failed wake prints a `systemMessage` ("could not wake X: …") and a line in
+  the agent's `diag.log`. Anything that is not a sleeping agent returns at
+  once.
+- `hook listagents` is a PostToolUse hook on `ListAgents`: it adds the sleeping
+  agents to the answer as `additionalContext`, since they are not listed.
+- Agents started by the relay get both through `--settings
+  <data>/claude-hooks.json`. For a person's own sessions,
+  `hook install | uninstall | status [--file F]` merges the two entries into
+  `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`: every other key is kept, the
+  old file is kept as `settings.json.jeansh-bak`, a file that is not a JSON
+  object is left alone with an error, and `uninstall` removes only these
+  entries. The app asks before the first install on a host.
+
+Measured on Claude Code 2.1.352: PreToolUse fires for SendMessage, a hook may
+take longer than 10 s without the send failing, wake plus ready takes about a
+second. Messages between sessions of different permission modes can still be
+held by Claude Code for the receiver's approval.
+
 ## Where the relay starts (macOS and the Keychain)
 
 macOS keeps Claude Code's sign-in in the login Keychain, which follows the

@@ -1032,6 +1032,19 @@ class AgentChat extends ChangeNotifier {
         _user(ev, fromRelay: fromRelay, transcript: transcript);
       case 'result':
         _working = false;
+        // A turn another Claude session started by messaging this agent.
+        final origin = ev['origin'];
+        if (origin is Map && origin['kind'] == 'peer') {
+          final from = origin['name'];
+          _entries.add(
+            ChatNotice(
+              from is String && from.trim().isNotEmpty
+                  ? 'Answered a message from ${from.trim()}, another Claude '
+                        'session.'
+                  : 'Answered a message from another Claude session.',
+            ),
+          );
+        }
         if (ev['is_error'] == true && ev['subtype'] != 'success') {
           final r = ev['result'];
           if (r is String && r.isNotEmpty) {

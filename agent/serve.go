@@ -87,6 +87,7 @@ type server struct {
 	// Settings a device asked Claude to change live, by request_id: applied to
 	// meta (so a restart or a wake keeps them) once Claude says success.
 	reqs       map[string]settingReq
+	wakeAfter  bool // a peer message wants it back as soon as the child is gone
 	restartReq bool // the child is being closed to come back with new flags
 	restartBy  string
 }
@@ -342,6 +343,10 @@ func (s *server) startChild(resume bool) error {
 	if m.Effort != "" {
 		cargs = append(cargs, "--effort", m.Effort)
 	}
+	// The hooks that wake a sleeping agent for another session's message.
+	if f, err := agentHooksFile(); err == nil && !hasFlag(s.extra, "--settings") {
+		cargs = append(cargs, "--settings", f)
+	}
 	cargs = append(cargs, s.extra...)
 
 	var errFrom int64
@@ -425,7 +430,8 @@ func (s *server) startChild(resume bool) error {
 			m.ClaudePid = 0
 			s.setStateLocked("sleeping")
 			s.emitRelayLocked(map[string]any{"relay": "sleeping"})
-			if len(s.queue) > 0 || s.restartReq { // a message came, or new flags are due
+			if len(s.queue) > 0 || s.restartReq || s.wakeAfter { // a message came, or new flags are due
+				s.wakeAfter = false
 				s.setStateLocked("waking")
 				s.emitRelayLocked(map[string]any{"relay": "waking"})
 				if s.restartReq {
@@ -784,6 +790,12 @@ func (s *server) handleConn(conn net.Conn) {
 			go s.stopFn()
 		}
 		conn.Write([]byte("{\"ok\":true}\n"))
+		conn.Close()
+		return
+	}
+	if h.Cmd == "wake" {
+		b, _ := json.Marshal(s.tryWake())
+		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
 	}
@@ -1239,6 +1251,28 @@ func (s *server) trySleep() map[string]any {
 	return map[string]any{"ok": true, "state": "sleeping"}
 }
 
+// tryWake serves `hook presend`: wake a sleeping agent now (a message for it
+// is on its way from another Claude session), and say so once it is up or
+// coming up. A running agent is simply fine; an exited one cannot be woken.
+func (s *server) tryWake() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.state {
+	case "running", "waking":
+		return map[string]any{"ok": true, "state": s.state, "already": true}
+	case "sleeping":
+		if s.childAlive { // still going down: it comes back by itself
+			s.wakeAfter = true
+		} else {
+			s.setStateLocked("waking")
+			s.emitRelayLocked(map[string]any{"relay": "waking", "by": "peer message"})
+			go s.wake()
+		}
+		return map[string]any{"ok": true, "state": "waking"}
+	}
+	return map[string]any{"ok": false, "state": s.state, "error": "the agent has exited"}
+}
+
 // wake brings the child back with --resume and hands it the queued messages,
 // each once and in order.
 func (s *server) wake() {
@@ -1387,4 +1421,13 @@ func stderrSince(path string, from int64) string {
 // background session elsewhere.
 func reasonBackground(stderr string) bool {
 	return strings.Contains(stderr, "running in the background")
+}
+
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
