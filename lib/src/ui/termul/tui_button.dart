@@ -184,10 +184,21 @@ class _TuiButtonState extends State<TuiButton> {
 
 /// Keyboard chord hint: boxed keys + dim action label.
 class TuiKeyHint extends StatelessWidget {
-  const TuiKeyHint({super.key, required this.keys, required this.label});
+  const TuiKeyHint({
+    super.key,
+    required this.keys,
+    required this.label,
+    this.icons,
+  });
 
+  /// What the keys are called, for a reader of the screen.
   final String keys;
   final String label;
+
+  /// Icons to draw in place of the [keys] text, for keys a terminal font may
+  /// not have a glyph for (arrows, Return): drawn from the icon font, which
+  /// is always there.
+  final List<IconData>? icons;
 
   @override
   Widget build(BuildContext context) {
@@ -203,12 +214,15 @@ class TuiKeyHint extends StatelessWidget {
               border: Border.all(color: p.border),
               color: p.surface,
             ),
-            child: TuiText(
-              keys,
-              tone: TuiTextTone.accent,
-              size: 11,
-              bold: true,
-            ),
+            child: icons == null
+                ? TuiText(keys, tone: TuiTextTone.accent, size: 11, bold: true)
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final icon in icons!)
+                        Icon(icon, size: 12, color: p.accent),
+                    ],
+                  ),
           ),
           const SizedBox(width: 6),
           TuiText(label, tone: TuiTextTone.dim, size: 11),

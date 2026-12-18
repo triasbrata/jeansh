@@ -1746,6 +1746,39 @@ $r = New-Object W+RECT
 "$($r.L) $($r.T) $($r.R) $($r.B) $([W]::IsZoomed($h)) $([W]::IsIconic($h))"
 ''';
 
+/// The conversation's own list in an agent tab: the window has other lists.
+Finder _adeListFinder() => find.byWidgetPredicate(
+  (w) =>
+      w is ListView &&
+      w.padding == const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+);
+
+/// Its scroll position.
+ScrollPosition _adeList(WidgetTester tester) => tester
+    .state<ScrollableState>(
+      find
+          .descendant(of: _adeListFinder(), matching: find.byType(Scrollable))
+          .first,
+    )
+    .position;
+
+/// The first "msg N" message that starts on show, and where.
+({String text, double dy}) _adeFirst(WidgetTester tester) {
+  final top = tester.getTopLeft(_adeListFinder()).dy;
+  ({String text, double dy})? best;
+  for (final r in tester.widgetList<RichText>(
+    find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
+  )) {
+    final text = r.text.toPlainText();
+    if (!RegExp(r'^msg \d+').hasMatch(text)) continue;
+    final dy = tester.getTopLeft(find.byWidget(r)).dy;
+    if (dy >= top && (best == null || dy < best.dy)) {
+      best = (text: text.split('\n').first, dy: dy);
+    }
+  }
+  return best!;
+}
+
 /// An attachment's chip in the agent composer, not the attach button.
 bool _isChip(Key? key) =>
     key is ValueKey &&
@@ -4574,6 +4607,12 @@ touch '${done.path}'
   /// What a host starts every test from: no agents, no tmux, no helper, no
   /// workspaces, no transcripts, and the two folders the projects use.
   Future<void> adeReset() async {
+    // Where an agent was left is kept on the device by workspace and agent
+    // names, which every test reuses.
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().toList()) {
+      if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
+    }
     await adeSh(
       'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
@@ -6006,6 +6045,11 @@ touch '${done.path}'
         '/',
       );
       await adeWait(tester, find.text('/deploy-check'), 'the slash menu');
+      // Each row has its icon, and the hints are icons, not glyphs.
+      for (final n in ['compact', 'deploy-check', 'release-notes']) {
+        expect(find.byKey(ValueKey('slash-icon-$n')), findsOneWidget);
+      }
+      expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
       expect(find.text('/compact'), findsOneWidget);
       expect(find.text('/release-notes'), findsOneWidget);
       expect(find.text('/model'), findsNothing);
@@ -7296,13 +7340,23 @@ touch '${done.path}'
         find.byWidgetPredicate((w) => w.key is ValueKey && _isChip(w.key)),
         'the pasted picture as a chip',
       );
-      await adeSend(tester, 'what is this?');
+      // The paste put its token in the box; keeping it keeps the picture.
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: box, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        '[image1] ',
+      );
+      await adeSend(tester, '[image1] what is this?');
       await adeAnswer(
         tester,
         'echo: [image image/png ${_onePixelPng.length} bytes]',
       );
       // The sent message shows its picture as a chip, which opens the viewer.
-      final sent = find.byKey(const ValueKey('attach-picture 1'));
+      final sent = find.byKey(const ValueKey('attach-image1'));
       expect(sent, findsOneWidget, reason: 'the message shows its picture');
       await tester.tap(sent);
       await adeWait(
@@ -7419,6 +7473,136 @@ touch '${done.path}'
         findsOneWidget,
         reason: 'the tooltip is the time itself, with no "ago"',
       );
+    },
+  );
+
+  // A long conversation: a reader scrolled up is never moved by what arrives
+  // (a pill counts it), the pill brings them to the end, and where they were
+  // is remembered when they go to another agent and come back.
+  _test(
+    'agent mode: scrolled up in a long conversation nothing moves the view; '
+    'the pill counts what arrives and takes the reader down; the place is '
+    'kept across another agent',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'LONG 400');
+      try {
+        await adeWait(
+          tester,
+          find.textContaining('long done', findRichText: true),
+          'the long answer',
+        );
+      } catch (_) {
+        final q = _adeList(tester);
+        debugPrint(
+          'ADE long: pixels ${q.pixels} of ${q.maxScrollExtent}, first '
+          '${_adeFirst(tester).text}, pill '
+          '${find.byKey(const ValueKey('jump-latest')).evaluate().length}',
+        );
+        debugPrint(
+          'ADE fake: ${await adeSh('ls -la $adeState; ps -u e2e -o pid,args | cut -c1-120')}',
+        );
+        rethrow;
+      }
+      var p = _adeList(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(41), reason: 'at the end');
+      expect(find.byKey(const ValueKey('jump-latest')), findsNothing);
+
+      // Scroll up and read; then ask for something that arrives later.
+      await adeSend(tester, 'LATER 3');
+      p = _adeList(tester);
+      p.jumpTo(p.pixels - 9000);
+      await tester.pump(const Duration(milliseconds: 600));
+      final before = _adeFirst(tester);
+      final offset = _adeList(tester).pixels;
+      await adeWait(
+        tester,
+        find.textContaining(RegExp(r"^↓ \d+ new messages$")),
+        'the pill counting what arrived',
+      );
+      expect(_adeList(tester).pixels, offset);
+      final after = _adeFirst(tester);
+      expect(after.text, before.text);
+      expect((after.dy - before.dy).abs(), lessThan(2.5));
+
+      // Away to another agent and back: the same place.
+      await adeNewAgent(tester);
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length >= 2,
+        'a second agent',
+      );
+      await tester.tap(adeTabs().first);
+      await _until(
+        tester,
+        () => _adeListFinder().evaluate().isNotEmpty &&
+            find.textContaining(RegExp(r"^↓ \d+ new messages$")).evaluate().isNotEmpty,
+        'the first agent again, with its pill',
+      );
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final back = _adeFirst(tester);
+      expect(back.text, before.text);
+      expect((back.dy - before.dy).abs(), lessThan(2.5));
+
+      // The pill takes the reader to the end and goes.
+      await tester.tap(find.byKey(const ValueKey('new-messages')));
+      await _until(
+        tester,
+        () {
+          final q = _adeList(tester);
+          return q.maxScrollExtent - q.pixels < 41;
+        },
+        'the end of the conversation',
+      );
+      expect(find.textContaining('new message'), findsNothing);
+    },
+  );
+
+  // The message box wraps and grows to ten lines, then scrolls inside.
+  _test(
+    'agent mode: the message box wraps a long line, grows a line at a time to '
+    'ten, and never scrolls sideways',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final input = find.descendant(
+        of: box,
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      final one = tester.getSize(input).height;
+      await tester.enterText(input, 'word ' * 150);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.getSize(input).height, greaterThan(one));
+      Future<double> heightOf(int lines) async {
+        await tester.enterText(
+          input,
+          List.generate(lines, (i) => 'line $i').join('\n'),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        return tester.getSize(input).height;
+      }
+
+      final three = await heightOf(3);
+      final ten = await heightOf(10);
+      final fourteen = await heightOf(14);
+      expect(three, greaterThan(one));
+      expect(ten, greaterThan(three));
+      expect(fourteen, ten, reason: 'it stops at ten lines');
+      final inner = tester
+          .state<ScrollableState>(
+            find.descendant(of: box, matching: find.byType(Scrollable)).first,
+          )
+          .position;
+      expect(inner.axis, Axis.vertical);
+      expect(inner.maxScrollExtent, greaterThan(0));
     },
   );
 

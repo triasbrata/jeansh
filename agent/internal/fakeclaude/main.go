@@ -41,6 +41,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -415,6 +416,29 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):
 		os.Exit(3)
+	case strings.HasPrefix(text, "LONG "):
+		// LONG n: n answers of mixed heights, each opening with "msg i".
+		n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(text, "LONG ")))
+		for i := 0; i < n; i++ {
+			var b strings.Builder
+			fmt.Fprintf(&b, "msg %d", i)
+			for k := 1; k < 1+(i*7)%6; k++ {
+				fmt.Fprintf(&b, "\n\nline %d of message %d", k, i)
+			}
+			emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "text", "text": b.String()}}}})
+		}
+		result("long done")
+	case strings.HasPrefix(text, "LATER "):
+		// LATER n: after four seconds, n more answers, as a reader scrolled
+		// up sees them arrive.
+		n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(text, "LATER ")))
+		time.Sleep(4 * time.Second)
+		for i := 0; i < n; i++ {
+			emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("later %d", i)}}}})
+		}
+		result("later done")
 	case strings.Contains(text, "SLOW"):
 		time.Sleep(1500 * time.Millisecond)
 		result("slow done")
