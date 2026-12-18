@@ -307,7 +307,7 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('Ctrl+T opens the New agent dialog, once, and not with Shift', (
+  testWidgets('Ctrl+T opens the launcher, once, and not with Shift', (
     tester,
   ) async {
     final h = _Harness();
@@ -317,12 +317,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
-    expect(find.byType(TuiDialog), findsNothing);
+    expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(find.byType(TuiDialog), findsOneWidget);
-    expect(find.text('Project'), findsOneWidget);
+    expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await _end(tester);
@@ -469,14 +469,17 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('agent-new')));
     await tester.pumpAndSettle();
-    expect(find.text('Project'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'docs');
-    await tester.tap(find.bySemanticsLabel('Add agent'));
+    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('launcher-field')),
+      'docs',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     // The first project of the list is the preselected one.
     final start = h.host.commands.lastWhere((c) => c.contains(' start '));
     expect(start, contains("--cwd '/srv/svc-auth'"));
-    expect(start, contains("--tab 'svc-auth-docs'"));
+    expect(start, contains("--tab 'svc-auth-agent-1'"));
     await _end(tester);
   });
 
@@ -763,50 +766,57 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the palette offers Import Claude sessions… once "import" is typed, '
-        'and it opens the import dialog (#538)', (tester) async {
-      final h = _Harness();
-      h.host.importGroups = [
-        {
-          'cwd': '/srv/x',
-          'sessions': [
-            {
-              'id': '',
-              'sessionId': 'dddddddd-0000-4000-8000-000000000004',
-              'name': 'old work',
-              'startedAt': 1700000000000,
-              'state': 'done',
-              'live': false,
-              'busy': false,
-            },
-          ],
-        },
-      ];
-      await _pump(tester, h);
-      await palette(tester);
-      // Nothing typed: the agents only, so Enter still opens the first.
-      expect(find.byKey(const ValueKey('palette-import')), findsNothing);
-      await tester.enterText(
-        find.byKey(const ValueKey('palette-field')),
-        'import',
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('palette-import')));
-      await tester.pumpAndSettle();
-      expect(find.text('old work'), findsOneWidget);
-      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
-      await _end(tester);
-    });
+    testWidgets(
+      'the palette offers Import Claude sessions… once "import" is typed, '
+      'and it opens the launcher on the sessions (#538)',
+      (tester) async {
+        final h = _Harness();
+        h.host.importGroups = [
+          {
+            'cwd': '/srv/x',
+            'sessions': [
+              {
+                'id': '',
+                'sessionId': 'dddddddd-0000-4000-8000-000000000004',
+                'name': 'old work',
+                'startedAt': 1700000000000,
+                'state': 'done',
+                'live': false,
+                'busy': false,
+              },
+            ],
+          },
+        ];
+        await _pump(tester, h);
+        await palette(tester);
+        // Nothing typed: the agents only, so Enter still opens the first.
+        expect(find.byKey(const ValueKey('palette-import')), findsNothing);
+        await tester.enterText(
+          find.byKey(const ValueKey('palette-field')),
+          'import',
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('palette-import')));
+        await tester.pumpAndSettle();
+        expect(find.text('old work'), findsOneWidget);
+        expect(find.text('Import & resume'), findsOneWidget);
+        await _end(tester);
+      },
+    );
 
     testWidgets('the rail has an Import Claude sessions… button that opens '
-        'the same dialog (#538)', (tester) async {
+        'the launcher on the sessions (#538)', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
       await tester.tap(find.byKey(const ValueKey('import-sessions')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('import-filter')), findsNothing);
-      expect(find.textContaining('no sessions'), findsOneWidget);
+      expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
+      // No sessions, but the way to the several-at-once import stays.
+      expect(find.text('Import several sessions…'), findsOneWidget);
+      await tester.tap(find.text('Import several sessions…'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
       await _end(tester);
     });
 
@@ -951,8 +961,11 @@ void main() {
     Future<void> add(WidgetTester tester, String name) async {
       await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, name);
-      await tester.tap(find.bySemanticsLabel('Add agent'));
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        name,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     }
 
     testWidgets('is started and attached once, though the add and the '
@@ -968,14 +981,14 @@ void main() {
       }
       await tester.pumpAndSettle();
       final starts = h.host.commands.where(
-        (c) => c.contains(' start ') && c.contains("--tab 'media-second'"),
+        (c) => c.contains(' start ') && c.contains("--tab 'media-agent-1'"),
       );
       expect(starts, hasLength(1));
       expect(
-        h.chats.keys.where((k) => k.endsWith('media-second')),
+        h.chats.keys.where((k) => k.endsWith('media-agent-1')),
         hasLength(1),
       );
-      expect(find.text('VIEW media/second'), findsOneWidget);
+      expect(find.text('VIEW media/Agent 1'), findsOneWidget);
       // The agent's session was saved once.
       expect(h.host.files['blur'].toString(), contains('sess-'));
       await _end(tester);
