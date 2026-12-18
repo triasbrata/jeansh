@@ -151,6 +151,62 @@ Map<String, dynamic> _ask(String id) => {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('an agent that starts after its tab is open still follows the '
+      'end', (tester) async {
+    _big(tester);
+    final session = SessionManager().create(_host);
+    const tab = AgentTab(id: 'p-main', name: 'main');
+    const project = AgentProject(
+      id: 'p',
+      name: 'svc',
+      path: '/srv/svc',
+      tabs: [tab],
+    );
+    Widget view(AgentChat? chat) => MaterialApp(
+      theme: jeanshTheme(TermulPalette.paper),
+      home: Scaffold(
+        body: AgentTabView(
+          tabContext: AgentTabContext(
+            session: session,
+            workspace: const Workspace(id: 'w', name: 'w', projects: [project]),
+            project: project,
+            tab: tab,
+            chat: chat,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(view(null));
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(view(chat));
+    for (var i = 0; i < 400; i++) {
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'msg $i\n\nline\n\nline'},
+          ],
+        },
+      });
+    }
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final pos = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    expect(pos.maxScrollExtent - pos.pixels, lessThan(bottomSlack));
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an answer with a heading, a table and code is drawn as them; '
       'the markers are gone', (tester) async {
     _big(tester);

@@ -352,6 +352,22 @@ class _AgentTabViewState extends State<AgentTabView> {
     p.jumpTo((p.pixels + drift).clamp(p.minScrollExtent, p.maxScrollExtent));
   }
 
+  @override
+  void didUpdateWidget(AgentTabView old) {
+    super.didUpdateWidget(old);
+    if (old.tabContext.chat != widget.tabContext.chat) {
+      old.tabContext.chat?.removeListener(_onChat);
+      _chat?.addListener(_onChat);
+      _seen = 0;
+    }
+    if (old.tabContext.revealUuid != widget.tabContext.revealUuid ||
+        old.tabContext.chat != widget.tabContext.chat) {
+      _maybeReveal();
+    }
+    // A chat that came after the view has something to show.
+    _applySaved();
+  }
+
   String? _revealing;
 
   void _maybeReveal() {
