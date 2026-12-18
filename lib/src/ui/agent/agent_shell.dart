@@ -26,7 +26,9 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import 'agent_dialogs.dart';
+import '../../agent/agent_import.dart';
 import 'agent_import.dart';
+import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
 import '../../files/file_browser.dart' show FileBrowser, RemoteEntryKind;
@@ -63,6 +65,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.session,
     required this.onClose,
     this.onReconnect,
+    this.onOpenTerminal,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -80,6 +83,10 @@ class AgentWorkspaceView extends StatefulWidget {
 
   final LiveSession session;
   final VoidCallback onClose;
+
+  /// Opens a plain terminal on this host: the top bar's SSH terminal button.
+  /// Null shows none.
+  final VoidCallback? onOpenTerminal;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -656,6 +663,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ..addListener(() => _sessionWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
+      _sendFirst('$wsId/$tabId');
       _startErrors.remove('$wsId/$tabId');
     } on AgentCliException catch (e) {
       _startFailed(wsId, tabId, e.message);
@@ -979,7 +987,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.create(name: made.name, path: made.path));
   }
 
-  Future<void> _importSessions() => showImportSessions(context, ws: _ws);
+  /// The rail's Import Claude sessions…: the launcher, on the sessions.
+  Future<void> _importSessions() => _launcher(sessionsOnly: true);
 
   Future<void> _newProject(String wsId) async {
     final made = await askNameAndFolder(
@@ -995,34 +1004,138 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.addProject(wsId, name: made.name, path: made.path));
   }
 
-  Future<void> _newAgent() async {
+  Future<void> _newAgent() => _launcher();
+
+  /// First messages waiting for their agent's chat to be live, by `ws/tab`.
+  final _firstMessages = <String, String>{};
+
+  Future<void> _launcher({bool sessionsOnly = false}) async {
+    if (_launcherOpen) return;
     final ws = _ws.selected;
     if (ws == null) return;
-    if (ws.projects.isEmpty) return _newProject(ws.id);
-    final made = await askNewAgent(
-      context,
-      projects: ws.projects,
-      project: _ws.selectedProject,
-      takenNames: [for (final t in ws.allTabs) t.name],
-    );
-    if (made == null || !mounted) return;
-    // addTab selects the new tab, which attaches to it: nothing more here.
-    await _guard(
+    if (ws.projects.isEmpty && !sessionsOnly) return _newProject(ws.id);
+    _launcherOpen = true;
+    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
+    try {
+      final recent = [for (final r in await _recent.load()) '${r.ws}/${r.tab}'];
+      final agents =
+          <LauncherAgent>[
+            for (final w in _ws.workspaces)
+              for (final p in w.projects)
+                for (final t in p.tabs)
+                  LauncherAgent(
+                    ws: w.id,
+                    tab: t.id,
+                    name: t.name,
+                    where: '${w.name} › ${p.name}',
+                    status: _word(statusOf(w.id, t.id)),
+                  ),
+          ]..sort((a, b) {
+            int rank(LauncherAgent x) {
+              final i = recent.indexOf('${x.ws}/${x.tab}');
+              return i < 0 ? 1 << 20 : i;
+            }
+
+            return rank(a).compareTo(rank(b));
+          });
+      if (!mounted) return;
+      final choice = await showAgentLauncher(
+        context,
+        projects: ws.projects,
+        project: _ws.selectedProject,
+        agents: agents,
+        search: search,
+        sessionsOnly: sessionsOnly,
+        loadSessions: () async => [
+          for (final g in await _ws.cli.importList())
+            for (final s in g.sessions)
+              if (importedInto(s.sessionId, _ws.workspaces) == null) s,
+        ],
+      );
+      if (choice == null || !mounted) return;
+      switch (choice) {
+        case LaunchNew():
+          await _startNew(ws, choice);
+        case LaunchSwitch():
+          openAgent(choice.ws, choice.tab, null);
+        case LaunchImport():
+          await _importOne(ws, choice.session);
+        case LaunchImportSeveral():
+          await showImportSessions(context, ws: _ws);
+      }
+    } finally {
+      search.dispose();
+      _launcherOpen = false;
+    }
+  }
+
+  bool _launcherOpen = false;
+
+  Future<void> _startNew(Workspace ws, LaunchNew made) async {
+    final tab = await _guard(
       () => _ws.addTab(
         ws.id,
         made.projectId,
-        name: made.name,
         model: made.model,
         permissionMode: made.permission == 'default' ? null : made.permission,
       ),
     );
+    if (tab is! AgentTab || made.text.isEmpty) return;
+    _firstMessages['${ws.id}/${tab.id}'] = made.text;
+    _sendFirst('${ws.id}/${tab.id}');
+  }
+
+  /// Sends the first message of a new agent once its chat has attached and
+  /// replayed, which may be after this is first called: it looks again at
+  /// every change of the chat until the message has gone.
+  void _sendFirst(String key) {
+    final text = _firstMessages[key];
+    final chat = _chats[key];
+    if (text == null) return;
+    if (chat == null) {
+      // The chat does not exist yet: _attach calls this once it does.
+      return;
+    }
+    void tryNow() {
+      final pending = _firstMessages[key];
+      if (pending == null || !chat.caughtUp) return;
+      if (chat.send(pending)) {
+        _firstMessages.remove(key);
+        chat.removeListener(tryNow);
+      }
+    }
+
+    chat.addListener(tryNow);
+    tryNow();
+  }
+
+  /// Imports one session of this machine into the current workspace and opens
+  /// it: its project the one with the same folder, or a new one; a session
+  /// that runs elsewhere is held as for any agent.
+  Future<void> _importOne(Workspace ws, ImportSession s) async {
+    final outcome = await _ws.importSessions([s], wsId: ws.id);
+    if (!mounted) return;
+    final now = _ws.workspaces.where((w) => w.id == ws.id).firstOrNull;
+    final tab = now?.allTabs.where((t) => t.session == s.sessionId).firstOrNull;
+    if (now == null || tab == null) {
+      final why =
+          outcome.error ??
+          (outcome.failures.isEmpty ? null : outcome.failures.first.reason) ??
+          'It did not come in.';
+      showToast(context, why, type: TuiToastType.warning);
+      return;
+    }
+    final project = now.projectOfTab(tab.id);
+    _setOpen(now.id, true);
+    if (project != null) _ws.selectProject(now.id, project.id);
+    _ws.selectTab(tab.id);
   }
 
   /// Runs a change of the workspaces and says what went wrong, rather than
   /// letting the host's refusal reach the framework unhandled.
-  Future<void> _guard(Future<Object?> Function() change) async {
+  Future<Object?> _guard(Future<Object?> Function() change) async {
     try {
-      await change();
+      return await change();
     } on AgentCliException catch (e) {
       if (mounted) showToast(context, e.message, type: TuiToastType.warning);
     } catch (_) {
@@ -1034,6 +1147,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         );
       }
     }
+    return null;
   }
 
   Future<void> _renameWorkspace(Workspace w) async {
@@ -1324,6 +1438,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               icon: const Icon(Icons.folder_outlined, size: 18),
               onPressed: _ws.selectedTab == null ? null : _openFilesPage,
             ),
+          if (widget.onOpenTerminal != null)
+            wide
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: TuiButton(
+                      key: const ValueKey('agent-ssh-terminal'),
+                      label: 'SSH terminal',
+                      variant: TuiButtonVariant.ghost,
+                      logName: 'Agent ssh terminal',
+                      onPressed: widget.onOpenTerminal,
+                    ),
+                  )
+                : IconButton(
+                    key: const ValueKey('agent-ssh-terminal'),
+                    tooltip: 'SSH terminal',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.terminal, size: 18),
+                    onPressed: widget.onOpenTerminal,
+                  ),
           if (wide)
             _SearchButton(
               shortcut: defaultTargetPlatform == TargetPlatform.macOS
@@ -1483,7 +1616,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 onHoldFork: () => _holdFork(ws.id, sel.tab.id),
                 onHoldStop: () => _holdStop(ws, sel.tab),
                 holdWaiting: _holdWaiting.contains('${ws.id}/${sel.tab.id}'),
-                signInRetrying: _authRetrying.contains('${ws.id}/${sel.tab.id}'),
+                signInRetrying: _authRetrying.contains(
+                  '${ws.id}/${sel.tab.id}',
+                ),
                 onTypeInTerminal: (text) =>
                     _typeInTerminal(ws.id, sel.project.id, text),
               ),

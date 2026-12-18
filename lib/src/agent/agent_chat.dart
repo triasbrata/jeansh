@@ -11,6 +11,7 @@ import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
+import 'agent_permission_rules.dart';
 import 'message_time.dart';
 
 /// Where an Agent mode tab's attach stands.
@@ -50,6 +51,14 @@ class BackgroundHold {
 /// What `claude agents`' transcript holds of a session, read when the relay no
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
+
+class _Grant {
+  _Grant(this.scope, this.at, this.rules);
+
+  final AllowScope scope;
+  final DateTime at;
+  final List<PermissionRule> rules;
+}
 
 /// One agent tab's conversation: the events `jeansh-agent attach` prints,
 /// made into the same entries Chat mode draws.
@@ -436,31 +445,110 @@ class AgentChat extends ChangeNotifier {
     },
   });
 
-  /// Allow: exactly once, with the call's own input.
-  bool allow(ChatPermissionRequest request) {
+  /// The rules an Allow with [AllowScope.session] or [AllowScope.project]
+  /// would add for [request]: Claude's own suggestions when it made any, else
+  /// the narrowest rule for the call. What the card shows before it is added.
+  List<PermissionRule> rulesForRequest(ChatPermissionRequest request) =>
+      rulesOf(request.suggestions, narrowestRule(request.tool, request.input));
+
+  /// Allow: this call, with its own input. With a [scope] other than
+  /// [AllowScope.once] the answer also carries `updatedPermissions`, which has
+  /// Claude add the allow rules for this agent or for the project.
+  bool allow(
+    ChatPermissionRequest request, {
+    AllowScope scope = AllowScope.once,
+    List<PermissionRule>? rules,
+  }) {
     if (!request.pending) return false;
+    final updates = updatesFor(rules ?? rulesForRequest(request), scope);
     final sent = _respond(request.requestId, {
       'behavior': 'allow',
       'updatedInput': request.input,
+      'updatedPermissions': ?updates,
     });
     if (!sent) return false;
     request.state = PermissionState.allowed;
+    request.scopeNote = scope == AllowScope.once ? null : scope.label;
     notifyListeners();
     return true;
+  }
+
+  // ---- allow and retry -------------------------------------------------------
+
+  /// Allows given to a refused call, each waiting for the call to be asked
+  /// about again, by [callKey]: the retry's request is answered when it comes,
+  /// once, and the entry goes with it.
+  final Map<String, _Grant> _grants = {};
+  static const _grantLife = Duration(minutes: 10);
+
+  /// The card that asked for [run]'s call in this tab, whose suggestions
+  /// Claude made, if it still is in memory.
+  ChatPermissionRequest? _cardOf(ChatToolRun run) {
+    for (final p in _permissions.values) {
+      if (p.toolUseId == run.id) return p;
+    }
+    return null;
+  }
+
+  /// The rules "This agent" and "Always in this project" would add for a
+  /// refused call, shown before they are.
+  List<PermissionRule> rulesForRun(ChatToolRun run) => rulesOf(
+    _cardOf(run)?.suggestions ?? const [],
+    narrowestRule(run.name, run.input),
+  );
+
+  /// "Allow and retry": tells the agent the user now allows [run]'s call and
+  /// to try it again, and answers that retry's permission request with Allow
+  /// when it arrives, with the rule added for [scope]. False when the call
+  /// was not refused or there is no live attach.
+  bool retryDenied(ChatToolRun run, AllowScope scope) {
+    if (!run.denied) return false;
+    final key = callKey(run.name, run.input);
+    final before = _grants[key];
+    _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
+    final what = _shown(run);
+    final tail = switch (scope) {
+      AllowScope.once => 'once',
+      AllowScope.session => 'for this agent',
+      AllowScope.project => 'always in this project',
+    };
+    if (!send('The user now allows `$what` $tail — please retry it.')) {
+      if (before == null) {
+        _grants.remove(key);
+      } else {
+        _grants[key] = before;
+      }
+      return false;
+    }
+    appLog.add('agent chat $tab: allow and retry, ${scope.name}');
+    return true;
+  }
+
+  /// `Bash(go test)` for a call: the tool and the one line it is about.
+  String _shown(ChatToolRun run) {
+    var summary = run.summary.replaceAll('`', "'");
+    if (summary.length > 200) summary = '${summary.substring(0, 200)}…';
+    return summary.isEmpty ? run.name : '${run.name}($summary)';
   }
 
   /// Deny: exactly once, with a message Claude reads.
   bool deny(ChatPermissionRequest request, {String? message}) {
     if (!request.pending) return false;
+    final callId = request.toolUseId;
     final sent = _respond(request.requestId, {
       'behavior': 'deny',
       'message': message ?? 'The user denied this.',
     });
     if (!sent) return false;
     request.state = PermissionState.denied;
+    if (callId != null) _deniedCalls.add(callId);
     notifyListeners();
     return true;
   }
+
+  /// Calls this device denied on their cards: their failed result is a
+  /// refusal whatever words Claude gives it.
+  final Set<String> _deniedCalls = {};
 
   /// Answers an AskUserQuestion with [answers] by question text. False when it
   /// cannot be answered now.
@@ -1066,6 +1154,9 @@ class AgentChat extends ChangeNotifier {
           if (run != null) {
             run.result = result;
             run.failed = block['is_error'] == true;
+            run.denied =
+                run.failed &&
+                (_deniedCalls.contains(id) || looksDenied(result));
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {
@@ -1168,9 +1259,21 @@ class AgentChat extends ChangeNotifier {
       tool: name.length > 64 ? name.substring(0, 64) : name,
       input: input,
       toolUseId: callId,
+      suggestions: allowSuggestions(request['permission_suggestions']),
     );
     _permissions[id] = card;
     _entries.add(card);
+    // The retry of a call the user allowed after it was refused: answered at
+    // once, as they chose, and only the one time.
+    _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);
+    final grant = _grants.remove(callKey(card.tool, card.input));
+    if (grant != null) {
+      allow(
+        card,
+        scope: grant.scope,
+        rules: card.suggestions.isEmpty ? grant.rules : null,
+      );
+    }
   }
 
   void _controlCancel(Object? id) {

@@ -12,6 +12,13 @@
 //	EDIT f old new  replace the first old by new in f, as an Edit tool call
 //	REFUSE f      a Write tool call for f that was refused: nothing is written
 //	SAY text      answer with text as it is
+//	RUN cmd       a Bash call for cmd: runs at once when an allow rule for
+//	              exactly Bash(cmd) was added (by an Allow's updatedPermissions),
+//	              else asks can_use_tool with permission_suggestions, and a
+//	              deny comes back as a failed result. A command listed in
+//	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
+//	              rule, with no ask, and asks the next time. A message that
+//	              reads "The user now allows `Bash(cmd)` ..." is a retry: RUN cmd.
 //	NOLOGIN       answer as a claude that is not signed in does, unless
 //	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
 //
@@ -22,8 +29,10 @@
 // per line, in $FAKE_CLAUDE_STATE/controls.log, and init carries the
 // permissionMode the process runs in.
 //
-// FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory) and
-// responses.log (every control_response received, one JSON per line).
+// FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory),
+// responses.log (every control_response received, one JSON per line) and
+// rules.log (each allow rule added, "<destination> <Tool(content)>", and each
+// Bash command that ran, "ran <cmd>").
 package main
 
 import (
@@ -179,7 +188,92 @@ func main() {
 			"subtype": "can_use_tool", "tool_name": "Write", "input": map[string]any{"file_path": "x.txt", "content": "hi"}}})
 		return id, ch
 	}
-	result := func(text string) {
+	ups := map[string]any{}
+	rules := map[string]bool{}
+	deniedOnce := map[string]bool{}
+	logLine := func(l string) {
+		if state == "" {
+			return
+		}
+		f, _ := os.OpenFile(state+"/rules.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		fmt.Fprintln(f, l)
+		f.Close()
+	}
+	var result func(text string)
+	runCmd := func(cmd string) {
+		input := map[string]any{"command": cmd, "description": "run " + cmd}
+		ran := func() {
+			logLine("ran " + cmd)
+			tool("Bash", input, false, "ran: "+cmd)
+			result("ran " + cmd)
+		}
+		for _, d := range strings.Split(os.Getenv("FAKE_CLAUDE_DENY_ONCE"), ",") {
+			if d != "" && d == cmd && !deniedOnce[cmd] {
+				deniedOnce[cmd] = true
+				tool("Bash", input, true, "Permission to use Bash with command "+cmd+" has been denied.")
+				result("denied by rule " + cmd)
+				return
+			}
+		}
+		rmu.Lock()
+		allowed := rules[cmd]
+		rmu.Unlock()
+		if allowed {
+			ran()
+			return
+		}
+		rmu.Lock()
+		nreq++
+		id := fmt.Sprintf("req-%d", nreq)
+		ch := make(chan string, 4)
+		responses[id] = ch
+		rmu.Unlock()
+		callID := fmt.Sprintf("toolu_%d", time.Now().UnixNano())
+		emit(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
+			"subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": callID,
+			"permission_suggestions": []any{
+				map[string]any{"type": "addRules", "behavior": "allow", "destination": "localSettings",
+					"rules": []any{map[string]any{"toolName": "Bash", "ruleContent": cmd}}},
+				map[string]any{"type": "setMode", "mode": "acceptEdits", "destination": "session"},
+			}}})
+		select {
+		case b := <-ch:
+			rmu.Lock()
+			u := ups[id]
+			rmu.Unlock()
+			if b != "allow" {
+				toolWith(callID, "Bash", input, true, "The user denied this.")
+				result("denied " + cmd)
+				return
+			}
+			if list, ok := u.([]any); ok {
+				for _, e := range list {
+					m, _ := e.(map[string]any)
+					if m["type"] != "addRules" {
+						continue
+					}
+					dest, _ := m["destination"].(string)
+					rs, _ := m["rules"].([]any)
+					for _, r := range rs {
+						rm, _ := r.(map[string]any)
+						content, _ := rm["ruleContent"].(string)
+						logLine(fmt.Sprintf("%s %v(%s)", dest, rm["toolName"], content))
+						if rm["toolName"] == "Bash" {
+							rmu.Lock()
+							rules[content] = true
+							rmu.Unlock()
+						}
+					}
+				}
+			}
+			logLine("ran " + cmd)
+			toolWith(callID, "Bash", input, false, "ran: "+cmd)
+			result("ran " + cmd)
+		case <-time.After(60 * time.Second):
+			result("timeout")
+		}
+	}
+	result = func(text string) {
 		emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
 			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
 		emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid, "result": text})
@@ -213,6 +307,9 @@ func main() {
 					rmu.Unlock()
 					if ch != nil {
 						b, _ := m.Response.Response["behavior"].(string)
+						rmu.Lock()
+						ups[m.Response.RequestID] = m.Response.Response["updatedPermissions"]
+						rmu.Unlock()
 						ch <- b
 					}
 				case "user":
@@ -229,7 +326,7 @@ func main() {
 						cmu.Unlock()
 					}
 					remember(text)
-					go handle(text, memory, ask, result)
+					go handle(text, memory, ask, result, runCmd)
 				}
 			}
 		}
@@ -241,7 +338,11 @@ func main() {
 
 // tool emits one tool call of the conversation and its result.
 func tool(name string, input map[string]any, failed bool, out string) {
-	id := fmt.Sprintf("toolu_%d", time.Now().UnixNano())
+	toolWith(fmt.Sprintf("toolu_%d", time.Now().UnixNano()), name, input, failed, out)
+}
+
+// toolWith is tool under a given tool_use_id.
+func toolWith(id, name string, input map[string]any, failed bool, out string) {
 	emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
 		"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
 	emit(map[string]any{"type": "user", "session_id": sid, "message": map[string]any{
@@ -255,9 +356,15 @@ func absIn(rel string) string {
 	return mustWd() + "/" + rel
 }
 
-func handle(text string, memory []string, ask func() (string, chan string), result func(string)) {
+func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
 	f := strings.Fields(text)
 	switch {
+	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
+		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])
+		return
+	case len(f) >= 2 && f[0] == "RUN":
+		runCmd(strings.TrimSpace(strings.TrimPrefix(text, "RUN")))
+		return
 	case len(f) >= 2 && f[0] == "WRITE":
 		path := absIn(f[1])
 		body := ""

@@ -937,6 +937,9 @@ func (s *server) handleInput(c *client, line []byte) {
 		} `json:"request"`
 		Response struct {
 			RequestID string `json:"request_id"`
+			Response  struct {
+				UpdatedPermissions json.RawMessage `json:"updatedPermissions"`
+			} `json:"response"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(line, &p) != nil {
@@ -946,6 +949,12 @@ func (s *server) handleInput(c *client, line []byte) {
 	switch p.Type {
 	case "control_response":
 		rid := p.Response.RequestID
+		if why := checkUpdatedPermissions(p.Response.Response.UpdatedPermissions); why != "" {
+			// Refused before the ask is looked up, so it stays open for a
+			// proper answer from this or another device.
+			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
+			return
+		}
 		s.mu.Lock()
 		_, ok := s.pending[rid]
 		if ok {
@@ -973,6 +982,56 @@ func (s *server) handleInput(c *client, line []byte) {
 	if running {
 		s.writeClaude(line)
 	}
+}
+
+// checkUpdatedPermissions vets the permission updates a device sends with an
+// Allow ("Allow for this agent", "Always in this project"): only allow rules,
+// added to this session or to the project's local settings. A mode change, a
+// folder, a deny or ask rule, or any other destination would reach further
+// than the person tapped, and a mode must go through set_permission_mode,
+// which has its own list. It returns why not, or "" when it is fine or absent.
+func checkUpdatedPermissions(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	const only = "updatedPermissions may only add allow rules to this session or to the project's local settings"
+	var ups []struct {
+		Type        string `json:"type"`
+		Behavior    string `json:"behavior"`
+		Destination string `json:"destination"`
+		Rules       []struct {
+			ToolName    string  `json:"toolName"`
+			RuleContent *string `json:"ruleContent"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(raw, &ups) != nil || len(ups) == 0 || len(ups) > 8 {
+		return only
+	}
+	plain := func(v string, max int) bool {
+		if len(v) > max {
+			return false
+		}
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f {
+				return false
+			}
+		}
+		return true
+	}
+	for _, u := range ups {
+		if u.Type != "addRules" || u.Behavior != "allow" ||
+			(u.Destination != "session" && u.Destination != "localSettings") ||
+			len(u.Rules) == 0 || len(u.Rules) > 8 {
+			return only
+		}
+		for _, r := range u.Rules {
+			if r.ToolName == "" || !plain(r.ToolName, 200) ||
+				(r.RuleContent != nil && !plain(*r.RuleContent, 2000)) {
+				return only
+			}
+		}
+	}
+	return ""
 }
 
 // settingInput forwards the control requests a device may send: change the

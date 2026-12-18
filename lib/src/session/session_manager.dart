@@ -105,6 +105,7 @@ class LiveSession extends ChangeNotifier {
     String? tmuxName,
     bool restored = false,
     bool pickTmux = false,
+    this.agentWindow = false,
   }) : _openRing = openRing ?? OpenSecretRing(),
        _tmuxName = tmuxName ?? _newTmuxName(),
        _autoConnect = restored,
@@ -334,6 +335,21 @@ class LiveSession extends ChangeNotifier {
   /// points at the setting, so this layer reads no UI.
   static bool Function() keepTmuxOnClose = () => false;
 
+  /// An Agent mode window's connection: it keeps no tmux session of the
+  /// user's to resume, so it never says how many the host has.
+  final bool agentWindow;
+
+  /// The tmux sessions that count toward the "many sessions" reminder: the
+  /// user's own, not the Agent mode window's terminals (`ade_`) or its relays
+  /// (`jeansh-relay-`), which a Resume list could not use.
+  @visibleForTesting
+  static int countableTmux(Iterable<TmuxSessionInfo> all) => all
+      .where(
+        (s) =>
+            !s.name.startsWith('ade_') && !s.name.startsWith('jeansh-relay-'),
+      )
+      .length;
+
   /// How many tmux sessions a host may have before [onManyTmuxSessions] is
   /// told; 0 is never. Pointed at Settings by the app.
   static int Function() tmuxSessionLimit = () => 0;
@@ -354,10 +370,10 @@ class LiveSession extends ChangeNotifier {
   /// failed count is left for the next connect to try again.
   Future<void> _remindIfMany(CommandCapable commands) async {
     final limit = tmuxSessionLimit();
-    if (limit <= 0 || _reminded.contains(host.id)) return;
+    if (agentWindow || limit <= 0 || _reminded.contains(host.id)) return;
     try {
       final lines = await commands.run(TmuxSession.list).toList();
-      final count = TmuxSession.parseList(lines).length;
+      final count = countableTmux(TmuxSession.parseList(lines));
       if (_disposed || count <= limit || !_reminded.add(host.id)) return;
       onManyTmuxSessions?.call(this, count);
     } catch (_) {
@@ -2596,6 +2612,7 @@ class SessionManager extends ChangeNotifier {
     String? tmuxName,
     bool restored = false,
     bool pickTmux = false,
+    bool agentWindow = false,
   }) {
     late final LiveSession created;
     created = LiveSession(
@@ -2611,6 +2628,7 @@ class SessionManager extends ChangeNotifier {
       tmuxName: tmuxName,
       restored: restored,
       pickTmux: pickTmux,
+      agentWindow: agentWindow,
     );
     // A `jeansh <file>` typed in this session opens as the files drawer's
     // pick does. The session may have closed since: openFile checks.

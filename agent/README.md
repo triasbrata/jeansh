@@ -102,6 +102,13 @@ Permissions: every control request from Claude goes to all clients; the first
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
 ever auto-allowed.
 
+An Allow may carry `updatedPermissions` in its `response` ("Allow for this agent",
+"Always in this project"): Claude adds those rules, and the relay passes them on only
+when every update is `{"type":"addRules","behavior":"allow","destination":"session"|"localSettings",
+"rules":[{"toolName":…,"ruleContent":…}]}` (at most 8 updates and 8 rules each, no control
+characters). A mode change, a folder, a deny or ask rule or another destination gets
+`rejected` with the `request_id`, and the ask stays open for another answer.
+
 Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`
 (`mode` is `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`), `set_model`
