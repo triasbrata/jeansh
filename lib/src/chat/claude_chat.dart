@@ -786,7 +786,7 @@ class ToolOutcome {
   static ToolOutcome read(String result, {required bool isError}) {
     final m = _wrapped.firstMatch(result);
     final text = (m == null ? result : m[1]!).trim();
-    final skipped = isError && _notRun.hasMatch(text) && _why.hasMatch(text);
+    const skipped = false;
     return ToolOutcome(
       text: text,
       failed: isError && !skipped,
