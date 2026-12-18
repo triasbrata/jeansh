@@ -7229,11 +7229,24 @@ touch '${done.path}'
     (tester) async {
       await adeStart(tester);
       await adeSend(tester, 'LONG 400');
-      await adeWait(
-        tester,
-        find.textContaining('long done', findRichText: true),
-        'the long answer',
-      );
+      try {
+        await adeWait(
+          tester,
+          find.textContaining('long done', findRichText: true),
+          'the long answer',
+        );
+      } catch (_) {
+        final q = _adeList(tester);
+        debugPrint(
+          'ADE long: pixels ${q.pixels} of ${q.maxScrollExtent}, first '
+          '${_adeFirst(tester).text}, pill '
+          '${find.byKey(const ValueKey('jump-latest')).evaluate().length}',
+        );
+        debugPrint(
+          'ADE fake: ${await adeSh('ls -la $adeState; ps -u e2e -o pid,args | cut -c1-120')}',
+        );
+        rethrow;
+      }
       var p = _adeList(tester);
       expect(p.maxScrollExtent - p.pixels, lessThan(41), reason: 'at the end');
       expect(find.byKey(const ValueKey('jump-latest')), findsNothing);
