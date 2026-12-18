@@ -132,26 +132,32 @@ void _ask(String method, [Object? arguments, int viewId = 0]) {
 
 /// Moves the window with the mouse, for a press on the title bar that
 /// nothing drawn there took: the primary button only, since a right-click
-/// on a title bar moves nothing. On a Mac a double-click is the window's to
-/// tell, and it does what the Mac is set to do with one; on Windows and
-/// Linux it is told here, and maximizes or restores, as a title bar's does.
+/// on a title bar moves nothing. A double-click is told here, from the two
+/// presses' times: on a Mac the window is asked for `titleDoubleClick`, and
+/// does what System Settings says a title bar's double-click does (zoom,
+/// minimize or nothing, read when it happens); on Windows and Linux the window
+/// is maximized or restored, as a title bar's double-click does. The runner
+/// cannot tell it from the press itself: the press is over by the time the
+/// channel's call reaches it, so a quick double-click was never one there.
 void dragWindow(PointerDownEvent event) {
   if (!drawsInTitleBar ||
       event.kind != PointerDeviceKind.mouse ||
       event.buttons != kPrimaryMouseButton) {
     return;
   }
-  if (drawsWindowButtons) {
-    final last = _lastPress;
-    if (last != null &&
-        event.timeStamp - last.at < kDoubleTapTimeout &&
-        (event.position - last.where).distance < kDoubleTapSlop) {
-      _lastPress = null;
-      _ask('maximize', null, event.viewId);
-      return;
-    }
-    _lastPress = (at: event.timeStamp, where: event.position);
+  final last = _lastPress;
+  if (last != null &&
+      event.timeStamp - last.at < kDoubleTapTimeout &&
+      (event.position - last.where).distance < kDoubleTapSlop) {
+    _lastPress = null;
+    _ask(
+      drawsWindowButtons ? 'maximize' : 'titleDoubleClick',
+      null,
+      event.viewId,
+    );
+    return;
   }
+  _lastPress = (at: event.timeStamp, where: event.position);
   _ask('drag', null, event.viewId);
 }
 
