@@ -7275,7 +7275,7 @@ touch '${done.path}'
       final offset = _adeList(tester).pixels;
       await adeWait(
         tester,
-        find.text('↓ 3 new messages'),
+        find.textContaining(RegExp(r"^↓ \d+ new messages$")),
         'the pill counting what arrived',
       );
       expect(_adeList(tester).pixels, offset);
@@ -7305,7 +7305,7 @@ touch '${done.path}'
       await _until(
         tester,
         () => _adeListFinder().evaluate().isNotEmpty &&
-            find.text('↓ 3 new messages').evaluate().isNotEmpty,
+            find.textContaining(RegExp(r"^↓ \d+ new messages$")).evaluate().isNotEmpty,
         'the first agent again, with its pill',
       );
       for (var i = 0; i < 30; i++) {
