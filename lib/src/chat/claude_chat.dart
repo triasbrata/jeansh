@@ -135,6 +135,11 @@ class ChatToolRun extends ChatEntry {
   String? result;
   bool failed = false;
 
+  /// The call was refused rather than failed: by the user on a card, by a
+  /// permission rule or by Auto mode's classifier. Agent mode offers "Allow
+  /// and retry" on such a row.
+  bool denied = false;
+
   /// Whether this call started a sub-agent: Agent, and Task as it was called
   /// before.
   bool get isSubAgentCall => name == 'Agent' || name == 'Task';
@@ -787,6 +792,7 @@ class ChatPermissionRequest extends ChatEntry {
     required this.tool,
     required this.input,
     this.toolUseId,
+    this.suggestions = const [],
   });
 
   final String requestId;
@@ -794,7 +800,15 @@ class ChatPermissionRequest extends ChatEntry {
   final Map<String, dynamic> input;
   final String? toolUseId;
 
+  /// The `addRules` updates Claude suggested for this call
+  /// (`permission_suggestions`), allow rules only: what "Allow for this agent"
+  /// and "Always in this project" add, with a destination of the scope's own.
+  final List<Map<String, dynamic>> suggestions;
+
   PermissionState state = PermissionState.pending;
+
+  /// Which scope an Allow from this device was given with, once allowed.
+  String? scopeNote;
 
   /// The device that answered, when another did.
   String? answeredBy;

@@ -5109,6 +5109,115 @@ touch '${done.path}'
     },
   );
 
+  // ---- #562: Allow and retry, and Allow always ------------------------------
+  // The fake claude's `RUN cmd` asks can_use_tool for Bash with suggestions,
+  // runs cmd on an Allow, and once an allow rule for exactly Bash(cmd) was
+  // added by an answer's updatedPermissions, runs it without asking.
+  _test(
+    'agent mode: a denied call is allowed again with Allow and retry (This '
+    'agent), the call runs, and the same call is not asked about again',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const cmd = 'make e2e-allow';
+      Future<String> log() =>
+          adeSh('cat $adeState/rules.log 2>/dev/null; true');
+      await adeSend(tester, 'RUN $cmd');
+      await _until(
+        tester,
+        () => adeKeyed('permission-').evaluate().isNotEmpty,
+        'the permission card',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(_label('Deny'));
+      await _until(
+        tester,
+        () => _label('Allow and retry').evaluate().isNotEmpty,
+        'Allow and retry on the denied row',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
+      await tester.tap(_label('Allow and retry'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(_label('Once'), findsOneWidget);
+      expect(_label('Always in this project'), findsOneWidget);
+      expect(_label('Adds Bash($cmd)'), findsOneWidget);
+      await tester.tap(_label('This agent'));
+      await _until(
+        tester,
+        () async => (await log()).contains('ran $cmd'),
+        'the retried call to run',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(await log(), contains('session Bash($cmd)'));
+      expect(
+        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
+        '1',
+        reason: 'the rule rode on the retry answer, not on the deny',
+      );
+      await _until(
+        tester,
+        () => _textHas('Allowed · This agent').evaluate().isNotEmpty,
+        'the retry card, allowed for this agent',
+      );
+      // The same call again: the rule lets it through, with no card.
+      await adeSend(tester, 'RUN $cmd');
+      await _until(
+        tester,
+        () async =>
+            (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
+        'the second call to run',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(adeStatus('Permission needed'), findsNothing);
+      expect(
+        await adeSh('grep -c . $adeState/responses.log'),
+        '2',
+        reason: 'one deny and one allow reached claude, none for the second',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: the Allow menu of a permission card adds an allow rule for '
+    'the project, and the same call is not asked about again',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const cmd = 'make e2e-always';
+      await adeSend(tester, 'RUN $cmd');
+      await _until(
+        tester,
+        () => adeKeyed('allow-menu-').evaluate().isNotEmpty,
+        'the Allow menu on the card',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(adeKeyed('allow-menu-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(_label('This agent'), findsOneWidget);
+      expect(_label('Once'), findsNothing);
+      await tester.tap(_label('Always in this project'));
+      await _until(
+        tester,
+        () async => (await adeSh(
+          'cat $adeState/rules.log 2>/dev/null; true',
+        )).contains('localSettings Bash($cmd)'),
+        'the rule to reach claude for the project',
+        timeout: const Duration(seconds: 40),
+      );
+      await adeSend(tester, 'RUN $cmd');
+      await _until(
+        tester,
+        () async =>
+            (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
+        'the second call to run',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(adeStatus('Permission needed'), findsNothing);
+      expect(await adeSh('grep -c . $adeState/responses.log'), '1');
+    },
+  );
+
   _test(
     'agent mode: after the app is started again the workspaces and the '
     'conversation are the same, read from the host',

@@ -21,6 +21,7 @@ import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
+import '../../agent/agent_permission_rules.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
@@ -28,6 +29,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -952,8 +954,15 @@ class _AgentTabViewState extends State<AgentTabView> {
                         permission: (r) => PermissionCard(
                           key: ObjectKey(r),
                           request: r,
+                          rules: chat.rulesForRequest(r),
                           onAllow: () => chat.allow(r),
+                          onAllowScope: (scope) => chat.allow(r, scope: scope),
                           onDeny: () => chat.deny(r),
+                        ),
+                        refused: (run) => AllowRetryButton(
+                          key: ValueKey('allow-retry-${run.id}'),
+                          rules: chat.rulesForRun(run),
+                          onPick: (scope) => chat.retryDenied(run, scope),
                         ),
                       ),
                     ),
@@ -1534,11 +1543,20 @@ class PermissionCard extends StatelessWidget {
     required this.request,
     required this.onAllow,
     required this.onDeny,
+    this.onAllowScope,
+    this.rules = const [],
   });
 
   final ChatPermissionRequest request;
   final VoidCallback onAllow;
   final VoidCallback onDeny;
+
+  /// Allow with a scope beyond this call: "This agent" or "Always in this
+  /// project". Null leaves the card with plain Allow and Deny.
+  final void Function(AllowScope scope)? onAllowScope;
+
+  /// What those two would add, shown in the menu.
+  final List<PermissionRule> rules;
 
   String get _summary {
     final s = ChatToolRun(
@@ -1564,7 +1582,12 @@ class PermissionCard extends StatelessWidget {
     final pending = request.pending;
     final (word, tone) = switch (request.state) {
       PermissionState.pending => ('Permission needed', TuiTextTone.yellow),
-      PermissionState.allowed => ('Allowed', TuiTextTone.green),
+      PermissionState.allowed => (
+        request.scopeNote == null
+            ? 'Allowed'
+            : 'Allowed · ${request.scopeNote}',
+        TuiTextTone.green,
+      ),
       PermissionState.denied => ('Denied', TuiTextTone.red),
       PermissionState.answeredElsewhere => (
         'Answered on ${request.answeredBy ?? 'another device'}',
@@ -1637,6 +1660,22 @@ class PermissionCard extends StatelessWidget {
                   logName: 'Agent allow',
                   onPressed: onAllow,
                 ),
+                if (onAllowScope case final onScope?)
+                  Builder(
+                    builder: (context) => TuiButton(
+                      key: ValueKey('allow-menu-${request.requestId}'),
+                      label: '▾',
+                      logName: 'Agent allow menu',
+                      onPressed: () async {
+                        final scope = await pickAllowScope(
+                          context,
+                          rules: rules,
+                          withOnce: false,
+                        );
+                        if (scope != null) onScope(scope);
+                      },
+                    ),
+                  ),
                 const SizedBox(width: 8),
                 TuiButton(
                   label: 'Deny',

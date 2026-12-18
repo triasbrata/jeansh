@@ -2563,12 +2563,14 @@ Widget _drawEntry(
 /// One entry of an Agent mode tab's conversation, drawn with the very widgets
 /// Chat mode uses: Markdown with tables and code blocks, tool rows with their
 /// input as a tree, notices. [question] and [permission] draw the two entries
-/// that wait for an answer, which only the tab knows how to give.
+/// that wait for an answer, which only the tab knows how to give. [refused]
+/// gives the control under a tool row whose call was refused, if any.
 Widget drawAgentEntry(
   ChatEntry entry, {
   required void Function(String text, String? href, String title) onTapLink,
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
+  Widget? Function(ChatToolRun run)? refused,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2577,7 +2579,10 @@ Widget drawAgentEntry(
     onRemove: () {},
   ),
   ChatSaid(:final text) => _Answer(text: text, onTapLink: onTapLink),
-  final ChatToolRun run => _ToolRow(run: run),
+  final ChatToolRun run => _ToolRow(
+    run: run,
+    action: run.denied ? refused?.call(run) : null,
+  ),
   final ChatNotice notice => _Notice(notice: notice),
   final ChatCommand command => _CommandRow(command: command),
   final ChatCompacted compacted => _CompactMarker(
@@ -3118,9 +3123,18 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
 /// was given is drawn here the way the tool reads, so the row is termul's
 /// look around Jeansh's own body.
 class _ToolRow extends StatefulWidget {
-  const _ToolRow({required this.run, this.sub, this.onOpenSub});
+  const _ToolRow({
+    required this.run,
+    this.sub,
+    this.onOpenSub,
+    this.action,
+  });
 
   final ChatToolRun run;
+
+  /// A control under the row, for Agent mode's "Allow and retry" on a call
+  /// that was refused.
+  final Widget? action;
 
   /// The sub-agent this row's call started, once the host has told, and the
   /// way into it.
@@ -3332,6 +3346,14 @@ class _ToolRowState extends State<_ToolRow> {
                     ),
                   ),
                 ),
+                if (widget.action case final action?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: action,
+                    ),
+                  ),
                 if (widget.sub case final sub?)
                   _SubAgentStrip(
                     sub: sub,
