@@ -36,6 +36,7 @@ class HostsPage extends StatefulWidget {
     required this.secrets,
     required this.sessions,
     required this.onOpenHost,
+    this.onOpenHostTerminal,
     this.onOpenLocal,
     this.onOpenLocalAgent,
     this.onOpenWsl,
@@ -52,6 +53,10 @@ class HostsPage extends StatefulWidget {
   /// Opens another session on the host, even one that already has some — the
   /// tab strip is how you get back to those.
   final Future<void> Function(String hostId) onOpenHost;
+
+  /// The plain SSH terminal of a host that has Agent mode on, which a tap on
+  /// it opens as agents. Null: no second choice is offered.
+  final Future<void> Function(String hostId)? onOpenHostTerminal;
 
   /// Opens a shell on this machine — see `LocalTransport`. Null where there
   /// can be no such thing, which is every build but the desktop ones, and the
@@ -429,6 +434,11 @@ class _HostsPageState extends State<HostsPage> {
         sessionCount: open.length,
         activeCount: open.where((s) => s.isConnected).length,
         onOpen: () => widget.onOpenHost(host.id),
+        // A host with Agent mode on opens as agents; its terminal is the
+        // other choice, in the menu and behind the card's chevron.
+        onOpenTerminal: host.agentMode && widget.onOpenHostTerminal != null
+            ? () => unawaited(widget.onOpenHostTerminal!(host.id))
+            : null,
         onEdit: () => _openEditor(existing: host),
         onDuplicate: () => _duplicate(host),
         onDelete: () => _confirmDelete(host),
@@ -713,6 +723,7 @@ class HomeRow extends StatelessWidget {
     this.badge,
     this.live = false,
     this.menu = const [],
+    this.choices = const [],
     this.connection,
   });
 
@@ -728,6 +739,7 @@ class HomeRow extends StatelessWidget {
     required VoidCallback onCloseSessions,
     VoidCallback? onAttach,
     VoidCallback? onWake,
+    VoidCallback? onOpenTerminal,
   }) {
     final auth = switch (host.authMethod) {
       SshAuthMethod.password => 'password',
@@ -753,7 +765,14 @@ class HomeRow extends StatelessWidget {
         version: host.os?.version ?? '',
         active: activeCount > 0,
       ),
+      choices: onOpenTerminal == null
+          ? const []
+          : [('Open agents', onOpen), ('Open terminal', onOpenTerminal)],
       menu: [
+        if (onOpenTerminal != null) ...[
+          ('Open agents', onOpen),
+          ('Open terminal', onOpenTerminal),
+        ],
         if (sessionCount > 0)
           (
             sessionCount == 1
@@ -841,6 +860,10 @@ class HomeRow extends StatelessWidget {
   final bool live;
   final List<(String, VoidCallback)> menu;
 
+  /// What a connect can open, where there are two ways: the verb is then a
+  /// split button, a tap on the word the first and on its chevron the choice.
+  final List<(String, VoidCallback)> choices;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -885,6 +908,34 @@ class HomeRow extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (choices.isNotEmpty)
+                    Builder(
+                      builder: (chevron) => Semantics(
+                        button: true,
+                        label: 'Choose how to open',
+                        child: InkWell(
+                          key: const ValueKey('home-open-split'),
+                          onTap: () {
+                            final box = chevron.findRenderObject() as RenderBox;
+                            showActionsAt(
+                              chevron,
+                              box.localToGlobal(
+                                box.size.bottomLeft(Offset.zero),
+                              ),
+                              [for (final (l, f) in choices) menuAction(l, f)],
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(
+                              Icons.arrow_drop_down,
+                              size: 18,
+                              color: p.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 6),
@@ -936,6 +987,17 @@ class HomeRow extends StatelessWidget {
         ),
         child: InkWell(
           onTap: onOpen,
+          // A phone's way to the same menu as the ⋮'s, and a right-click's.
+          onLongPress: menu.isEmpty
+              ? null
+              : () {
+                  final box = context.findRenderObject() as RenderBox;
+                  showActionsAt(
+                    context,
+                    box.localToGlobal(box.size.center(Offset.zero)),
+                    entries(),
+                  );
+                },
           // The ⋮'s menu, which a right-click opens too, at the pointer.
           onSecondaryTapUp: menu.isEmpty
               ? null

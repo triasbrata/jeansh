@@ -84,6 +84,7 @@ class TabsShell extends StatefulWidget {
     required this.secrets,
     required this.sessions,
     required this.onOpenHost,
+    this.onOpenHostTerminal,
     this.onDuplicate,
     this.onDuplicateTab,
     this.onOpenLocal,
@@ -116,6 +117,9 @@ class TabsShell extends StatefulWidget {
 
   /// A tap on a host's card, or on its row in Logs: see `openHost`.
   final Future<void> Function(String hostId) onOpenHost;
+
+  /// The SSH terminal of an Agent mode host, Home's second choice for it.
+  final Future<void> Function(String hostId)? onOpenHostTerminal;
 
   /// Duplicate session, on a shell tab's long press: another shell on the
   /// host every time, where [onOpenHost] first connects a tab brought back
@@ -1166,6 +1170,7 @@ class _TabsShellState extends State<TabsShell> {
               secrets: widget.secrets,
               sessions: widget.sessions,
               onOpenHost: widget.onOpenHost,
+              onOpenHostTerminal: widget.onOpenHostTerminal,
               onOpenLocal: widget.onOpenLocal,
               onOpenLocalAgent: widget.onOpenLocalAgent,
               onOpenWsl: widget.onOpenWsl,
