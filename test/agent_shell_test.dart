@@ -642,6 +642,127 @@ void main() {
     await _end(tester);
   });
 
+  group('renaming an agent (#565)', () {
+    Future<void> doubleTap(WidgetTester tester, Finder f) async {
+      await tester.tap(f);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    String stored(_Harness h, String tab) {
+      final w = h.host.files['blur'] as Map<String, dynamic>;
+      for (final p in w['projects'] as List) {
+        for (final t in (p as Map)['tabs'] as List) {
+          if ((t as Map)['id'] == tab) return t['name'] as String;
+        }
+      }
+      return '';
+    }
+
+    testWidgets('Rename… in the tab\'s menu asks for a name and keeps it on '
+        'the host', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Flaky suite');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(find.text('media · Flaky suite'), findsOneWidget);
+      expect(stored(h, 'media-tests'), 'Flaky suite');
+      await _end(tester);
+    });
+
+    testWidgets('a double-click edits the name in place; Enter saves', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await doubleTap(tester, _tab('media-tests'));
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      expect(field, findsOneWidget);
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'tests',
+        reason: 'it starts from the name, not the project · name label',
+      );
+      await tester.enterText(field, 'Flaky suite');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(find.text('media · Flaky suite'), findsOneWidget);
+      expect(stored(h, 'media-tests'), 'Flaky suite');
+      await _end(tester);
+    });
+
+    testWidgets('Escape cancels the in-place edit and an empty name does too', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      await doubleTap(tester, _tab('media-tests'));
+      await tester.enterText(field, 'Something else');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(stored(h, 'media-tests'), 'tests');
+      expect(find.text('media · tests'), findsOneWidget);
+
+      await doubleTap(tester, _tab('media-tests'));
+      await tester.enterText(field, '   ');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(stored(h, 'media-tests'), 'tests');
+      expect(find.text('media · tests'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the side list renames too: a double-click on the row', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      unawaited(tabPosition.choose(TabPosition.left));
+      await tester.pumpAndSettle();
+      await doubleTap(tester, _tab('media-tests'));
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      expect(field, findsOneWidget);
+      await tester.enterText(field, 'Side name');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Side name');
+      unawaited(tabPosition.choose(TabPosition.top));
+      await tester.pumpAndSettle();
+      await _end(tester);
+    });
+
+    testWidgets('Reset to automatic name takes a renamed agent back to '
+        'Agent N, to be titled by its first prompt', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Mine');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Mine');
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset to automatic name'));
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Agent 1');
+      expect(find.text('media · Agent 1'), findsOneWidget);
+      await _end(tester);
+    });
+  });
+
   testWidgets('the window follows the app\'s Tab position live: left puts the '
       'agents in the rail under the workspaces with + last, right too, top '
       'puts them back', (tester) async {

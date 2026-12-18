@@ -5209,8 +5209,7 @@ touch '${done.path}'
       await adeSend(tester, 'RUN $cmd');
       await _until(
         tester,
-        () async =>
-            (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
+        () async => (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
@@ -5244,17 +5243,16 @@ touch '${done.path}'
       await tester.tap(_label('Always in this project'));
       await _until(
         tester,
-        () async => (await adeSh(
-          'cat $adeState/rules.log 2>/dev/null; true',
-        )).contains('localSettings Bash($cmd)'),
+        () async =>
+            (await adeSh('cat $adeState/rules.log 2>/dev/null; true'))
+                .contains('localSettings Bash($cmd)'),
         'the rule to reach claude for the project',
         timeout: const Duration(seconds: 40),
       );
       await adeSend(tester, 'RUN $cmd');
       await _until(
         tester,
-        () async =>
-            (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
+        () async => (await adeSh('grep -c "^ran " $adeState/rules.log')) == '2',
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
@@ -5280,6 +5278,69 @@ touch '${done.path}'
       );
       expect(find.byKey(const ValueKey('new-workspace')), findsOneWidget);
       await adeAnswer(tester, 'echo: hello');
+    },
+  );
+
+  // #565: an agent is renamed where it is shown and the name is the host's,
+  // so a fresh start of the app (device B) reads it back; Reset to automatic
+  // name gives the title from the first prompt.
+  _test(
+    'agent mode: an agent renamed by a double-click keeps its name on the '
+    'host and after the app is started again, and Reset to automatic name '
+    'brings the title from its first prompt back',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      Finder chipNamed(String name) => find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.label ?? '').contains('$name, ') &&
+            w.properties.button == true,
+      );
+      final tab = adeTabs().first;
+      // Two clicks in a row: the name becomes a field, Enter saves it.
+      await tester.tap(tab);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(tab);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('agent-rename-field')),
+        'the name to open for editing',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('agent-rename-field')),
+        'Renamed on A',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await adeWait(tester, chipNamed('Renamed on A'), 'the new name');
+      expect(
+        await adeSh('cat $adeHome/.local/share/jeansh/workspaces/*.json'),
+        contains('"Renamed on A"'),
+      );
+      // Another start of the app reads it from the host.
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await _until(
+        tester,
+        () => adeKeyed('workspace-').evaluate().isNotEmpty,
+        'the workspace again',
+      );
+      await adeWait(tester, chipNamed('Renamed on A'), 'the name, read back');
+      // Reset to automatic: the first prompt, "hello", titles it again.
+      await tester.longPress(adeTabs().first);
+      await adeWait(
+        tester,
+        _label('Reset to automatic name'),
+        'the menu with Reset to automatic name',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label('Reset to automatic name'));
+      await adeWait(tester, chipNamed('Hello'), 'the automatic title');
+      expect(
+        await adeSh('cat $adeHome/.local/share/jeansh/workspaces/*.json'),
+        isNot(contains('Renamed on A')),
+      );
     },
   );
 

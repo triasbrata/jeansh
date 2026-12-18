@@ -1193,6 +1193,50 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.removeProject(w.id, p.id));
   }
 
+  /// The agent whose name is being edited in place.
+  String? _renamingTab;
+
+  _TabNaming _naming_() => _TabNaming(
+    renamingId: _renamingTab,
+    start: (e) => setState(() => _renamingTab = e.tab.id),
+    dialog: _renameTabDialog,
+    commit: (e, name) {
+      setState(() => _renamingTab = null);
+      if (name != e.tab.name) {
+        unawaited(
+          _guard(() => _ws.renameTab(_ws.selected!.id, e.tab.id, name)),
+        );
+      }
+    },
+    cancel: () {
+      if (_renamingTab != null) setState(() => _renamingTab = null);
+    },
+    reset: _resetTabName,
+  );
+
+  Future<void> _renameTabDialog(AgentEntryRef e) async {
+    final wsId = _ws.selected!.id;
+    final name = await askText(
+      context,
+      title: 'Rename agent',
+      label: 'Name',
+      initial: e.tab.name,
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    await _guard(() => _ws.renameTab(wsId, e.tab.id, name));
+  }
+
+  Future<void> _resetTabName(AgentEntryRef e) async {
+    final wsId = _ws.selected!.id;
+    final first = _chats['$wsId/${e.tab.id}']?.entries
+        .whereType<ChatSaid>()
+        .where((c) => c.mine)
+        .firstOrNull;
+    await _guard(
+      () => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first?.text),
+    );
+  }
+
   Future<void> _removeTab(Workspace w, AgentTab t) async {
     final ok = await showTuiConfirmDialog(
       context,
@@ -1532,6 +1576,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   onSelect: _selectAgentTab,
                   onNew: _newAgent,
                   onRemove: (e) => _removeTab(_ws.selected!, e.tab),
+                  naming: _naming_(),
                   extra: [for (final f in _fileTabs) _fileChip(f, side: true)],
                 ),
               ),
@@ -1662,6 +1707,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             onNew: _newAgent,
             onRemove: (e) => _removeTab(ws, e.tab),
             modelOf: (e) => e.tab.model,
+            naming: _naming_(),
             extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
           ),
         Expanded(child: _withTerminal(content, ws, sel, wide)),
@@ -1894,6 +1940,170 @@ String _word(AgentTabStatus s) => switch (s) {
   AgentTabStatus.notStarted => 'not started',
 };
 
+/// What the tab strip and the agents list do to an agent's name: the menu's
+/// Rename… (a dialog, also what a phone's long press reaches), a double-click
+/// that edits it in place, and Reset to automatic name.
+class _TabNaming {
+  const _TabNaming({
+    required this.renamingId,
+    required this.start,
+    required this.dialog,
+    required this.commit,
+    required this.cancel,
+    required this.reset,
+  });
+
+  /// The agent whose name is being edited in place, if any.
+  final String? renamingId;
+  final void Function(AgentEntryRef) start;
+  final void Function(AgentEntryRef) dialog;
+  final void Function(AgentEntryRef, String) commit;
+  final VoidCallback cancel;
+  final void Function(AgentEntryRef) reset;
+
+  List<TuiMenuEntry<String>> menu() => const [
+    TuiMenuItem(value: 'rename', label: 'Rename…'),
+    TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
+    TuiMenuItem(value: 'remove', label: 'Remove agent…', destructive: true),
+  ];
+
+  void select(String v, AgentEntryRef e, VoidCallback remove) {
+    switch (v) {
+      case 'rename':
+        dialog(e);
+      case 'reset':
+        reset(e);
+      default:
+        remove();
+    }
+  }
+}
+
+/// Calls [onDouble] on a second click within 300 ms, and leaves the first
+/// click to [child] at once (an InkWell's own double-tap would hold it back).
+class _DoubleClick extends StatefulWidget {
+  const _DoubleClick({required this.child, required this.onDouble});
+
+  final Widget child;
+  final VoidCallback onDouble;
+
+  @override
+  State<_DoubleClick> createState() => _DoubleClickState();
+}
+
+class _DoubleClickState extends State<_DoubleClick> {
+  Timer? _window;
+
+  @override
+  void dispose() {
+    _window?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerUp: (e) {
+      if (_window?.isActive ?? false) {
+        _window!.cancel();
+        _window = null;
+        widget.onDouble();
+      } else {
+        _window = Timer(const Duration(milliseconds: 300), () {});
+      }
+    },
+    child: widget.child,
+  );
+}
+
+/// A name edited where it is shown: Enter saves, Escape cancels, an empty
+/// name cancels, and leaving the field cancels too.
+class _InlineName extends StatefulWidget {
+  const _InlineName({
+    required this.initial,
+    required this.onDone,
+    required this.onCancel,
+  });
+
+  final String initial;
+  final ValueChanged<String> onDone;
+  final VoidCallback onCancel;
+
+  @override
+  State<_InlineName> createState() => _InlineNameState();
+}
+
+class _InlineNameState extends State<_InlineName> {
+  late final _controller = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.initial.length,
+    );
+  final _focus = FocusNode();
+  var _finished = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _finish(null);
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _finish(String? name) {
+    if (_finished) return;
+    _finished = true;
+    final v = name?.trim() ?? '';
+    // After the frame: leaving the field must not rebuild a tree mid-focus.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (v.isEmpty) {
+        widget.onCancel();
+      } else {
+        widget.onDone(v);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return SizedBox(
+      width: 160,
+      child: Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _finish(null);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          key: const ValueKey('agent-rename-field'),
+          controller: _controller,
+          focusNode: _focus,
+          autofocus: true,
+          maxLength: 64,
+          style: TextStyle(color: p.text, fontSize: 13),
+          decoration: const InputDecoration(
+            isDense: true,
+            counterText: '',
+            contentPadding: EdgeInsets.symmetric(vertical: 4),
+          ),
+          onSubmitted: _finish,
+        ),
+      ),
+    );
+  }
+}
+
 // ---- the tab strip ----------------------------------------------------------
 
 class _TabStrip extends StatelessWidget {
@@ -1906,8 +2116,11 @@ class _TabStrip extends StatelessWidget {
     required this.onNew,
     required this.onRemove,
     required this.modelOf,
+    required this.naming,
     this.extra = const [],
   });
+
+  final _TabNaming naming;
 
   /// More chips after the agents': the files open in full.
   final List<Widget> extra;
@@ -1947,6 +2160,8 @@ class _TabStrip extends StatelessWidget {
                     selected: e.tab.id == selectedId,
                     onTap: () => onSelect(e.tab.id),
                     onRemove: () => onRemove(e),
+                    entry: e,
+                    naming: naming,
                   ),
                 ...extra,
                 // Right of the last tab, as a browser puts it.
@@ -1975,8 +2190,12 @@ class _TabChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onRemove,
+    required this.entry,
+    required this.naming,
   });
 
+  final AgentEntryRef entry;
+  final _TabNaming naming;
   final String label;
   final String? model;
   final AgentTabStatus status;
@@ -1987,51 +2206,60 @@ class _TabChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final renaming = naming.renamingId == entry.tab.id;
     return TuiContextMenuRegion<String>(
-      entries: const [
-        TuiMenuItem(value: 'remove', label: 'Remove agent…', destructive: true),
-      ],
-      onSelected: (_) => onRemove(),
+      entries: naming.menu(),
+      onSelected: (v) => naming.select(v, entry, onRemove),
       child: Semantics(
         button: true,
         selected: selected,
         label: '$label, ${_word(status)}',
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: selected ? p.bg : null,
-              border: Border(
-                top: BorderSide(
-                  color: selected ? p.green : Colors.transparent,
-                  width: 2,
+        child: _DoubleClick(
+          onDouble: () => naming.start(entry),
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: selected ? p.bg : null,
+                border: Border(
+                  top: BorderSide(
+                    color: selected ? p.green : Colors.transparent,
+                    width: 2,
+                  ),
+                  right: BorderSide(color: p.border),
                 ),
-                right: BorderSide(color: p.border),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TuiText(_glyph(status), tone: _tone(status), size: 12),
-                const SizedBox(width: 8),
-                TuiText(
-                  label,
-                  tone: status == AgentTabStatus.sleeping
-                      ? TuiTextTone.muted
-                      : TuiTextTone.normal,
-                ),
-                if (model != null) ...[
-                  const SizedBox(width: 6),
-                  TuiText(model!, tone: TuiTextTone.muted, size: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TuiText(_glyph(status), tone: _tone(status), size: 12),
+                  const SizedBox(width: 8),
+                  if (renaming)
+                    _InlineName(
+                      initial: entry.tab.name,
+                      onDone: (v) => naming.commit(entry, v),
+                      onCancel: naming.cancel,
+                    )
+                  else
+                    TuiText(
+                      label,
+                      tone: status == AgentTabStatus.sleeping
+                          ? TuiTextTone.muted
+                          : TuiTextTone.normal,
+                    ),
+                  if (model != null) ...[
+                    const SizedBox(width: 6),
+                    TuiText(model!, tone: TuiTextTone.muted, size: 10),
+                  ],
+                  if (status == AgentTabStatus.sleeping ||
+                      status == AgentTabStatus.working ||
+                      status == AgentTabStatus.waking) ...[
+                    const SizedBox(width: 6),
+                    TuiText(_word(status), tone: _tone(status), size: 10),
+                  ],
                 ],
-                if (status == AgentTabStatus.sleeping ||
-                    status == AgentTabStatus.working ||
-                    status == AgentTabStatus.waking) ...[
-                  const SizedBox(width: 6),
-                  TuiText(_word(status), tone: _tone(status), size: 10),
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -2466,8 +2694,11 @@ class _AgentsSection extends StatelessWidget {
     required this.onSelect,
     required this.onNew,
     required this.onRemove,
+    required this.naming,
     this.extra = const [],
   });
+
+  final _TabNaming naming;
 
   /// More rows after the agents': the files open in full.
   final List<Widget> extra;
@@ -2499,59 +2730,67 @@ class _AgentsSection extends StatelessWidget {
                     final label = showProject
                         ? '${e.project.name} · ${e.tab.name}'
                         : e.tab.name;
+                    final renaming = naming.renamingId == e.tab.id;
                     return TuiContextMenuRegion<String>(
-                      entries: const [
-                        TuiMenuItem(
-                          value: 'remove',
-                          label: 'Remove agent…',
-                          destructive: true,
-                        ),
-                      ],
-                      onSelected: (_) => onRemove(e),
+                      entries: naming.menu(),
+                      onSelected: (v) => naming.select(v, e, () => onRemove(e)),
                       child: Semantics(
                         button: true,
                         selected: selected,
                         label: '$label, ${_word(status)}',
-                        child: InkWell(
-                          key: ValueKey('agent-tab-${e.tab.id}'),
-                          onTap: () => onSelect(e.tab.id),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected ? p.selection : null,
-                              border: Border(
-                                left: BorderSide(
-                                  color: selected
-                                      ? p.green
-                                      : Colors.transparent,
-                                  width: 3,
+                        child: _DoubleClick(
+                          onDouble: () => naming.start(e),
+                          child: InkWell(
+                            key: ValueKey('agent-tab-${e.tab.id}'),
+                            onTap: () => onSelect(e.tab.id),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected ? p.selection : null,
+                                border: Border(
+                                  left: BorderSide(
+                                    color: selected
+                                        ? p.green
+                                        : Colors.transparent,
+                                    width: 3,
+                                  ),
                                 ),
                               ),
-                            ),
-                            child: Row(
-                              children: [
-                                TuiText(
-                                  _glyph(status),
-                                  tone: _tone(status),
-                                  size: 12,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TuiText(
-                                    label,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                if (status != AgentTabStatus.running)
+                              child: Row(
+                                children: [
                                   TuiText(
-                                    _word(status),
+                                    _glyph(status),
                                     tone: _tone(status),
-                                    size: 10,
+                                    size: 12,
                                   ),
-                              ],
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: renaming
+                                        ? Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: _InlineName(
+                                              initial: e.tab.name,
+                                              onDone: (v) =>
+                                                  naming.commit(e, v),
+                                              onCancel: naming.cancel,
+                                            ),
+                                          )
+                                        : TuiText(
+                                            label,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                  ),
+                                  if (status != AgentTabStatus.running)
+                                    TuiText(
+                                      _word(status),
+                                      tone: _tone(status),
+                                      size: 10,
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
