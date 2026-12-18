@@ -5255,7 +5255,7 @@ touch '${done.path}'
       Finder chipNamed(String name) => find.byWidgetPredicate(
         (w) =>
             w is Semantics &&
-            (w.properties.label ?? '').startsWith('$name, ') &&
+            (w.properties.label ?? '').contains('$name, ') &&
             w.properties.button == true,
       );
       final tab = adeTabs().first;
