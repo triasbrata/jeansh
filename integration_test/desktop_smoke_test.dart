@@ -359,7 +359,12 @@ Future<String> dupCwd(int pid) async {
   if (Platform.isLinux) {
     // A process of the sshd's throwaway user: its cwd link is its own to
     // read, so the runner's passwordless sudo reads it.
-    final out = await Process.run('sudo', ['-n', 'readlink', '-f', '/proc/$pid/cwd']);
+    final out = await Process.run('sudo', [
+      '-n',
+      'readlink',
+      '-f',
+      '/proc/$pid/cwd',
+    ]);
     if (out.exitCode == 0 && '${out.stdout}'.trim().isNotEmpty) {
       return '${out.stdout}'.trim();
     }
@@ -4056,7 +4061,9 @@ touch '${done.path}'
         'Settings to open',
       );
       await tester.pump(const Duration(milliseconds: 600));
-      final entry = find.textContaining(' in ${d.dir.resolveSymbolicLinksSync()}');
+      final entry = find.textContaining(
+        ' in ${d.dir.resolveSymbolicLinksSync()}',
+      );
       await tester.scrollUntilVisible(
         entry,
         300,
@@ -4142,11 +4149,7 @@ touch '${done.path}'
         reason: 'Empty opened the source folder',
       );
       await Future<void>.delayed(const Duration(seconds: 2));
-      expect(
-        (await dupPids(d.tag)).length,
-        1,
-        reason: 'Empty ran the program',
-      );
+      expect((await dupPids(d.tag)).length, 1, reason: 'Empty ran the program');
       await _closeTabs(tester);
     },
   );
@@ -4165,9 +4168,8 @@ touch '${done.path}'
     final tag = 'dup${DateTime.now().millisecondsSinceEpoch % 1000000}';
     final root = _shortScratch();
     final dir = Directory('${root.path}/a b')..createSync();
-    File('${dir.path}/sleeper.py').writeAsStringSync(
-      'import time\ntime.sleep(999)\n',
-    );
+    File('${dir.path}/sleeper.py')
+        .writeAsStringSync('import time\ntime.sleep(999)\n');
     // A program named claude: a link to python, so argv[0] is its name.
     final bin = Directory('${root.path}/bin')..createSync();
     Link('${bin.path}/claude').createSync(
@@ -4283,11 +4285,7 @@ touch '${done.path}'
       });
       return s;
     });
-    return (
-      server: server,
-      requests: requests,
-      tamper: (v) => tampered = v,
-    );
+    return (server: server, requests: requests, tamper: (v) => tampered = v);
   }
 
   Future<
@@ -4308,9 +4306,9 @@ touch '${done.path}'
     if (noDownloader) {
       // Neither curl nor wget on the sshd's PATH, so the host cannot fetch.
       for (final tool in ['curl', 'wget']) {
-        final path = (await Process.run('which', [tool])).stdout
-            .toString()
-            .trim();
+        final path = (await Process.run('which', [
+          tool,
+        ])).stdout.toString().trim();
         if (path.isEmpty) continue;
         await Process.run('sudo', ['-n', 'mv', path, '$path.e2e-off']);
         addTearDown(
@@ -4515,9 +4513,10 @@ touch '${done.path}'
       expect(up.result()!.updated, isTrue);
       await _until(
         tester,
-        () => _textHas(
-          'jeansh-agent updated to 1.2.3 on $agentHostName',
-        ).evaluate().isNotEmpty,
+        () =>
+            _textHas('jeansh-agent updated to 1.2.3 on $agentHostName')
+                .evaluate()
+                .isNotEmpty,
         'the update toast',
       );
       expect(
@@ -4651,7 +4650,8 @@ touch '${done.path}'
   Finder adeConsent() => _label('Install jeansh-agent on $adeLabel?');
   Finder adeWorkspaceView() => find.byType(AgentWorkspaceView);
   Finder adeKeyed(String prefix) => find.byWidgetPredicate(
-    (w) => w.key is ValueKey<String> &&
+    (w) =>
+        w.key is ValueKey<String> &&
         (w.key! as ValueKey<String>).value.startsWith(prefix),
   );
   Finder adeTabs() => adeKeyed('agent-tab-');
@@ -4688,17 +4688,12 @@ touch '${done.path}'
     );
     await _until(
       tester,
-      () =>
-          find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+      () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
       'the workspace rail',
     );
   }
 
-  Future<void> adeFill(
-    WidgetTester tester,
-    String name,
-    String folder,
-  ) async {
+  Future<void> adeFill(WidgetTester tester, String name, String folder) async {
     final fields = find.descendant(
       of: find.byType(TuiDialog),
       matching: find.byType(TextField),
@@ -4751,10 +4746,7 @@ touch '${done.path}'
           ),
         )
         .first;
-    final input = find.descendant(
-      of: row,
-      matching: find.byType(EditableText),
-    );
+    final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
     await tester.tap(input);
@@ -4797,7 +4789,8 @@ touch '${done.path}'
 
   Iterable<Map<String, dynamic>> adeAgents(Map<String, dynamic> ws) => [
     for (final p in (ws['projects'] as List).cast<Map<String, dynamic>>())
-      for (final t in (p['tabs'] as List? ?? const []).cast<Map<String, dynamic>>())
+      for (final t
+          in (p['tabs'] as List? ?? const []).cast<Map<String, dynamic>>())
         {...t, 'project': p['id'], 'path': p['path']},
   ];
 
@@ -4893,6 +4886,26 @@ touch '${done.path}'
     timeout: Duration(seconds: seconds),
   );
 
+  /// ⌘T or the +: the launcher, with [text] as the first message (none: an
+  /// empty agent named Agent N), and Enter on its first row, "New agent".
+  Future<void> adeNewAgent(WidgetTester tester, [String text = '']) async {
+    await tester.tap(find.byKey(const ValueKey('agent-new')));
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('launcher-field')),
+      'the launcher',
+    );
+    if (text.isNotEmpty) {
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        text,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
   /// An agent's chip by what its semantics say: "<name>, <state>".
   Finder adeChip(String endsWith) => find.byWidgetPredicate(
     (w) => w is Semantics && (w.properties.label ?? '').endsWith(endsWith),
@@ -4918,7 +4931,10 @@ touch '${done.path}'
       await tester.tap(_label('Not now'));
       await _until(
         tester,
-        () => _textHas('Nothing was installed on $adeLabel').evaluate().isNotEmpty,
+        () =>
+            _textHas('Nothing was installed on $adeLabel')
+                .evaluate()
+                .isNotEmpty,
         'the notice that nothing was installed',
       );
       expect(adeWorkspaceView(), findsNothing);
@@ -4984,18 +5000,7 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'second',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().isNotEmpty,
@@ -5005,16 +5010,16 @@ touch '${done.path}'
       await tester.tap(adeKeyed('project-').first);
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('main'), findsWidgets);
-      expect(find.text('second'), findsNothing);
+      expect(find.text('Agent 1'), findsNothing);
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('second'), findsWidgets);
+      expect(find.text('Agent 1'), findsWidgets);
       expect(find.text('main'), findsNothing);
       // The workspace picked: every agent, labelled project · agent.
       await tester.tap(adeKeyed('workspace-'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('alpha · main'), findsWidgets);
-      expect(find.text('beta · second'), findsWidgets);
+      expect(find.text('beta · Agent 1'), findsWidgets);
     },
   );
 
@@ -5095,7 +5100,8 @@ touch '${done.path}'
       await tester.tap(_label('Allow'));
       await _until(
         tester,
-        () => find.textContaining('Answered on', skipOffstage: false)
+        () => find
+            .textContaining('Answered on', skipOffstage: false)
             .evaluate()
             .isNotEmpty,
         'the first instance to close its card with "Answered on"',
@@ -5200,18 +5206,7 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('terminal-tab-1')), findsOneWidget);
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'zed',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
@@ -5219,8 +5214,10 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(seconds: 2));
       expect(
-        RegExp('^hi-from-ade', multiLine: true)
-            .hasMatch(_text(view).join('\n')),
+        RegExp(
+          '^hi-from-ade',
+          multiLine: true,
+        ).hasMatch(_text(view).join('\n')),
         isTrue,
         reason: 'the project\'s terminal was replaced by the other agent',
       );
@@ -5247,21 +5244,11 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'bee',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
-        () => find.byKey(ValueKey(first)).evaluate().isEmpty &&
+        () =>
+            find.byKey(ValueKey(first)).evaluate().isEmpty &&
             dock.evaluate().isNotEmpty,
         'the other project\'s terminal dock',
       );
@@ -5413,12 +5400,16 @@ touch '${done.path}'
         reason: 'right of the last tab',
       );
       expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
-      expect(find.byType(TuiDialog), findsNothing);
+      expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await adeWait(tester, find.byType(TuiDialog), 'the New agent dialog');
-      expect(_label('Add agent'), findsOneWidget);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('launcher-field')),
+        'the launcher',
+      );
+      expect(find.text('New agent'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
     },
@@ -5558,18 +5549,7 @@ touch '${done.path}'
       ]);
 
       // A second agent that is stopped by its own exit.
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'zed',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
@@ -5579,22 +5559,21 @@ touch '${done.path}'
       try {
         await _until(
           tester,
-          () => adeChip('zed, stopped').evaluate().isNotEmpty,
-          'zed to show as stopped',
+          () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
+          'Agent 1 to show as stopped',
           timeout: const Duration(seconds: 40),
         );
       } catch (_) {
         debugPrint(
-          'ADE chips: ${[
-            for (final w in find.byWidgetPredicate((w) => w is Semantics && (w.properties.label ?? '').contains(', ')).evaluate().map((e) => e.widget as Semantics)) w.properties.label,
-          ]}',
+          'ADE chips: ${[for (final w in find.byWidgetPredicate((w) => w is Semantics && (w.properties.label ?? '').contains(', ')).evaluate().map((e) => e.widget as Semantics)) w.properties.label]}',
         );
         debugPrint(
           'ADE list: ${await adeSh('$adeHome/.local/share/jeansh/jeansh-agent list')}',
         );
         rethrow;
       }
-      final zed = adeAgents(await adeWsFile()).firstWhere((a) => a['name'] == 'zed');
+      final zed = adeAgents(await adeWsFile())
+          .firstWhere((a) => a['name'] == 'Agent 1');
       await adeTranscript('${zed['session']}', [
         (role: 'user', uuid: 'z-1', content: 'EXIT3 giraffe'),
       ]);
@@ -5618,8 +5597,8 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => adeChip('zed, stopped').evaluate().isNotEmpty,
-        'zed stopped on the host',
+        () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
+        'Agent 1 stopped on the host',
         timeout: const Duration(seconds: 30),
       );
 
@@ -5629,7 +5608,8 @@ touch '${done.path}'
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await _until(
           tester,
-          () => find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
+          () =>
+              find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
           'the palette',
         );
       }
@@ -5667,7 +5647,8 @@ touch '${done.path}'
       await search('wombat');
       await _until(
         tester,
-        () => find.byKey(const ValueKey('palette-row-0')).evaluate().isNotEmpty &&
+        () =>
+            find.byKey(const ValueKey('palette-row-0')).evaluate().isNotEmpty &&
             adeStatus('No match.').evaluate().isEmpty,
         'a hit for wombat',
         timeout: const Duration(seconds: 20),
@@ -5699,7 +5680,8 @@ touch '${done.path}'
       await search('giraffe');
       await _until(
         tester,
-        () => find.byKey(const ValueKey('palette-row-0')).evaluate().isNotEmpty &&
+        () =>
+            find.byKey(const ValueKey('palette-row-0')).evaluate().isNotEmpty &&
             adeStatus('No match.').evaluate().isEmpty,
         'a hit for giraffe',
         timeout: const Duration(seconds: 20),
@@ -5707,14 +5689,14 @@ touch '${done.path}'
       await pick();
       await _until(
         tester,
-        () => _label('Start zed').evaluate().isNotEmpty,
-        'Start zed for the stopped agent',
+        () => _label('Start Agent 1').evaluate().isNotEmpty,
+        'Start Agent 1 for the stopped agent',
       );
       await tester.pump(const Duration(seconds: 3));
-      expect(_label('Start zed'), findsOneWidget);
-      expect(adeStatus('Starting zed'), findsNothing);
+      expect(_label('Start Agent 1'), findsOneWidget);
+      expect(adeStatus('Starting Agent 1'), findsNothing);
       expect(
-        adeChip('zed, stopped'),
+        adeChip('Agent 1, stopped'),
         findsWidgets,
         reason: 'nothing started it',
       );
@@ -5727,18 +5709,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'zed',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
@@ -5747,8 +5718,8 @@ touch '${done.path}'
       await adeSend(tester, 'EXIT3 giraffe');
       await _until(
         tester,
-        () => adeChip('zed, stopped').evaluate().isNotEmpty,
-        'zed to show as stopped',
+        () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
+        'Agent 1 to show as stopped',
         timeout: const Duration(seconds: 40),
       );
       // Nothing in the page holds the focus now, as after a click on blank
@@ -5857,23 +5828,12 @@ touch '${done.path}'
       // Its folder goes, as a home that is not the one the path was typed for
       // would not have it.
       await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'lost',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       final card = find.byKey(const ValueKey('start-error'));
       await adeWait(tester, card, 'the start error in the tab');
-      expect(find.text('lost did not start'), findsOneWidget);
+      expect(find.text('Agent 1 did not start'), findsOneWidget);
       expect(find.textContaining('is not a folder'), findsWidgets);
-      expect(find.text('Starting lost…'), findsNothing);
+      expect(find.text('Starting Agent 1…'), findsNothing);
       expect(
         find.byKey(const ValueKey('project-missing-beta')),
         findsOneWidget,
@@ -5964,7 +5924,9 @@ touch '${done.path}'
           'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
         ),
       );
-      await adeSh('sudo -n /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off');
+      await adeSh(
+        'sudo -n /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off',
+      );
       expect(
         await adeSh('test -e /usr/local/bin/claude && echo still || echo gone'),
         contains('gone'),
@@ -6064,12 +6026,8 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      // The generated name is the field's hint, and the name may stay empty.
-      expect(find.text('Agent 1'), findsOneWidget);
-      expect(find.text('Give it a name.'), findsNothing);
-      await tester.tap(_label('Add agent'));
+      // Nothing typed: an empty agent, named by the app.
+      await adeNewAgent(tester);
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
@@ -6080,7 +6038,10 @@ touch '${done.path}'
         isTrue,
       );
       await adeSend(tester, 'fix the login bug now please and run tests');
-      await adeAnswer(tester, 'echo: fix the login bug now please and run tests');
+      await adeAnswer(
+        tester,
+        'echo: fix the login bug now please and run tests',
+      );
       await _until(tester, () async {
         final names = adeAgents(await adeWsFile()).map((a) => a['name']);
         return names.contains('Fix the login bug now please');
@@ -6097,6 +6058,69 @@ touch '${done.path}'
       final names = adeAgents(await adeWsFile()).map((a) => a['name']).toList();
       expect(names, containsAll(['main', 'Fix the login bug now please']));
       expect(names.where((n) => '$n'.startsWith('Something')), isEmpty);
+    },
+  );
+
+  // The launcher: Ctrl+T, a message, Enter starts an agent with it; Ctrl+T,
+  // a part of an agent's name, and Enter on its row switches to it.
+  _test(
+    'agent mode: the launcher starts an agent with the typed message as its '
+    'first, and finds an existing agent by a part of its name and switches '
+    'to it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      Future<void> launcher() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await adeWait(
+          tester,
+          find.byKey(const ValueKey('launcher-field')),
+          'the launcher',
+        );
+      }
+
+      await launcher();
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'second thought',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text("Start a new agent: 'second thought'"), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _until(
+        tester,
+        () => adeTabs().evaluate().length == 2,
+        'the second agent',
+      );
+      await adeAnswer(tester, 'echo: second thought');
+      await _until(tester, () async {
+        final names = adeAgents(await adeWsFile()).map((a) => a['name']);
+        return names.contains('Second thought');
+      }, 'the agent titled from the message');
+
+      // Now the first agent, by a part of its name.
+      await launcher();
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'mai',
+      );
+      await _until(
+        tester,
+        () => find.text('Switch to agent').evaluate().isNotEmpty,
+        'the agent in the list',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _until(
+        tester,
+        () =>
+            find.byKey(const ValueKey('launcher-field')).evaluate().isEmpty &&
+            _textHas('echo: hello').evaluate().isNotEmpty,
+        "the first agent's conversation",
+      );
+      expect(_textHas('echo: second thought'), findsNothing);
     },
   );
 
@@ -6142,10 +6166,33 @@ touch '${done.path}'
       '"kind":"interactive","startedAt":1700000000000,"state":"done"}'
       ']';
 
+  /// The launcher on the sessions (the rail's button), each of [ids] picked
+  /// in turn: imported into the workspace showing and opened.
+  Future<void> impImport(WidgetTester tester, List<String> ids) async {
+    for (final id in ids) {
+      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await _until(
+        tester,
+        () =>
+            find.byKey(ValueKey('launcher-session-$id')).evaluate().isNotEmpty,
+        'the sessions of the host',
+      );
+      await tester.tap(find.byKey(ValueKey('launcher-session-$id')));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('launcher-field')).evaluate().isEmpty,
+        'the launcher to close',
+      );
+      await tester.pump(const Duration(milliseconds: 800));
+    }
+  }
+
   _test(
-    'agent mode: Import Claude sessions: three sessions in two folders go '
-    'into a new workspace as two projects and three agents, and a second '
-    'look shows them as already in it',
+    'agent mode: Import Claude sessions opens the launcher on the sessions: '
+    'three sessions in two folders come into the workspace one by one as two '
+    'projects and three agents, and are no longer offered',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -6159,89 +6206,49 @@ touch '${done.path}'
       await _until(
         tester,
         () => find
-            .byKey(const ValueKey('import-session-$impA'))
+            .byKey(const ValueKey('launcher-session-$impA'))
             .evaluate()
             .isNotEmpty,
         'the sessions of the host',
       );
-      expect(find.text('$adeHome/work/imp-media'), findsOneWidget);
-      for (final id in [impA, impB, impC]) {
-        await tester.tap(find.byKey(ValueKey('import-session-$id')));
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      await tester.tap(find.byKey(const ValueKey('import-next')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const ValueKey('import-target-new')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.enterText(
-        find.byKey(const ValueKey('import-new-name')),
-        'Imported',
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const ValueKey('import-run')));
-      await _until(
-        tester,
-        () => find
-            .text('Imported 3 sessions into 2 projects')
-            .evaluate()
-            .isNotEmpty,
-        'the summary',
-        timeout: const Duration(seconds: 60),
-      );
+      expect(find.byKey(const ValueKey('launcher-new')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+      await impImport(tester, [impA, impB, impC]);
       final file = jsonDecode(
-        await adeSh('cat $adeWsDir/imported.json'),
+        await adeSh('cat $adeWsDir/alpha.json'),
       ) as Map<String, dynamic>;
       final projects = (file['projects'] as List).cast<Map<String, dynamic>>();
-      expect(projects.map((p) => p['path']).toSet(), {
-        '$adeHome/work/imp-svc',
-        '$adeHome/work/imp-media',
-      });
       expect(
-        [
-          for (final p in projects)
-            for (final t in (p['tabs'] as List).cast<Map<String, dynamic>>())
-              t['session'],
-        ]..sort(),
-        [impA, impB, impC],
+        projects.map((p) => p['path']).toSet(),
+        containsAll(['$adeHome/work/imp-svc', '$adeHome/work/imp-media']),
       );
+      expect([
+        for (final p in projects)
+          for (final t in (p['tabs'] as List).cast<Map<String, dynamic>>())
+            t['session'],
+      ], containsAll([impA, impB, impC]));
       expect(
         projects.firstWhere(
           (p) => '${p['path']}'.endsWith('imp-media'),
         )['tabs'],
         hasLength(2),
+        reason: 'the second of a folder went into the project of the first',
       );
       // The agents run on the host, resumed from the sessions (the fake
       // claude keeps the arguments of its latest start alone).
       final args = await adeSh('cat $adeState/args.txt');
       expect(args, contains('--resume'));
-      await tester.tap(find.byKey(const ValueKey('import-done')));
-      await tester.pump(const Duration(milliseconds: 500));
 
-      // Again, from Ctrl+P (the rail's button is below the fold of a long
-      // rail): those three are already in a workspace and cannot be picked.
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.enterText(
-        find.byKey(const ValueKey('palette-field')),
-        'import',
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const ValueKey('palette-import')));
-      await _until(
-        tester,
-        () => find.text('Already in Imported').evaluate().length == 3,
-        'the sessions marked as already imported',
-      );
-      await tester.tap(find.byKey(const ValueKey('import-session-$impA')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        tester
-            .widget<TuiButton>(find.byKey(const ValueKey('import-next')))
-            .onPressed,
-        isNull,
-      );
+      // Again: those three are in a workspace now and are not offered.
+      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
+      for (final id in [impA, impB, impC]) {
+        expect(find.byKey(ValueKey('launcher-session-$id')), findsNothing);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
     },
   );
 
@@ -6254,41 +6261,6 @@ touch '${done.path}'
       '{"id":"","sessionId":"$impA","cwd":"$adeHome/work/imp-svc",'
       '"name":"fix login","kind":"interactive","startedAt":1700000200000,'
       '"state":"done"}';
-
-  /// The import dialog, [ids] picked, into a new workspace [name], to Done.
-  Future<void> impImport(
-    WidgetTester tester,
-    List<String> ids,
-    String name,
-  ) async {
-    await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.byKey(const ValueKey('import-sessions')));
-    await _until(
-      tester,
-      () => find.byKey(ValueKey('import-session-${ids.first}')).evaluate().isNotEmpty,
-      'the sessions of the host',
-    );
-    for (final id in ids) {
-      await tester.tap(find.byKey(ValueKey('import-session-$id')));
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    await tester.tap(find.byKey(const ValueKey('import-next')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byKey(const ValueKey('import-target-new')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.enterText(find.byKey(const ValueKey('import-new-name')), name);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byKey(const ValueKey('import-run')));
-    await _until(
-      tester,
-      () => find.byKey(const ValueKey('import-done')).evaluate().isNotEmpty,
-      'the import summary',
-      timeout: const Duration(seconds: 60),
-    );
-    await tester.tap(find.byKey(const ValueKey('import-done')));
-    await tester.pump(const Duration(milliseconds: 500));
-  }
 
   Future<void> impTranscripts() => adeTranscript(impB, [
     (role: 'user', uuid: 'iu1', content: 'run the whole suite'),
@@ -6313,7 +6285,7 @@ touch '${done.path}'
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
       );
       await impTranscripts();
-      await impImport(tester, [impB], 'Held');
+      await impImport(tester, [impB]);
       await _until(
         tester,
         () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
@@ -6326,11 +6298,16 @@ touch '${done.path}'
       expect(_label('Fork a copy here'), findsOneWidget);
       expect(_label('Send'), findsNothing, reason: 'nothing to type into');
       expect(
-        await adeSh('ls $adeHome/.local/state/jeansh/agents/held 2>&1'),
+        await adeSh(
+          'ls $adeHome/.local/state/jeansh/agents/alpha/imp-media-tests 2>&1',
+        ),
         contains('No such file'),
         reason: 'no relay was started for it',
       );
-      expect(await adeSh('cat $adeState/stops.log 2>&1'), isNot(contains('bg6c3f')));
+      expect(
+        await adeSh('cat $adeState/stops.log 2>&1'),
+        isNot(contains('bg6c3f')),
+      );
 
       // Asked first, by name; Leave it running does nothing.
       await tester.tap(find.byKey(const ValueKey('hold-stop')));
@@ -6339,7 +6316,10 @@ touch '${done.path}'
       await tester.tap(_label('Leave it running'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('hold-banner')), findsOneWidget);
-      expect(await adeSh('cat $adeState/stops.log 2>&1'), isNot(contains('bg6c3f')));
+      expect(
+        await adeSh('cat $adeState/stops.log 2>&1'),
+        isNot(contains('bg6c3f')),
+      );
 
       await tester.tap(find.byKey(const ValueKey('hold-stop')));
       await tester.pump(const Duration(milliseconds: 500));
@@ -6353,7 +6333,10 @@ touch '${done.path}'
       expect(await adeSh('cat $adeState/stops.log'), contains('bg6c3f'));
       await _until(
         tester,
-        () => _textHas('three tests pass in the old session').evaluate().isNotEmpty,
+        () =>
+            _textHas('three tests pass in the old session')
+                .evaluate()
+                .isNotEmpty,
         'the conversation, still there once the agent runs here',
         timeout: const Duration(seconds: 40),
       );
@@ -6373,7 +6356,7 @@ touch '${done.path}'
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
       );
       await impTranscripts();
-      await impImport(tester, [impB], 'Forked');
+      await impImport(tester, [impB]);
       await _until(
         tester,
         () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
@@ -6390,11 +6373,11 @@ touch '${done.path}'
       await adeSend(tester, 'from the copy');
       await adeAnswer(tester, 'echo: from the copy');
       await _until(tester, () async {
-        final f = jsonDecode(await adeSh('cat $adeWsDir/forked.json'))
-            as Map<String, dynamic>;
-        return adeAgents(f).any(
-          (a) => '${a['session']}'.startsWith('f0f0f0f0'),
-        );
+        final f = jsonDecode(
+          await adeSh('cat $adeWsDir/alpha.json'),
+        ) as Map<String, dynamic>;
+        return adeAgents(f)
+            .any((a) => '${a['session']}'.startsWith('f0f0f0f0'));
       }, "the copy's own session id in the workspace");
       expect(
         await adeSh('cat $adeState/stops.log 2>&1'),
@@ -6424,7 +6407,7 @@ touch '${done.path}'
           ],
         ),
       ]);
-      await impImport(tester, [impA], 'Done');
+      await impImport(tester, [impA]);
       await _until(
         tester,
         () => _textHas('the cookie had no domain').evaluate().isNotEmpty,
@@ -6449,33 +6432,29 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
+      // The launcher's chip, for this agent only.
       await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'edits',
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('launcher-field')),
+        'the launcher',
       );
+      await tester.tap(find.byKey(const ValueKey('launcher-chip-permission')));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(_label('Accept edits').last);
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(_label('Add agent'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
         'the second agent',
       );
-      final made = adeAgents(await adeWsFile()).firstWhere(
-        (a) => a['name'] == 'edits',
-      );
+      final made = adeAgents(await adeWsFile())
+          .firstWhere((a) => a['name'] == 'Agent 1');
       expect(made['permission'], 'acceptEdits');
       // Neither agent has the flag by default: main's file has none.
-      final plain = adeAgents(await adeWsFile()).firstWhere(
-        (a) => a['name'] == 'main',
-      );
+      final plain = adeAgents(await adeWsFile())
+          .firstWhere((a) => a['name'] == 'main');
       expect(plain['permission'], isNull);
       // Quit and open again; a message to the sleeping agent starts claude.
       await adeRestart(tester);
@@ -6519,9 +6498,8 @@ touch '${done.path}'
             find.descendant(of: modeChip, matching: find.byType(Text)),
           )
           .data!;
-      Future<String> meta() => adeSh(
-        'cat $adeHome/.local/state/jeansh/agents/*/*/meta.json',
-      );
+      Future<String> meta() =>
+          adeSh('cat $adeHome/.local/state/jeansh/agents/*/*/meta.json');
       Future<String> controls() =>
           adeSh('cat $adeState/controls.log 2>/dev/null; true');
       Future<void> choose(Finder chip, String id, {String? row}) async {
@@ -6535,7 +6513,11 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 500));
       }
 
-      await adeWait(tester, modeChip, "the mode chip, once Claude's init is in");
+      await adeWait(
+        tester,
+        modeChip,
+        "the mode chip, once Claude's init is in",
+      );
       expect(mode(), 'Manual');
 
       // A live change: Claude gets one request, says so, and the relay keeps it.
@@ -6563,11 +6545,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await adeWait(
-        tester,
-        find.text('TURN ON BYPASS?'),
-        'the Bypass confirm',
-      );
+      await adeWait(tester, find.text('TURN ON BYPASS?'), 'the Bypass confirm');
       await tester.tap(find.text('CANCEL'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
@@ -6620,17 +6598,16 @@ touch '${done.path}'
         find.byKey(const ValueKey('changed-$adeAlpha/blocked.txt')),
         findsNothing,
       );
-      expect(await adeSh('test -e $adeAlpha/blocked.txt && echo yes; true'), '');
+      expect(
+        await adeSh('test -e $adeAlpha/blocked.txt && echo yes; true'),
+        '',
+      );
       // The peek opens on Agent changes, and Full file reads the host.
       await tester.tap(row);
       await adeWait(tester, _label('Agent changes'), 'the peek');
       expect(inPanel('alpha'), findsWidgets, reason: 'the change shows');
       await tester.tap(_label('Full file'));
-      await adeWait(
-        tester,
-        inPanel('gamma'),
-        'the whole file in the peek',
-      );
+      await adeWait(tester, inPanel('gamma'), 'the whole file in the peek');
     },
   );
 
@@ -6745,23 +6722,13 @@ touch '${done.path}'
       );
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TuiDialog),
-              matching: find.byType(TextField),
-            )
-            .first,
-        'plain',
-      );
-      await tester.tap(_label('Add agent'));
+      await adeNewAgent(tester);
       await _until(
         tester,
-        () => adeChip('plain, sleeping').evaluate().isNotEmpty ||
-            adeChip('plain, running').evaluate().isNotEmpty ||
-            adeChip('plain, not started').evaluate().isNotEmpty,
+        () =>
+            adeChip('Agent 1, sleeping').evaluate().isNotEmpty ||
+            adeChip('Agent 1, running').evaluate().isNotEmpty ||
+            adeChip('Agent 1, not started').evaluate().isNotEmpty,
         'the plain folder\'s agent',
       );
       await adeWait(
@@ -6851,7 +6818,9 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 1));
       expect(
         find.byWidgetPredicate(
-          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('peek-tab-'),
+          (w) =>
+              w.key is ValueKey &&
+              '${(w.key as ValueKey).value}'.startsWith('peek-tab-'),
         ),
         findsOneWidget,
         reason: 'a URL opened a peek beside the path\'s',
@@ -6908,7 +6877,9 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
       expect(
         find.byWidgetPredicate(
-          (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('file-tab-'),
+          (w) =>
+              w.key is ValueKey &&
+              '${(w.key as ValueKey).value}'.startsWith('file-tab-'),
         ),
         findsOneWidget,
         reason: 'a second tab for the same file',
@@ -6971,13 +6942,17 @@ touch '${done.path}'
       expect(wide, closeTo(screen * 0.5, 2));
       expect(wide, greaterThan(normal + 50));
       // The divider between the two sections, dragged.
-      final gitTop = tester.getTopLeft(find.byKey(const ValueKey('section-git'))).dy;
+      final gitTop = tester
+          .getTopLeft(find.byKey(const ValueKey('section-git')))
+          .dy;
       await tester.drag(
         find.byKey(const ValueKey('agent-panel-split')),
         const Offset(0, -80),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      final moved = tester.getTopLeft(find.byKey(const ValueKey('section-git'))).dy;
+      final moved = tester
+          .getTopLeft(find.byKey(const ValueKey('section-git')))
+          .dy;
       expect(moved, lessThan(gitTop - 40), reason: 'the divider did not move');
       await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
@@ -7039,8 +7014,10 @@ touch '${done.path}'
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.widget<EditableText>(input).controller.text,
-          '@src/main.dart ');
+      expect(
+        tester.widget<EditableText>(input).controller.text,
+        '@src/main.dart ',
+      );
       expect(find.byKey(const ValueKey('mention-list')), findsNothing);
       // A folder is put in without the space, and its files are offered.
       await tester.enterText(input, '@sr');
@@ -7079,14 +7056,14 @@ touch '${done.path}'
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
-      await tester.tap(find.descendant(of: box, matching: find.byType(EditableText)));
+      await tester.tap(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await _paste(tester);
       await adeWait(
         tester,
-        find.byWidgetPredicate(
-          (w) => w.key is ValueKey && _isChip(w.key),
-        ),
+        find.byWidgetPredicate((w) => w.key is ValueKey && _isChip(w.key)),
         'the pasted picture as a chip',
       );
       await adeSend(tester, 'what is this?');
@@ -7140,7 +7117,9 @@ touch '${done.path}'
       );
       // The chip starts at the composer's left edge, and opens the text.
       expect(
-        tester.getTopLeft(find.byKey(const ValueKey('attach-ade-notes.txt'))).dx,
+        tester
+            .getTopLeft(find.byKey(const ValueKey('attach-ade-notes.txt')))
+            .dx,
         tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
       );
       await tester.tap(find.byKey(const ValueKey('attach-ade-notes.txt')));
@@ -7149,14 +7128,18 @@ touch '${done.path}'
         find.byKey(const ValueKey('file-preview')),
         'the file preview',
       );
-      expect(find.textContaining('the notes', findRichText: true), findsWidgets);
+      expect(
+        find.textContaining('the notes', findRichText: true),
+        findsWidgets,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _until(
         tester,
         () => find.byKey(const ValueKey('file-preview')).evaluate().isEmpty,
         'the file preview to close',
       );
-      final name = (await adeSh('ls $adeHome/work/alpha/.jeansh/uploads')).trim();
+      final name = (await adeSh('ls $adeHome/work/alpha/.jeansh/uploads'))
+          .trim();
       expect(name, matches(r'^[0-9a-z]+-ade-notes\.txt$'));
       expect(
         await adeSh('cat $adeHome/work/alpha/.jeansh/uploads/$name'),
@@ -7166,7 +7149,9 @@ touch '${done.path}'
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
       final text = tester
-          .widget<EditableText>(find.descendant(of: box, matching: find.byType(EditableText)))
+          .widget<EditableText>(
+            find.descendant(of: box, matching: find.byType(EditableText)),
+          )
           .controller
           .text;
       expect(text, '@.jeansh/uploads/$name ');
@@ -7305,7 +7290,8 @@ touch '${done.path}'
     await _pick(tester, 'Agent mode');
     await _until(
       tester,
-      () => ladeConsent().evaluate().isNotEmpty ||
+      () =>
+          ladeConsent().evaluate().isNotEmpty ||
           adeWorkspaceView().evaluate().isNotEmpty,
       'the consent question or the workspaces on This machine',
       timeout: const Duration(seconds: 40),
@@ -7338,7 +7324,10 @@ touch '${done.path}'
       await adeLaunch(tester);
       // The hint is not on Home, nor is anything installed yet.
       expect(find.byKey(const ValueKey('other-devices-info')), findsNothing);
-      expect(await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'), contains('No such file'));
+      expect(
+        await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'),
+        contains('No such file'),
+      );
       await ladeOpen(tester);
       expect(ladeConsent(), findsOneWidget);
       expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
@@ -7406,7 +7395,8 @@ touch '${done.path}'
     'local ade: Import Claude sessions on This machine reuses the project '
     'whose folder a session is in, makes one for the other folder, and '
     'resumes both',
-    skip: ladeSkip ??
+    skip:
+        ladeSkip ??
         ((Platform.environment['FAKE_CLAUDE_AGENTS'] ?? '').isEmpty
             ? "needs the job's FAKE_CLAUDE_AGENTS"
             : null),
@@ -7440,40 +7430,21 @@ touch '${done.path}'
         'mkdir -p $ladeHome/ade-proj/gamma && '
         "printf '%s' '$rows' > \"\${FAKE_CLAUDE_AGENTS}\"",
       );
-      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('import-session-$a')).evaluate().isNotEmpty,
-        'the sessions of This machine',
-      );
-      for (final id in [a, b]) {
-        await tester.tap(find.byKey(ValueKey('import-session-$id')));
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      await tester.tap(find.byKey(const ValueKey('import-next')));
-      await tester.pump(const Duration(milliseconds: 300));
-      // The workspace that was showing is the one picked for it: alpha.
-      await tester.tap(find.byKey(const ValueKey('import-target-alpha')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const ValueKey('import-run')));
-      await _until(
-        tester,
-        () => find.text('Imported 2 sessions into 2 projects').evaluate().isNotEmpty,
-        'the summary',
-        timeout: const Duration(seconds: 60),
-      );
+      // Picked one at a time from the launcher, into the workspace showing:
+      // alpha, whose project of that folder is reused, gamma a new one.
+      await impImport(tester, [a, b]);
       final ws = jsonDecode(
         await ladeSh('cat $ladeHome/.local/share/jeansh/workspaces/alpha.json'),
       ) as Map<String, dynamic>;
       final projects = (ws['projects'] as List).cast<Map<String, dynamic>>();
       expect(projects, hasLength(2), reason: 'alpha was reused, gamma is new');
-      final alpha = projects.firstWhere((p) => p['path'] == '$ladeHome/ade-proj/alpha');
-      expect(
-        [for (final t in (alpha['tabs'] as List).cast<Map<String, dynamic>>()) t['session']],
-        contains(a),
+      final alpha = projects.firstWhere(
+        (p) => p['path'] == '$ladeHome/ade-proj/alpha',
       );
+      expect([
+        for (final t in (alpha['tabs'] as List).cast<Map<String, dynamic>>())
+          t['session'],
+      ], contains(a));
       expect(
         (alpha['tabs'] as List).length,
         2,
@@ -7490,7 +7461,8 @@ touch '${done.path}'
   _test(
     'local ade: an imported session that runs in the background shows its '
     'history and a banner, and Stop it there continues it on This machine',
-    skip: ladeSkip ??
+    skip:
+        ladeSkip ??
         ((Platform.environment['FAKE_CLAUDE_AGENTS'] ?? '').isEmpty
             ? "needs the job's FAKE_CLAUDE_AGENTS"
             : null),
@@ -7535,7 +7507,7 @@ touch '${done.path}'
         })}\n',
       );
       await ladeSh("printf '%s' '$row' > \"\${FAKE_CLAUDE_AGENTS}\"");
-      await impImport(tester, [impB], 'Held');
+      await impImport(tester, [impB]);
       await _until(
         tester,
         () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
@@ -7664,7 +7636,8 @@ touch '${done.path}'
         // Not there, or still being let go of.
       }
     }
-    Directory(Platform.environment['FAKE_CLAUDE_STATE'] ?? '').createSync(recursive: true);
+    Directory(Platform.environment['FAKE_CLAUDE_STATE'] ?? '')
+        .createSync(recursive: true);
   }
 
   Future<List<dynamic>> ladeWinAgents() async {
@@ -7713,7 +7686,8 @@ touch '${done.path}'
         await adeNewWorkspace(tester, 'alpha', proj);
       } catch (_) {
         debugPrint('LADE app log: ${appLog.current}');
-        final bash = Platform.environment['CLAUDE_CODE_GIT_BASH_PATH'] ??
+        final bash =
+            Platform.environment['CLAUDE_CODE_GIT_BASH_PATH'] ??
             r'C:\Program Files\Git\bin\bash.exe';
         for (final c in [
           '"${ladeWinExe.replaceAll(r'\', '/')}" ws list',
@@ -7746,7 +7720,10 @@ touch '${done.path}'
       final alive = await ladeWinAgents();
       expect(alive, hasLength(1), reason: 'the agent outlives the window');
       expect((alive.single as Map)['alive'], isTrue);
-      expect((alive.single as Map)['session'], (before.single as Map)['session']);
+      expect(
+        (alive.single as Map)['session'],
+        (before.single as Map)['session'],
+      );
       await ladeOpen(tester);
       expect(ladeConsent(), findsNothing, reason: 'asked once, not again');
       await _until(
@@ -7843,7 +7820,10 @@ touch '${done.path}'
       await adeAnswer(tester, 'echo: again');
       final after = await ladeSshAgents();
       expect(after, hasLength(1), reason: 'the same agent');
-      expect((after.single as Map)['session'], (before.single as Map)['session']);
+      expect(
+        (after.single as Map)['session'],
+        (before.single as Map)['session'],
+      );
     },
   );
 
@@ -7927,7 +7907,10 @@ touch '${done.path}'
     _run(first, 'echo hi-from-ps; (Get-Location).Path');
     await _until(
       tester,
-      () => RegExp(r'^hi-from-ps', multiLine: true).hasMatch(_text(first).join('\n')),
+      () => RegExp(
+        r'^hi-from-ps',
+        multiLine: true,
+      ).hasMatch(_text(first).join('\n')),
       'the command to run',
     );
     expect(
@@ -8022,8 +8005,11 @@ touch '${done.path}'
 
   /// The card the default route leaves by, as the kernel says it.
   Future<String> wolDefaultMac() async {
-    final route = (await Process.run('ip', ['route', 'show', 'default'])).stdout
-        .toString();
+    final route = (await Process.run('ip', [
+      'route',
+      'show',
+      'default',
+    ])).stdout.toString();
     final dev = RegExp(r'\bdev\s+(\S+)').firstMatch(route)!.group(1)!;
     return File('/sys/class/net/$dev/address').readAsStringSync().trim();
   }
@@ -8059,10 +8045,9 @@ touch '${done.path}'
       final repo = HostRepository(KeystoreSecretStore());
       await _until(
         tester,
-        () async =>
-            (await repo.load())
-                .where((h) => h.id == 'e2e-wol-up')
-                .any((h) => h.wolMac.isNotEmpty),
+        () async => (await repo.load())
+            .where((h) => h.id == 'e2e-wol-up')
+            .any((h) => h.wolMac.isNotEmpty),
         'the MAC to be found and saved',
         timeout: const Duration(seconds: 30),
       );
@@ -8255,11 +8240,7 @@ touch '${done.path}'
       );
       expect(_label('Run it in the new tab?'), findsNothing);
       await Future<void>.delayed(const Duration(seconds: 3));
-      expect(
-        (await dupPids(d.tag)).length,
-        1,
-        reason: 'Empty ran the program',
-      );
+      expect((await dupPids(d.tag)).length, 1, reason: 'Empty ran the program');
       await _closeTabs(tester);
     },
   );
@@ -8313,7 +8294,9 @@ touch '${done.path}'
   Future<void> splitDrop(WidgetTester tester) async {
     final user = Platform.environment['SSH_USER']!;
     // Bracketed so the pattern does not match this command's own line.
-    debugPrint('before: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
+    debugPrint(
+      'before: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}',
+    );
     final killed = await Process.run('sudo', [
       '-n',
       'pkill',
@@ -8324,8 +8307,12 @@ touch '${done.path}'
     ]);
     debugPrint('pkill: ${killed.exitCode} ${killed.stderr}');
     await tester.pump(const Duration(seconds: 3));
-    debugPrint('after: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}');
-    debugPrint('tooltips: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()}');
+    debugPrint(
+      'after: ${(await Process.run('ps', ['-u', user, '-o', 'pid,args'])).stdout}',
+    );
+    debugPrint(
+      'tooltips: ${find.byType(Tooltip).evaluate().map((e) => (e.widget as Tooltip).message).toList()}',
+    );
     await _until(
       tester,
       () => find
@@ -8346,7 +8333,8 @@ touch '${done.path}'
     );
     await _until(
       tester,
-      () => _label('Open a new session beside').evaluate().isNotEmpty ||
+      () =>
+          _label('Open a new session beside').evaluate().isNotEmpty ||
           _label('Split pane vertically').evaluate().isNotEmpty ||
           _label('Reconnect and split vertically').evaluate().isNotEmpty,
       "the tab's menu to offer a split",
@@ -8390,26 +8378,28 @@ touch '${done.path}'
       } on TestFailure {
         final all = appLog.current.split('\n');
         final rest = all.where((l) => !l.contains('tmux list-panes')).toList();
-        debugPrint('split log: ${rest.sublist(rest.length > 40 ? rest.length - 40 : 0)}');
+        debugPrint(
+          'split log: ${rest.sublist(rest.length > 40 ? rest.length - 40 : 0)}',
+        );
         debugPrint(
           'texts: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.length > 8).toList()}',
         );
         // Does a plain split work now, the tab being connected?
         await splitChipMenu(tester);
-        debugPrint('menu now: ${_label('Split pane vertically').evaluate().isNotEmpty ? 'plain split offered' : 'no plain split'}');
+        debugPrint(
+          'menu now: ${_label('Split pane vertically').evaluate().isNotEmpty ? 'plain split offered' : 'no plain split'}',
+        );
         if (_label('Split pane vertically').evaluate().isNotEmpty) {
           await tester.tap(_label('Split pane vertically'));
           await tester.pump(const Duration(seconds: 3));
-          debugPrint('after a plain split: ${(await splitPanes()).length} panes');
+          debugPrint(
+            'after a plain split: ${(await splitPanes()).length} panes',
+          );
         }
         rethrow;
       }
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
-      expect(
-        dupTabs().evaluate().length,
-        1,
-        reason: 'a second tab was opened',
-      );
+      expect(dupTabs().evaluate().length, 1, reason: 'a second tab was opened');
       await _closeTabs(tester);
     },
   );
@@ -8442,13 +8432,18 @@ touch '${done.path}'
       await tester.tap(_label('Reconnect and split vertically'));
       // The connect sheet gives up on its own once the host refuses; Close
       // it if it waits for a hand.
-      await _until(tester, () {
-        if (_label('Close').evaluate().isNotEmpty &&
-            find.textContaining('Not split').evaluate().isEmpty) {
-          tester.tap(_label('Close').first);
-        }
-        return find.textContaining('Not split').evaluate().isNotEmpty;
-      }, 'the toast saying nothing was split', timeout: const Duration(seconds: 60));
+      await _until(
+        tester,
+        () {
+          if (_label('Close').evaluate().isNotEmpty &&
+              find.textContaining('Not split').evaluate().isEmpty) {
+            tester.tap(_label('Close').first);
+          }
+          return find.textContaining('Not split').evaluate().isNotEmpty;
+        },
+        'the toast saying nothing was split',
+        timeout: const Duration(seconds: 60),
+      );
       expect(
         find.textContaining('Not split: the tab did not reconnect'),
         findsOneWidget,
@@ -8481,11 +8476,7 @@ touch '${done.path}'
     'beside, in a group',
     skip: dupSshSkip,
     (tester) async {
-      await _sshTab(
-        tester,
-        id: 'e2e-ssh-split-plain',
-        label: 'e2e plain sshd',
-      );
+      await _sshTab(tester, id: 'e2e-ssh-split-plain', label: 'e2e plain sshd');
       await splitChipMenu(tester);
       expect(_label('Open a new session beside'), findsOneWidget);
       expect(_label('Split pane vertically'), findsNothing);
@@ -9235,7 +9226,11 @@ touch '${done.path}'
       final hosts = HostRepository(secrets);
 
       // The sshd's own key, and one that is not.
-      final scan = await Process.run('ssh-keyscan', ['-t', 'ed25519', '127.0.0.1']);
+      final scan = await Process.run('ssh-keyscan', [
+        '-t',
+        'ed25519',
+        '127.0.0.1',
+      ]);
       final real = '${scan.stdout}'
           .split('\n')
           .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
@@ -9246,7 +9241,10 @@ touch '${done.path}'
         '-q', '-t', 'ed25519', '-N', '', '-f', '${dir.path}/other', //
       ]);
       expect(made.exitCode, 0, reason: 'ssh-keygen: ${made.stderr}');
-      final wrong = File('${dir.path}/other.pub').readAsStringSync().trim().split(' ')[1];
+      final wrong = File('${dir.path}/other.pub')
+          .readAsStringSync()
+          .trim()
+          .split(' ')[1];
       expect(wrong, isNot(real));
       String line(String key) => '$address ssh-ed25519 $key';
 
@@ -9256,7 +9254,12 @@ touch '${done.path}'
       Future<void> saveHost() async {
         await secrets.write(SecretKeys.password(id), password);
         await hosts.upsert(
-          HostProfile(id: id, label: 'e2e known', host: address, username: user),
+          HostProfile(
+            id: id,
+            label: 'e2e known',
+            host: address,
+            username: user,
+          ),
         );
       }
 
@@ -9276,7 +9279,11 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 800));
         await tester.tap(find.byTooltip('Import known_hosts'));
         final field = find.byType(EditableText);
-        await _until(tester, () => field.evaluate().isNotEmpty, 'the import box');
+        await _until(
+          tester,
+          () => field.evaluate().isNotEmpty,
+          'the import box',
+        );
         await tester.enterText(field.last, text);
         await tester.tap(_label('Import'));
         await _until(
@@ -9287,7 +9294,12 @@ touch '${done.path}'
         final said = find
             .descendant(of: find.byType(TuiDialog), matching: find.byType(Text))
             .evaluate()
-            .map((e) => (e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText() ?? '')
+            .map(
+              (e) =>
+                  (e.widget as Text).data ??
+                  (e.widget as Text).textSpan?.toPlainText() ??
+                  '',
+            )
             .join(' | ');
         await tester.tap(_label('Done'));
         await tester.pump(const Duration(milliseconds: 600));
@@ -9300,7 +9312,8 @@ touch '${done.path}'
         return said;
       }
 
-      Future<String?> pinned() => store.pinnedKey(address, 22, keyType: 'ssh-ed25519');
+      Future<String?> pinned() =>
+          store.pinnedKey(address, 22, keyType: 'ssh-ed25519');
 
       // Negative: the wrong key pinned, the host asks to Replace it and opens
       // no terminal.
@@ -9368,16 +9381,25 @@ touch '${done.path}'
         await _pick(tester, 'Delete');
         await _until(
           tester,
-          () => find.textContaining('Every open session for this host').evaluate().isNotEmpty,
+          () => find
+              .textContaining('Every open session for this host')
+              .evaluate()
+              .isNotEmpty,
           'the delete confirmation',
         );
         await tester.pump(const Duration(milliseconds: 800));
         await tester.tap(
-          find.descendant(of: find.byType(TuiDialog), matching: _label('Delete')),
+          find.descendant(
+            of: find.byType(TuiDialog),
+            matching: _label('Delete'),
+          ),
         );
         await _until(
           tester,
-          () => find.textContaining('Forget its host key too?').evaluate().isNotEmpty,
+          () => find
+              .textContaining('Forget its host key too?')
+              .evaluate()
+              .isNotEmpty,
           'the offer to forget the key',
         );
         await tester.tap(_label(answer));
@@ -9393,7 +9415,11 @@ touch '${done.path}'
       final plain = find.byWidgetPredicate(
         (w) => w is EditableText && !w.obscureText,
       );
-      await _until(tester, () => plain.evaluate().length >= 4, 'the host editor');
+      await _until(
+        tester,
+        () => plain.evaluate().length >= 4,
+        'the host editor',
+      );
       await tester.enterText(plain.at(0), 'e2e known');
       await tester.enterText(plain.at(1), address);
       await tester.enterText(plain.at(3), user);
@@ -12106,7 +12132,8 @@ touch '${done.path}'
           .data!;
       Finder limitDot() => find.byKey(const ValueKey('limit-dot'));
       TextField box() => tester.widget<TextField>(_composer);
-      bool sendable() => tester
+      bool sendable() =>
+          tester
               .widget<IconButton>(
                 find.ancestor(
                   of: find.byIcon(Icons.send),
@@ -12223,9 +12250,7 @@ touch '${done.path}'
       );
       expect(count('START '), 2);
       expect(
-        RegExp(
-          r'START .*--permission-mode bypassPermissions',
-        ).hasMatch(log()),
+        RegExp(r'START .*--permission-mode bypassPermissions').hasMatch(log()),
         isTrue,
         reason: log(),
       );
@@ -12326,16 +12351,18 @@ touch '${done.path}'
               (w) =>
                   w is TextField &&
                   !(w.enabled ?? true) &&
-                  RegExp(
-                    r'^Limit resets in \d+m$',
-                  ).hasMatch(w.decoration?.hintText ?? ''),
+                  RegExp(r'^Limit resets in \d+m$')
+                      .hasMatch(w.decoration?.hintText ?? ''),
             )
             .evaluate()
             .isNotEmpty,
         'the box shut with "Limit resets in …"',
       );
       expect(box().enabled, isFalse);
-      expect(find.textContaining('limit reached. Limit resets in'), findsOneWidget);
+      expect(
+        find.textContaining('limit reached. Limit resets in'),
+        findsOneWidget,
+      );
       await _closeTabs(tester);
     },
   );
@@ -12359,12 +12386,7 @@ touch '${done.path}'
         final config = '$home/.claude';
         final recent = '$home/pickwork/recent';
         final older = '$home/pickwork/older';
-        for (final d in [
-          recent,
-          older,
-          '$recent/visible',
-          '$recent/.secret',
-        ]) {
+        for (final d in [recent, older, '$recent/visible', '$recent/.secret']) {
           Directory(d).createSync(recursive: true);
         }
         Directory(config).createSync(recursive: true);
@@ -19020,7 +19042,11 @@ touch '${done.path}'
           'shift+End',
           'key code 124 using {command down, shift down}',
         );
-        expect(wrapSelected(k), 'bb\ncc\ndd', reason: 'the selection before $open');
+        expect(
+          wrapSelected(k),
+          'bb\ncc\ndd',
+          reason: 'the selection before $open',
+        );
         await k.type(open);
         final want = 'aa\n${open}bb\ncc\ndd$close\nee\n';
         debugPrint('editor wrap: after $open: ${jsonEncode(k.text())}');
@@ -19062,7 +19088,8 @@ touch '${done.path}'
       expect(
         (sel.baseIndex, sel.baseOffset, sel.extentIndex, sel.extentOffset),
         (3, 2, 1, 1),
-        reason: 'the backward selection did not stay backward on the inner text',
+        reason:
+            'the backward selection did not stay backward on the inner text',
       );
       await wrapUndo(k);
       expect(k.text(), wrapText, reason: 'one undo after a backward wrap');

@@ -102,6 +102,11 @@ final List<SettingsSection> settingsSections = [
     title: 'Chat',
     summary: 'What sends a message',
   ),
+  const SettingsSection(
+    id: 'agents',
+    title: 'New agents',
+    summary: 'Default model and permissions',
+  ),
   SettingsSection(
     id: 'local',
     title: 'Local shell',
@@ -311,6 +316,20 @@ final List<SettingEntry> settingsIndex = [
     'chat',
     help: 'Enter or the chord sends, the other makes a new line',
     keywords: ['enter', 'ctrl', 'cmd', 'newline', 'shift', 'submit', 'claude'],
+  ),
+  const SettingEntry(
+    'agents.model',
+    'Default model',
+    'agents',
+    help: 'what a new agent starts with, unless the launcher says otherwise',
+    keywords: ['opus', 'sonnet', 'fable', 'haiku', 'agent', 'launcher'],
+  ),
+  const SettingEntry(
+    'agents.permission',
+    'Default permission mode',
+    'agents',
+    help: 'Manual, Accept edits, Plan, Auto or Bypass for a new agent',
+    keywords: ['manual', 'accept edits', 'plan', 'auto', 'bypass', 'agent'],
   ),
   SettingEntry(
     'local.tmux',

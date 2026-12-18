@@ -6,6 +6,7 @@ import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
 import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
+import 'src/ui/agent/agent_defaults.dart';
 import 'src/ui/duplicate_tab.dart';
 import 'src/ui/image_cache_limit.dart';
 import 'src/ui/onboarding_page.dart';
@@ -43,6 +44,7 @@ Future<void> main() async {
   await duplicateTrust.load();
   await chatEnterSends.load();
   await localTmux.load();
+  await agentDefaults.load();
   await showDotfiles.load();
   await copyOnSelect.load();
   await clipboardWrite.load();
