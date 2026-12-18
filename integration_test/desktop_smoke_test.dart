@@ -6108,7 +6108,9 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      expect(find.byType(TerminalView), findsNothing);
+      // The agents window has terminals of its own (the dock): what counts is
+      // that the agents are left and a terminal is there.
+      expect(adeWorkspaceView(), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('agent-ssh-terminal')));
       await _until(
         tester,
@@ -6117,12 +6119,12 @@ touch '${done.path}'
             tester.tap(_label('Trust'));
             return false;
           }
-          return find.byType(TerminalView).evaluate().isNotEmpty;
+          return adeWorkspaceView().evaluate().isEmpty &&
+              find.byType(TerminalView).evaluate().isNotEmpty;
         },
-        'a terminal on the host',
+        'the agents left and a terminal on the host',
         timeout: const Duration(seconds: 70),
       );
-      expect(adeWorkspaceView(), findsNothing, reason: 'the agents are left');
     },
   );
 
