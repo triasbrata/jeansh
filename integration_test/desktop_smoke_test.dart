@@ -86,7 +86,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
-    show agentPickFilesOverride, agentTabDebug;
+    show agentPickFilesOverride, agentTabDebug, agentTabDebug2;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -7253,6 +7253,7 @@ touch '${done.path}'
       } catch (_) {
         final q = _adeList(tester);
         debugPrint('ADE state: $agentTabDebug');
+        debugPrint('ADE state2: $agentTabDebug2');
         debugPrint(
           'ADE long: pixels ${q.pixels} of ${q.maxScrollExtent}, first '
           '${_adeFirst(tester).text}, pill '

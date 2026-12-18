@@ -147,6 +147,11 @@ class AgentTabView extends StatefulWidget {
 String agentTabDebug = '';
 int _dbgChat = 0;
 
+String agentTabDebug2 = '';
+int _dbgBuild = 0;
+int _dbgStep = 0;
+int _dbgStick = 0;
+
 class _AgentTabViewState extends State<AgentTabView> {
   final _scroll = ScrollController();
   final _text = TextEditingController();
@@ -241,6 +246,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// measures what it builds as it goes, settles: the bottom is looked for
   /// again each frame until it stops moving.
   void _stick() {
+    _dbgStick++;
     debugPrint('DBG stick ready=$_savedReady done=$_restoreDone pinned=$_pinned sticking=$_sticking');
     if (!_savedReady || !_restoreDone) return;
     _sticking = true;
@@ -251,6 +257,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         _sticking = false;
         return;
       }
+      _dbgStep++;
       final max = _scroll.position.maxScrollExtent;
       debugPrint('DBG step max=$max px=${_scroll.position.pixels} tries=$tries');
       _scroll.jumpTo(max);
@@ -1355,6 +1362,8 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final p = TermulThemeData.of(context).palette;
     final entries = chat.entries;
+    _dbgBuild++;
+    agentTabDebug2 = 'build=$_dbgBuild entries=${entries.length} step=$_dbgStep stick=$_dbgStick pinned=$_pinned sticking=$_sticking hash=${identityHashCode(chat)} state=${identityHashCode(this)}';
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
