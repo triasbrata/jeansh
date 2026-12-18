@@ -35,7 +35,11 @@ typedef AgentOpen = Future<CommandChannel> Function(String command);
 /// not resume it here, so the tab shows its conversation, read only, and says
 /// so, until it finishes or the person chooses what to do.
 class BackgroundHold {
-  const BackgroundHold({required this.session, this.id = '', this.busy = false});
+  const BackgroundHold({
+    required this.session,
+    this.id = '',
+    this.busy = false,
+  });
   final String session;
 
   /// What `claude stop` takes; empty for a session in a terminal.
@@ -148,6 +152,23 @@ class AgentChat extends ChangeNotifier {
   final Map<ChatEntry, String> _uuids = {};
 
   /// The entry made from the message [uuid], if it is on show.
+  /// A name for each entry that stays the same when the conversation is read
+  /// again: its transcript uuid where it has one, else the relay's sequence
+  /// number of the event that made it and its place among that event's.
+  final Map<ChatEntry, String> _ids = {};
+
+  String? idOf(ChatEntry e) {
+    final u = _uuids[e];
+    return u != null ? 'u:$u' : _ids[e];
+  }
+
+  ChatEntry? entryOfId(String id) {
+    for (final e in _entries) {
+      if (idOf(e) == id) return e;
+    }
+    return null;
+  }
+
   ChatEntry? entryOfUuid(String uuid) {
     for (final e in _entries) {
       if (_uuids[e] == uuid) return e;
@@ -514,6 +535,9 @@ class AgentChat extends ChangeNotifier {
       _content(ev);
     }
     _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
+    for (var i = before; i < _entries.length; i++) {
+      _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+    }
     notifyListeners();
   }
 
