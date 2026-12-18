@@ -5559,8 +5559,8 @@ touch '${done.path}'
       try {
         await _until(
           tester,
-          () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
-          'Agent 1 to show as stopped',
+          () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+          'EXIT3 giraffe to show as stopped',
           timeout: const Duration(seconds: 40),
         );
       } catch (_) {
@@ -5573,7 +5573,7 @@ touch '${done.path}'
         rethrow;
       }
       final zed = adeAgents(await adeWsFile())
-          .firstWhere((a) => a['name'] == 'Agent 1');
+          .firstWhere((a) => a['name'] == 'EXIT3 giraffe');
       await adeTranscript('${zed['session']}', [
         (role: 'user', uuid: 'z-1', content: 'EXIT3 giraffe'),
       ]);
@@ -5597,8 +5597,8 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
-        'Agent 1 stopped on the host',
+        () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+        'EXIT3 giraffe stopped on the host',
         timeout: const Duration(seconds: 30),
       );
 
@@ -5689,14 +5689,14 @@ touch '${done.path}'
       await pick();
       await _until(
         tester,
-        () => _label('Start Agent 1').evaluate().isNotEmpty,
-        'Start Agent 1 for the stopped agent',
+        () => _label('Start EXIT3 giraffe').evaluate().isNotEmpty,
+        'Start EXIT3 giraffe for the stopped agent',
       );
       await tester.pump(const Duration(seconds: 3));
-      expect(_label('Start Agent 1'), findsOneWidget);
-      expect(adeStatus('Starting Agent 1'), findsNothing);
+      expect(_label('Start EXIT3 giraffe'), findsOneWidget);
+      expect(adeStatus('Starting EXIT3 giraffe'), findsNothing);
       expect(
-        adeChip('Agent 1, stopped'),
+        adeChip('EXIT3 giraffe, stopped'),
         findsWidgets,
         reason: 'nothing started it',
       );
@@ -5718,8 +5718,8 @@ touch '${done.path}'
       await adeSend(tester, 'EXIT3 giraffe');
       await _until(
         tester,
-        () => adeChip('Agent 1, stopped').evaluate().isNotEmpty,
-        'Agent 1 to show as stopped',
+        () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+        'EXIT3 giraffe to show as stopped',
         timeout: const Duration(seconds: 40),
       );
       // Nothing in the page holds the focus now, as after a click on blank

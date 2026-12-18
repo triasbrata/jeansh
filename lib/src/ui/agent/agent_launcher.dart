@@ -385,7 +385,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
             label: _projectName(),
             overridden: _project != null,
             options: [for (final p in widget.projects) (p.id, p.name)],
-            onPicked: (v) => setState(() => _project = v),
+            onPicked: (v) {
+              setState(() => _project = v);
+              _focus.requestFocus();
+            },
           )
         else if (!_sessionsOnly)
           _Chip<String>(
@@ -401,7 +404,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
             label: '$modelLabel model',
             overridden: _model != null,
             options: [for (final m in ChatModel.choices) (m.alias, m.label)],
-            onPicked: (v) => setState(() => _model = v),
+            onPicked: (v) {
+              setState(() => _model = v);
+              _focus.requestFocus();
+            },
           ),
           _Chip<String>(
             keyName: 'permission',
@@ -413,7 +419,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
                   !await confirmBypass(context, restarts: false)) {
                 return;
               }
-              if (mounted) setState(() => _permission = v);
+              if (!mounted) return;
+              setState(() => _permission = v);
+              _focus.requestFocus();
             },
           ),
         ],

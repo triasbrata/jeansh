@@ -318,6 +318,42 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     });
 
+    testWidgets('after a chip is picked the field has the focus again, so '
+        'Enter starts the agent', (tester) async {
+      LauncherChoice? got;
+      tester.view
+        ..physicalSize = const Size(1000, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => got = await showAgentLauncher(
+                context,
+                projects: _projects,
+                agents: _agents,
+                search: _search(),
+                loadSessions: () async => _sessions,
+                defaults: defaults,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-chip-permission'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accept edits').last);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect((got! as LaunchNew).permission, 'acceptEdits');
+    });
+
     testWidgets('Escape closes it with nothing chosen', (tester) async {
       LauncherChoice? got = const LaunchSwitch('x', 'y');
       tester.view
