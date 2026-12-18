@@ -403,7 +403,7 @@ class _Row extends StatelessWidget {
             children: [
               Icon(
                 slashIcon(command),
-                key: ValueKey('slash-icon-${command.name}'),
+                key: null,
                 size: 16,
                 color: p.dim,
               ),
