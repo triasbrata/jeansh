@@ -314,9 +314,17 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
                 ),
                 // Keys are for a keyboard, and only where they fit.
                 if (media.size.width >= _hintsFrom) ...const [
-                  TuiKeyHint(keys: '↑↓', label: 'move'),
+                  TuiKeyHint(
+                    keys: 'up and down',
+                    icons: [Icons.arrow_upward, Icons.arrow_downward],
+                    label: 'move',
+                  ),
                   SizedBox(width: 8),
-                  TuiKeyHint(keys: '⏎', label: 'pick'),
+                  TuiKeyHint(
+                    keys: 'enter',
+                    icons: [Icons.keyboard_return],
+                    label: 'pick',
+                  ),
                   SizedBox(width: 8),
                   TuiKeyHint(keys: 'esc', label: 'close'),
                 ],
@@ -390,50 +398,96 @@ class _Row extends StatelessWidget {
           // text size, the content size from Settings among it.
           color: highlighted ? p.selection : null,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                children: [
-                  Flexible(
-                    flex: 3,
-                    child: TuiText(
-                      '/${command.name}',
-                      tone: TuiTextTone.accent,
-                      size: 13,
-                      bold: true,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (command.argumentHint.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                      flex: 2,
-                      child: TuiText(
-                        command.argumentHint,
-                        tone: TuiTextTone.dim,
-                        size: 12,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ],
+              Icon(
+                slashIcon(command),
+                key: ValueKey('slash-icon-${command.name}'),
+                size: 16,
+                color: p.dim,
               ),
-              if (command.description.isNotEmpty)
-                TuiText(
-                  command.description,
-                  tone: TuiTextTone.muted,
-                  size: 12,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              const SizedBox(width: 10),
+              Expanded(child: _text(p)),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _text(TermulPalette p) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Flexible(
+            flex: 3,
+            child: TuiText(
+              '/${command.name}',
+              tone: TuiTextTone.accent,
+              size: 13,
+              bold: true,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (command.argumentHint.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              flex: 2,
+              child: TuiText(
+                command.argumentHint,
+                tone: TuiTextTone.dim,
+                size: 12,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ],
+      ),
+      if (command.description.isNotEmpty)
+        TuiText(
+          command.description,
+          tone: TuiTextTone.muted,
+          size: 12,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+    ],
+  );
+}
+
+/// The icon of a command, from the icon set the Mode menu draws from: the
+/// built-ins each their own, a skill or a command of the user's a generic one,
+/// and anything from a plugin or an MCP server a plug.
+IconData slashIcon(SlashCommand command) {
+  if (command.name.startsWith('mcp__') || command.name.contains('(MCP)')) {
+    return Icons.power_outlined;
+  }
+  return switch (command.group) {
+    SlashGroup.builtIn => switch (command.name) {
+      'compact' => Icons.compress,
+      'clear' => Icons.cleaning_services_outlined,
+      'code-review' => Icons.search,
+      'security-review' => Icons.shield_outlined,
+      'context' => Icons.speed,
+      'verify' => Icons.check_circle_outline,
+      'model' => Icons.memory,
+      'help' => Icons.help_outline,
+      'init' => Icons.flag_outlined,
+      'simplify' => Icons.auto_fix_high,
+      'debug' => Icons.bug_report_outlined,
+      'batch' => Icons.layers_outlined,
+      'recap' => Icons.history,
+      'color' => Icons.palette_outlined,
+      'login' => Icons.login,
+      _ => Icons.terminal,
+    },
+    SlashGroup.yours => Icons.code,
+    SlashGroup.skills => Icons.extension_outlined,
+    SlashGroup.plugins => Icons.power_outlined,
+  };
 }

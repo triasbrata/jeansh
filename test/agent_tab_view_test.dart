@@ -21,6 +21,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/tui.dart';
 
 const _host = HostProfile(
@@ -713,6 +714,71 @@ void main() {
       expect(wire.written, isEmpty, reason: 'picking sends nothing');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('every command in the list has an icon of the Mode menu\'s '
+        'set, and the key hints are icons, not glyphs a font may lack', (
+      tester,
+    ) async {
+      final (chat, _) = await withInit(tester);
+      await tester.enterText(find.byType(EditableText), '/');
+      await tester.pump(const Duration(milliseconds: 100));
+      final rows = ['compact', 'deploy-check', 'release-notes'];
+      for (final name in rows) {
+        expect(find.text('/$name'), findsOneWidget);
+        final icon = find.byKey(ValueKey('slash-icon-$name'));
+        expect(icon, findsOneWidget, reason: '/$name has an icon');
+        expect(tester.widget<Icon>(icon).size, 16, reason: 'the Mode menu\'s');
+      }
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const ValueKey('slash-icon-compact')))
+            .icon,
+        Icons.compress,
+      );
+      // A skill has the generic one.
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const ValueKey('slash-icon-deploy-check')))
+            .icon,
+        Icons.extension_outlined,
+      );
+      // The hints draw their keys from the icon font; no arrow or Return
+      // character is left to a terminal font's luck.
+      expect(find.text('↑↓'), findsNothing);
+      expect(find.text('⏎'), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('each kind of command has its icon', () {
+      SlashCommand c(String name, SlashGroup g) =>
+          SlashCommand(name: name, description: '', group: g);
+      expect(slashIcon(c('compact', SlashGroup.builtIn)), Icons.compress);
+      expect(
+        slashIcon(c('clear', SlashGroup.builtIn)),
+        Icons.cleaning_services_outlined,
+      );
+      expect(slashIcon(c('code-review', SlashGroup.builtIn)), Icons.search);
+      expect(slashIcon(c('context', SlashGroup.builtIn)), Icons.speed);
+      expect(
+        slashIcon(c('verify', SlashGroup.builtIn)),
+        Icons.check_circle_outline,
+      );
+      expect(slashIcon(c('model', SlashGroup.builtIn)), Icons.memory);
+      expect(slashIcon(c('help', SlashGroup.builtIn)), Icons.help_outline);
+      expect(slashIcon(c('somethingnew', SlashGroup.builtIn)), Icons.terminal);
+      expect(slashIcon(c('mine', SlashGroup.yours)), Icons.code);
+      expect(slashIcon(c('s', SlashGroup.skills)), Icons.extension_outlined);
+      expect(slashIcon(c('p', SlashGroup.plugins)), Icons.power_outlined);
+      expect(
+        slashIcon(c('mcp__srv__prompt', SlashGroup.yours)),
+        Icons.power_outlined,
+      );
     });
 
     testWidgets('a command that opens a dialog is said, never sent', (

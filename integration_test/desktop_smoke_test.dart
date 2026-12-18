@@ -4608,6 +4608,12 @@ touch '${done.path}'
   /// What a host starts every test from: no agents, no tmux, no helper, no
   /// workspaces, no transcripts, and the two folders the projects use.
   Future<void> adeReset() async {
+    // Where an agent was left is kept on the device by workspace and agent
+    // names, which every test reuses.
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().toList()) {
+      if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
+    }
     await adeSh(
       'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
@@ -5970,6 +5976,11 @@ touch '${done.path}'
         '/',
       );
       await adeWait(tester, find.text('/deploy-check'), 'the slash menu');
+      // Each row has its icon, and the hints are icons, not glyphs.
+      for (final n in ['compact', 'deploy-check', 'release-notes']) {
+        expect(find.byKey(ValueKey('slash-icon-$n')), findsOneWidget);
+      }
+      expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
       expect(find.text('/compact'), findsOneWidget);
       expect(find.text('/release-notes'), findsOneWidget);
       expect(find.text('/model'), findsNothing);

@@ -169,7 +169,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   bool _savedReady = false;
   bool _restoreDone = false;
   bool _restoring = false;
-  ({bool bottom, String? id, double offset, int said})? _saved;
+  ({bool bottom, String? id, double offset, int said, String? sid})? _saved;
   Timer? _saveTimer;
   ChatEntry? _target;
   final _targetKey = GlobalKey();
@@ -472,6 +472,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             id: v['id'] as String?,
             offset: (v['offset'] as num?)?.toDouble() ?? 0,
             said: (v['said'] as num?)?.toInt() ?? 0,
+            sid: v['sid'] as String?,
           );
         }
       }
@@ -490,7 +491,13 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (chat == null || chat.entries.isEmpty) return;
     _restoreDone = true;
-    final saved = _saved;
+    // What was kept of another conversation under the same names is not this
+    // one's place.
+    final other =
+        _saved?.sid != null &&
+        chat.sessionId != null &&
+        _saved!.sid != chat.sessionId;
+    final saved = other ? null : _saved;
     final entry = saved == null || saved.bottom || saved.id == null
         ? null
         : chat.entryOfId(saved.id!);
@@ -572,6 +579,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         'id': id,
         'offset': a.top,
         'said': _baseSaid + _unseen,
+        'sid': chat.sessionId,
       };
     }
     try {
