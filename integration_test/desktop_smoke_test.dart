@@ -79,6 +79,7 @@ import 'package:sshbox/src/ui/file_download.dart'
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
 import 'package:sshbox/src/agent/agent_ensure.dart'
     show ensureAgent, localAgentTrustKey;
+import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
@@ -2916,6 +2917,8 @@ Future<void> _catPacked(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // The question about the wake hooks (#569) is for its own test only.
+  AgentWakeHooks.declineByDefault = true;
 
   _test('it is a real desktop, not a faked one', (tester) async {
     // No override anywhere: this is what the embedder really reports. If this
@@ -5344,6 +5347,79 @@ touch '${done.path}'
     },
   );
 
+  // #569: the first time Agent mode opens on a host it asks before putting
+  // the wake hooks into ~/.claude/settings.json there; Not now writes nothing,
+  // Install merges and keeps the rest and a backup, the top bar removes them.
+  _test(
+    'agent mode: the wake hooks are asked once, merged into settings.json '
+    'with the rest kept, and removed again from the top bar',
+    skip: adeSkip,
+    (tester) async {
+      final settings = '$adeHome/.claude/settings.json';
+      Future<String> settingsNow() => adeSh('cat $settings 2>/dev/null; true');
+      AgentWakeHooks.declineByDefault = false;
+      addTearDown(() => AgentWakeHooks.declineByDefault = true);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(AgentWakeHooks.key(adeHostId));
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/.claude && '
+        'printf \'{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command",'
+        '"command":"say done"}]}]}}\' > $settings',
+      );
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      final ask = find.textContaining('Add a hook to ~/.claude/settings.json');
+      await adeWait(tester, ask, 'the question about the wake hooks');
+      expect(await settingsNow(), isNot(contains('hook presend')));
+      await tester.tap(_label('INSTALL'));
+      await _until(
+        tester,
+        () async => (await settingsNow()).contains('hook presend'),
+        'the hooks in settings.json',
+      );
+      final merged = await settingsNow();
+      expect(merged, contains('"theme": "dark"'));
+      expect(merged, contains('say done'));
+      expect(merged, contains('"matcher": "SendMessage"'));
+      expect(merged, contains('hook listagents'));
+      expect(
+        await adeSh('cat $settings.jeansh-bak'),
+        contains('"theme":"dark"'),
+        reason: 'the old file is kept',
+      );
+      // Started again: not asked a second time.
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('agent-wake-hooks')),
+        'the workspaces again',
+      );
+      expect(ask, findsNothing);
+      // The top bar takes only ours out.
+      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
+      await adeWait(tester, _label('REMOVE'), 'the question to remove them');
+      await tester.tap(_label('REMOVE'));
+      await _until(
+        tester,
+        () async => !(await settingsNow()).contains('hook presend'),
+        'the hooks gone from settings.json',
+      );
+      final after = await settingsNow();
+      expect(after, contains('"theme": "dark"'));
+      expect(after, contains('say done'));
+    },
+  );
+
   _test(
     'agent mode: an idle agent shows sleeping, and a message gives waking '
     'and then the answer',
@@ -7597,8 +7673,12 @@ touch '${done.path}'
       await tester.tap(adeTabs().first);
       await _until(
         tester,
-        () => _adeListFinder().evaluate().isNotEmpty &&
-            find.textContaining(RegExp(r"^↓ \d+ new messages$")).evaluate().isNotEmpty,
+        () =>
+            _adeListFinder().evaluate().isNotEmpty &&
+            find
+                .textContaining(RegExp(r"^↓ \d+ new messages$"))
+                .evaluate()
+                .isNotEmpty,
         'the first agent again, with its pill',
       );
       for (var i = 0; i < 30; i++) {
@@ -7610,14 +7690,10 @@ touch '${done.path}'
 
       // The pill takes the reader to the end and goes.
       await tester.tap(find.byKey(const ValueKey('new-messages')));
-      await _until(
-        tester,
-        () {
-          final q = _adeList(tester);
-          return q.maxScrollExtent - q.pixels < 41;
-        },
-        'the end of the conversation',
-      );
+      await _until(tester, () {
+        final q = _adeList(tester);
+        return q.maxScrollExtent - q.pixels < 41;
+      }, 'the end of the conversation');
       expect(find.textContaining('new message'), findsNothing);
     },
   );

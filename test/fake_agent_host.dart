@@ -32,6 +32,13 @@ class FakeAgentHost {
   /// The next start fails with this message.
   String? failNextStart;
 
+  /// Whether the wake hooks are in the host's settings.json, as `hook status`
+  /// says; null for a jeansh-agent that has no hooks (an unknown command).
+  bool? hooksInstalled;
+
+  /// What `hook install` refuses with, when it does.
+  String? hookInstallError;
+
   /// Runs before a put is applied, so a test can have another device write
   /// in between.
   void Function()? beforePut;
@@ -66,17 +73,35 @@ class FakeAgentHost {
       files[id] = doc;
       return jsonEncode(doc);
     }
+    if (hooksInstalled != null && command.contains(' hook ')) {
+      if (command.endsWith(' hook status')) {
+        return jsonEncode({'ok': true, 'installed': hooksInstalled});
+      }
+      if (command.endsWith(' hook install')) {
+        if (hookInstallError != null) {
+          return jsonEncode({'error': hookInstallError});
+        }
+        hooksInstalled = true;
+        return jsonEncode({'ok': true, 'installed': true, 'changed': true});
+      }
+      if (command.endsWith(' hook uninstall')) {
+        hooksInstalled = false;
+        return jsonEncode({'ok': true, 'installed': false, 'changed': true});
+      }
+    }
     if (command.endsWith(' import list')) {
       return jsonEncode({'groups': importGroups});
     }
-    final status = RegExp(r"import status --session '([^']+)'").firstMatch(command);
+    final status = RegExp(r"import status --session '([^']+)'")
+        .firstMatch(command);
     if (status != null) {
       return jsonEncode(
         sessions[status.group(1)] ??
             {'found': false, 'live': false, 'busy': false},
       );
     }
-    final transcript = RegExp(r"transcript --session '([^']+)'").firstMatch(command);
+    final transcript = RegExp(r"transcript --session '([^']+)'")
+        .firstMatch(command);
     if (transcript != null) {
       return (transcripts[transcript.group(1)] ?? const []).join('\n');
     }

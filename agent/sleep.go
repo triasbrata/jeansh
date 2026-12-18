@@ -71,7 +71,10 @@ func cmdSleep(args []string) int {
 }
 
 // sleepOne asks one daemon over its socket (hello with cmd "sleep").
-func sleepOne(ws, tab string) map[string]any {
+func sleepOne(ws, tab string) map[string]any { return helloCmd(ws, tab, "sleep") }
+
+// helloCmd sends one command (hello with cmd) to a relay and reads its answer.
+func helloCmd(ws, tab, cmd string) map[string]any {
 	dir := agentDir(ws, tab)
 	cwd, _ := os.Getwd()
 	defer os.Chdir(cwd)
@@ -84,7 +87,7 @@ func sleepOne(ws, tab string) map[string]any {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	h, _ := json.Marshal(hello{Hello: 1, Cmd: "sleep", Label: "sleep-cmd"})
+	h, _ := json.Marshal(hello{Hello: 1, Cmd: cmd, Label: cmd + "-cmd"})
 	if _, err := fmt.Fprintf(conn, "%s\n", h); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}

@@ -391,6 +391,44 @@ void main() {
     });
   });
 
+  test(
+    'a turn another Claude session started says so, once, after it',
+    () async {
+      final (chat, a, _) = await _open();
+      a.ev(_text('peer: ping'));
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'peer: ping',
+        'origin': {'kind': 'peer', 'name': 'ann'},
+      });
+      await a.flush();
+      final notices = chat.entries.whereType<ChatNotice>().toList();
+      expect(notices, hasLength(1));
+      expect(notices.single.text, contains('message from ann'));
+      expect(notices.single.failed, isFalse);
+      expect(chat.entries.last, same(notices.single));
+      // A turn of the user's own, and one with no name, say what they are.
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'x',
+        'origin': {'kind': 'user'},
+      });
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'y',
+        'origin': {'kind': 'peer'},
+      });
+      await a.flush();
+      final all = chat.entries.whereType<ChatNotice>().map((n) => n.text);
+      expect(all, hasLength(2));
+      expect(all.last, 'Answered a message from another Claude session.');
+      chat.dispose();
+    },
+  );
+
   test('sleeping, waking and started set the state a tab shows', () async {
     final (chat, a, _) = await _open();
     a.logged('sleeping');

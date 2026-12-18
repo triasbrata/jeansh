@@ -133,6 +133,9 @@ class AgentCommands {
 
   /// The Claude Code sessions on the host, by folder (issue #538).
   static String importList() => '$program import list';
+  static String hookStatus() => '$program hook status';
+  static String hookInstall() => '$program hook install';
+  static String hookUninstall() => '$program hook uninstall';
 
   /// Resumes one finished session as the agent [tab] of [ws]; never stops a
   /// running one (the agent refuses it without --stop, which is not sent).
@@ -311,5 +314,28 @@ class AgentCli {
 
   Future<void> stop(String ws, String tab) async {
     _json(await _run(AgentCommands.stop(ws, tab)));
+  }
+
+  /// Whether the hooks that wake a sleeping agent for another Claude
+  /// session's message are in the host's ~/.claude/settings.json; null when
+  /// the host's jeansh-agent has no such hooks or the file cannot be read.
+  Future<bool?> hookStatus() async {
+    try {
+      return _json(await _run(AgentCommands.hookStatus()))['installed'] == true;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Adds the hooks to the host's settings.json, keeping everything else and
+  /// the old file as settings.json.jeansh-bak; an [AgentCliException] says why
+  /// it would not (a file that is not JSON is left alone).
+  Future<void> hookInstall() async {
+    _json(await _run(AgentCommands.hookInstall()));
+  }
+
+  /// Takes only jeansh-agent's own hooks out again.
+  Future<void> hookUninstall() async {
+    _json(await _run(AgentCommands.hookUninstall()));
   }
 }

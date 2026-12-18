@@ -70,6 +70,8 @@ func run(args []string) int {
 		return cmdFiles(rest)
 	case "gitlist":
 		return cmdGitList(rest)
+	case "hook":
+		return cmdHook(rest)
 	}
 	return usage()
 }
@@ -87,7 +89,8 @@ func usage() int {
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P
-  ws list | get ID | put ID [--if-updated TS] | delete ID`)
+  ws list | get ID | put ID [--if-updated TS] | delete ID
+  hook presend | listagents (Claude Code hooks) | install | uninstall | status [--file F]`)
 	return 2
 }
 
