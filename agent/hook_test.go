@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -188,14 +189,10 @@ func TestPresendSaysWhenTheAgentIsNotReachableAndStillExitsZero(t *testing.T) {
 	if json.Unmarshal([]byte(out), &j) != nil || !strings.Contains(j.SystemMessage, "could not wake bob") {
 		t.Fatalf("output %q, want a systemMessage that says it could not wake bob", out)
 	}
-	diag, _ := os.ReadFile(filepath.Join(agentDir2(r, "w", "t"), "diag.log"))
+	diag, _ := os.ReadFile(filepath.Join(r.agentDir("w", "t"), "diag.log"))
 	if !strings.Contains(string(diag), "peer_wake could not wake") {
 		t.Errorf("diag.log lacks the failure: %s", diag)
 	}
-}
-
-func agentDir2(r *rig, ws, tab string) string {
-	return filepath.Join(r.home, ".local", "state", "jeansh", "agents", ws, tab)
 }
 
 func TestWakeCommandOnARunningAgentIsFine(t *testing.T) {
@@ -207,11 +204,16 @@ func TestWakeCommandOnARunningAgentIsFine(t *testing.T) {
 	}
 }
 
-// helloCmdIn is helloCmd run with the rig's home.
+// helloCmdIn is helloCmd run with the rig's home, whichever variables the
+// platform reads it from.
 func helloCmdIn(r *rig, ws, tab, cmd string) map[string]any {
-	old := os.Getenv("HOME")
-	os.Setenv("HOME", r.home)
-	defer os.Setenv("HOME", old)
+	for _, kv := range r.env {
+		k, v, _ := strings.Cut(kv, "=")
+		switch k {
+		case "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA":
+			r.t.Setenv(k, v)
+		}
+	}
 	return helloCmd(ws, tab, cmd)
 }
 
@@ -332,7 +334,7 @@ func TestInstallKeepsEveryOtherKeyAndBacksUp(t *testing.T) {
 	if len(hooks["PostToolUse"].([]any)) != 1 {
 		t.Error("the ListAgents hook is missing")
 	}
-	if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want the file's own 0640", st.Mode().Perm())
 	}
 	// Again: nothing to do, nothing doubled, the backup not rewritten.
@@ -369,7 +371,7 @@ func TestInstallInANewFileMakesOneWithoutBackup(t *testing.T) {
 	if err != nil || !changed || backup != "" {
 		t.Fatalf("%v %q %v", changed, backup, err)
 	}
-	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", st.Mode().Perm())
 	}
 }
