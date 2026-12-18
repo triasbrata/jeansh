@@ -812,7 +812,11 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('import-sessions')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
-      expect(find.text('No match.'), findsOneWidget);
+      // No sessions, but the way to the several-at-once import stays.
+      expect(find.text('Import several sessions…'), findsOneWidget);
+      await tester.tap(find.text('Import several sessions…'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
       await _end(tester);
     });
 

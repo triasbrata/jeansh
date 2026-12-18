@@ -386,6 +386,60 @@ void main() {
       expect(_key('launcher-field'), findsNothing);
     });
 
+    testWidgets('Import several sessions… is the last row wherever sessions '
+        'show, and not elsewhere', (tester) async {
+      await open(tester)();
+      final last = find.text('Import several sessions…');
+      expect(last, findsOneWidget);
+      expect(
+        tester.getTopLeft(last).dy,
+        greaterThan(tester.getTopLeft(find.text('billing probe')).dy),
+      );
+      await tester.enterText(_key('launcher-field'), 'migrate');
+      await tester.pump();
+      expect(find.text('Import several sessions…'), findsNothing);
+      await tester.enterText(_key('launcher-field'), 'billing');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_key('launcher-field'), findsNothing);
+    });
+
+    testWidgets('Enter on Import several sessions… returns it', (tester) async {
+      LauncherChoice? got;
+      tester.view
+        ..physicalSize = const Size(1000, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => got = await showAgentLauncher(
+                context,
+                projects: _projects,
+                agents: _agents,
+                search: _search(),
+                loadSessions: () async => _sessions,
+                defaults: defaults,
+                sessionsOnly: true,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import several sessions…'));
+      await tester.pumpAndSettle();
+      expect(got, isA<LaunchImportSeveral>());
+    });
+
     testWidgets('on the sessions only, there is no new agent row and no '
         'agents', (tester) async {
       await open(tester, sessionsOnly: true)();

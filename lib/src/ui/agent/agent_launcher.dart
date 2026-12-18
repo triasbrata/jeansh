@@ -29,6 +29,12 @@ class LaunchNew extends LauncherChoice {
   final String permission;
 }
 
+/// "Import several sessions…": the multi-select import, with the choice of
+/// the workspace they go into.
+class LaunchImportSeveral extends LauncherChoice {
+  const LaunchImportSeveral();
+}
+
 /// An agent of this host, to switch to.
 class LaunchSwitch extends LauncherChoice {
   const LaunchSwitch(this.ws, this.tab);
@@ -271,6 +277,19 @@ class _AgentLauncherState extends State<AgentLauncher> {
           ].join(' · '),
           'Import & resume',
           LaunchImport(s),
+        ),
+      );
+    }
+    if (items.any((i) => i.kind == _Kind.session) || _sessionsOnly) {
+      items.add(
+        const _Item(
+          'import-several',
+          _Kind.session,
+          Icons.library_add_outlined,
+          'Import several sessions…',
+          'Pick sessions and the workspace they go into',
+          'Open',
+          LaunchImportSeveral(),
         ),
       );
     }

@@ -27,6 +27,7 @@ import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import 'agent_dialogs.dart';
 import '../../agent/agent_import.dart';
+import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
@@ -1059,6 +1060,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           openAgent(choice.ws, choice.tab, null);
         case LaunchImport():
           await _importOne(ws, choice.session);
+        case LaunchImportSeveral():
+          await showImportSessions(context, ws: _ws);
       }
     } finally {
       search.dispose();
