@@ -63,6 +63,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.session,
     required this.onClose,
     this.onReconnect,
+    this.onOpenTerminal,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -80,6 +81,10 @@ class AgentWorkspaceView extends StatefulWidget {
 
   final LiveSession session;
   final VoidCallback onClose;
+
+  /// Opens a plain terminal on this host: the top bar's SSH terminal button.
+  /// Null shows none.
+  final VoidCallback? onOpenTerminal;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -1324,6 +1329,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               icon: const Icon(Icons.folder_outlined, size: 18),
               onPressed: _ws.selectedTab == null ? null : _openFilesPage,
             ),
+          if (widget.onOpenTerminal != null)
+            wide
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: TuiButton(
+                      key: const ValueKey('agent-ssh-terminal'),
+                      label: 'SSH terminal',
+                      variant: TuiButtonVariant.ghost,
+                      logName: 'Agent ssh terminal',
+                      onPressed: widget.onOpenTerminal,
+                    ),
+                  )
+                : IconButton(
+                    key: const ValueKey('agent-ssh-terminal'),
+                    tooltip: 'SSH terminal',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.terminal, size: 18),
+                    onPressed: widget.onOpenTerminal,
+                  ),
           if (wide)
             _SearchButton(
               shortcut: defaultTargetPlatform == TargetPlatform.macOS
@@ -1483,7 +1507,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 onHoldFork: () => _holdFork(ws.id, sel.tab.id),
                 onHoldStop: () => _holdStop(ws, sel.tab),
                 holdWaiting: _holdWaiting.contains('${ws.id}/${sel.tab.id}'),
-                signInRetrying: _authRetrying.contains('${ws.id}/${sel.tab.id}'),
+                signInRetrying: _authRetrying.contains(
+                  '${ws.id}/${sel.tab.id}',
+                ),
                 onTypeInTerminal: (text) =>
                     _typeInTerminal(ws.id, sel.project.id, text),
               ),

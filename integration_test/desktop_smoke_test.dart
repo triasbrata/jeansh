@@ -6100,6 +6100,32 @@ touch '${done.path}'
     },
   );
 
+  // The top bar's SSH terminal: the agent page is left and the same host opens
+  // as a plain terminal tab, under its own saved settings.
+  _test(
+    'agent mode: the SSH terminal button of the agents window opens a terminal '
+    'on the same host',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      expect(find.byType(TerminalView), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('agent-ssh-terminal')));
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'a terminal on the host',
+        timeout: const Duration(seconds: 70),
+      );
+      expect(adeWorkspaceView(), findsNothing, reason: 'the agents are left');
+    },
+  );
+
   // ---- #538: Import Claude sessions ----------------------------------------
   const impA = 'aaaaaaaa-0000-4000-8000-0000000000a1';
   const impB = 'bbbbbbbb-0000-4000-8000-0000000000b2';

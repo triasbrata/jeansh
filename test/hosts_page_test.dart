@@ -412,10 +412,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final found = find
-          .text('Resume session…')
-          .evaluate()
-          .isNotEmpty;
+      final found = find.text('Resume session…').evaluate().isNotEmpty;
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
       return found;
@@ -423,6 +420,98 @@ void main() {
 
     expect(await offers('b-tmux'), isTrue);
     expect(await offers('a-plain'), isTrue);
+  });
+
+  group('a host with Agent mode on', () {
+    Future<(List<String>, List<String>)> pumpAgent(
+      WidgetTester tester, {
+      bool withTerminal = true,
+      bool agentMode = true,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final secrets = InMemorySecretStore();
+      final repository = HostRepository(secrets);
+      await repository.upsert(
+        HostProfile(
+          id: 'a',
+          label: 'agent-box',
+          host: 'a',
+          username: 'me',
+          agentMode: agentMode,
+        ),
+      );
+      final agents = <String>[];
+      final terminals = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HostsPage(
+            repository: repository,
+            secrets: secrets,
+            sessions: SessionManager(),
+            onOpenHost: (id) async => agents.add(id),
+            onOpenHostTerminal: withTerminal
+                ? (id) async => terminals.add(id)
+                : null,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (agents, terminals);
+    }
+
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a tap opens the agents, and the menu has both choices, each '
+        'opening its own mode', (tester) async {
+      final (agents, terminals) = await pumpAgent(tester);
+      await tester.tap(find.text('agent-box'));
+      await tester.pumpAndSettle();
+      expect(agents, ['a']);
+      expect(terminals, isEmpty);
+
+      await openMenu(tester);
+      expect(find.text('Open agents'), findsOneWidget);
+      expect(find.text('Open terminal'), findsOneWidget);
+      await tester.tap(find.text('Open terminal'));
+      await tester.pumpAndSettle();
+      expect(terminals, ['a']);
+      expect(agents, ['a']);
+
+      await openMenu(tester);
+      await tester.tap(find.text('Open agents'));
+      await tester.pumpAndSettle();
+      expect(agents, ['a', 'a']);
+    });
+
+    testWidgets('the connect verb is a split button: its chevron offers the '
+        'same two', (tester) async {
+      final (agents, terminals) = await pumpAgent(tester);
+      await tester.tap(find.byKey(const ValueKey('home-open-split')));
+      await tester.pumpAndSettle();
+      expect(find.text('Open agents'), findsOneWidget);
+      await tester.tap(find.text('Open terminal'));
+      await tester.pumpAndSettle();
+      expect(terminals, ['a']);
+      expect(agents, isEmpty);
+    });
+
+    testWidgets('a long press opens the menu, as on a phone', (tester) async {
+      await pumpAgent(tester);
+      await tester.longPress(find.text('agent-box'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open terminal'), findsOneWidget);
+    });
+
+    testWidgets('a host without Agent mode has neither choice', (tester) async {
+      await pumpAgent(tester, agentMode: false);
+      expect(find.byKey(const ValueKey('home-open-split')), findsNothing);
+      await openMenu(tester);
+      expect(find.text('Open terminal'), findsNothing);
+      expect(find.text('Open agents'), findsNothing);
+    });
   });
 
   testWidgets('Duplicate copies a host into one of its own, its secrets with '

@@ -38,6 +38,7 @@ class AgentWindowPage extends StatefulWidget {
     required this.secrets,
     required this.onClose,
     this.transport,
+    this.onOpenTerminal,
     @visibleForTesting this.connect,
     @visibleForTesting this.ensure,
     @visibleForTesting this.body,
@@ -53,6 +54,9 @@ class AgentWindowPage extends StatefulWidget {
   /// Closes the window (or, where there is one window only, the page).
   final VoidCallback onClose;
   final TransportMaker? transport;
+
+  /// Opens a plain terminal on this host, from the window's top bar.
+  final VoidCallback? onOpenTerminal;
   final AgentConnect? connect;
   final AgentEnsure? ensure;
 
@@ -123,7 +127,11 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
   ) async {
     // A session of its own, never added to the strip: its shell is only the
     // connection's anchor.
-    final session = sessions.create(host, transport: widget.transport);
+    final session = sessions.create(
+      host,
+      transport: widget.transport,
+      agentWindow: true,
+    );
     if (host.id == localHostId) {
       // This machine: no address to reach, no host key, no sign-in.
       await session.connect(secrets: widget.secrets);
@@ -166,6 +174,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
           AgentWorkspaceView(
             session: session,
             onClose: _close,
+            onOpenTerminal: widget.onOpenTerminal,
             onReconnect: () => connectInSheet(
               context,
               session,
