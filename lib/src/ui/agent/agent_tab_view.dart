@@ -870,7 +870,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             final picture = ComposerAttachment.picture(image)
               ..number = _attached.where((a) => a.isPicture).length + 1;
             setState(() => _attached.add(picture));
-            _insertAtCaret('[image${picture.number}] ');
+            // no token
             _attachTick.poke();
           }
         } else {
