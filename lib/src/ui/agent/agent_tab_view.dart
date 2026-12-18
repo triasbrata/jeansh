@@ -594,7 +594,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         'bottom': false,
         'id': id,
         'offset': a.top,
-        'said': _baseSaid + _unseen,
+        'said': _baseSaid,
         'sid': chat.sessionId,
       };
     }
