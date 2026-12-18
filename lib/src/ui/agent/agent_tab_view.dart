@@ -242,7 +242,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       }
       final max = _scroll.position.maxScrollExtent;
       _scroll.jumpTo(max);
-      if (last == max || ++tries > 6) {
+      if ((last != null && (last! - max).abs() < 1) || ++tries > 14) {
         _sticking = false;
         final said = _saidCount();
         if (!_pinned || _unseen != 0 || _baseSaid != said) {

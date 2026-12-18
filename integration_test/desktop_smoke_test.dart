@@ -1741,21 +1741,25 @@ $r = New-Object W+RECT
 "$($r.L) $($r.T) $($r.R) $($r.B) $([W]::IsZoomed($h)) $([W]::IsIconic($h))"
 ''';
 
-/// The conversation's own scroll position in an agent tab.
+/// The conversation's own list in an agent tab: the window has other lists.
+Finder _adeListFinder() => find.byWidgetPredicate(
+  (w) =>
+      w is ListView &&
+      w.padding == const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+);
+
+/// Its scroll position.
 ScrollPosition _adeList(WidgetTester tester) => tester
     .state<ScrollableState>(
       find
-          .descendant(
-            of: find.byType(ListView),
-            matching: find.byType(Scrollable),
-          )
+          .descendant(of: _adeListFinder(), matching: find.byType(Scrollable))
           .first,
     )
     .position;
 
 /// The first "msg N" message that starts on show, and where.
 ({String text, double dy}) _adeFirst(WidgetTester tester) {
-  final top = tester.getTopLeft(find.byType(ListView)).dy;
+  final top = tester.getTopLeft(_adeListFinder()).dy;
   ({String text, double dy})? best;
   for (final r in tester.widgetList<RichText>(
     find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
@@ -7289,7 +7293,7 @@ touch '${done.path}'
       await tester.tap(adeTabs().first);
       await _until(
         tester,
-        () => find.byType(ListView).evaluate().isNotEmpty &&
+        () => _adeListFinder().evaluate().isNotEmpty &&
             find.text('↓ 3 new messages').evaluate().isNotEmpty,
         'the first agent again, with its pill',
       );
