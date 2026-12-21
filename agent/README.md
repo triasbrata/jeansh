@@ -249,6 +249,19 @@ logged relay event whenever it changes, and a banner (seq 0) to a device that at
 writes in the agent's folder and an agent started again reads back (its jobs end with the
 process; the history stays).
 
+**Peers.** Who an agent talks with is read from its session's transcript, where claude keeps
+both directions: a user line with `origin` `{"kind":"peer","from":NAME}` is a message another
+session sent it; an assistant `SendMessage` call whose answer was no error is one it sent
+(a broadcast to `*` is not a session and is left out). `peers --ws W --tab T [--limit N]`
+prints `{"peers":[{name, direction (in|out|both), last_at (unix ms), count (both ways),
+last_preview (200 characters, plain text), uuid (the newest message's transcript line)}]}`,
+newest first, at most 50, names compared without case. The relay says the same as
+`{"relay":"peers","peers":[…]}` when it changes (it rereads the transcript tail, at most twice
+a second and never holding its lock, when a turn begins and when one ends; a peer's message is
+written to the transcript when it is taken) and sends it as a banner to a device that attaches.
+A message claude holds or refuses (`crossSessionInbound`) is never in the transcript, so is never
+listed.
+
 **taskfollow.** `taskfollow --session S --task T [--ws W --tab A] [--lines N | --from BYTE]
 [--quiet D]` streams a background task's output file as `tasktail` finds it (by ids alone,
 the same checks): the last N lines (default 20; `--from` starts at a byte instead), then each

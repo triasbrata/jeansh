@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
+import 'agent_peers.dart';
 import 'agent_program.dart';
 import 'agent_schedules.dart';
 import 'workspace.dart';
@@ -155,6 +156,10 @@ class AgentCommands {
       '$program taskfollow --session ${agentQuote(session)}'
       ' --task ${agentQuote(task)} --ws ${agentQuote(ws)}'
       ' --tab ${agentQuote(tab)} --lines $lines';
+
+  /// Who an agent messaged and who messaged it, read from its transcript.
+  static String peers(String ws, String tab) =>
+      '$program peers --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
 
   /// An agent's scheduled jobs and their runs, as its relay last wrote them.
   static String schedules(String ws, String tab) =>
@@ -346,6 +351,12 @@ class AgentCli {
       return null;
     }
   }
+
+  /// The sessions an agent talks with, from the host.
+  Future<List<AgentPeer>> peers(String ws, String tab) async =>
+      AgentPeer.parseList(
+        _json(await _run(AgentCommands.peers(ws, tab)))['peers'],
+      );
 
   /// An agent's scheduled jobs, from the host (what its relay last wrote).
   Future<AgentSchedules> schedules(String ws, String tab) async =>

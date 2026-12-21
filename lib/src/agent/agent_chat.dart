@@ -10,6 +10,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
@@ -175,6 +176,15 @@ class AgentChat extends ChangeNotifier {
   Timer? _retry;
 
   final Map<String, ChatToolRun> _tools = {};
+
+  // ---- who this agent talks with ---------------------------------------------
+
+  List<AgentPeer> _peers = const [];
+
+  /// The sessions that messaged this agent or that it messaged, newest first,
+  /// as its relay last said them (an event, and a banner to a device that
+  /// attaches late).
+  List<AgentPeer> get peers => _peers;
 
   // ---- scheduled jobs ---------------------------------------------------------
 
@@ -931,6 +941,8 @@ class AgentChat extends ChangeNotifier {
           fromRelay: true,
         );
         _working = true;
+      case 'peers':
+        _peers = AgentPeer.parseList(ev['peers']);
       case 'schedules':
         _schedules = AgentSchedules.parse(ev);
         // A job that is no longer live is no longer being cancelled.
