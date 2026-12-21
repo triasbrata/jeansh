@@ -60,6 +60,12 @@ func run(args []string) int {
 		return cmdSearch(rest)
 	case "transcript":
 		return cmdTranscript(rest)
+	case "tasktail":
+		return cmdTaskTail(rest)
+	case "subagents":
+		return cmdSubAgents(rest)
+	case "subagent":
+		return cmdSubAgent(rest)
 	case "gitprobe":
 		return cmdGitProbe(rest)
 	case "gitdiff":
@@ -86,6 +92,8 @@ func usage() int {
   sleep  --ws W --tab T | --all-idle
   import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
+  tasktail --session S --task T [--lines N] [--max BYTES]
+  subagents --session S | subagent --session S --file agent-ID [--max BYTES]
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P

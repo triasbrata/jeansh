@@ -655,6 +655,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            taskTail: _ws.cli.taskTail,
+            subAgents: _ws.cli.subAgents,
+            subAgentLines: _ws.cli.subAgentLines,
             canReconnect: () => widget.session.isConnected,
           );
       _chats['$wsId/$tabId'] = chat
@@ -720,6 +723,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
+      taskTail: _ws.cli.taskTail,
+      subAgents: _ws.cli.subAgents,
+      subAgentLines: _ws.cli.subAgentLines,
       hold: hold,
     );
     _chats[key] = chat..addListener(_changed);

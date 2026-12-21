@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_background.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
@@ -676,6 +677,132 @@ void main() {
       await attach.flush();
       expect(chat.stopBackground('b1'), isFalse);
       expect(chat.backgroundTasks.single.stopping, isFalse);
+      chat.dispose();
+    });
+  });
+
+  group('what the host is asked for', () {
+    test('the commands name ids and quote them, never a path', () {
+      expect(
+        AgentCommands.taskTail('sess-1', 'b1'),
+        endsWith("tasktail --session 'sess-1' --task 'b1' --lines 20"),
+      );
+      expect(
+        AgentCommands.taskTail('s', "x'; rm -rf /; '"),
+        isNot(contains("x'; rm")),
+      );
+      expect(
+        AgentCommands.subAgents('sess-1'),
+        endsWith("subagents --session 'sess-1'"),
+      );
+      expect(
+        AgentCommands.subAgent('sess-1', 'agent-a1'),
+        endsWith("subagent --session 'sess-1' --file 'agent-a1'"),
+      );
+    });
+
+    Future<(AgentChat, _Attach, List<String>)> openWith({
+      Future<String> Function(String, String)? tail,
+      Future<List<String>> Function(String)? subs,
+      Future<List<String>> Function(String, String)? lines,
+      bool session = true,
+    }) async {
+      final attach = _Attach();
+      final asked = <String>[];
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        sessionId: session ? '11111111-1111-4111-8111-111111111111' : null,
+        taskTail: tail == null
+            ? null
+            : (s, t) {
+                asked.add('$s $t');
+                return tail(s, t);
+              },
+        subAgents: subs,
+        subAgentLines: lines,
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('live', {'upto': 0});
+      await attach.flush();
+      return (chat, attach, asked);
+    }
+
+    test('a task\'s last output lines are read by ids, and cleaned', () async {
+      final (chat, a, asked) = await openWith(
+        tail: (_, _) async => 'one\n\u001b[31mtwo\u0007\n',
+      );
+      a.ev(_listed([_shell('b1', 'x')]));
+      await a.flush();
+      expect(await chat.refreshTaskOutput('b1'), isTrue);
+      expect(asked, ['11111111-1111-4111-8111-111111111111 b1']);
+      expect(chat.backgroundTasks.single.tail, ['one', '[31mtwo']);
+      expect(chat.backgroundTasks.single.tailAt, isNotNull);
+      // Not for a task nobody listed, a bad id, or without the helper.
+      expect(await chat.refreshTaskOutput('zz'), isFalse);
+      expect(await chat.refreshTaskOutput('b1; id'), isFalse);
+      expect(asked.length, 1);
+      chat.dispose();
+      final (bare, b, _) = await openWith();
+      b.ev(_listed([_shell('b1', 'x')]));
+      await b.flush();
+      expect(await bare.refreshTaskOutput('b1'), isFalse);
+      bare.dispose();
+      final (none, c, _) = await openWith(
+        tail: (_, _) async => '',
+        session: false,
+      );
+      c.ev(_listed([_shell('b1', 'x')]));
+      await c.flush();
+      expect(await none.refreshTaskOutput('b1'), isFalse);
+      none.dispose();
+    });
+
+    test('a sub-agent\'s transcript fills a run the relay\'s log no longer '
+        'holds, nested calls included, and never replaces more with less', () async {
+      final meta =
+          '{"agentType":"general-purpose","description":"outer","toolUseId":"toolu_A"}';
+      final (chat, a, _) = await openWith(
+        subs: (_) async => [
+          'agent-a1\t$meta\t2\t900\t2026-12-21T08:42:19.500Z',
+        ],
+        lines: (_, file) async => [
+          jsonEncode(_call('toolu_B', 'Bash', {'command': 'ls'})),
+          jsonEncode(_result('toolu_B', 'files')),
+          jsonEncode(_call('toolu_N', 'Agent', {'description': 'inner'})),
+          'not json {',
+          jsonEncode(_says('all done')),
+        ],
+      );
+      // The replay began after the call; only the task is known.
+      a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+      a.ev(_says('live one', parent: 'toolu_A'));
+      await a.flush();
+      final run = chat.subAgentRun('toolu_A')!;
+      expect(run.entries.length, 1);
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(
+        [
+          for (final e in run.entries)
+            e is ChatToolRun ? '${e.name}:${e.result}' : (e as ChatSaid).text,
+        ],
+        ['Bash:files', 'Agent:null', 'all done'],
+      );
+      // The nested call it found is a sub-agent under this one.
+      expect(chat.subAgentsOf('toolu_A').map((r) => r.toolUseId), ['toolu_N']);
+      // A shorter transcript than what is already on show is left.
+      for (var i = 0; i < 5; i++) {
+        a.ev(_says('more $i', parent: 'toolu_A'));
+      }
+      await a.flush();
+      expect(await chat.loadSubAgentHistory('toolu_A'), isFalse);
+      expect(run.entries.length, 8);
+      // Unknown to the host, or not an id: nothing.
+      expect(await chat.loadSubAgentHistory('toolu_zzz'), isFalse);
+      expect(await chat.loadSubAgentHistory('a b'), isFalse);
       chat.dispose();
     });
   });

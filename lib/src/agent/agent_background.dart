@@ -76,6 +76,11 @@ class BackgroundTask {
   /// Claude's duration for the whole task, once it ended.
   Duration? duration;
 
+  /// The last lines of its output, as the helper read them from the host,
+  /// and when. Empty until asked for ([AgentChat.refreshTaskOutput]).
+  List<String> tail = const [];
+  DateTime? tailAt;
+
   /// A stop was asked for and Claude has not yet said the task ended.
   bool stopping = false;
 

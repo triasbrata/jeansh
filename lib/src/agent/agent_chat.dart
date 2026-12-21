@@ -53,6 +53,17 @@ class BackgroundHold {
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
 
+/// The last lines of a background task's output, by session and task id.
+typedef AgentTaskTail = Future<String> Function(String session, String task);
+
+/// The lines of a session's sub-agent listing (the shape [SubAgent.allIn]
+/// reads), and of one sub-agent's transcript by its file name.
+typedef AgentSubAgents = Future<List<String>> Function(String session);
+typedef AgentSubAgentLines = Future<List<String>> Function(
+  String session,
+  String file,
+);
+
 class _Grant {
   _Grant(this.scope, this.at, this.rules);
 
@@ -75,6 +86,9 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.taskTail,
+    this.subAgents,
+    this.subAgentLines,
     this.sessionId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
@@ -103,6 +117,13 @@ class AgentChat extends ChangeNotifier {
   /// "answered on …".
   final String device;
   final AgentHistory? history;
+
+  /// What reads, from the host, what the event stream does not carry: a
+  /// background task's last output lines, and a sub-agent's transcript after
+  /// a gap in the relay's log.
+  final AgentTaskTail? taskTail;
+  final AgentSubAgents? subAgents;
+  final AgentSubAgentLines? subAgentLines;
 
   /// The Claude session, for [history].
   String? sessionId;
@@ -215,6 +236,92 @@ class AgentChat extends ChangeNotifier {
     if (parent != null) {
       final up = _subRun(parent);
       if (!up.children.contains(call.id)) up.children.add(run.toolUseId);
+    }
+  }
+
+  /// Reads the last lines of a task's output from the host into
+  /// [BackgroundTask.tail]: for a Background panel that is open, now and then.
+  /// False when it cannot be read (no helper, no session, no such task).
+  Future<bool> refreshTaskOutput(String taskId) async {
+    final session = sessionId;
+    final read = taskTail;
+    final task = _bg.byId(taskId);
+    if (read == null ||
+        session == null ||
+        task == null ||
+        !RegExp(r'^[0-9A-Za-z_-]{1,64}$').hasMatch(taskId)) {
+      return false;
+    }
+    final String out;
+    try {
+      out = await read(session, taskId);
+    } catch (_) {
+      return false;
+    }
+    if (_disposed) return false;
+    task.tail = [for (final l in const LineSplitter().convert(out)) _clean(l)];
+    task.tailAt = DateTime.now();
+    notifyListeners();
+    return true;
+  }
+
+  final Set<String> _loadingSubs = {};
+
+  /// Reads a sub-agent's own transcript from the host and makes it the run's
+  /// conversation, for what the relay's log no longer holds (after a gap, or
+  /// on a device that came late): the files are found by the Agent call's id,
+  /// as Chat mode finds them. Never replaces more with less: what the live
+  /// events already gave stays when it is the longer. True when the
+  /// transcript was taken.
+  Future<bool> loadSubAgentHistory(String toolUseId) async {
+    final session = sessionId;
+    final list = subAgents;
+    final lines = subAgentLines;
+    if (list == null ||
+        lines == null ||
+        session == null ||
+        !SubAgent.shape.hasMatch(toolUseId) ||
+        !_loadingSubs.add(toolUseId)) {
+      return false;
+    }
+    try {
+      final found = SubAgent.allIn((await list(session)).join('\n'))
+          .where((a) => a.toolUseId == toolUseId)
+          .firstOrNull;
+      if (found == null) return false;
+      final read = await lines(session, found.file);
+      if (_disposed) return false;
+      final fresh = SubAgentRun(
+        toolUseId,
+        onAgentCall: (call) => _registerCall(call, parent: toolUseId),
+      );
+      for (final line in read) {
+        final t = line.trim();
+        if (!t.startsWith('{')) continue;
+        try {
+          final v = jsonDecode(t);
+          if (v is Map<String, dynamic> &&
+              (v['type'] == 'user' || v['type'] == 'assistant')) {
+            fresh.apply(v);
+          }
+        } on FormatException {
+          // A piece of a line.
+        }
+      }
+      final run = _subRun(toolUseId);
+      if (fresh.entries.length < run.entries.length) return false;
+      run.entries
+        ..clear()
+        ..addAll(fresh.entries);
+      run.tools
+        ..clear()
+        ..addAll(fresh.tools);
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _loadingSubs.remove(toolUseId);
     }
   }
 

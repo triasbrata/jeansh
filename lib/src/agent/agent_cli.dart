@@ -104,6 +104,21 @@ class AgentCommands {
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
 
+  /// The end of a background task's output, by ids alone: the helper looks
+  /// the file up in Claude's own task folder and takes no path.
+  static String taskTail(String session, String task, {int lines = 20}) =>
+      '$program tasktail --session ${agentQuote(session)}'
+      ' --task ${agentQuote(task)} --lines $lines';
+
+  /// A session's sub-agents, a line each, as Chat mode's listing prints them.
+  static String subAgents(String session) =>
+      '$program subagents --session ${agentQuote(session)}';
+
+  /// The conversation of one sub-agent of a session, by its file name.
+  static String subAgent(String session, String file) =>
+      '$program subagent --session ${agentQuote(session)}'
+      ' --file ${agentQuote(file)}';
+
   /// Whether a Claude session is still alive on the host.
   static String importStatus(String session) =>
       '$program import status --session ${agentQuote(session)}';
@@ -258,6 +273,20 @@ class AgentCli {
     final out = await _run(AgentCommands.transcript(session));
     return const LineSplitter().convert(out);
   }
+
+  /// The last lines of a background task's output ('' when it has none).
+  Future<String> taskTail(String session, String task) =>
+      _run(AgentCommands.taskTail(session, task));
+
+  /// The session's sub-agents, the lines `SubAgent.allIn` reads.
+  Future<List<String>> subAgents(String session) async => const LineSplitter()
+      .convert(await _run(AgentCommands.subAgents(session)));
+
+  /// The lines of one sub-agent's transcript.
+  Future<List<String>> subAgentLines(String session, String file) async =>
+      const LineSplitter().convert(
+        await _run(AgentCommands.subAgent(session, file)),
+      );
 
   Future<void> delete(String id) async {
     _json(await _run(AgentCommands.wsDelete(id)));
