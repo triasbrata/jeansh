@@ -1244,6 +1244,12 @@ class TerminalPaneViewState extends State<TerminalPaneView>
               // Tapping a terminal that already has focus is how you ask for the
               // keyboard back, and focus alone will not raise it.
               onTapUp: (details, cell) {
+                // A click is a choice: the typing is this terminal's, from a
+                // box that had it too. (A pane that grabs focus has it from
+                // its own rescue.)
+                if (!widget.grabsFocus && !_focusNode.hasFocus) {
+                  _focusNode.requestFocus();
+                }
                 _click(TerminalMouseButton.left, details.globalPosition);
                 widget.onTap(this, cell);
               },
