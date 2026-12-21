@@ -20,6 +20,7 @@ import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
 import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
@@ -189,6 +190,138 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  group('sleep when idle', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await agentDefaults.load();
+    });
+    tearDown(() => agentDefaults.setIdle('15m'));
+
+    testWidgets('a running agent\'s row says when it sleeps, what holds it, '
+        'or that it never does', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.holds['blur/svc-auth-backend'] = {
+        'sleep_at': DateTime.now()
+            .add(const Duration(minutes: 11, seconds: 30))
+            .millisecondsSinceEpoch,
+      };
+      h.host.idleSet['blur/media-tests'] = 'never';
+      await _pump(tester, h);
+      expect(find.text('Idle · sleeps in 12 min'), findsWidgets);
+      expect(find.text('Never sleeps'), findsWidgets);
+      // A sleeping agent has its own word and no countdown.
+      expect(find.text('sleeping'), findsWidgets);
+      await _end(tester);
+    });
+
+    testWidgets('a restart that waits for tasks says so on the row', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.holds['blur/svc-auth-backend'] = {
+        'bg': 1,
+        'cron': 1,
+        'restart_pending': 'plan',
+      };
+      await _pump(tester, h);
+      expect(
+        find.text('Idle · 2 running · applies after 2 tasks finish'),
+        findsWidgets,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('Sleep when idle… in the agent\'s menu sets its own time on the '
+        'host, and Same as the host takes it back', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      expect(find.text('SAME AS THE HOST'), findsOneWidget);
+      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NEVER').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, {'blur/media-tests': 'never'});
+      expect(
+        h.host.commands,
+        contains(
+          "${AgentCommands.program} idle --ws 'blur' --tab 'media-tests' --set 'never'",
+        ),
+      );
+      expect(find.text('Never sleeps'), findsWidgets);
+
+      // Open again: it shows what is set, and the host's follows on request.
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      expect(find.text('NEVER'), findsWidgets);
+      await tester.tap(find.text('NEVER').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAME AS THE HOST').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('Cancel in that dialog changes nothing', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('5 MIN').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CANCEL'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, isEmpty);
+      expect(h.host.commands.where((c) => c.contains(' idle --ws')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a host with no idle time is given this device\'s; one that '
+        'has one keeps it', (tester) async {
+      await agentDefaults.setIdle('30m');
+      final fresh = _Harness();
+      await _pump(tester, fresh);
+      expect(fresh.host.idleDefault, '30m');
+      await _end(tester);
+
+      final set = _Harness();
+      set.host.idleDefault = '1h';
+      await _pump(tester, set);
+      expect(set.host.idleDefault, '1h');
+      await _end(tester);
+    });
+
+    testWidgets('a change in Settings reaches the open host at once', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await agentDefaults.setIdle('5m');
+      await tester.pumpAndSettle();
+      expect(h.host.idleDefault, '5m');
+      await agentDefaults.setIdle('never');
+      await tester.pumpAndSettle();
+      expect(h.host.idleDefault, 'never');
+      await _end(tester);
+    });
+  });
+
   testWidgets('on This machine the rail and the top bar say so, and one agent '
       'is "1 agent"', (tester) async {
     final h = _Harness(

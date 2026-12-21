@@ -201,9 +201,16 @@ type meta struct {
 	Pid           int    `json:"pid,omitempty"`
 	ClaudePid     int    `json:"claude_pid,omitempty"`
 	State         string `json:"state,omitempty"` // running | sleeping | waking | exited
-	Idle          string `json:"idle,omitempty"`  // sleep after this long idle ("0s" = never)
-	Exited        bool   `json:"exited,omitempty"`
-	ExitCode      *int   `json:"exit_code,omitempty"`
+	Idle          string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
+	// This agent's own "sleep when idle for": "" follows the host's, "0s" is never.
+	IdleOverride string `json:"idle_override,omitempty"`
+	// What keeps it awake and when it sleeps, kept current by the relay for `list`.
+	Bg             int    `json:"bg,omitempty"`              // background tasks running
+	Cron           int    `json:"cron,omitempty"`            // scheduled jobs (CronCreate, /loop, ScheduleWakeup) alive
+	SleepAt        int64  `json:"sleep_at,omitempty"`        // unix ms it will sleep, 0 when something holds it or it never does
+	RestartPending string `json:"restart_pending,omitempty"` // a permission mode waiting for the tasks to finish
+	Exited         bool   `json:"exited,omitempty"`
+	ExitCode       *int   `json:"exit_code,omitempty"`
 }
 
 func readMeta(dir string) (*meta, error) {

@@ -70,6 +70,8 @@ func newRig(t *testing.T, extra ...string) *rig {
 		// Never into the machine's own tmux server: a test's relay lives
 		// where it was started unless a test asks otherwise.
 		"JEANSH_AGENT_VIA=direct",
+		// The tests may put an agent to sleep on request; nobody else can.
+		"JEANSH_AGENT_TEST_SLEEP=1",
 	), extra...)
 	t.Cleanup(func() {
 		var l struct {

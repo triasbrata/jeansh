@@ -20,6 +20,7 @@
 //	              rule, with no ask, and asks the next time. A message that
 //	              reads "The user now allows `Bash(cmd)` ..." is a retry: RUN cmd.
 //	BG secs name, SUB secs desc, SUBSUB secs desc   background work, see bg.go
+//	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
 //	NOLOGIN       answer as a claude that is not signed in does, unless
 //	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
 //
@@ -384,7 +385,7 @@ func absIn(rel string) string {
 
 func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
 	f := strings.Fields(text)
-	if handleBG(f, result) {
+	if handleBG(f, result) || handleCron(f, result) {
 		return
 	}
 	switch {

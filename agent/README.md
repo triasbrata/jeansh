@@ -175,8 +175,9 @@ channel with umask 077.
 ## Sleep and wake
 
 An agent is idle when its last turn finished (a `result` was seen), no ask is
-pending and nothing was sent or printed for `--idle` (default `JEANSH_AGENT_IDLE`,
-else 15 minutes; `0` never sleeps; kept in meta as `idle`). Then claude's stdin is
+pending, no background task runs, no scheduled job is alive (see below) and
+nothing was sent or printed for the idle time, counted from the later of the last
+activity and the moment the last of those let go. Then claude's stdin is
 closed (TERM after 5 s, KILL after 8 s) and, once the process is gone, the relay
 logs `{"relay":"sleeping"}`. The relay, socket, log and clients stay; `list` says
 `sleeping`. Only a *user* message wakes it (a `control_response` does not): the
@@ -186,6 +187,38 @@ in order, also when the message arrived while claude was still going down. A
 failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
 exits; `start` without `--resume` then resumes the session from meta.
+
+### Sleeping is the user's to set, never to force (#578)
+
+How long an agent may sit idle is a setting, not a command. `idle --default V`
+sets the host's (`~/.config/jeansh/agent.json`), `idle --ws W --tab T --set V` one
+agent's (kept in its meta as `idle_override`; `default` follows the host again), `V`
+being `5m`, `1h`, any duration from 100 ms to 168 h, or `never` (= `0`, never
+sleeps). The agent's own wins, then the host's, then `JEANSH_AGENT_IDLE`, then 15
+minutes. `idle` alone prints the host's (`default_secs`, `default_set`). A running
+relay re-reads them within a second and says `{"relay":"settings_changed","idle_set":…,
+"idle_secs":…}` when an agent's changes: no restart. (`start --idle` still sets an
+agent's own, for tests.) The `sleep` command and the relay's `sleep` hello are refused
+unless the relay and the command run with `JEANSH_AGENT_TEST_SLEEP=1`.
+
+`list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
+a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it
+will sleep, absent while something holds it or it never does) and `restart_pending`.
+
+Scheduled jobs (CronCreate, `/loop`, ScheduleWakeup) are session-only in claude, so
+closing it to sleep would end them. Claude prints no event for them (measured on
+2.1.353), so the relay reads the calls and their answers: `Scheduled recurring job ID`,
+`Scheduled one-shot task ID … Next run: Dec 22 12:21am`, `Next wakeup scheduled for
+00:22:00 (in 113s)`, `Cancelled job ID`, and CronList's one line a job, which replaces what
+it knew. A recurring job lasts until cancelled (or 30 days), a one-shot one until its time
+plus `JEANSH_AGENT_CRON_GRACE` (90 s). The turn a job starts is a turn like any other.
+
+A restart for a new permission mode (`jeansh_restart`) while background tasks or
+scheduled jobs hold the agent is not refused: the relay logs `{"relay":"restart_deferred",
+"permission_mode":M,"waiting_for":…,"tasks":N,"scheduled":N}` (a device that attaches
+later gets it as a banner), keeps `restart_pending` in meta and applies it by itself as
+soon as nothing holds the agent (`restarted`, `started`). A turn in progress or a pending
+ask still refuses it.
 
 ## Waking a sleeping agent for another session's message (#569)
 

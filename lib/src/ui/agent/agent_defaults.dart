@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../agent/agent_idle.dart' show idleChoices, idleFallback;
 import '../../chat/claude_chat.dart' show ChatModel;
 import '../../telemetry/app_log.dart' show appLog;
 import '../composer_chips.dart' show composerModes;
 
 /// What a new agent starts with when the launcher is not told otherwise: the
-/// model and the permission mode, set in Settings › New agents and kept on
+/// model and the permission mode, set in Settings › Agents and kept on
 /// this device. [permission] is a `--permission-mode` flag, `default` being
 /// Manual.
 class AgentDefaults extends ValueNotifier<({String model, String permission})> {
@@ -15,6 +16,15 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
 
   static const _modelKey = 'sshbox.agent.defaultModel';
   static const _permissionKey = 'sshbox.agent.defaultPermission';
+  static const _idleKey = 'sshbox.agent.defaultIdle';
+
+  /// How long an agent sits idle before it sleeps (`5m`, `1h`, `never`). The
+  /// open agent windows hand it to their host, which keeps it for every
+  /// device and every agent that has none of its own.
+  final idle = ValueNotifier<String>(idleFallback);
+
+  static String _idle(String? v) =>
+      idleChoices.any((c) => c.value == v) ? v! : idleFallback;
 
   static String _model(String? v) =>
       ChatModel.known(v) ?? ChatModel.defaultAlias;
@@ -29,6 +39,7 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
       model: _model(prefs.getString(_modelKey)),
       permission: _permission(prefs.getString(_permissionKey)),
     );
+    idle.value = _idle(prefs.getString(_idleKey));
   }
 
   Future<void> setModel(String alias) async {
@@ -43,6 +54,13 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
     appLog.add('setting new agent permission ${value.permission}');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_permissionKey, value.permission);
+  }
+
+  Future<void> setIdle(String v) async {
+    idle.value = _idle(v);
+    appLog.add('setting agent sleep when idle ${idle.value}');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_idleKey, idle.value);
   }
 }
 

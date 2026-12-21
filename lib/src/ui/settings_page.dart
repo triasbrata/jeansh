@@ -21,6 +21,7 @@ import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
 import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
+import '../agent/agent_idle.dart' show idleChoices;
 import 'agent/agent_defaults.dart';
 import 'bug_report.dart';
 import 'composer_chips.dart' show composerModes, confirmBypass;
@@ -2965,7 +2966,7 @@ class _ChatSection extends StatelessWidget {
   );
 }
 
-/// Settings › New agents: what the launcher's new agent starts with.
+/// Settings › Agents: what the launcher's new agent starts with.
 class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 
@@ -2982,7 +2983,9 @@ class _NewAgentsSection extends StatelessWidget {
             children: [
               const _Label('Default model'),
               TuiSelect<String>(
-                options: [for (final m in ChatModel.choices) (m.alias, m.label)],
+                options: [
+                  for (final m in ChatModel.choices) (m.alias, m.label),
+                ],
                 value: d.model,
                 onChanged: agentDefaults.setModel,
               ),
@@ -3010,6 +3013,32 @@ class _NewAgentsSection extends StatelessWidget {
               const _Note(
                 'The launcher starts a new agent with these. Its chips change '
                 'them for one agent only.',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SettingAnchor(
+          id: 'agents.idle',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Sleep when idle for'),
+              ValueListenableBuilder<String>(
+                valueListenable: agentDefaults.idle,
+                builder: (context, idle, _) => TuiSelect<String>(
+                  options: [for (final c in idleChoices) (c.value, c.label)],
+                  value: idle,
+                  onChanged: agentDefaults.setIdle,
+                ),
+              ),
+              const _Note(
+                'An agent that has done nothing for this long is put away to '
+                'free the host, and wakes on the next message. Never keeps it '
+                'running. It never sleeps in the middle of a turn, with a '
+                'permission question waiting, with background tasks running '
+                'or with a scheduled job. Each agent can have its own, from '
+                'its menu.',
               ),
             ],
           ),
