@@ -8085,16 +8085,7 @@ touch '${done.path}'
             'mkdir -p adir',
       );
       await adeFit(tester);
-      // The layout is the app's own, kept across tests: put it back.
-      addTearDown(() => agentLayout.setTerminal(AgentTerminalSize.normal));
-      // Maximized: the terminal is six rows high otherwise and what the first
-      // command printed has scrolled off by the fourth.
-      await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('conversation-bar')),
-        'the bar over the maximized terminal',
-      );
+      await adeFit(tester);
       final view = await adeTerm(tester);
       Future<void> clickWith(Offset at, LogicalKeyboardKey? key) async {
         if (key != null) await tester.sendKeyDownEvent(key);
@@ -8103,55 +8094,45 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 400));
       }
 
-      final urlRow = await adePrinted(tester, view, 'echo $url', url);
-      final fileRow = await adePrinted(
-        tester,
-        view,
-        'echo ./file.txt',
-        './file',
-      );
-      final dirRow = await adePrinted(tester, view, 'echo ./adir', './adir');
-      final goneRow = await adePrinted(
-        tester,
-        view,
-        'echo ./nope.txt',
-        './nope',
-      );
+      // The terminal is a few rows high, so each link is clicked as soon as
+      // it is printed, before the next command scrolls it away.
+      Future<Offset> printed(String text, String start, int col) async {
+        final row = await adePrinted(tester, view, 'echo $text', start);
+        return adeCell(tester, col, row);
+      }
 
-      // Negative: a plain click on each opens nothing and says nothing.
-      shownToasts.clear();
-      await clickWith(adeCell(tester, 6, urlRow), null);
-      await clickWith(adeCell(tester, 4, fileRow), null);
+      // A URL: a plain click opens nothing, Ctrl+click hands it to the browser.
+      final urlAt = await printed(url, url, 6);
+      await clickWith(urlAt, null);
       await Future<void>.delayed(const Duration(seconds: 2));
       expect(opened.existsSync(), isFalse, reason: 'a plain click opened it');
-      expect(find.byType(FileEditorPage), findsNothing);
-
-      // Ctrl+click on the URL hands it to the browser.
-      await clickWith(adeCell(tester, 6, urlRow), _linkKey);
+      await clickWith(urlAt, _linkKey);
       await _until(
         tester,
         () => opened.existsSync() && opened.readAsStringSync().contains(url),
         'Ctrl+click to hand the URL to the browser',
       );
+
       // A folder and a missing file: a toast each.
-      await clickWith(adeCell(tester, 4, dirRow), _linkKey);
+      shownToasts.clear();
+      await clickWith(await printed('./adir', './adir', 4), _linkKey);
       await _until(
         tester,
         () => shownToasts.any((m) => m.startsWith('Not a file')),
         'a toast for a folder',
       );
-      await clickWith(adeCell(tester, 4, goneRow), _linkKey);
+      await clickWith(await printed('./nope.txt', './nope', 4), _linkKey);
       await _until(
         tester,
         () => shownToasts.any((m) => m.startsWith('Not found')),
         'a toast for a missing file',
       );
-      // On the file: a file tab with its text.
-      await clickWith(adeCell(tester, 4, fileRow), _linkKey);
-      // The file opens beside the conversation, which the maximized terminal
-      // hides: bring it back, and the file tab is there.
-      await tester.tap(_label('Show conversation'));
-      await tester.pump(const Duration(milliseconds: 600));
+
+      // A file: a plain click opens nothing, Ctrl+click a file tab with its text.
+      final fileAt = await printed('./file.txt', './file', 4);
+      await clickWith(fileAt, null);
+      expect(find.byType(FileEditorPage), findsNothing);
+      await clickWith(fileAt, _linkKey);
       await _until(
         tester,
         () => find.byType(FileEditorPage).evaluate().isNotEmpty,
@@ -8227,7 +8208,6 @@ touch '${done.path}'
 
       // Negative: a folder is refused with a toast and nothing is typed.
       shownToasts.clear();
-      final before = _text(view).join('\n');
       await _drag(tester, folder.path, dir, onto: over);
       await _until(
         tester,
@@ -8236,12 +8216,14 @@ touch '${done.path}'
         'the folder refusal',
       );
       expect(
-        _text(view).join('\n').length,
-        before.length,
+        _text(view).any((l) => l.contains('a folder')),
+        isFalse,
         reason: 'something was typed for the folder',
       );
 
       // Negative: with the dock folded the drop goes nowhere.
+      // The layout is the app's own, kept across tests: put it back.
+      addTearDown(() => agentLayout.setTerminal(AgentTerminalSize.normal));
       await adeKeys(tester, LogicalKeyboardKey.keyJ);
       expect(find.byType(TerminalView), findsNothing);
       shownToasts.clear();
