@@ -7758,6 +7758,35 @@ touch '${done.path}'
     },
   );
 
+  // Typing with nothing focused goes into the composer, the first character
+  // included; a shortcut and a focused terminal are left alone.
+  _test(
+    'agent mode: typing with no field focused goes into the message box',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final input = find.descendant(of: box, matching: find.byType(EditableText));
+      String text() => tester.widget<EditableText>(input).controller.text;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(text(), 'h', reason: 'the first character is not lost');
+      expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+      // A shortcut is not typed.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK, character: 'k');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(text(), 'h');
+    },
+  );
+
   _test(
     'agent mode: tapping an Agent mode host opens a second window, and a '
     'host with the switch off does not',

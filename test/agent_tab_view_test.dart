@@ -21,6 +21,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
+import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -99,6 +101,7 @@ Widget _view(
   Future<String> Function(String command)? run,
   Future<List<({String path, String name})>> Function()? pickFiles,
   Future<({String path, String name})?> Function()? clipboardPicture,
+  Widget Function(BuildContext, AgentTabContext)? terminal,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -126,6 +129,7 @@ Widget _view(
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
         ),
+        terminal: terminal,
       ),
     ),
   );
@@ -1719,6 +1723,207 @@ void main() {
       await paste(tester);
       expect(text(tester), '[image1] ');
       expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('typing goes into the composer', () {
+    String text(WidgetTester tester) => tester
+        .widget<EditableText>(find.byType(EditableText).first)
+        .controller
+        .text;
+
+    Future<AgentChat> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      // Nothing has the focus.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      return chat;
+    }
+
+    Future<void> type(WidgetTester tester, String ch) async {
+      final key = LogicalKeyboardKey(ch.codeUnitAt(0));
+      await tester.sendKeyDownEvent(key, character: ch);
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+    }
+
+    testWidgets('"hi" typed with the focus nowhere is in the composer, which '
+        'has the focus, nothing lost', (tester) async {
+      final chat = await open(tester);
+      await type(tester, 'h');
+      expect(text(tester), 'h', reason: 'the first character is not lost');
+      // The first character is in; the focus is the composer's, so what comes
+      // next reaches it as the platform's text input does.
+      tester.testTextInput.enterText('hi');
+      await tester.pump();
+      expect(text(tester), 'hi');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('shortcuts, Enter, Esc, Tab and arrows are not taken', (
+      tester,
+    ) async {
+      final chat = await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await type(tester, 'k');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await type(tester, 'x');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a key in another text field, or in a dialog, stays there', (
+      tester,
+    ) async {
+      final chat = await open(tester);
+      final ctx = tester.element(find.byType(Scaffold));
+      unawaited(
+        showDialog<void>(
+          context: ctx,
+          builder: (_) =>
+              const AlertDialog(content: TextField(autofocus: true)),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await type(tester, 'z');
+      expect(text(tester), '', reason: 'the composer is under the dialog');
+      // And with the dialog's field not focused, a dialog still holds it.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await type(tester, 'q');
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with the terminal focused, "ls" reaches the terminal and the '
+        'composer stays empty and unfocused', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final typed = <String>[];
+      final out = StreamController<Uint8List>();
+      addTearDown(out.close);
+      await tester.pumpWidget(
+        _view(
+          chat,
+          terminal: (context, t) => SizedBox(
+            height: 250,
+            child: AgentTerminalView(
+              name: 'ade_w_svc_1',
+              folder: '/srv/svc',
+              open: (command, cols, rows) async => (
+                output: out.stream,
+                write: (Uint8List d) => typed.add(utf8.decode(d)),
+                close: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byType(AgentTerminalView));
+      await tester.pump(const Duration(milliseconds: 200));
+      for (final ch in ['l', 's']) {
+        final key = LogicalKeyboardKey(ch.codeUnitAt(0));
+        await tester.sendKeyDownEvent(key, character: ch);
+        await tester.sendKeyUpEvent(key);
+        await tester.pump();
+      }
+      tester.testTextInput.enterText('ls');
+      await tester.pump();
+      expect(typed.join(), contains('ls'), reason: 'it reached the pty');
+      expect(text(tester), '', reason: 'the composer took nothing');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with no composer a key is not taken: the sign-in card, a '
+        'held session', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(find.byType(EditableText).first, '/login');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final before = tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text;
+      await type(tester, 'x');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text,
+        before,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+
+      final wire = _Wire();
+      final held = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        reconnectDelay: const Duration(days: 1),
+        hold: const BackgroundHold(session: 's1'),
+      );
+      await held.connect();
+      await tester.pumpWidget(_view(held));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(EditableText), findsNothing);
+      await type(tester, 'y');
+      expect(find.byType(EditableText), findsNothing);
+      held.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a character is added at the end of what is written, and a '
+        'focused composer is left to itself', (tester) async {
+      final chat = await open(tester);
+      await type(tester, 'a');
+      await tester.enterText(find.byType(EditableText), 'abc');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await type(tester, 'd');
+      expect(text(tester), 'abcd');
+      // Focused now: the platform types, the handler stays out of it.
+      tester.testTextInput.enterText('abcde');
+      await tester.pump();
+      expect(text(tester), 'abcde');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
