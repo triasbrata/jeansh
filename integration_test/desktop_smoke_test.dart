@@ -41,6 +41,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/agent/agent_layout.dart'
+    show AgentTerminalSize, agentLayout;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart'
     show ChatNotice, ChatSaid, ClaudeChat;
@@ -7856,12 +7858,22 @@ touch '${done.path}'
   Future<T> adeRealPointer<T>(Future<T> Function() body) async {
     final binding = IntegrationTestWidgetsFlutterBinding.instance;
     binding.shouldPropagateDevicePointerEvents = true;
+    void seen(PointerEvent e) {
+      if (e is PointerHoverEvent) return;
+      adeSeen.add('${e.runtimeType} ${e.kind} ${e.position} b${e.buttons}');
+      if (adeSeen.length > 20) adeSeen.removeAt(0);
+    }
+
+    GestureBinding.instance.pointerRouter.addGlobalRoute(seen);
     try {
       return await body();
     } finally {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(seen);
       binding.shouldPropagateDevicePointerEvents = false;
     }
   }
+
+  final adeSeen = <String>[];
 
   /// The view the size of the real window, 1280x720: [adeLaunch] makes it
   /// 1400x900, and a real click or drag lands where the X pointer is, not
@@ -7903,6 +7915,10 @@ touch '${done.path}'
     } catch (e) {
       debugPrint('ade dump: no window rect: $e');
     }
+    debugPrint('ade dump: pointer events ${adeSeen.join(' | ')}');
+    debugPrint(
+      'ade dump: clipboard ${(await Clipboard.getData(Clipboard.kTextPlain))?.text}',
+    );
     inputLog.flush();
     final lines = appLog.current.split('\n');
     debugPrint(
@@ -7955,7 +7971,16 @@ touch '${done.path}'
 
       // A real double-click on the word copies it, and says so.
       await Clipboard.setData(const ClipboardData(text: 'SENTINEL'));
-      await _osMouse(tester, ['move ${word.dx} ${word.dy}', 'dclick']);
+      await _osMouse(tester, [
+        'move ${word.dx} ${word.dy}',
+        'down',
+        'sleep 40',
+        'up',
+        'sleep 70',
+        'down',
+        'sleep 40',
+        'up',
+      ]);
       await _until(
         tester,
         () => shownToasts.contains('Copied'),
@@ -8060,6 +8085,8 @@ touch '${done.path}'
             'mkdir -p adir',
       );
       await adeFit(tester);
+      // The layout is the app's own, kept across tests: put it back.
+      addTearDown(() => agentLayout.setTerminal(AgentTerminalSize.normal));
       // Maximized: the terminal is six rows high otherwise and what the first
       // command printed has scrolled off by the fourth.
       await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
@@ -8121,6 +8148,10 @@ touch '${done.path}'
       );
       // On the file: a file tab with its text.
       await clickWith(adeCell(tester, 4, fileRow), _linkKey);
+      // The file opens beside the conversation, which the maximized terminal
+      // hides: bring it back, and the file tab is there.
+      await tester.tap(_label('Show conversation'));
+      await tester.pump(const Duration(milliseconds: 600));
       await _until(
         tester,
         () => find.byType(FileEditorPage).evaluate().isNotEmpty,
