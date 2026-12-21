@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -210,6 +212,77 @@ void main() {
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'inline code in an agent answer is selected from inside it and copied '
+    'with the chord',
+    (tester) async {
+      _big(tester);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Run `git status` first, then push.'},
+          ],
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find
+            .byWidgetPredicate(
+              (w) => w is RichText && w.text.toPlainText().contains('git'),
+            )
+            .first,
+      );
+      final at = paragraph.text.toPlainText().indexOf('git status');
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 10),
+          )
+          .first
+          .toRect();
+      final from = paragraph.localToGlobal(Offset(box.left + 1, box.center.dy));
+      final to = paragraph.localToGlobal(Offset(box.right - 1, box.center.dy));
+      final gesture = await tester.startGesture(
+        from,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 1; i <= 5; i++) {
+        await gesture.moveTo(Offset.lerp(from, to, i / 5)!);
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(copied, 'git status');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('an answer with a heading, a table and code is drawn as them; '
       'the markers are gone', (tester) async {
