@@ -21,6 +21,8 @@ import '../../chat/claude_chat.dart';
 import '../../files/file_browser.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
+import '../../windows/windows.dart' show WindowKey;
+import 'agent_terminal.dart' show AgentTerminalView;
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
@@ -200,6 +202,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     super.initState();
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
+    HardwareKeyboard.instance.addHandler(_onTypeKey);
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -440,6 +443,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onTypeKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -450,6 +454,49 @@ class _AgentTabViewState extends State<AgentTabView> {
     _text.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// Whether the composer is on screen: set by each build.
+  bool _composerShown = false;
+
+  /// Typing with nothing in the window taking text goes into the composer, as
+  /// in a chat app: the key is heard before any widget, the composer takes the
+  /// focus and gets the character itself (with no text field focused there is
+  /// no input connection for the platform to commit it to). Shortcuts, Enter,
+  /// Esc, Tab and the arrows keep their meaning; so does typing in a terminal,
+  /// a dialog or any other field.
+  bool _onTypeKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted || !_composerShown) return false;
+    final ch = event.character;
+    if (ch == null ||
+        ch.isEmpty ||
+        ch.codeUnits.any((c) => c < 0x20 || c == 0x7f)) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) {
+      return false;
+    }
+    if (!WindowKey.of(context) || ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    if (focus == _focus) return false;
+    if (at != null &&
+        (at.widget is EditableText ||
+            at.findAncestorWidgetOfExactType<EditableText>() != null ||
+            at.findAncestorWidgetOfExactType<AgentTerminalView>() != null)) {
+      return false;
+    }
+    // At the end, as a chat app does.
+    final v = _text.value;
+    _text.value = TextEditingValue(
+      text: v.text + ch,
+      selection: TextSelection.collapsed(offset: v.text.length + ch.length),
+    );
+    _focus.requestFocus();
+    return true;
   }
 
   void _onChat() {
@@ -1370,6 +1417,9 @@ class _AgentTabViewState extends State<AgentTabView> {
         lastDay = d;
       }
     }
+    _composerShown =
+        chat.hold == null &&
+        !((chat.notSignedIn && !t.signInRetrying) || _loginCard);
     final body = Column(
       children: [
         Expanded(
