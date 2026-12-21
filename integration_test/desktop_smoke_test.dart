@@ -7913,10 +7913,15 @@ touch '${done.path}'
 
   Future<void> adeGuard(
     WidgetTester tester,
-    Future<void> Function() body,
-  ) async {
+    Future<void> Function() body, {
+    bool real = false,
+  }) async {
     try {
-      await body();
+      if (real) {
+        await adeRealPointer(body);
+      } else {
+        await body();
+      }
     } catch (_) {
       await adeDump(tester);
       rethrow;
@@ -7962,7 +7967,7 @@ touch '${done.path}'
         reason: 'the double-clicked word',
       );
 
-      await adeRealPointer(() async {
+      {
         // A right-click: Copy (a selection is held), Paste and Select all.
         await _realRightClick(tester, word);
         await _until(
@@ -8014,8 +8019,8 @@ touch '${done.path}'
         );
         await _escape(tester);
         view.terminal.keyInput(TerminalKey.keyC, ctrl: true);
-      });
-    }),
+      }
+    }, real: true),
   );
 
   // 2. Link.
@@ -8055,6 +8060,14 @@ touch '${done.path}'
             'mkdir -p adir',
       );
       await adeFit(tester);
+      // Maximized: the terminal is six rows high otherwise and what the first
+      // command printed has scrolled off by the fourth.
+      await adeKeys(tester, LogicalKeyboardKey.keyJ, shift: true);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('conversation-bar')),
+        'the bar over the maximized terminal',
+      );
       final view = await adeTerm(tester);
       Future<void> clickWith(Offset at, LogicalKeyboardKey? key) async {
         if (key != null) await tester.sendKeyDownEvent(key);
@@ -8093,21 +8106,6 @@ touch '${done.path}'
         () => opened.existsSync() && opened.readAsStringSync().contains(url),
         'Ctrl+click to hand the URL to the browser',
       );
-      // On the file: a file tab with its text.
-      await clickWith(adeCell(tester, 4, fileRow), _linkKey);
-      await _until(
-        tester,
-        () => find.byType(FileEditorPage).evaluate().isNotEmpty,
-        'Ctrl+click to open ./file.txt',
-      );
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.textContaining('link target'), findsWidgets);
-      // Back to the conversation and the terminal.
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 600));
-      await adeKeys(tester, LogicalKeyboardKey.keyW);
-      await tester.pump(const Duration(seconds: 1));
-
       // A folder and a missing file: a toast each.
       await clickWith(adeCell(tester, 4, dirRow), _linkKey);
       await _until(
@@ -8121,6 +8119,15 @@ touch '${done.path}'
         () => shownToasts.any((m) => m.startsWith('Not found')),
         'a toast for a missing file',
       );
+      // On the file: a file tab with its text.
+      await clickWith(adeCell(tester, 4, fileRow), _linkKey);
+      await _until(
+        tester,
+        () => find.byType(FileEditorPage).evaluate().isNotEmpty,
+        'Ctrl+click to open ./file.txt',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('link target'), findsWidgets);
     }),
   );
 
@@ -8166,6 +8173,11 @@ touch '${done.path}'
       );
       final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
       await _putPicture(picture.path);
+      // A click gives the terminal the keys, as it does for a person.
+      await adeRealPointer(() async {
+        await _osMouse(tester, ['move ${over.dx} ${over.dy}', 'down', 'up']);
+        await tester.pump(const Duration(milliseconds: 500));
+      });
       await _paste(tester);
       await _until(
         tester,
@@ -8280,7 +8292,7 @@ touch '${done.path}'
         isFalse,
         reason: 'typing meant for the composer reached the pty',
       );
-    }),
+    }, real: true),
   );
 
   // ---- #516: Agent mode on This machine ---------------------------------------
