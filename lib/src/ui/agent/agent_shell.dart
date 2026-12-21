@@ -11,6 +11,7 @@ import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
+import '../../agent/agent_idle.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
@@ -26,6 +27,7 @@ import '../toast.dart';
 import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
+import 'agent_defaults.dart';
 import 'agent_dialogs.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
@@ -545,7 +547,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     agentLayout.addListener(_changed);
     unawaited(agentLayout.load());
     unawaited(_loadRail());
-    unawaited(_ws.load().then((_) => _openSelected()));
+    unawaited(
+      _ws.load().then((_) {
+        _openSelected();
+        return _syncIdleDefault();
+      }),
+    );
+    _idleSent = agentDefaults.idle.value;
+    agentDefaults.idle.addListener(_pushIdleDefault);
     unawaited(_wakeHooksFirstRun());
     _poll = Timer.periodic(widget.pollEvery, (_) {
       if (widget.session.isConnected) unawaited(_ws.refreshStates());
@@ -561,6 +570,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     _tick.dispose();
     _poll?.cancel();
+    agentDefaults.idle.removeListener(_pushIdleDefault);
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
     agentLayout.removeListener(_changed);
@@ -1237,6 +1247,95 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.removeProject(w.id, p.id));
   }
 
+  /// The idle time this device last handed to the host.
+  late String _idleSent;
+
+  /// The host keeps one "sleep when idle for" for every device: a device that
+  /// finds none there gives its own, and one that changes it in Settings
+  /// hands it over at once.
+  Future<void> _syncIdleDefault() async {
+    if (!mounted) return;
+    final host = await _ws.cli.idleDefault();
+    if (host == null || host.set || !mounted) return;
+    await _ws.cli.setIdleDefault(agentDefaults.idle.value).catchError((_) {});
+  }
+
+  void _pushIdleDefault() {
+    final v = agentDefaults.idle.value;
+    if (v == _idleSent) return;
+    _idleSent = v;
+    unawaited(_ws.cli.setIdleDefault(v).catchError((_) {}));
+  }
+
+  /// "Sleep when idle…" of an agent's menu: its own time, or the host's.
+  Future<void> _idleDialog(AgentEntryRef e) async {
+    final wsId = _ws.selected!.id;
+    final info = _ws.infoOf(wsId, e.tab.id);
+    final current = info == null || info.idleSet.isEmpty
+        ? 'default'
+        : (idleValueFor(info.idleSecs) ?? 'default');
+    final hostLabel = idleLabelFor(info?.idleSecs ?? 900);
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        var value = current;
+        return StatefulBuilder(
+          builder: (ctx, set) => TuiDialog(
+            title: 'Sleep when idle for',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TuiSelect<String>(
+                  options: [
+                    ('default', 'Same as the host'),
+                    for (final c in idleChoices) (c.value, c.label),
+                  ],
+                  value: value,
+                  onChanged: (v) => set(() => value = v),
+                ),
+                const SizedBox(height: 8),
+                TuiText(
+                  value == 'default'
+                      ? 'Follows the host\'s setting in Settings › New agents '
+                            '(now ${info != null && info.idleSet.isEmpty ? hostLabel : 'set there'}).'
+                      : value == 'never'
+                      ? 'This agent keeps running until it is stopped.'
+                      : 'Only this agent. It never sleeps in the middle of '
+                            'a turn, with background tasks or scheduled jobs.',
+                  tone: TuiTextTone.muted,
+                  size: 11,
+                ),
+              ],
+            ),
+            actions: [
+              TuiButton(
+                label: 'Cancel',
+                variant: TuiButtonVariant.ghost,
+                logName: 'Agent dialog cancel',
+                onPressed: () => Navigator.pop(ctx),
+              ),
+              TuiButton(
+                label: 'Save',
+                logName: 'Agent dialog confirm',
+                onPressed: () => Navigator.pop(ctx, value),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    await _guard(() => _ws.setIdle(wsId, e.tab.id, picked));
+  }
+
+  /// What the agent list says under a running agent: when it sleeps, what
+  /// holds it awake, or that it never does.
+  String? noteOf(String wsId, String tabId) {
+    if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
+    return agentIdleNote(_ws.infoOf(wsId, tabId));
+  }
+
   /// The agent whose name is being edited in place.
   String? _renamingTab;
 
@@ -1256,6 +1355,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (_renamingTab != null) setState(() => _renamingTab = null);
     },
     reset: _resetTabName,
+    idle: _idleDialog,
   );
 
   Future<void> _renameTabDialog(AgentEntryRef e) async {
@@ -1730,6 +1830,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   selectedId: _activeFile == null ? _ws.selectedTabId : null,
                   showProject: _ws.selectedProjectId == null,
                   statusOf: (e) => statusOf(_ws.selectedId!, e.tab.id),
+                  noteOf: (e) => noteOf(_ws.selectedId!, e.tab.id),
                   onSelect: _selectAgentTab,
                   onNew: _newAgent,
                   onRemove: (e) => _removeTab(_ws.selected!, e.tab),
@@ -1860,6 +1961,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             selectedId: _activeFile == null ? _ws.selectedTabId : null,
             showProject: _ws.selectedProjectId == null,
             statusOf: (e) => statusOf(ws.id, e.tab.id),
+            noteOf: (e) => noteOf(ws.id, e.tab.id),
             onSelect: _selectAgentTab,
             onNew: _newAgent,
             onRemove: (e) => _removeTab(ws, e.tab),
@@ -2083,6 +2185,8 @@ String get newAgentTooltip =>
 
 typedef AgentEntryRef = ({AgentProject project, AgentTab tab});
 
+String? _noNote(AgentEntryRef _) => null;
+
 String _glyph(AgentTabStatus s) => switch (s) {
   AgentTabStatus.working => '◐',
   AgentTabStatus.running => '●',
@@ -2121,6 +2225,7 @@ class _TabNaming {
     required this.commit,
     required this.cancel,
     required this.reset,
+    required this.idle,
   });
 
   /// The agent whose name is being edited in place, if any.
@@ -2130,10 +2235,12 @@ class _TabNaming {
   final void Function(AgentEntryRef, String) commit;
   final VoidCallback cancel;
   final void Function(AgentEntryRef) reset;
+  final void Function(AgentEntryRef) idle;
 
   List<TuiMenuEntry<String>> menu() => const [
     TuiMenuItem(value: 'rename', label: 'Rename…'),
     TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
+    TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
     TuiMenuItem(value: 'remove', label: 'Remove agent…', destructive: true),
   ];
 
@@ -2143,6 +2250,8 @@ class _TabNaming {
         dialog(e);
       case 'reset':
         reset(e);
+      case 'idle':
+        idle(e);
       default:
         remove();
     }
@@ -2287,8 +2396,11 @@ class _TabStrip extends StatelessWidget {
     required this.onRemove,
     required this.modelOf,
     required this.naming,
+    this.noteOf = _noNote,
     this.extra = const [],
   });
+
+  final String? Function(AgentEntryRef) noteOf;
 
   final _TabNaming naming;
 
@@ -2327,6 +2439,7 @@ class _TabStrip extends StatelessWidget {
                         : e.tab.name,
                     model: modelOf(e),
                     status: statusOf(e),
+                    note: noteOf(e),
                     selected: e.tab.id == selectedId,
                     onTap: () => onSelect(e.tab.id),
                     onRemove: () => onRemove(e),
@@ -2362,7 +2475,11 @@ class _TabChip extends StatelessWidget {
     required this.onRemove,
     required this.entry,
     required this.naming,
+    this.note,
   });
+
+  /// Under a running agent: when it sleeps, what holds it, or that it never does.
+  final String? note;
 
   final AgentEntryRef entry;
   final _TabNaming naming;
@@ -2427,6 +2544,9 @@ class _TabChip extends StatelessWidget {
                       status == AgentTabStatus.waking) ...[
                     const SizedBox(width: 6),
                     TuiText(_word(status), tone: _tone(status), size: 10),
+                  ] else if (note != null) ...[
+                    const SizedBox(width: 6),
+                    TuiText(note!, tone: TuiTextTone.muted, size: 10),
                   ],
                 ],
               ),
@@ -2865,8 +2985,11 @@ class _AgentsSection extends StatelessWidget {
     required this.onNew,
     required this.onRemove,
     required this.naming,
+    this.noteOf = _noNote,
     this.extra = const [],
   });
+
+  final String? Function(AgentEntryRef) noteOf;
 
   final _TabNaming naming;
 
@@ -2896,6 +3019,7 @@ class _AgentsSection extends StatelessWidget {
                 Builder(
                   builder: (context) {
                     final status = statusOf(e);
+                    final note = noteOf(e);
                     final selected = e.tab.id == selectedId;
                     final label = showProject
                         ? '${e.project.name} · ${e.tab.name}'
@@ -2957,6 +3081,12 @@ class _AgentsSection extends StatelessWidget {
                                     TuiText(
                                       _word(status),
                                       tone: _tone(status),
+                                      size: 10,
+                                    )
+                                  else if (note != null)
+                                    TuiText(
+                                      note,
+                                      tone: TuiTextTone.muted,
                                       size: 10,
                                     ),
                                 ],

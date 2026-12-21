@@ -46,6 +46,12 @@ class AgentInfo {
     required this.tab,
     required this.state,
     this.session,
+    this.idleSecs = 900,
+    this.idleSet = '',
+    this.bg = 0,
+    this.cron = 0,
+    this.sleepAt = 0,
+    this.restartPending = '',
   });
   final String ws;
   final String tab;
@@ -53,6 +59,19 @@ class AgentInfo {
   /// `running`, `sleeping` or `exited`.
   final String state;
   final String? session;
+
+  /// What it sleeps after, in seconds (0 never), and its own setting ("" when
+  /// it follows the host's).
+  final int idleSecs;
+  final String idleSet;
+
+  /// What holds it awake: background tasks and scheduled jobs; when it will
+  /// sleep (unix ms, 0 when something holds it or it never does); and a
+  /// permission mode waiting for them to finish.
+  final int bg;
+  final int cron;
+  final int sleepAt;
+  final String restartPending;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -103,6 +122,19 @@ class AgentCommands {
   /// The conversation of a Claude session, as the lines of its transcript.
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
+
+  /// The idle time of every agent that has none of its own; [value] is
+  /// `5m`, `1h`, `never`…
+  static String idleDefault(String value) =>
+      '$program idle --default ${agentQuote(value)}';
+
+  /// One agent's own idle time; `default` makes it follow the host again.
+  static String idleSet(String ws, String tab, String value) =>
+      '$program idle --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      ' --set ${agentQuote(value)}';
+
+  /// The host's idle time and whether anyone set it.
+  static String idleShow() => '$program idle';
 
   /// Whether a Claude session is still alive on the host.
   static String importStatus(String session) =>
@@ -259,6 +291,29 @@ class AgentCli {
     return const LineSplitter().convert(out);
   }
 
+  /// Sets the host's idle time (`5m`, `1h`, `never`).
+  Future<void> setIdleDefault(String value) async {
+    _json(await _run(AgentCommands.idleDefault(value)));
+  }
+
+  /// Sets one agent's idle time, or `default` to follow the host again.
+  /// A running agent takes it at once.
+  Future<void> setIdle(String ws, String tab, String value) async {
+    _json(await _run(AgentCommands.idleSet(ws, tab, value)));
+  }
+
+  /// The host's idle time in seconds (0 never), and whether it was set; null
+  /// for a jeansh-agent that has no such setting.
+  Future<({int secs, bool set})?> idleDefault() async {
+    try {
+      final v = _json(await _run(AgentCommands.idleShow()));
+      if (v['default_secs'] is! int) return null;
+      return (secs: v['default_secs'] as int, set: v['default_set'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> delete(String id) async {
     _json(await _run(AgentCommands.wsDelete(id)));
   }
@@ -274,6 +329,14 @@ class AgentCli {
               tab: a['tab'] as String,
               state: a['state'] as String? ?? 'exited',
               session: a['session'] as String?,
+              idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
+              idleSet: a['idle_set'] is String ? a['idle_set'] as String : '',
+              bg: a['bg'] is int ? a['bg'] as int : 0,
+              cron: a['cron'] is int ? a['cron'] as int : 0,
+              sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
+              restartPending: a['restart_pending'] is String
+                  ? a['restart_pending'] as String
+                  : '',
             ),
     ];
   }

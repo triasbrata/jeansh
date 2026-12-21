@@ -362,6 +362,20 @@ class AgentChat extends ChangeNotifier {
   /// The model alias and the effort a device last changed, as the relay
   /// announced them (`settings_changed`), for every device. The mode is
   /// [permission]; Claude's own `system`/`status` carries it too.
+  /// Set while a restart for a new mode waits for tasks to finish: "applies
+  /// after 2 tasks finish".
+  String? get restartWaiting => _restartWaiting;
+  String? _restartWaiting;
+
+  static String _modeWord(Object? mode) => switch (mode) {
+    'bypassPermissions' => 'Bypass',
+    'acceptEdits' => 'Accept edits',
+    'plan' => 'Plan',
+    'auto' => 'Auto',
+    'default' => 'Manual',
+    _ => 'the new mode',
+  };
+
   String? get modelAlias => _modelAlias;
   String? _modelAlias;
   String? get effort => _effort;
@@ -711,6 +725,7 @@ class AgentChat extends ChangeNotifier {
       case 'exited':
         _working = false;
         _sleep = null;
+        _restartWaiting = null;
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
@@ -733,8 +748,24 @@ class AgentChat extends ChangeNotifier {
         if (model is String) _modelAlias = model;
         final level = ev['effort'];
         if (level is String) _effort = level;
+      case 'restart_deferred':
+        // A restart for a new mode waits for background tasks or scheduled
+        // jobs to finish, and applies by itself.
+        final n =
+            (ev['tasks'] is int ? ev['tasks'] as int : 0) +
+            (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
+        final text = 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
+        if (_restartWaiting != text) {
+          _entries.add(
+            ChatNotice(
+              'The restart to ${_modeWord(ev['permission_mode'])} '
+              '$text.',
+            ),
+          );
+        }
+        _restartWaiting = text;
       case 'restarted':
-        break;
+        _restartWaiting = null;
     }
   }
 

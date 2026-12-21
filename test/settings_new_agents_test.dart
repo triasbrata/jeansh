@@ -26,6 +26,7 @@ void main() {
   tearDown(() async {
     await agentDefaults.setModel('default');
     await agentDefaults.setPermission('default');
+    await agentDefaults.setIdle('15m');
   });
 
   testWidgets('New agents is a section with the model and the permission '
@@ -61,6 +62,30 @@ void main() {
     final back = AgentDefaults();
     await back.load();
     expect(back.value.model, 'haiku');
+  });
+
+  testWidgets('Sleep when idle for offers 5, 15, 30, 60 minutes and Never, '
+      'and a pick is kept', (tester) async {
+    SharedPreferences.setMockInitialValues({'sshbox.agent.defaultIdle': '30m'});
+    await agentDefaults.load();
+    await _open(tester);
+    expect(find.text('SLEEP WHEN IDLE FOR'), findsOneWidget);
+    expect(find.text('30 MIN'), findsOneWidget);
+    await tester.tap(find.text('30 MIN'));
+    await tester.pumpAndSettle();
+    for (final l in ['5 MIN', '15 MIN', '60 MIN', 'NEVER']) {
+      expect(find.text(l), findsWidgets, reason: l);
+    }
+    await tester.tap(find.text('NEVER').last);
+    await tester.pumpAndSettle();
+    expect(agentDefaults.idle.value, 'never');
+    final back = AgentDefaults();
+    await back.load();
+    expect(back.idle.value, 'never');
+    // Something that is not a choice is the fallback.
+    SharedPreferences.setMockInitialValues({'sshbox.agent.defaultIdle': '3d'});
+    await back.load();
+    expect(back.idle.value, '15m');
   });
 
   testWidgets('Bypass asks first, and Cancel leaves the setting as it was', (

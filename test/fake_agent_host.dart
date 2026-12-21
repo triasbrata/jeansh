@@ -29,6 +29,23 @@ class FakeAgentHost {
   final Map<String, Map<String, dynamic>> sessions = {};
   final Map<String, List<String>> transcripts = {};
 
+  /// The host's idle time (`idle --default`, null while nobody set one), each
+  /// agent's own (`idle --set`, absent for one that follows the host), and
+  /// what `list` says of an agent beyond its state: bg, cron, sleep_at,
+  /// restart_pending.
+  String? idleDefault;
+  final Map<String, String> idleSet = {};
+  final Map<String, Map<String, dynamic>> holds = {};
+
+  static int _secs(String v) => switch (v) {
+    'never' || '0s' => 0,
+    '5m' => 300,
+    '15m' => 900,
+    '30m' => 1800,
+    '1h' => 3600,
+    _ => 900,
+  };
+
   /// The next start fails with this message.
   String? failNextStart;
 
@@ -162,6 +179,29 @@ class FakeAgentHost {
       states.remove('${stop.group(1)}/${stop.group(2)}');
       return jsonEncode({'ok': true});
     }
+    final idleDef = RegExp(r"idle --default '([^']+)'$").firstMatch(command);
+    if (idleDef != null) {
+      idleDefault = idleDef.group(1);
+      return jsonEncode({'ok': true, 'default_secs': _secs(idleDefault!)});
+    }
+    final idleOne = RegExp(
+      r"idle --ws '([^']+)' --tab '([^']+)' --set '([^']+)'$",
+    ).firstMatch(command);
+    if (idleOne != null) {
+      final key = '${idleOne.group(1)}/${idleOne.group(2)}';
+      if (idleOne.group(3) == 'default') {
+        idleSet.remove(key);
+      } else {
+        idleSet[key] = idleOne.group(3)!;
+      }
+      return jsonEncode({'ok': true});
+    }
+    if (command.endsWith(' idle')) {
+      return jsonEncode({
+        'default_secs': _secs(idleDefault ?? '15m'),
+        'default_set': idleDefault != null,
+      });
+    }
     if (command.contains(' list')) {
       return jsonEncode({
         'agents': [
@@ -170,6 +210,9 @@ class FakeAgentHost {
               'ws': e.key.split('/').first,
               'tab': e.key.split('/').last,
               'state': e.value,
+              'idle_secs': _secs(idleSet[e.key] ?? idleDefault ?? '15m'),
+              if (idleSet[e.key] != null) 'idle_set': idleSet[e.key],
+              ...?holds[e.key],
             },
         ],
       });

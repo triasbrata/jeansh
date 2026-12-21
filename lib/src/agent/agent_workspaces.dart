@@ -19,6 +19,11 @@ class AgentWorkspaces extends ChangeNotifier {
   List<Workspace> get workspaces => _workspaces;
 
   Map<String, String> _states = const {};
+  Map<String, AgentInfo> _infos = const {};
+
+  /// What the host last said of a tab's agent: its idle time, what holds it
+  /// and when it will sleep. Null when it has not been started.
+  AgentInfo? infoOf(String ws, String tab) => _infos['$ws/$tab'];
 
   /// `running`, `sleeping` or `exited` of a tab's agent, or null when it has
   /// not been started.
@@ -138,10 +143,18 @@ class AgentWorkspaces extends ChangeNotifier {
     try {
       final agents = await cli.agents();
       _states = {for (final a in agents) '${a.ws}/${a.tab}': a.state};
+      _infos = {for (final a in agents) '${a.ws}/${a.tab}': a};
       if (notify) _changed();
     } catch (_) {
       // States are a nicety; the lists stand without them.
     }
+  }
+
+  /// Sets how long one agent may idle before it sleeps ([value] `5m`, `never`,
+  /// or `default` for the host's), then reads the host's answer back.
+  Future<void> setIdle(String ws, String tab, String value) async {
+    await cli.setIdle(ws, tab, value);
+    await refreshStates();
   }
 
   /// A relay told a tab's agent went to sleep, woke or exited.

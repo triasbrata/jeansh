@@ -689,6 +689,35 @@ void main() {
     expect(chat.canChange, isFalse);
     chat.dispose();
   });
+  test('a restart that waits for tasks says so once, and is done when the '
+      'agent restarts', () async {
+    final (chat, attach, _) = await _open();
+    attach.logged('restart_deferred', {
+      'permission_mode': 'plan',
+      'tasks': 1,
+      'scheduled': 1,
+      'waiting_for': 'background tasks are running',
+    });
+    await attach.flush();
+    expect(chat.restartWaiting, 'applies after 2 tasks finish');
+    final notes = chat.entries.whereType<ChatNotice>().toList();
+    expect(
+      notes.single.text,
+      'The restart to Plan applies after 2 tasks finish.',
+    );
+    // The same again, as a device that attaches later is told: not twice.
+    attach.relay('restart_deferred', {
+      'permission_mode': 'plan',
+      'tasks': 1,
+      'scheduled': 1,
+    });
+    await attach.flush();
+    expect(chat.entries.whereType<ChatNotice>().length, 1);
+    attach.logged('restarted', {'permission_mode': 'plan'});
+    await attach.flush();
+    expect(chat.restartWaiting, isNull);
+    chat.dispose();
+  });
 }
 
 // A 1×1 PNG.

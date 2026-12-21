@@ -89,6 +89,15 @@ func hostIdle() time.Duration {
 	return c.val
 }
 
+// hostIdleSet says whether the host's file names an idle time at all.
+func hostIdleSet() bool {
+	var f struct {
+		Idle string `json:"idle"`
+	}
+	b, err := os.ReadFile(hostConfigPath())
+	return err == nil && json.Unmarshal(b, &f) == nil && f.Idle != ""
+}
+
 func resetHostIdleCache() {
 	hostIdleCache.Lock()
 	hostIdleCache.at = time.Time{}
@@ -162,7 +171,7 @@ func cmdIdle(args []string) int {
 		return printJSON(map[string]any{"ok": true, "default_secs": idleSecs(hostIdle())})
 	}
 	if *ws == "" && *tab == "" {
-		return printJSON(map[string]any{"default_secs": idleSecs(hostIdle())})
+		return printJSON(map[string]any{"default_secs": idleSecs(hostIdle()), "default_set": hostIdleSet()})
 	}
 	if !validID(*ws) || !validID(*tab) {
 		return fail(2, "idle: --ws and --tab must match [a-z0-9-]{1,64}")
