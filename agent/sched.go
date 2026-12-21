@@ -54,23 +54,57 @@ func cronGrace() time.Duration {
 type schedJob struct {
 	recurring bool
 	ends      time.Time // when it stops counting
+
+	// What the schedule tab shows (see sched_data.go).
+	id, kind, pattern, human, prompt string // kind: "cron" or "wakeup"
+	created, next                    time.Time
+	runs                             []schedRun
+	state, reason                    string // state: "active", "fired", "cancelled", "expired", "ended"
 }
 
-type schedCall struct{ name, id string }
+// schedCall is a scheduling tool call waiting for its answer.
+type schedCall struct {
+	name, id        string
+	pattern, prompt string
+	recurring       bool
+	delaySecs       int
+}
 
 // sched is the relay's view of the session's scheduled jobs.
 type sched struct {
 	jobs  map[string]*schedJob
 	calls map[string]schedCall // tool_use id → the call, until its result arrives
+
+	past    []*schedJob          // finished jobs, newest last, for the run history
+	orphans []schedRun           // runs no job could be matched to
+	fires   map[string]schedFire // command uuid → a run that has started
+	ver     int                  // counts every change a device would see
 }
 
-func (c *sched) reset() { c.jobs, c.calls = nil, nil }
+// reset: claude is gone (or starting), and its jobs with it.
+func (c *sched) reset() {
+	for id, j := range c.jobs {
+		c.retire(id, j, "ended", "claude exited")
+	}
+	c.jobs, c.calls, c.fires = nil, nil, nil
+}
+
+// retire moves a job to the history.
+func (c *sched) retire(id string, j *schedJob, state, why string) {
+	delete(c.jobs, id)
+	j.state, j.reason = state, why
+	c.past = append(c.past, j)
+	if len(c.past) > schedPastCap {
+		c.past = c.past[len(c.past)-schedPastCap:]
+	}
+	c.ver++
+}
 
 // active counts the jobs still alive at now, dropping the ones that are not.
 func (c *sched) active(now time.Time) int {
 	for id, j := range c.jobs {
 		if now.After(j.ends) {
-			delete(c.jobs, id)
+			c.retire(id, j, "expired", "its time passed")
 		}
 	}
 	return len(c.jobs)
@@ -80,7 +114,9 @@ func (c *sched) put(id string, j *schedJob) {
 	if c.jobs == nil {
 		c.jobs = map[string]*schedJob{}
 	}
+	j.id, j.state = id, "active"
 	c.jobs[id] = j
+	c.ver++
 }
 
 // parseNextRun reads "Dec 22 12:17am" as a time of the host's own clock: this
@@ -113,7 +149,10 @@ func parseNextRun(re *regexp.Regexp, text string, now time.Time) (time.Time, boo
 
 func (c *sched) oneShot(now time.Time, text string, re *regexp.Regexp) *schedJob {
 	if t, ok := parseNextRun(re, text, now); ok {
-		return &schedJob{ends: t.Add(cronGrace())}
+		return &schedJob{ends: t.Add(cronGrace()), next: t}
+	}
+	if t, ok := parseOnceAt(text, now); ok {
+		return &schedJob{ends: t.Add(cronGrace()), next: t}
 	}
 	return &schedJob{ends: now.Add(cronUnknownLife)}
 }
@@ -158,13 +197,16 @@ func (c *sched) observe(line []byte, now time.Time) {
 				}
 				if len(c.calls) < 256 {
 					call := schedCall{name: b.Name}
-					if b.Name == "CronDelete" {
-						var in struct {
-							ID string `json:"id"`
-						}
-						json.Unmarshal(b.Input, &in)
-						call.id = in.ID
+					var in struct {
+						ID        string `json:"id"`
+						Cron      string `json:"cron"`
+						Prompt    string `json:"prompt"`
+						Recurring bool   `json:"recurring"`
+						Delay     int    `json:"delaySeconds"`
 					}
+					json.Unmarshal(b.Input, &in)
+					call.id, call.pattern, call.prompt = in.ID, in.Cron, capText(in.Prompt)
+					call.recurring, call.delaySecs = in.Recurring, in.Delay
 					c.calls[b.ID] = call
 				}
 			}
@@ -208,23 +250,39 @@ func (c *sched) result(call schedCall, toolUse, text string, now time.Time) {
 		if m == nil {
 			return
 		}
+		var j *schedJob
 		if m[1] == "recurring job" {
-			c.put(m[2], &schedJob{recurring: true, ends: now.Add(cronRecurringLife)})
+			j = &schedJob{recurring: true, ends: now.Add(cronRecurringLife)}
+			// The expression says it to the second; the answer only to the minute.
+			if t, ok := cronNext(call.pattern, now); ok {
+				j.next = t
+			} else if t, ok := parseNextRun(reNextRun, text, now); ok {
+				j.next = t
+			}
 		} else {
-			c.put(m[2], c.oneShot(now, text, reNextRun))
+			j = c.oneShot(now, text, reNextRun)
 		}
+		j.kind, j.pattern, j.prompt, j.created = "cron", call.pattern, call.prompt, now
+		j.human = humanOf(text)
+		c.put(m[2], j)
 	case "ScheduleWakeup":
 		m := reWakeMade.FindStringSubmatch(text)
 		if m == nil {
 			return
 		}
 		n, _ := strconv.Atoi(m[1])
-		c.put("wake-"+toolUse, &schedJob{ends: now.Add(time.Duration(n)*time.Second + cronGrace())})
+		at := now.Add(time.Duration(n) * time.Second)
+		c.put("wake-"+toolUse, &schedJob{kind: "wakeup", prompt: call.prompt, created: now, next: at,
+			human: "in " + strconv.Itoa(n) + " s", ends: at.Add(cronGrace())})
 	case "CronDelete":
+		id := call.id
 		if m := reCronGone.FindStringSubmatch(text); m != nil {
-			delete(c.jobs, m[1])
-		} else if call.id != "" && strings.Contains(strings.ToLower(text), "cancel") {
-			delete(c.jobs, call.id)
+			id = m[1]
+		} else if id == "" || !strings.Contains(strings.ToLower(text), "cancel") {
+			return
+		}
+		if j, ok := c.jobs[id]; ok {
+			c.retire(id, j, "cancelled", "cancelled")
 		}
 	case "CronList":
 		// The whole list: what it does not name is gone.
@@ -234,14 +292,34 @@ func (c *sched) result(call schedCall, toolUse, text string, now time.Time) {
 		for _, l := range lines {
 			id, rest := l[1], l[2]
 			if j, ok := old[id]; ok {
+				delete(old, id)
 				c.put(id, j)
+				if t, ok := parseNextRun(reNextRunTwo, rest, now); ok {
+					j.next = t
+				}
+				if j.prompt == "" {
+					j.prompt = promptOfLine(rest)
+				}
 				continue
 			}
+			var j *schedJob
 			if strings.Contains(rest, "(recurring)") {
-				c.put(id, &schedJob{recurring: true, ends: now.Add(cronRecurringLife)})
+				j = &schedJob{recurring: true, ends: now.Add(cronRecurringLife)}
+				if t, ok := parseNextRun(reNextRunTwo, rest, now); ok {
+					j.next = t
+				}
 			} else {
-				c.put(id, c.oneShot(now, rest, reNextRunTwo))
+				j = c.oneShot(now, rest, reNextRunTwo)
 			}
+			j.kind, j.created, j.prompt = "cron", now, promptOfLine(rest)
+			if i := strings.Index(rest, " ("); i > 0 {
+				j.human = rest[:i]
+			}
+			c.put(id, j)
+		}
+		// What the list does not name is gone (not cancelled by anyone we saw).
+		for id, j := range old {
+			c.retire(id, j, "ended", "not in claude's list")
 		}
 	}
 }

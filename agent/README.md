@@ -228,6 +228,36 @@ closing it to sleep would end them. Claude prints no event for them (measured on
 it knew. A recurring job lasts until cancelled (or 30 days), a one-shot one until its time
 plus `JEANSH_AGENT_CRON_GRACE` (90 s). The turn a job starts is a turn like any other.
 
+**What the schedule tab reads.** The relay keeps, for each job, its `id`, `kind` (`cron`
+or `wakeup`), `recurring`, `pattern` (the cron expression, from the call), `human` (claude's
+words for it, "Every minute"), `prompt`, `created`, `next` (unix ms: a recurring job's from
+the expression, to the second; a one-shot's from claude's answer, to the minute) and its
+`runs`. Claude lists no jobs to anyone outside (`list_scheduled_tasks` and the like answer
+`unsupported_request` over the control protocol) and a fire's one stream event,
+`system/command_lifecycle` (`started` with `wakeup_source`, then `completed`), names neither
+job nor prompt. So when a fire completes the relay reads its prompt from the transcript, the
+newest user line with `isMeta`, and gives the run (`at`, `seq`: the log's seq of the
+`started` event, which is where the turn begins; `uuid`: that transcript line) to the job
+with that prompt, the one due first if several have it; a fire it cannot match is kept
+in `unmatched_runs`. A one-shot job that has run, a cancelled one and one that expired go to
+the history (`past`, the last 30, state `fired`, `cancelled`, `expired` or `ended`).
+Cancelling is claude's to do (`CronDelete`), so a device asks the agent in a message.
+
+The whole picture is `{"relay":"schedules","jobs":[…],"past":[…],"unmatched_runs":[…]}`, a
+logged relay event whenever it changes, and a banner (seq 0) to a device that attaches.
+`schedules --ws W --tab T` prints the same JSON from `schedules.json`, which the relay
+writes in the agent's folder and an agent started again reads back (its jobs end with the
+process; the history stays).
+
+**taskfollow.** `taskfollow --session S --task T [--ws W --tab A] [--lines N | --from BYTE]
+[--quiet D]` streams a background task's output file as `tasktail` finds it (by ids alone,
+the same checks): the last N lines (default 20; `--from` starts at a byte instead), then each
+complete line as it is written (a long line cut at 2000 characters; a half line waits for its
+end). With `--ws` and `--tab` it ends when the agent's relay no longer lists the task
+(`hello` cmd `taskrunning`), after reading the file to its end; a task claude has not
+listed yet is given 3 s. Without them it ends when the file has been quiet for `--quiet`
+(never by default) or its reader is gone. A task with no file ends at once, printing nothing.
+
 A restart for a new permission mode (`jeansh_restart`) while background tasks or
 scheduled jobs hold the agent is not refused: the relay logs `{"relay":"restart_deferred",
 "permission_mode":M,"waiting_for":…,"tasks":N,"scheduled":N}` (a device that attaches

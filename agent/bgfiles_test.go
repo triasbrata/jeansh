@@ -259,3 +259,22 @@ func TestTaskTailReadsWhatTheFakeWritesForARunningAndAFinishedTask(t *testing.T)
 		t.Errorf("a task nobody started: %q", out)
 	}
 }
+
+func writeTaskPath(t *testing.T, root, session, task string) string {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(root, "claude-*", "*", session, "tasks", task+".output"))
+	if len(m) != 1 {
+		t.Fatalf("task file: %v", m)
+	}
+	return m[0]
+}
+
+func appendTo(t *testing.T, p, s string) {
+	t.Helper()
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.WriteString(s)
+}

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // What the app reads of background work that the event stream does not carry:
@@ -335,4 +336,157 @@ func cmdSubAgent(args []string) int {
 		}
 	}
 	return 0
+}
+
+// cmdTaskFollow streams a background task's output as it grows: the last
+// --lines lines first (default 20; --from N starts at byte N instead), then
+// every complete line as it is written, a long line cut like tasktail's. It
+// ends when the task has ended: with --ws and --tab, when the agent's relay no
+// longer lists it as running (the file is read to its end first); without,
+// when the file has been quiet for --quiet (default: never) or the reader is
+// gone. The file is found as tasktail finds it, by ids alone.
+func cmdTaskFollow(args []string) int {
+	fs := newFlags("taskfollow")
+	session := fs.String("session", "", "")
+	task := fs.String("task", "", "")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
+	lines := fs.Int64("lines", 0, "")
+	from := fs.Int64("from", -1, "")
+	quiet := fs.Duration("quiet", 0, "")
+	if err := fs.Parse(args); err != nil {
+		return fail(2, "taskfollow: %v", err)
+	}
+	if !validSession(*session) {
+		return fail(2, "taskfollow: --session is not a session id")
+	}
+	if !taskIDRe.MatchString(*task) {
+		return fail(2, "taskfollow: --task is not a task id")
+	}
+	if (*ws == "") != (*tab == "") || (*ws != "" && (!validID(*ws) || !validID(*tab))) {
+		return fail(2, "taskfollow: --ws and --tab go together")
+	}
+	started := time.Now()
+	seen := false
+	running := func() bool {
+		if *ws == "" {
+			return true
+		}
+		r := helloCmdValue(*ws, *tab, "taskrunning", *task)
+		on, _ := r["running"].(bool)
+		if on {
+			seen = true
+		}
+		// A task claude has not listed yet is given a moment to appear.
+		return on || (!seen && time.Since(started) < 3*time.Second)
+	}
+	// The file may not exist for a moment after the task starts.
+	var path string
+	for path == "" {
+		if path = findTaskOutput(*session, *task); path != "" {
+			break
+		}
+		if !running() || time.Since(started) > 5*time.Second {
+			return 0
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fail(1, "taskfollow: %v", err)
+	}
+	defer f.Close()
+	w := bufio.NewWriter(os.Stdout)
+	emit := func(b []byte) bool {
+		l := strings.TrimRight(string(b), "\r")
+		if len(l) > taskLineCap {
+			l = l[:taskLineCap]
+		}
+		w.WriteString(l)
+		w.WriteByte('\n')
+		return true
+	}
+	var off int64
+	if *from >= 0 {
+		off = *from
+	} else {
+		b, err := readTail(f, taskTailDef.bytes)
+		if err != nil {
+			return fail(1, "taskfollow: %v", err)
+		}
+		all := strings.Split(strings.TrimRight(string(b), "\r\n"), "\n")
+		if n := int(clampFlag(*lines, taskTailDef.lines, taskTailCap.lines)); len(all) > n {
+			all = all[len(all)-n:]
+		}
+		if len(b) > 0 {
+			for _, l := range all {
+				emit([]byte(l))
+			}
+		}
+		off, _ = f.Seek(0, io.SeekEnd)
+	}
+	if w.Flush() != nil {
+		return 0
+	}
+	var part []byte
+	lastGrow, lastCheck := time.Now(), time.Now()
+	buf := make([]byte, 32<<10)
+	for {
+		st, err := f.Stat()
+		if err != nil {
+			return 0
+		}
+		if st.Size() < off { // truncated: start over
+			off, part = 0, nil
+		}
+		grew := false
+		for st.Size() > off {
+			n, err := f.ReadAt(buf, off)
+			if n > 0 {
+				grew = true
+				off += int64(n)
+				part = append(part, buf[:n]...)
+				for {
+					i := bytes.IndexByte(part, '\n')
+					if i < 0 {
+						break
+					}
+					emit(part[:i])
+					part = part[i+1:]
+				}
+				if len(part) > taskLineCap*4 { // a line with no end in sight
+					emit(part)
+					part = nil
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if grew {
+			lastGrow = time.Now()
+			if w.Flush() != nil {
+				return 0
+			}
+			continue
+		}
+		over := false
+		switch {
+		case *ws != "":
+			if time.Since(lastCheck) >= 500*time.Millisecond {
+				lastCheck = time.Now()
+				over = !running()
+			}
+		case *quiet > 0:
+			over = time.Since(lastGrow) >= *quiet
+		}
+		if over {
+			if len(part) > 0 {
+				emit(part)
+			}
+			w.Flush()
+			return 0
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
