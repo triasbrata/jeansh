@@ -18,6 +18,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:xterm2/xterm.dart';
 
 import 'fake_agent_host.dart';
 
@@ -128,14 +129,22 @@ class _Ptys {
 class _Files implements FileBrowser {
   /// The folders that are there; null says every folder is, as most tests
   /// need.
-  _Files([this.folders]);
+  _Files([this.folders, this.kinds]);
   final Set<String>? folders;
 
+  /// What each path is, where a test needs files and not only folders; a path
+  /// not listed is not there.
+  final Map<String, RemoteEntryKind>? kinds;
+
   @override
-  Future<RemoteEntryKind?> stat(String path) async =>
-      folders == null || folders!.contains(path)
+  Future<RemoteEntryKind?> stat(String path) async => kinds != null
+      ? kinds![path]
+      : folders == null || folders!.contains(path)
       ? RemoteEntryKind.directory
       : null;
+
+  @override
+  Future<String> resolveHome() async => '/home/me';
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
@@ -181,6 +190,7 @@ class _Harness {
         reconnectDelay: const Duration(days: 1),
       ),
       tabView: (context, t) => Text('VIEW ${t.project.name}/${t.tab.name}'),
+      editor: (context, path, line, close) => Text('EDITOR $path'),
     ),
   );
 }
@@ -268,6 +278,58 @@ void main() {
     String folderOf(List<String> args) => args[args.indexOf('[-c]') + 1];
     expect(folderOf(await run('n', '~')), '[${home.path}]');
     expect(folderOf(await run('n', '/no/such/folder')), '[${home.path}]');
+  });
+
+  testWidgets('a path the terminal printed opens with a Ctrl+tap: a file in '
+      'full, a relative one from the project folder; a folder, a missing '
+      'file and a plain tap do not', (tester) async {
+    final h = _Harness(
+      files: _Files(null, {
+        '/srv/svc/notes.txt': RemoteEntryKind.file,
+        '/home/me/todo.md': RemoteEntryKind.file,
+        '/srv/svc/src': RemoteEntryKind.directory,
+      }),
+    );
+    await _pump(tester, h);
+    h.ptys.controllers.first.add(
+      Uint8List.fromList(
+        utf8.encode('./notes.txt ~/todo.md /srv/svc/src /srv/svc/gone.txt'),
+      ),
+    );
+    await _frames(tester, 4);
+    final render = tester
+        .state<TerminalViewState>(find.byType(TerminalView).first)
+        .renderTerminal;
+    Offset at(int column) => render.localToGlobal(
+      render.getOffset(CellOffset(column, 0)) +
+          render.cellSize.center(Offset.zero),
+    );
+    Future<void> ctrlTap(int column, {bool ctrl = true}) async {
+      if (ctrl) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await tester.tapAt(at(column));
+      await tester.pump(const Duration(milliseconds: 400));
+      await _frames(tester, 3);
+      if (ctrl) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    await ctrlTap(3, ctrl: false);
+    expect(find.textContaining('EDITOR'), findsNothing);
+
+    await ctrlTap(3);
+    expect(find.text('EDITOR /srv/svc/notes.txt'), findsOneWidget);
+
+    await ctrlTap(15);
+    expect(find.text('EDITOR /home/me/todo.md'), findsOneWidget);
+
+    await ctrlTap(30);
+    expect(find.text('Not a file: /srv/svc/src'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+
+    await ctrlTap(45);
+    expect(find.text('Not found: /srv/svc/gone.txt'), findsOneWidget);
+    await _end(tester);
   });
 
   testWidgets('the pty follows the view: a dock made taller tells the pty its '
