@@ -78,6 +78,7 @@ type sched struct {
 	past    []*schedJob          // finished jobs, newest last, for the run history
 	orphans []schedRun           // runs no job could be matched to
 	fires   map[string]schedFire // command uuid → a run that has started
+	metaOff int64                // the transcript is consumed up to here (see fired)
 	ver     int                  // counts every change a device would see
 }
 

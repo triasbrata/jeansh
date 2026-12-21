@@ -236,14 +236,14 @@ func TestSchedFiresWithNoKnownPromptAreKeptApart(t *testing.T) {
 	end := []byte(`{"type":"system","subtype":"command_lifecycle","state":"completed","command_uuid":"u1"}`)
 	// A fire whose prompt the transcript does not give: no job is guessed.
 	c.lifecycle(start, now, 7, nil)
-	c.lifecycle(end, now, 8, func() (string, string) { return "", "" })
+	c.lifecycle(end, now, 8, func(int64) []metaLine { return nil })
 	if j := c.jobs["aaaa1111"]; len(j.runs) != 0 || len(c.orphans) != 1 || c.orphans[0].Seq != 7 {
 		t.Errorf("an unmatched fire: %+v orphans %+v", j.runs, c.orphans)
 	}
 	// A fire that is no scheduled one (no wakeup_source) is not a run.
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"started","command_uuid":"u2"}`), now, 9, nil)
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"completed","command_uuid":"u2"}`), now, 10,
-		func() (string, string) { return "check", "x" })
+		func(int64) []metaLine { return nil })
 	if len(c.jobs["aaaa1111"].runs) != 0 {
 		t.Errorf("a turn that was no schedule's counted as a run")
 	}
@@ -251,7 +251,7 @@ func TestSchedFiresWithNoKnownPromptAreKeptApart(t *testing.T) {
 	later := now.Add(2 * time.Minute)
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"started","command_uuid":"u3","wakeup_source":"schedule_wakeup"}`), later, 11, nil)
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"completed","command_uuid":"u3"}`), later, 12,
-		func() (string, string) { return "check", "line-uuid" })
+		func(int64) []metaLine { return []metaLine{{text: "check", uuid: "line-uuid", end: 10}} })
 	j := c.jobs["aaaa1111"]
 	want := time.Date(2026, 12, 22, 0, 20, 0, 0, time.Local)
 	if len(j.runs) != 1 || j.runs[0].Seq != 11 || j.runs[0].UUID != "line-uuid" || !j.next.Equal(want) {
@@ -259,25 +259,93 @@ func TestSchedFiresWithNoKnownPromptAreKeptApart(t *testing.T) {
 	}
 }
 
-func TestLastMetaPromptReadsTheTranscriptsScheduledLine(t *testing.T) {
+func TestMetaLinesAfterAnOffsetAreReadInOrderAndNeverAnOldOne(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", home)
 	sess := "44444444-4444-4444-8444-444444444444"
 	dir := home + "/projects/-p"
 	os.MkdirAll(dir, 0o700)
+	path := dir + "/" + sess + ".jsonl"
 	lines := []string{
 		`{"type":"user","uuid":"a","message":{"role":"user","content":"hello"}}`,
 		`{"type":"user","isMeta":true,"uuid":"m1","message":{"role":"user","content":"first job"}}`,
 		`{"type":"assistant","uuid":"x","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}`,
 		`{"type":"user","isMeta":true,"uuid":"m2","message":{"role":"user","content":"tick-B"}}`,
-		`{"type":"assistant","uuid":"y","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}`,
 	}
-	os.WriteFile(dir+"/"+sess+".jsonl", []byte(strings.Join(lines, "\n")+"\n"), 0o600)
-	if text, uuid := lastMetaPrompt(sess); text != "tick-B" || uuid != "m2" {
-		t.Errorf("got %q %q", text, uuid)
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	got := metaLinesAfter(sess, 0)
+	if len(got) != 2 || got[0].text != "first job" || got[0].uuid != "m1" || got[1].text != "tick-B" {
+		t.Fatalf("from the start: %+v", got)
 	}
-	if text, _ := lastMetaPrompt("55555555-5555-4555-8555-555555555555"); text != "" {
-		t.Errorf("no transcript: %q", text)
+	// From where the first ended, only what came after.
+	after := metaLinesAfter(sess, got[0].end)
+	if len(after) != 1 || after[0].uuid != "m2" {
+		t.Errorf("after the first: %+v", after)
+	}
+	if size := transcriptSize(sess); size != after[0].end {
+		t.Errorf("size %d, end of the last line %d", size, after[0].end)
+	}
+	// A line still being written is left for next time.
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(`{"type":"user","isMeta":true,"uuid":"m3","message":{"role":"user","content":"half`)
+	f.Close()
+	if again := metaLinesAfter(sess, got[0].end); len(again) != 1 {
+		t.Errorf("a half line was read: %+v", again)
+	}
+	// An offset past the end is not this file's: read from the start.
+	if all := metaLinesAfter(sess, 1<<30); len(all) != 2 {
+		t.Errorf("a stale offset: %+v", all)
+	}
+	if got := metaLinesAfter("55555555-5555-4555-8555-555555555555", 0); got != nil {
+		t.Errorf("no transcript: %+v", got)
+	}
+	if transcriptSize("55555555-5555-4555-8555-555555555555") != 0 {
+		t.Errorf("size of no transcript")
+	}
+}
+
+// Claude runs scheduled turns one at a time and writes each one's prompt line
+// as it takes it, so a relay that reads the stream late still pairs the
+// fires with the lines in order, and does not give the first fire the newest
+// line.
+func TestSchedFiresArePairedWithTheirLinesInOrderWhateverTheLag(t *testing.T) {
+	now := time.Date(2026, 12, 22, 0, 17, 0, 0, time.Local)
+	var c sched
+	do := func(id string, in map[string]any, answer string) {
+		c.observe(schedLine("assistant", callBlock(id, "CronCreate", in)), now)
+		c.observe(schedLine("user", resBlock(id, answer)), now)
+	}
+	do("1", map[string]any{"cron": "* * * * *", "prompt": "later", "recurring": true}, "Scheduled recurring job l1 (Every minute). Next run: Dec 22 12:18am.")
+	do("2", map[string]any{"cron": "* * * * *", "prompt": "first", "recurring": false}, "Scheduled one-shot task f1 (* * * * *). Next run: Dec 22 12:18am.")
+	// Both fires have been written to the transcript by the time the relay
+	// reads the first one's end.
+	lines := []metaLine{{text: "first", uuid: "F", end: 10}, {text: "later", uuid: "L", end: 20}}
+	start := func(u string, seq uint64) {
+		c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"started","command_uuid":"`+u+`","wakeup_source":"schedule_wakeup"}`), now, seq, nil)
+	}
+	end := func(u string, read func(int64) []metaLine) {
+		c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"completed","command_uuid":"`+u+`"}`), now, 0, read)
+	}
+	start("u1", 5)
+	start("u2", 9)
+	end("u1", func(off int64) []metaLine { return lines })
+	if f := c.past[len(c.past)-1]; f.id != "f1" || f.state != "fired" || len(f.runs) != 1 || f.runs[0].UUID != "F" {
+		t.Fatalf("the first fire: %+v", c.past)
+	}
+	if c.metaOff != 10 {
+		t.Errorf("consumed up to %d, want just after the first line", c.metaOff)
+	}
+	end("u2", func(off int64) []metaLine {
+		if off != 10 {
+			t.Errorf("read from %d", off)
+		}
+		return lines[1:]
+	})
+	if r := c.jobs["l1"].runs; len(r) != 1 || r[0].UUID != "L" || r[0].Seq != 9 {
+		t.Errorf("the second fire: %+v", r)
+	}
+	if len(c.orphans) != 0 {
+		t.Errorf("orphans: %+v", c.orphans)
 	}
 }
 
@@ -469,7 +537,7 @@ func TestSchedAFireGoesToTheJobWhosePromptItRan(t *testing.T) {
 	do("2", map[string]any{"cron": "30 0 * * *", "prompt": "late", "recurring": true}, "Scheduled recurring job l1 (At 12:30 AM). Next run: Dec 22 12:30am.")
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"started","command_uuid":"u","wakeup_source":"schedule_wakeup"}`), now, 3, nil)
 	c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"completed","command_uuid":"u"}`), now, 4,
-		func() (string, string) { return "late", "L" })
+		func(int64) []metaLine { return []metaLine{{text: "late", uuid: "L", end: 5}} })
 	if len(c.jobs["l1"].runs) != 1 || len(c.jobs["e1"].runs) != 0 {
 		t.Errorf("late %+v early %+v", c.jobs["l1"].runs, c.jobs["e1"].runs)
 	}
