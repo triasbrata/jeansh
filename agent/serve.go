@@ -87,6 +87,7 @@ type server struct {
 	idleFrom   time.Time       // since when nothing holds the agent awake: the idle clock starts here or at the last activity, the later
 	sched      sched           // scheduled jobs (CronCreate, /loop, ScheduleWakeup) as the relay read them; they die with the process
 	statusSig  string          // what meta says about all this, to write it only when it changes
+	schedVer   int             // the version of s.sched last sent to the devices and written to schedules.json
 
 	// Settings a device asked Claude to change live, by request_id: applied to
 	// meta (so a restart or a wake keeps them) once Claude says success.
@@ -201,6 +202,10 @@ func cmdServe(args []string) int {
 	if err := s.openLog(); err != nil {
 		return startupFail("cannot open the event log: " + err.Error())
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, schedFile)); err == nil {
+		s.sched.load(b)
+		s.schedVer = s.sched.ver
+	}
 	stderrPath := filepath.Join(dir, "claude.err")
 	if st, err := os.Stat(stderrPath); err == nil && st.Size() > stderrKeepSize {
 		os.Remove(stderrPath)
@@ -309,6 +314,7 @@ loop:
 			}
 		}
 		s.statusLocked(false)
+		s.schedSyncLocked()
 		switch {
 		case st == "running" && s.restartPend != nil && s.sleepable() == "":
 			p := s.restartPend
@@ -550,6 +556,7 @@ func (s *server) onClaudeLine(line []byte) {
 		s.setBackgroundLocked(p.Tasks)
 	}
 	s.sched.observe(line, time.Now())
+	s.sched.lifecycle(line, time.Now(), s.seq+1, func() (string, string) { return lastMetaPrompt(s.meta.SessionID) })
 	switch p.Type {
 	case "control_response":
 		// Claude's answer to a change a device asked for: on success the
@@ -880,6 +887,17 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
+	if h.Cmd == "taskrunning" {
+		// Whether claude lists a background task as running: what a stream of
+		// its output (`taskfollow`) ends on.
+		s.mu.Lock()
+		run := s.taskRunningLocked(h.Value)
+		s.mu.Unlock()
+		b, _ := json.Marshal(map[string]any{"ok": true, "running": run})
+		conn.Write(append(b, '\n'))
+		conn.Close()
+		return
+	}
 	if h.Cmd == "idle" {
 		var r map[string]any
 		if _, never, def, err := parseIdleSetting(h.Value); err != nil {
@@ -992,6 +1010,13 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	s.mu.Unlock()
 	if len(bg) > 0 {
 		banner(map[string]any{"relay": "background", "tasks": bg})
+	}
+	// The scheduled jobs and the runs they have made.
+	s.mu.Lock()
+	sch := s.sched.snapshot(time.Now())
+	s.mu.Unlock()
+	if len(sch.Jobs) > 0 || len(sch.Past) > 0 {
+		banner(schedEvent(sch))
 	}
 	// A restart that waits for them.
 	s.mu.Lock()
@@ -1608,6 +1633,44 @@ func reasonBackground(stderr string) bool {
 func hasFlag(args []string, flag string) bool {
 	for _, a := range args {
 		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// schedEvent is the relay event that carries the schedule snapshot.
+func schedEvent(snap schedSnapshot) map[string]any {
+	return map[string]any{"relay": "schedules", "jobs": snap.Jobs, "past": snap.Past, "unmatched_runs": snap.Orphans}
+}
+
+// schedSyncLocked tells the devices and writes schedules.json when the
+// scheduled jobs (or their runs) have changed.
+func (s *server) schedSyncLocked() {
+	now := time.Now()
+	s.sched.active(now)
+	if s.sched.ver == s.schedVer {
+		return
+	}
+	s.schedVer = s.sched.ver
+	snap := s.sched.snapshot(now)
+	if b, err := json.Marshal(snap); err == nil {
+		writeFileAtomic(filepath.Join(s.dir, schedFile), append(b, '\n'))
+	}
+	s.emitRelayLocked(schedEvent(snap))
+}
+
+// taskRunningLocked: claude's last list of running background tasks names it.
+func (s *server) taskRunningLocked(id string) bool {
+	var list []struct {
+		TaskID string `json:"task_id"`
+		ID     string `json:"id"`
+	}
+	if json.Unmarshal(s.bgRaw, &list) != nil {
+		return false
+	}
+	for _, t := range list {
+		if t.TaskID == id || t.ID == id {
 			return true
 		}
 	}

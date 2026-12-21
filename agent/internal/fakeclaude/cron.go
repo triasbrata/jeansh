@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +21,13 @@ import (
 //	CRONDEL id        CronDelete
 //	CRONLIST          CronList
 //
-// Jobs are session-only, as in Claude: they go with this process.
+// Jobs are session-only, as in Claude: they go with this process. A job fires
+// when its time comes (a recurring one again every FAKE_CLAUDE_CRON_PERIOD
+// seconds, default 60), as Claude shows it: system/command_lifecycle started
+// (wakeup_source schedule_wakeup), system/init, an answer, a result,
+// command_lifecycle completed — no prompt in the stream; the prompt is in the
+// transcript as a user line with isMeta, written here to
+// $CLAUDE_CONFIG_DIR (or $HOME/.claude)/projects/-fake/<session>.jsonl.
 
 type cronJob struct {
 	id, prompt, desc string
@@ -66,12 +75,13 @@ func handleCron(f []string, result func(string)) bool {
 		cronMu.Lock()
 		cronN++
 		j := &cronJob{id: fmt.Sprintf("c%03d", cronN), prompt: name, recurring: f[0] == "CRON"}
-		j.next = time.Now().Add(time.Minute)
+		j.next = time.Now().Add(cronPeriod())
 		if !j.recurring {
 			j.next = time.Now().Add(time.Duration(secs) * time.Second)
 		}
 		cronJobs = append(cronJobs, j)
 		cronMu.Unlock()
+		go cronWatch(j)
 		in := map[string]any{"cron": "* * * * *", "recurring": j.recurring, "prompt": name}
 		call := cronCall("CronCreate", in)
 		if j.recurring {
@@ -91,8 +101,10 @@ func handleCron(f []string, result func(string)) bool {
 		useResult(call, fmt.Sprintf("Next wakeup scheduled for %s (in %ds). If you owe the user a status update this tick, write it now.", at.Format("15:04:05"), secs), nil)
 		cronMu.Lock()
 		cronN++
-		cronJobs = append(cronJobs, &cronJob{id: fmt.Sprintf("w%03d", cronN), prompt: "wake", next: at})
+		wj := &cronJob{id: fmt.Sprintf("w%03d", cronN), prompt: "wake", next: at}
+		cronJobs = append(cronJobs, wj)
 		cronMu.Unlock()
+		go cronWatch(wj)
 		result("wakeup in " + strconv.Itoa(secs))
 		return true
 	case "CRONDEL":
@@ -135,4 +147,79 @@ func handleCron(f []string, result func(string)) bool {
 		return true
 	}
 	return false
+}
+
+func cronPeriod() time.Duration {
+	if n, err := strconv.Atoi(os.Getenv("FAKE_CLAUDE_CRON_PERIOD")); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return time.Minute
+}
+
+func cronTranscript(prompt, uuid string) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home := os.Getenv("USERPROFILE") // Windows; HOME there may be an MSYS path
+		if home == "" {
+			home = os.Getenv("HOME")
+		}
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	p := filepath.Join(dir, "projects", "-fake", sid+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	b, _ := json.Marshal(map[string]any{"type": "user", "isMeta": true, "uuid": uuid,
+		"message": map[string]any{"role": "user", "content": prompt}})
+	if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		f.Write(append(b, '\n'))
+		f.Close()
+	}
+}
+
+// cronWatch fires j when its time comes, until it is cancelled.
+func cronWatch(j *cronJob) {
+	for {
+		cronMu.Lock()
+		wait := time.Until(j.next)
+		cronMu.Unlock()
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		cronMu.Lock()
+		alive := false
+		for _, x := range cronJobs {
+			alive = alive || x == j
+		}
+		if alive {
+			if j.recurring {
+				j.next = time.Now().Add(cronPeriod())
+			} else {
+				for i, x := range cronJobs {
+					if x == j {
+						cronJobs = append(cronJobs[:i], cronJobs[i+1:]...)
+						break
+					}
+				}
+			}
+		}
+		cronMu.Unlock()
+		if !alive {
+			return
+		}
+		uuid := fmt.Sprintf("fire-%d", time.Now().UnixNano())
+		bgSystem("command_lifecycle", map[string]any{"command_uuid": uuid, "state": "started", "wakeup_source": "schedule_wakeup"})
+		bgSystem("init", map[string]any{"model": "fake"})
+		time.Sleep(200 * time.Millisecond)
+		text := "ran: " + j.prompt
+		emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
+		emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid, "result": text})
+		cronTranscript(j.prompt, uuid)
+		bgSystem("command_lifecycle", map[string]any{"command_uuid": uuid, "state": "completed"})
+		if !j.recurring {
+			return
+		}
+	}
 }

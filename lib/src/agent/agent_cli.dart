@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_program.dart';
+import 'agent_schedules.dart';
 import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
@@ -135,6 +136,38 @@ class AgentCommands {
 
   /// The host's idle time and whether anyone set it.
   static String idleShow() => '$program idle';
+
+  /// The end of a background task's output, by ids alone: the helper looks
+  /// the file up in Claude's own task folder and takes no path.
+  static String taskTail(String session, String task, {int lines = 20}) =>
+      '$program tasktail --session ${agentQuote(session)}'
+      ' --task ${agentQuote(task)} --lines $lines';
+
+  /// A background task's output as it is written, ending with the task: the
+  /// helper asks the agent's relay whether it still runs. By ids alone.
+  static String taskFollow(
+    String ws,
+    String tab,
+    String session,
+    String task, {
+    int lines = 20,
+  }) =>
+      '$program taskfollow --session ${agentQuote(session)}'
+      ' --task ${agentQuote(task)} --ws ${agentQuote(ws)}'
+      ' --tab ${agentQuote(tab)} --lines $lines';
+
+  /// An agent's scheduled jobs and their runs, as its relay last wrote them.
+  static String schedules(String ws, String tab) =>
+      '$program schedules --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
+  /// A session's sub-agents, a line each, as Chat mode's listing prints them.
+  static String subAgents(String session) =>
+      '$program subagents --session ${agentQuote(session)}';
+
+  /// The conversation of one sub-agent of a session, by its file name.
+  static String subAgent(String session, String file) =>
+      '$program subagent --session ${agentQuote(session)}'
+      ' --file ${agentQuote(file)}';
 
   /// Whether a Claude session is still alive on the host.
   static String importStatus(String session) =>
@@ -313,6 +346,24 @@ class AgentCli {
       return null;
     }
   }
+
+  /// An agent's scheduled jobs, from the host (what its relay last wrote).
+  Future<AgentSchedules> schedules(String ws, String tab) async =>
+      AgentSchedules.parse(_json(await _run(AgentCommands.schedules(ws, tab))));
+
+  /// The last lines of a background task's output ('' when it has none).
+  Future<String> taskTail(String session, String task) =>
+      _run(AgentCommands.taskTail(session, task));
+
+  /// The session's sub-agents, the lines `SubAgent.allIn` reads.
+  Future<List<String>> subAgents(String session) async => const LineSplitter()
+      .convert(await _run(AgentCommands.subAgents(session)));
+
+  /// The lines of one sub-agent's transcript.
+  Future<List<String>> subAgentLines(String session, String file) async =>
+      const LineSplitter().convert(
+        await _run(AgentCommands.subAgent(session, file)),
+      );
 
   Future<void> delete(String id) async {
     _json(await _run(AgentCommands.wsDelete(id)));
