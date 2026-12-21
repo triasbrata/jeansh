@@ -1998,7 +1998,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                                     cancel: cancel,
                                   )
                             : null,
-                        openLink: _openTerminalLink,
                       ),
                     ),
                 ],
