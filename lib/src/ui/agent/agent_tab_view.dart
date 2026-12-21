@@ -982,8 +982,6 @@ class _AgentTabViewState extends State<AgentTabView> {
   KeyEventResult _onEnterKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || !_focus.hasFocus) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    final hist = _historyKey(event, key);
-    if (hist != null) return hist;
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
