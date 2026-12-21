@@ -1989,15 +1989,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         active: e.key == current,
                         hostId: widget.session.host.id,
                         hostName: widget.session.host.displayName,
-                        upload: widget.session.canUploadFiles
-                            ? (file, {onProgress, cancel}) =>
-                                  widget.session.uploadToTmp(
-                                    localPath: file.path,
-                                    fileName: file.name,
-                                    onProgress: onProgress,
-                                    cancel: cancel,
-                                  )
-                            : null,
+                        upload: null,
                         openLink: _openTerminalLink,
                       ),
                     ),
