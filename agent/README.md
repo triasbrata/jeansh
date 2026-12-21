@@ -125,6 +125,21 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
 
+Background work (#574). Claude prints `system` events for what it runs in the background
+(`task_started`, `task_progress`, `task_updated`, `task_notification`, and
+`background_tasks_changed` with the whole list of what still runs); a sub-agent's own
+events carry `parent_tool_use_id`. They are logged like any event. The relay keeps the last
+`background_tasks_changed` list (cleared when claude exits or starts), and a client that
+attaches is told it once after `live`, as `{"seq":0,"ev":{"relay":"background","tasks":[…]}}`,
+unless the list is empty, so a replay that began after a task did still knows it runs. A
+device may stop one task with the control request `stop_task` and a `task_id` (letters,
+digits, `_`, `-`, at most 64; anything else gets `rejected`); Claude answers `success` (measured on 2.1.353 even for
+a task id it does not have), and an error answer would change nothing either. An agent with tasks running is
+not idle (`sleep` says "background tasks are running"): closing claude would kill them. A turn
+Claude starts by itself, when a task ends (`system`/`init` … `result` with `origin.kind`
+`task-notification`, no user message before it), counts as a turn from its first `init` or
+top-level `assistant` event until its `result`, so it is not slept in the middle either.
+
 Every client has a bounded queue (16384 lines / 16 MiB; a lone bigger line is still accepted). One that does not read is
 sent `dropped` and disconnected — it never delays Claude or the others — and
 reattaches with `--from <last seq + 1>`.

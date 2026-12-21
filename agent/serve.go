@@ -78,10 +78,12 @@ type server struct {
 	// down or gone), waking (child coming back) or exited.
 	state      string
 	childAlive bool
-	turnActive bool      // a user message went in and no result has come yet
-	lastActive time.Time // last input or output
-	sleepReq   bool      // the child is being closed to sleep, not to exit
-	queue      [][]byte  // user messages held while the child sleeps or wakes
+	turnActive bool            // a turn is running: from a user message, or one claude began itself (a task notification); until its result
+	bgRunning  int             // tasks claude last listed as running (background_tasks_changed); none can outlive its process
+	bgRaw      json.RawMessage // that last list, for a device that attaches later
+	lastActive time.Time       // last input or output
+	sleepReq   bool            // the child is being closed to sleep, not to exit
+	queue      [][]byte        // user messages held while the child sleeps or wakes
 	idle       time.Duration
 
 	// Settings a device asked Claude to change live, by request_id: applied to
@@ -104,6 +106,7 @@ var (
 	permModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
 	// aliases and ids; no shell ever sees it, but a value that reaches a flag
 	// stays plain
+	taskIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
 	effortOK = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 )
@@ -382,6 +385,7 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	s.pending = map[string]struct{}{}
 	s.reqs = map[string]settingReq{}
+	s.bgRunning, s.bgRaw = 0, nil
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
 	writeMeta(s.dir, m)
@@ -423,6 +427,8 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
+		// Its tasks go with the process.
+		s.bgRunning, s.bgRaw = 0, nil
 		s.childAlive = false
 		if s.sleepReq && !s.stopping.Load() {
 			// closed on purpose: the relay keeps the agent's place
@@ -472,8 +478,11 @@ type evProbe struct {
 	Type      string `json:"type"`
 	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
-	RequestID string `json:"request_id"`
-	Request   struct {
+	// A sub-agent's own events carry the tool_use that started it.
+	ParentToolUseID string          `json:"parent_tool_use_id"`
+	Tasks           json.RawMessage `json:"tasks"`
+	RequestID       string          `json:"request_id"`
+	Request         struct {
 		Subtype string `json:"subtype"`
 	} `json:"request"`
 	Response struct {
@@ -496,6 +505,17 @@ func (s *server) onClaudeLine(line []byte) {
 	s.lastActive = time.Now()
 	if p.Type == "result" {
 		s.turnActive = false
+	}
+	// A turn claude starts by itself, as when a background task ends and
+	// its notification wakes it, opens with `init` and its first answer: the
+	// agent is busy from then until the result, whoever began it. A
+	// sub-agent's lines come after the turn that started it, so they say
+	// nothing about the turn.
+	if (p.Type == "system" && p.Subtype == "init") || (p.Type == "assistant" && p.ParentToolUseID == "") {
+		s.turnActive = true
+	}
+	if p.Type == "system" && p.Subtype == "background_tasks_changed" {
+		s.setBackgroundLocked(p.Tasks)
 	}
 	switch p.Type {
 	case "control_response":
@@ -547,6 +567,23 @@ func (s *server) onClaudeLine(line []byte) {
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
 	}
 	s.mu.Unlock()
+}
+
+// setBackgroundLocked keeps claude's last list of running background tasks
+// (a `background_tasks_changed` event: the whole list each time, empty when
+// none run): how many, for sleep, and the list itself, for a device that
+// attaches after the event was logged.
+func (s *server) setBackgroundLocked(raw json.RawMessage) {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		list = nil
+	}
+	s.bgRunning = len(list)
+	if len(list) == 0 {
+		s.bgRaw = nil
+		return
+	}
+	s.bgRaw = append(json.RawMessage(nil), raw...)
 }
 
 // ---- event log -------------------------------------------------------------
@@ -886,6 +923,14 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 		}
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
+	// What runs in the background now, for a device whose replay began after
+	// the task did: the last list wins over whatever the replay said.
+	s.mu.Lock()
+	bg := s.bgRaw
+	s.mu.Unlock()
+	if len(bg) > 0 {
+		banner(map[string]any{"relay": "background", "tasks": bg})
+	}
 	if w.Flush() != nil {
 		return
 	}
@@ -946,6 +991,7 @@ func (s *server) handleInput(c *client, line []byte) {
 			Mode     string         `json:"mode"`
 			Model    string         `json:"model"`
 			Settings map[string]any `json:"settings"`
+			TaskID   string         `json:"task_id"`
 		} `json:"request"`
 		Response struct {
 			RequestID string `json:"request_id"`
@@ -982,7 +1028,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		s.userInput(c, line)
 		return
 	case "control_request":
-		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings)
+		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":
 		s.restartWith(c, p.PermissionMode)
@@ -1050,7 +1096,7 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 // permission mode, the model or the effort. Anything
 // else, and anything with a value that is not plain, is refused. The change
 // is kept in meta when Claude answers success (see onClaudeLine).
-func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any) {
+func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any, taskID string) {
 	reject := func(why string) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
 	}
@@ -1084,6 +1130,14 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "effort", lv
+	case "stop_task":
+		// Stops one background task (a shell, a monitor, a sub-agent) of this
+		// session. Claude answers success or an error; a task that has already
+		// ended is its error to give, and harmless.
+		if !taskIDRe.MatchString(taskID) {
+			reject("not a task id")
+			return
+		}
 	default:
 		reject("this control request is not forwarded")
 		return
@@ -1208,6 +1262,9 @@ func (s *server) sleepable() string {
 		return "a permission ask is pending"
 	case s.turnActive:
 		return "a turn is in progress"
+	case s.bgRunning > 0:
+		// Closing claude would kill them.
+		return "background tasks are running"
 	}
 	return ""
 }
