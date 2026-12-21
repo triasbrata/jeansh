@@ -21,6 +21,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
+import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -99,6 +101,7 @@ Widget _view(
   Future<String> Function(String command)? run,
   Future<List<({String path, String name})>> Function()? pickFiles,
   Future<({String path, String name})?> Function()? clipboardPicture,
+  Widget Function(BuildContext, AgentTabContext)? terminal,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -126,6 +129,7 @@ Widget _view(
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
         ),
+        terminal: terminal,
       ),
     ),
   );
@@ -1810,6 +1814,100 @@ void main() {
       await type(tester, 'q');
       expect(text(tester), '');
       chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with the terminal focused, "ls" reaches the terminal and the '
+        'composer stays empty and unfocused', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final typed = <String>[];
+      final out = StreamController<Uint8List>();
+      addTearDown(out.close);
+      await tester.pumpWidget(
+        _view(
+          chat,
+          terminal: (context, t) => SizedBox(
+            height: 250,
+            child: AgentTerminalView(
+              name: 'ade_w_svc_1',
+              folder: '/srv/svc',
+              open: (command, cols, rows) async => (
+                output: out.stream,
+                write: (Uint8List d) => typed.add(utf8.decode(d)),
+                close: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byType(AgentTerminalView));
+      await tester.pump(const Duration(milliseconds: 200));
+      for (final ch in ['l', 's']) {
+        final key = LogicalKeyboardKey(ch.codeUnitAt(0));
+        await tester.sendKeyDownEvent(key, character: ch);
+        await tester.sendKeyUpEvent(key);
+        await tester.pump();
+      }
+      tester.testTextInput.enterText('ls');
+      await tester.pump();
+      expect(typed.join(), contains('ls'), reason: 'it reached the pty');
+      expect(text(tester), '', reason: 'the composer took nothing');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with no composer a key is not taken: the sign-in card, a '
+        'held session', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(find.byType(EditableText).first, '/login');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final before = tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text;
+      await type(tester, 'x');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text,
+        before,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+
+      final wire = _Wire();
+      final held = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        reconnectDelay: const Duration(days: 1),
+        hold: const BackgroundHold(session: 's1'),
+      );
+      await held.connect();
+      await tester.pumpWidget(_view(held));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(EditableText), findsNothing);
+      await type(tester, 'y');
+      expect(find.byType(EditableText), findsNothing);
+      held.dispose();
       await tester.pumpWidget(const SizedBox());
     });
 
