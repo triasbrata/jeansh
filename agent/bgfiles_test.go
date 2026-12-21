@@ -230,3 +230,32 @@ func TestSubAgentFilesNeverFollowALink(t *testing.T) {
 		t.Errorf("a linked folder was listed: %q", out)
 	}
 }
+
+// A shell task's output file, as the fake claude writes it where Claude Code
+// does, is what the helper's tasktail reads: while the task runs and after.
+func TestTaskTailReadsWhatTheFakeWritesForARunningAndAFinishedTask(t *testing.T) {
+	r, _ := taskRig(t)
+	session := r.start("w", "t")
+	a := r.attach("A")
+	a.user("BG 3 slow job")
+	a.mustWait("started", resultText("started slow job"))
+	a.mustWait("listed", changedTo(1))
+
+	out, code := r.run(nil, "tasktail", "--session", session, "--task", "t1", "--lines", "3")
+	if code != 0 || out != "slow job line 28\nslow job line 29\nslow job line 30" {
+		t.Errorf("while running: %d %q", code, out)
+	}
+	note := a.mustWait("notification", subtypeIs("task_notification"))
+	file, _ := note.Ev["output_file"].(string)
+	if !strings.HasSuffix(file, filepath.Join(session, "tasks", "t1.output")) {
+		t.Errorf("the notification names %q", file)
+	}
+	out, _ = r.run(nil, "tasktail", "--session", session, "--task", "t1", "--lines", "2")
+	if out != "slow job line 30\nslow job finished" {
+		t.Errorf("after it ended: %q", out)
+	}
+	// A task nobody started has no such file.
+	if out, _ := r.run(nil, "tasktail", "--session", session, "--task", "t2"); out != "" {
+		t.Errorf("a task nobody started: %q", out)
+	}
+}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -21,6 +23,12 @@ import (
 //	               call of its own and ends after secs seconds
 //	SUBSUB secs d  like SUB, and the sub-agent starts a sub-agent of its own
 //
+// A shell task also has an output file, where Claude Code keeps it:
+// <CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output,
+// with 30 lines `<name> line N` when it starts and `<name> finished` (or
+// `<name> stopped`) when it ends, so the tail of a running task and of a
+// finished one differ.
+//
 // A control request stop_task ends a task as killed, as Claude Code does, and
 // answers an error for a task that is not running.
 
@@ -28,6 +36,30 @@ type bgTask struct {
 	id, runID, tool, desc, kind, subtype string
 	start                                time.Time
 	stop                                 chan struct{}
+	out                                  string // its output file, shells only
+}
+
+func bgOutPath(id string) string {
+	root := os.Getenv("CLAUDE_CODE_TMPDIR")
+	if root == "" {
+		root = "/tmp"
+	}
+	return filepath.Join(root, fmt.Sprintf("claude-%d", os.Getuid()), "-fake-project", sid, "tasks", id+".output")
+}
+
+func bgWrite(t *bgTask, text string, appendTo bool) {
+	if t.out == "" {
+		return
+	}
+	flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if appendTo {
+		flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	}
+	os.MkdirAll(filepath.Dir(t.out), 0o700)
+	if f, err := os.OpenFile(t.out, flag, 0o600); err == nil {
+		f.WriteString(text)
+		f.Close()
+	}
 }
 
 var (
@@ -62,6 +94,14 @@ func bgBegin(kind, desc, subtype, tool string) *bgTask {
 	bgCount++
 	t := &bgTask{id: fmt.Sprintf("t%d", bgCount), runID: fmt.Sprintf("run-%d", bgCount), tool: tool,
 		desc: desc, kind: kind, subtype: subtype, start: time.Now(), stop: make(chan struct{})}
+	if kind == "local_bash" {
+		t.out = bgOutPath(t.id)
+		var b string
+		for i := 1; i <= 30; i++ {
+			b += fmt.Sprintf("%s line %d\n", desc, i)
+		}
+		bgWrite(t, b, false)
+	}
 	bgTasks = append(bgTasks, t)
 	bgChanged()
 	bgMu.Unlock()
@@ -96,11 +136,12 @@ func bgEnd(t *bgTask, status, summary string) bool {
 	if status == "killed" {
 		note = "stopped"
 	}
+	bgWrite(t, t.desc+" "+map[bool]string{true: "stopped", false: "finished"}[status == "killed"]+"\n", true)
 	ms := time.Since(t.start).Milliseconds()
 	bgSystem("task_updated", map[string]any{"task_id": t.id, "run_id": t.runID,
 		"patch": map[string]any{"status": status, "end_time": time.Now().UnixMilli()}})
 	n := map[string]any{"task_id": t.id, "run_id": t.runID, "tool_use_id": t.tool, "status": note,
-		"output_file": "/tmp/fake/" + t.id + ".output", "summary": summary, "duration_ms": ms}
+		"output_file": bgOutFile(t), "summary": summary, "duration_ms": ms}
 	if t.kind == "local_agent" {
 		n["usage"] = map[string]any{"total_tokens": 1234, "tool_uses": 1, "duration_ms": ms}
 	}
@@ -215,4 +256,13 @@ func handleBG(f []string, result func(string)) bool {
 		return true
 	}
 	return false
+}
+
+// bgOutFile is the path a notification names: the real file for a shell, a
+// made-up one for a sub-agent, which keeps its record elsewhere.
+func bgOutFile(t *bgTask) string {
+	if t.out != "" {
+		return t.out
+	}
+	return "/tmp/fake/" + t.id + ".output"
 }
