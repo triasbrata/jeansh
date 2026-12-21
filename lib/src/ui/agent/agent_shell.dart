@@ -21,6 +21,7 @@ import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../agent_window.dart' show OtherDevicesInfo;
 import '../chat_page.dart' show FolderPicker;
+import '../ctrl_click.dart' show LinkCandidate, LinkKind;
 import '../toast.dart';
 import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
@@ -31,7 +32,8 @@ import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
-import '../../files/file_browser.dart' show FileBrowser, RemoteEntryKind;
+import '../../files/file_browser.dart'
+    show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
 import '../../files/local_file_browser.dart' show windowsLocalBrowser;
 import '../file_editor_page.dart' show FileEditorPage;
 
@@ -314,6 +316,45 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       }
       _activeFile = path;
     });
+  }
+
+  /// A path a terminal printed, opened with a Ctrl+tap or its menu: a file
+  /// opens in full, as one picked in the files panel does. A relative path
+  /// starts from the project's folder. Web addresses are the terminal's own.
+  Future<void> _openTerminalLink(
+    AgentProject project,
+    LinkCandidate link, {
+    List<String> longer = const [],
+  }) async {
+    final browser = _browser;
+    if (browser == null) return;
+    final target = link.target;
+    try {
+      final path = RemotePath.normalize(
+        target.startsWith('/') || target.startsWith('~')
+            ? RemotePath.resolve(
+                target,
+                target.startsWith('/') ? '/' : await browser.resolveHome(),
+              )
+            : RemotePath.join(project.path, target),
+      );
+      final kind = await browser.stat(path);
+      if (!mounted) return;
+      switch (kind) {
+        case RemoteEntryKind.file:
+          _openFull(path, null);
+        case null:
+          // A bare name only counted if it was there.
+          if (link.kind == LinkKind.name) return;
+          showToast(context, 'Not found: $path', type: TuiToastType.error);
+        default:
+          showToast(context, 'Not a file: $path', type: TuiToastType.error);
+      }
+    } on FileBrowserException catch (error) {
+      if (mounted) {
+        showToast(context, error.message, type: TuiToastType.error);
+      }
+    }
   }
 
   Widget _editorFor(
@@ -1945,6 +1986,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                             widget.terminalRun == null,
                         folded: size == AgentTerminalSize.folded,
                         folderMissing: _missing(e.value.project),
+                        active: e.key == current,
+                        hostId: widget.session.host.id,
+                        hostName: widget.session.host.displayName,
+                        upload: widget.session.canUploadFiles
+                            ? (file, {onProgress, cancel}) =>
+                                  widget.session.uploadToTmp(
+                                    localPath: file.path,
+                                    fileName: file.name,
+                                    onProgress: onProgress,
+                                    cancel: cancel,
+                                  )
+                            : null,
+                        openLink: _openTerminalLink,
                       ),
                     ),
                 ],
