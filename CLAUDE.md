@@ -27,11 +27,9 @@ the user has tried it.
    repository has no git hooks, and `core.hooksPath` stays unset.
 2. Land it on `main` through a pull request, never by pushing to `main` directly. The user asked for this on
    2026-09-22 ("jangan langsung push ke main, tapi merge saja mr-nya").
-   - Push the branch and open the pull request with the collaborator account's token the coordinator holds,
-     not the owner's.
+   - Push the branch and open the pull request (the owner's account is fine; the user dropped the
+     collaborator-token rule on 2026-12-22, "di hapus sjaa tidak masalah").
    - Wait for its `check` to go green, then merge it.
-   - The owner's credentials do the merge, since the collaborator is no admin and cannot approve its own
-     pull request.
    - A merge is a push to `main`, so what follows below about releases is unchanged.
 
    Releases come in batches, as
