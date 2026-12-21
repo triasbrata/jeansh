@@ -8139,7 +8139,11 @@ touch '${done.path}'
         'Ctrl+click to open ./file.txt',
       );
       await tester.pump(const Duration(seconds: 1));
-      expect(find.textContaining('link target'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('file-tab-$adeHome/work/alpha/file.txt')),
+        findsOneWidget,
+        reason: 'the file tab of ./file.txt, resolved from the project folder',
+      );
     }),
   );
 
