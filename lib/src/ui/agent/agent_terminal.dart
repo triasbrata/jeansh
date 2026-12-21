@@ -133,7 +133,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     upload: widget.upload,
     openPath: widget.openPath,
     onChanged: () => setState(() {}),
-    grabsFocus: false,
+    grabsFocus: true,
   );
 
   /// Raw bytes to the pty, as typed; nothing while it is not open.
