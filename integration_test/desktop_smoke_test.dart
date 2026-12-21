@@ -746,6 +746,7 @@ Future<void> _drag(
   String path,
   Directory dir, {
   List<String> more = const [],
+  Offset? onto,
 }) async {
   if (Platform.isMacOS) {
     await _dragMac(tester, path, dir, more: more);
@@ -785,13 +786,25 @@ Future<void> _drag(
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await xdo(['mousemove', '100', '810']);
     await xdo(['mousedown', '1']);
+    // [onto] is a point of Jeansh's view, as the widgets know it; the X pointer
+    // is moved to where that is on the display.
+    var target = (640, 400);
+    if (onto != null) {
+      final window = await _windowRect();
+      final ratio = tester.view.devicePixelRatio;
+      final frame = (window.width - tester.view.physicalSize.width) / 2;
+      target = (
+        (window.left + frame + onto.dx * ratio).round(),
+        (window.top + frame + onto.dy * ratio).round(),
+      );
+    }
     for (final (x, y) in [
       (110, 805),
       (130, 790),
       (300, 650),
       (500, 500),
-      (640, 400),
-      (645, 405),
+      target,
+      (target.$1 + 5, target.$2 + 5),
     ]) {
       await xdo(['mousemove', '$x', '$y']);
       await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -7778,6 +7791,431 @@ touch '${done.path}'
         // Unset before the test ends: the framework checks it.
         binding.shouldPropagateDevicePointerEvents = false;
       }
+    },
+  );
+
+  // ---- #573: the terminal under an agent is the main terminal's pane ----------
+  // Real X input (xdotool) and the clipboard (xclip) as in the Local shell
+  // tests, on the job's own sshd with tmux: the ADE dock's terminal must have
+  // the menu, links, drops, pictures and focus rules the main terminal has.
+
+  /// The project's terminal, once its shell has drawn a prompt.
+  Future<TerminalView> adeTerm(WidgetTester tester) async {
+    await _until(
+      tester,
+      () => find.byType(TerminalView).evaluate().isNotEmpty,
+      'the terminal',
+    );
+    final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+    await _until(
+      tester,
+      () => _text(view).join('\n').trim().isNotEmpty,
+      'the terminal to show a prompt',
+      timeout: const Duration(seconds: 40),
+    );
+    return view;
+  }
+
+  Offset adeCell(WidgetTester tester, int col, int row) {
+    final render = tester
+        .state<TerminalViewState>(find.byType(TerminalView).first)
+        .renderTerminal;
+    return render.localToGlobal(
+      render.getOffset(CellOffset(col, row)) +
+          Offset(render.cellSize.width / 2, render.lineHeight / 2),
+    );
+  }
+
+  /// The row whose text starts with [start]: what a command printed, not the
+  /// command line that asked for it.
+  int adeRow(TerminalView view, String start) {
+    final lines = view.terminal.buffer.lines;
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].getText().startsWith(start)) return i;
+    }
+    return -1;
+  }
+
+  Future<int> adePrinted(
+    WidgetTester tester,
+    TerminalView view,
+    String command,
+    String start,
+  ) async {
+    _run(view, command);
+    var row = -1;
+    await _until(tester, () {
+      row = adeRow(view, start);
+      return row >= 0;
+    }, 'the terminal to print "$start"');
+    return row;
+  }
+
+  /// Real pointer events for the length of [body]: the binding checks the
+  /// flag is back off when the test ends, so it is put back here.
+  Future<T> adeRealPointer<T>(Future<T> Function() body) async {
+    final binding = IntegrationTestWidgetsFlutterBinding.instance;
+    binding.shouldPropagateDevicePointerEvents = true;
+    try {
+      return await body();
+    } finally {
+      binding.shouldPropagateDevicePointerEvents = false;
+    }
+  }
+
+  // 1. Menu.
+  _test(
+    'agent mode: ade terminal menu: a double-click copies a word, a '
+    'right-click opens Copy, Paste and Select all, a left click opens none, '
+    'and a program reading the mouse does not take the menu away',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final view = await adeTerm(tester);
+      final row = await adePrinted(
+        tester,
+        view,
+        'echo menuwordqx',
+        'menuwordqx',
+      );
+      final word = adeCell(tester, 3, row);
+      shownToasts.clear();
+
+      // Negative: a plain left click opens no menu.
+      await _osMouse(tester, ['move ${word.dx} ${word.dy}', 'down', 'up']);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(_label('Select all'), findsNothing, reason: 'a left click');
+      expect(_label('Paste'), findsNothing, reason: 'a left click');
+
+      // A real double-click on the word copies it, and says so.
+      await Clipboard.setData(const ClipboardData(text: 'SENTINEL'));
+      await _osMouse(tester, ['move ${word.dx} ${word.dy}', 'dclick']);
+      await _until(
+        tester,
+        () => shownToasts.contains('Copied'),
+        'the double-click to say Copied',
+      );
+      expect(
+        (await Clipboard.getData(Clipboard.kTextPlain))?.text,
+        'menuwordqx',
+        reason: 'the double-clicked word',
+      );
+
+      await adeRealPointer(() async {
+        // A right-click: Copy (a selection is held), Paste and Select all.
+        await _realRightClick(tester, word);
+        await _until(
+          tester,
+          () => _label('Select all').evaluate().isNotEmpty,
+          'the menu to offer Select all',
+        );
+        expect(_label('Copy'), findsWidgets);
+        expect(_label('Paste'), findsWidgets);
+        // Select all, then Copy: the whole screen is on the clipboard.
+        await _pick(tester, 'Select all');
+        await tester.pump(const Duration(milliseconds: 600));
+        await _realRightClick(tester, word);
+        await _pick(tester, 'Copy');
+        await _until(
+          tester,
+          () => shownToasts.where((m) => m == 'Copied').length >= 2,
+          'Copy to say Copied',
+        );
+        final screen = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+        expect(screen, contains('menuwordqx'));
+        expect(screen, contains('echo menuwordqx'), reason: 'the whole screen');
+
+        // Paste types the clipboard into the pty, never ending it with Enter.
+        await Clipboard.setData(const ClipboardData(text: 'pastedbymenu'));
+        await _realRightClick(tester, word);
+        await _pick(tester, 'Paste');
+        await _until(
+          tester,
+          () =>
+              adeRow(view, r'$ pastedbymenu') >= 0 ||
+              _text(view).any((l) => l.endsWith('pastedbymenu')),
+          'the pasted text at the prompt',
+        );
+        view.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+
+        // A program that reads the mouse: the menu still opens.
+        _run(
+          view,
+          "sh -c \"printf '\\033[?1000h\\033[?1006h'; sleep 25; "
+          "printf '\\033[?1000l'\"",
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await _realRightClick(tester, word);
+        await _until(
+          tester,
+          () => _label('Paste').evaluate().isNotEmpty,
+          'the menu over a program reading the mouse',
+        );
+        await _escape(tester);
+        view.terminal.keyInput(TerminalKey.keyC, ctrl: true);
+      });
+    },
+  );
+
+  // 2. Link.
+  _test(
+    'agent mode: ade terminal link: Ctrl+click opens a URL in the browser '
+    'and ./file.txt in a file tab, a plain click opens nothing, and a '
+    'folder or a missing file says so',
+    skip: !Platform.isLinux || Platform.environment['CI'] != 'true'
+        ? 'the stand-in browser is registered through XDG mime handlers, '
+              'on CI'
+        : adeSkip,
+    (tester) async {
+      final data = Platform.environment['XDG_DATA_HOME']!;
+      final opened = File('$data/e2e-opened-links-ade');
+      if (opened.existsSync()) opened.deleteSync();
+      final browser = File('$data/e2e-browser-ade')
+        ..writeAsStringSync(
+          '#!/bin/sh\nprintf "%s\\n" "\$1" >> \'${opened.path}\'\n',
+        );
+      Process.runSync('chmod', ['755', browser.path]);
+      Directory('$data/applications').createSync(recursive: true);
+      File('$data/applications/e2e-browser-ade.desktop').writeAsStringSync(
+        '[Desktop Entry]\nType=Application\nName=e2e browser\nNoDisplay=true\n'
+        'Exec=${browser.path} %u\n'
+        'MimeType=x-scheme-handler/http;x-scheme-handler/https;\n',
+      );
+      File('$data/applications/mimeapps.list').writeAsStringSync(
+        '[Default Applications]\n'
+        'x-scheme-handler/http=e2e-browser-ade.desktop\n'
+        'x-scheme-handler/https=e2e-browser-ade.desktop\n',
+      );
+      const url = 'https://example.invalid/e2e-ade-link';
+      await adeStart(
+        tester,
+        prep:
+            "cd $adeHome/work/alpha && echo 'link target' > file.txt && "
+            'mkdir -p adir',
+      );
+      final view = await adeTerm(tester);
+      Future<void> clickWith(Offset at, LogicalKeyboardKey? key) async {
+        if (key != null) await tester.sendKeyDownEvent(key);
+        await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+        if (key != null) await tester.sendKeyUpEvent(key);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      final urlRow = await adePrinted(tester, view, 'echo $url', url);
+      final fileRow = await adePrinted(
+        tester,
+        view,
+        'echo ./file.txt',
+        './file',
+      );
+      final dirRow = await adePrinted(tester, view, 'echo ./adir', './adir');
+      final goneRow = await adePrinted(
+        tester,
+        view,
+        'echo ./nope.txt',
+        './nope',
+      );
+
+      // Negative: a plain click on each opens nothing and says nothing.
+      shownToasts.clear();
+      await clickWith(adeCell(tester, 6, urlRow), null);
+      await clickWith(adeCell(tester, 4, fileRow), null);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(opened.existsSync(), isFalse, reason: 'a plain click opened it');
+      expect(find.byType(FileEditorPage), findsNothing);
+
+      // Ctrl+click on the URL hands it to the browser.
+      await clickWith(adeCell(tester, 6, urlRow), _linkKey);
+      await _until(
+        tester,
+        () => opened.existsSync() && opened.readAsStringSync().contains(url),
+        'Ctrl+click to hand the URL to the browser',
+      );
+      // On the file: a file tab with its text.
+      await clickWith(adeCell(tester, 4, fileRow), _linkKey);
+      await _until(
+        tester,
+        () => find.byType(FileEditorPage).evaluate().isNotEmpty,
+        'Ctrl+click to open ./file.txt',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('link target'), findsWidgets);
+      // Back to the conversation and the terminal.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeKeys(tester, LogicalKeyboardKey.keyW);
+      await tester.pump(const Duration(seconds: 1));
+
+      // A folder and a missing file: a toast each.
+      await clickWith(adeCell(tester, 4, dirRow), _linkKey);
+      await _until(
+        tester,
+        () => shownToasts.any((m) => m.startsWith('Not a file')),
+        'a toast for a folder',
+      );
+      await clickWith(adeCell(tester, 4, goneRow), _linkKey);
+      await _until(
+        tester,
+        () => shownToasts.any((m) => m.startsWith('Not found')),
+        'a toast for a missing file',
+      );
+    },
+  );
+
+  // 3. Drop and picture paste.
+  _test(
+    'agent mode: ade terminal drop: a dropped file is uploaded to /tmp and '
+    'its path typed, so is a pasted picture, a folder is refused, and a '
+    'folded dock takes nothing',
+    skip: !Platform.isLinux || Platform.environment['CI'] != 'true'
+        ? "a real X drag, on CI's own display"
+        : adeSkip,
+    (tester) async {
+      final dir = _scratch();
+      final file = File('${dir.path}/e2e-ade-drop.txt')
+        ..writeAsStringSync('dropped into the ade terminal\n');
+      final folder = Directory('${dir.path}/a folder')..createSync();
+      await adeStart(tester);
+      final view = await adeTerm(tester);
+      final over = tester.getCenter(find.byType(TerminalView).first);
+
+      // Positive: the file goes to /tmp of the host and its path is typed.
+      await _drag(tester, file.path, dir, onto: over);
+      await _until(
+        tester,
+        () =>
+            _text(view)
+                .any((l) => l.contains('/tmp/') && l.contains('e2e-ade-drop')),
+        'the uploaded path at the prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(
+        await adeSh('cat /tmp/*e2e-ade-drop.txt'),
+        'dropped into the ade terminal',
+        reason: 'the file on the host',
+      );
+      view.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+
+      // Positive: Ctrl+V of a picture does the same.
+      final png = base64.decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAj'
+        'CB0C8AAAAASUVORK5CYII=',
+      );
+      final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
+      await _putPicture(picture.path);
+      await _paste(tester);
+      await _until(
+        tester,
+        () =>
+            _text(view)
+                .any((l) => RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(l)),
+        'the pasted picture\'s path at the prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(
+        await adeSh('ls /tmp/ | grep -c "pasted-.*png"'),
+        isNot('0'),
+        reason: 'the picture on the host',
+      );
+      view.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+
+      // Negative: a folder is refused with a toast and nothing is typed.
+      shownToasts.clear();
+      final before = _text(view).join('\n');
+      await _drag(tester, folder.path, dir, onto: over);
+      await _until(
+        tester,
+        () =>
+            shownToasts.any((m) => m.startsWith('A folder cannot be uploaded')),
+        'the folder refusal',
+      );
+      expect(
+        _text(view).join('\n').length,
+        before.length,
+        reason: 'something was typed for the folder',
+      );
+
+      // Negative: with the dock folded the drop goes nowhere.
+      await adeKeys(tester, LogicalKeyboardKey.keyJ);
+      expect(find.byType(TerminalView), findsNothing);
+      shownToasts.clear();
+      final late = File('${dir.path}/e2e-ade-folded.txt')
+        ..writeAsStringSync('x');
+      await _drag(tester, late.path, dir);
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(
+        await adeSh('ls /tmp/ | grep -c e2e-ade-folded; true'),
+        '0',
+        reason: 'a drop on a folded dock was uploaded',
+      );
+      expect(
+        shownToasts.where((m) => m.startsWith('Uploaded')),
+        isEmpty,
+        reason: 'a drop on a folded dock said it uploaded',
+      );
+    },
+  );
+
+  // 4. Focus.
+  _test(
+    'agent mode: ade terminal focus: a click on the terminal types into it, '
+    'and with the composer focused folding the dock or the window coming '
+    'back leaves the typing in the composer',
+    skip: !Platform.isLinux || Platform.environment['CI'] != 'true'
+        ? "real X keys, on CI's own display"
+        : adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final view = await adeTerm(tester);
+      final composer = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      String composerText() => tester
+          .widget<EditableText>(
+            find.descendant(of: composer, matching: find.byType(EditableText)),
+          )
+          .controller
+          .text;
+
+      // Positive: a click on the terminal, then the keys go to the pty.
+      final at = tester.getCenter(find.byType(TerminalView).first);
+      await _osMouse(tester, ['move ${at.dx} ${at.dy}', 'down', 'up']);
+      await tester.pump(const Duration(milliseconds: 500));
+      await _xType(tester, 'zzterm', enter: false);
+      await _until(
+        tester,
+        () => _text(view).any((l) => l.contains('zzterm')),
+        'the typing to reach the pty',
+      );
+      expect(composerText(), isNot(contains('zzterm')));
+      view.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+
+      // Negative: with the composer focused the typing stays there, through
+      // a fold and an unfold and a window that lost focus and came back.
+      await tester.tap(
+        find.descendant(of: composer, matching: find.byType(EditableText)),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await _xType(tester, 'inone', enter: false);
+      expect(composerText(), contains('inone'));
+      await adeKeys(tester, LogicalKeyboardKey.keyJ);
+      await adeKeys(tester, LogicalKeyboardKey.keyJ);
+      await tester.pump(const Duration(seconds: 1));
+      await _xType(tester, 'intwo', enter: false);
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 300));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 600));
+      await _xType(tester, 'inthree', enter: false);
+      expect(composerText(), contains('inone'));
+      expect(composerText(), contains('intwo'));
+      expect(composerText(), contains('inthree'), reason: 'after resuming');
+      expect(
+        _text(view).any((l) => l.contains('intwo') || l.contains('inthree')),
+        isFalse,
+        reason: 'typing meant for the composer reached the pty',
+      );
     },
   );
 
