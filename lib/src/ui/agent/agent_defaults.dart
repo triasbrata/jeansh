@@ -7,7 +7,7 @@ import '../../telemetry/app_log.dart' show appLog;
 import '../composer_chips.dart' show composerModes;
 
 /// What a new agent starts with when the launcher is not told otherwise: the
-/// model and the permission mode, set in Settings › New agents and kept on
+/// model and the permission mode, set in Settings › Agents and kept on
 /// this device. [permission] is a `--permission-mode` flag, `default` being
 /// Manual.
 class AgentDefaults extends ValueNotifier<({String model, String permission})> {

@@ -104,7 +104,7 @@ final List<SettingsSection> settingsSections = [
   ),
   const SettingsSection(
     id: 'agents',
-    title: 'New agents',
+    title: 'Agents',
     summary: 'Default model and permissions',
   ),
   SettingsSection(

@@ -29,7 +29,7 @@ void main() {
     await agentDefaults.setIdle('15m');
   });
 
-  testWidgets('New agents is a section with the model and the permission '
+  testWidgets('Agents is a section with the model and the permission '
       'mode, each as saved', (tester) async {
     SharedPreferences.setMockInitialValues({
       'sshbox.agent.defaultModel': 'sonnet',
@@ -40,7 +40,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(TuiSideList),
-        matching: find.text('New agents'),
+        matching: find.text('Agents'),
       ),
       findsOneWidget,
     );

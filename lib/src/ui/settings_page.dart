@@ -2966,7 +2966,7 @@ class _ChatSection extends StatelessWidget {
   );
 }
 
-/// Settings › New agents: what the launcher's new agent starts with.
+/// Settings › Agents: what the launcher's new agent starts with.
 class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 

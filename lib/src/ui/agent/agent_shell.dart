@@ -1297,7 +1297,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 const SizedBox(height: 8),
                 TuiText(
                   value == 'default'
-                      ? 'Follows the host\'s setting in Settings › New agents '
+                      ? 'Follows the host\'s setting in Settings › Agents '
                             '(now ${info != null && info.idleSet.isEmpty ? hostLabel : 'set there'}).'
                       : value == 'never'
                       ? 'This agent keeps running until it is stopped.'
