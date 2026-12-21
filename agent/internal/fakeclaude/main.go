@@ -19,6 +19,7 @@
 //	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
 //	              rule, with no ask, and asks the next time. A message that
 //	              reads "The user now allows `Bash(cmd)` ..." is a retry: RUN cmd.
+//	BG secs name, SUB secs desc, SUBSUB secs desc   background work, see bg.go
 //	NOLOGIN       answer as a claude that is not signed in does, unless
 //	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
 //
@@ -146,6 +147,7 @@ func main() {
 				Mode     string         `json:"mode"`
 				Model    string         `json:"model"`
 				Settings map[string]any `json:"settings"`
+				TaskID   string         `json:"task_id"`
 			} `json:"request"`
 		}
 		if json.Unmarshal(line, &c) != nil {
@@ -180,6 +182,13 @@ func main() {
 				effort = v
 			}
 			ok(nil)
+		case "stop_task":
+			if bgStop(c.Request.TaskID) {
+				ok(map[string]any{})
+			} else {
+				emit(map[string]any{"type": "control_response", "response": map[string]any{
+					"subtype": "error", "request_id": c.RequestID, "error": "No running task found with ID: " + c.Request.TaskID}})
+			}
 		case "get_settings":
 			ok(map[string]any{"applied": map[string]any{"model": "fake", "effort": effort}})
 		default:
@@ -375,6 +384,9 @@ func absIn(rel string) string {
 
 func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
 	f := strings.Fields(text)
+	if handleBG(f, result) {
+		return
+	}
 	switch {
 	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
 		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])

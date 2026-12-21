@@ -1,0 +1,701 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_background.dart';
+import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+
+// The events below are the shapes Claude Code 2.1.353 wrote to stream-json
+// when probed (a background Bash, a Monitor, a stop_task, a sub-agent and a
+// background one), with the ids shortened.
+
+class _Attach {
+  final out = StreamController<Uint8List>();
+  final written = <Map<String, dynamic>>[];
+
+  CommandChannel get channel => (
+    output: out.stream,
+    write: (data) {
+      for (final line in utf8.decode(data).split('\n')) {
+        if (line.trim().isNotEmpty) {
+          written.add(jsonDecode(line) as Map<String, dynamic>);
+        }
+      }
+    },
+    close: () {},
+  );
+
+  int _seq = 0;
+  void ev(Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': ++_seq, 'ev': ev})}\n'));
+  void relay(String kind, [Map<String, dynamic> more = const {}]) => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': 0,
+        'ev': {'relay': kind, ...more},
+      })}\n',
+    ),
+  );
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+}
+
+Future<(AgentChat, _Attach)> _open({AgentHistory? history}) async {
+  final attach = _Attach();
+  final chat = AgentChat(
+    open: (_) async => attach.channel,
+    ws: 'w',
+    tab: 't',
+    device: 'mac',
+    sessionId: history == null ? null : 'sess-1',
+    history: history,
+    reconnectDelay: const Duration(milliseconds: 10),
+  );
+  await chat.connect();
+  attach.relay('attached');
+  attach.relay('live', {'upto': 0});
+  await attach.flush();
+  return (chat, attach);
+}
+
+Map<String, dynamic> _call(
+  String id,
+  String name,
+  Map<String, dynamic> input, {
+  String? parent,
+}) => {
+  'type': 'assistant',
+  'parent_tool_use_id': parent,
+  'message': {
+    'role': 'assistant',
+    'content': [
+      {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+    ],
+  },
+};
+
+Map<String, dynamic> _result(String id, String out, {String? parent}) => {
+  'type': 'user',
+  'parent_tool_use_id': parent,
+  'message': {
+    'role': 'user',
+    'content': [
+      {'type': 'tool_result', 'tool_use_id': id, 'content': out},
+    ],
+  },
+};
+
+Map<String, dynamic> _says(String text, {String? parent}) => {
+  'type': 'assistant',
+  'parent_tool_use_id': parent,
+  'message': {
+    'role': 'assistant',
+    'content': [
+      {'type': 'text', 'text': text},
+    ],
+  },
+};
+
+Map<String, dynamic> _sys(String sub, Map<String, dynamic> more) => {
+  'type': 'system',
+  'subtype': sub,
+  ...more,
+};
+
+Map<String, dynamic> _listed(List<Map<String, dynamic>> tasks) =>
+    _sys('background_tasks_changed', {'tasks': tasks});
+
+Map<String, dynamic> _shell(String id, String desc) => {
+  'task_id': id,
+  'run_id': 'run-$id',
+  'task_type': 'local_bash',
+  'description': desc,
+  'start_time': 1797842248285,
+};
+
+Map<String, dynamic> _agentTask(String id, String desc) => {
+  'task_id': id,
+  'run_id': 'run-$id',
+  'task_type': 'local_agent',
+  'subagent_type': 'general-purpose',
+  'description': desc,
+  'start_time': 1797842537491,
+};
+
+Map<String, dynamic> _started(
+  String id,
+  String tool,
+  String desc, {
+  bool agent = false,
+  Map<String, dynamic> more = const {},
+}) => _sys('task_started', {
+  'task_id': id,
+  'run_id': 'run-$id',
+  'tool_use_id': tool,
+  'description': desc,
+  'is_backgrounded': true,
+  'task_type': agent ? 'local_agent' : 'local_bash',
+  if (agent) 'subagent_type': 'general-purpose',
+  ...more,
+});
+
+Map<String, dynamic> _ended(
+  String id,
+  String tool,
+  String status, {
+  String summary = 'done',
+  int ms = 6028,
+  Map<String, dynamic>? usage,
+}) {
+  return _sys('task_notification', {
+    'task_id': id,
+    'run_id': 'run-$id',
+    'tool_use_id': tool,
+    'status': status,
+    'output_file': '/tmp/x/tasks/$id.output',
+    'summary': summary,
+    'duration_ms': ms,
+    'usage': ?usage,
+  });
+}
+
+Map<String, dynamic> _updated(String id, String status) =>
+    _sys('task_updated', {
+      'task_id': id,
+      'patch': {'status': status, 'end_time': 1797842254313},
+    });
+
+Map<String, dynamic> _result_(String text, {Map<String, dynamic>? origin}) => {
+  'type': 'result',
+  'subtype': 'success',
+  'result': text,
+  'origin': ?origin,
+};
+
+final _init = _sys('init', {'session_id': 's'});
+
+List<ChatEntry> _main(AgentChat c) => c.entries;
+
+void main() {
+  group('background shells', () {
+    test(
+      'an agent that ends its turn with a task running is Idle · 1 running, '
+      'not done and not stuck; the end is a row and a turn of its own',
+      () async {
+        final (chat, a) = await _open();
+        a.relay('user', {
+          'message': {
+            'type': 'user',
+            'message': {'role': 'user', 'content': 'start it'},
+          },
+        });
+        a.ev(_init);
+        a.ev(
+          _call('toolu_1', 'Bash', {
+            'command': 'sleep 6; echo BGDONE',
+            'description': 'Sleep 6',
+            'run_in_background': true,
+          }),
+        );
+        a.ev(_listed([_shell('b1', 'Sleep 6')]));
+        a.ev(_started('b1', 'toolu_1', 'Sleep 6'));
+        a.ev(_result('toolu_1', 'Command running in background with ID: b1'));
+        a.ev(_says('started'));
+        a.ev(_result_('started'));
+        await a.flush();
+        expect(chat.working, isFalse);
+        expect(chat.backgroundRunning, 1);
+        expect(chat.activityLabel, 'Idle · 1 running');
+        final task = chat.backgroundTasks.single;
+        expect(task.kind, BgKind.shell);
+        expect(task.description, 'Sleep 6');
+        expect(task.toolUseId, 'toolu_1');
+        expect(task.running, isTrue);
+
+        // It ends: the notification, the list, and the turn Claude starts by
+        // itself (no user message before it, an init and a result whose origin
+        // is task-notification).
+        a.ev(_updated('b1', 'completed'));
+        a.ev(
+          _ended(
+            'b1',
+            'toolu_1',
+            'completed',
+            summary: 'Background command "Sleep 6" completed (exit code 0)',
+          ),
+        );
+        a.ev(_listed([]));
+        a.ev(_init);
+        await a.flush();
+        expect(chat.working, isTrue, reason: 'init opens a turn of its own');
+        expect(chat.activityLabel, 'Working');
+        a.ev(_says('The command finished.'));
+        a.ev(
+          _result_(
+            'The command finished.',
+            origin: {'kind': 'task-notification', 'producer': 'session-task'},
+          ),
+        );
+        await a.flush();
+        expect(chat.working, isFalse);
+        expect(chat.activityLabel, 'Idle');
+        expect(chat.backgroundRunning, 0);
+        final done = chat.backgroundTasks.single;
+        expect(done.status, BgStatus.completed);
+        expect(done.duration, const Duration(milliseconds: 6028));
+        expect(done.outputFile, '/tmp/x/tasks/b1.output');
+        final notes = _main(chat).whereType<ChatNotice>().toList();
+        expect(
+          notes.single.text,
+          'Background command "Sleep 6" completed (exit code 0)',
+        );
+        expect(chat.taskOfNote(notes.single), same(done));
+        chat.dispose();
+      },
+    );
+
+    test('a stopped task and a failed one say so, once', () async {
+      final (chat, a) = await _open();
+      a.ev(_started('b1', 't1', 'watch'));
+      a.ev(_updated('b1', 'killed'));
+      a.ev(_ended('b1', 't1', 'stopped', summary: 'watch'));
+      a.ev(_started('b2', 't2', 'build'));
+      a.ev(
+        _ended(
+          'b2',
+          't2',
+          'failed',
+          summary: 'Background command "build" failed (exit code 2)',
+        ),
+      );
+      // The same notification replayed (a reconnect) adds no second row.
+      a.ev(
+        _ended(
+          'b2',
+          't2',
+          'failed',
+          summary: 'Background command "build" failed (exit code 2)',
+        ),
+      );
+      await a.flush();
+      final notes = _main(chat).whereType<ChatNotice>().toList();
+      expect(notes.map((n) => n.text), [
+        'Stopped: watch',
+        'Background command "build" failed (exit code 2)',
+      ]);
+      expect(notes[1].failed, isTrue);
+      expect(chat.backgroundTasks.first.status, BgStatus.stopped);
+      chat.dispose();
+    });
+
+    test('what a shell\'s own sub-agent started is not the conversation\'s '
+        'to count', () async {
+      final (chat, a) = await _open();
+      a.ev(_listed([_agentTask('ag1', 'worker')]));
+      a.ev(_started('ag1', 'toolu_a', 'worker', agent: true));
+      a.ev(
+        _started(
+          'inner',
+          'toolu_in',
+          'Sleep 5',
+          more: {'owned_by_subagent': true, 'parent_task_id': 'ag1'},
+        ),
+      );
+      await a.flush();
+      expect(chat.backgroundRunning, 1);
+      expect(chat.subAgentsRunning, 1);
+      expect(chat.backgroundTasks.length, 2);
+      // Claude's list never names a task a sub-agent started, and that does
+      // not end it.
+      a.ev(_listed([_agentTask('ag1', 'worker')]));
+      await a.flush();
+      expect(chat.backgroundTasks.last.running, isTrue);
+      chat.dispose();
+    });
+
+    test('ids and text from the host are plain: nothing else is read', () {
+      final t = BackgroundTasks();
+      t.apply(_started('ok-1', 'toolu_1', 'hi\u001b[31m red\u0007'));
+      t.apply(_started('bad id; rm -rf', 'toolu_2', 'x'));
+      t.apply(_started('../etc', 'toolu_3', 'x'));
+      expect(t.all.map((e) => e.taskId), ['ok-1']);
+      expect(t.all.single.description, 'hi[31m red');
+      t.apply(
+        _sys('task_notification', {
+          'task_id': 'ok-1',
+          'status': 'completed',
+          'tool_use_id': 'a b',
+          'output_file': 'line\nbreak',
+        }),
+      );
+      expect(t.all.single.outputFile, isNull);
+      expect(t.all.single.toolUseId, 'toolu_1');
+    });
+  });
+
+  group('sub-agents', () {
+    test('a sub-agent\'s own events stay out of the conversation, in a '
+        'transcript of theirs; the Agent row gets live progress', () async {
+      final (chat, a) = await _open();
+      a.ev(_init);
+      a.ev(
+        _call('toolu_A', 'Agent', {
+          'description': 'fg echo',
+          'subagent_type': 'general-purpose',
+          'prompt': 'run echo',
+        }),
+      );
+      a.ev(_listed([_agentTask('ag1', 'fg echo')]));
+      a.ev(_started('ag1', 'toolu_A', 'fg echo', agent: true));
+      a.ev(_result('toolu_A', 'Async agent launched successfully.'));
+      a.ev(_says('waiting'));
+      a.ev(_result_('waiting'));
+      // The sub-agent works: every line carries the Agent call's id.
+      a.ev(
+        _call('toolu_B', 'Bash', {'command': 'echo FGSUB'}, parent: 'toolu_A'),
+      );
+      a.ev(
+        _sys('task_progress', {
+          'task_id': 'ag1',
+          'tool_use_id': 'toolu_A',
+          'description': 'Running Echo',
+          'subagent_type': 'general-purpose',
+          'last_tool_name': 'Bash',
+          'usage': {'total_tokens': 7157, 'tool_uses': 1, 'duration_ms': 1044},
+        }),
+      );
+      a.ev(_result('toolu_B', 'FGSUB', parent: 'toolu_A'));
+      a.ev(_says('It printed FGSUB', parent: 'toolu_A'));
+      await a.flush();
+
+      // The main conversation: the Agent row and the main agent's own words.
+      expect(
+        [
+          for (final e in _main(chat))
+            e is ChatToolRun ? e.name : (e as ChatSaid).text,
+        ],
+        ['Agent', 'waiting'],
+      );
+      final run = chat.subAgentRun('toolu_A')!;
+      expect(run.type, 'general-purpose');
+      expect(run.description, 'fg echo');
+      expect(run.state, SubAgentState.running);
+      expect(run.toolCount, 1);
+      expect(run.task!.totalTokens, 7157);
+      expect(run.task!.lastTool, 'Bash');
+      expect(
+        [
+          for (final e in run.entries)
+            e is ChatToolRun ? '${e.name}:${e.result}' : (e as ChatSaid).text,
+        ],
+        ['Bash:FGSUB', 'It printed FGSUB'],
+      );
+      expect(chat.subAgentsRunning, 1);
+
+      a.ev(_updated('ag1', 'completed'));
+      a.ev(
+        _ended(
+          'ag1',
+          'toolu_A',
+          'completed',
+          summary: 'It printed FGSUB',
+          usage: {'total_tokens': 25257, 'tool_uses': 1, 'duration_ms': 3288},
+        ),
+      );
+      a.ev(_listed([]));
+      await a.flush();
+      expect(run.state, SubAgentState.done);
+      expect(run.task!.totalTokens, 25257);
+      expect(chat.subAgentsRunning, 0);
+      chat.dispose();
+    });
+
+    test(
+      'sub-agents of sub-agents nest by the call that started them',
+      () async {
+        final (chat, a) = await _open();
+        a.ev(_call('toolu_A', 'Agent', {'description': 'outer'}));
+        a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+        a.ev(
+          _call('toolu_N', 'Agent', {
+            'description': 'inner',
+          }, parent: 'toolu_A'),
+        );
+        a.ev(_started('ag2', 'toolu_N', 'inner', agent: true));
+        a.ev(_says('nested says hi', parent: 'toolu_N'));
+        await a.flush();
+        expect(chat.subAgentsOf(null).map((r) => r.toolUseId), ['toolu_A']);
+        expect(chat.subAgentsOf('toolu_A').map((r) => r.toolUseId), [
+          'toolu_N',
+        ]);
+        expect(chat.subAgentsOf('toolu_N'), isEmpty);
+        expect(chat.subAgentRun('toolu_A')!.children, ['toolu_N']);
+        expect(
+          (chat.subAgentRun('toolu_N')!.entries.single as ChatSaid).text,
+          'nested says hi',
+        );
+        // Neither is in the main conversation, but the outer's row.
+        expect(_main(chat).whereType<ChatToolRun>().map((r) => r.id), [
+          'toolu_A',
+        ]);
+        expect(_main(chat).whereType<ChatSaid>(), isEmpty);
+        chat.dispose();
+      },
+    );
+
+    test('a stopped sub-agent is stopped, not done', () async {
+      final (chat, a) = await _open();
+      a.ev(_call('toolu_A', 'Agent', {'description': 'x'}));
+      a.ev(_started('ag1', 'toolu_A', 'x', agent: true));
+      a.ev(_updated('ag1', 'killed'));
+      a.ev(_ended('ag1', 'toolu_A', 'stopped'));
+      await a.flush();
+      expect(chat.subAgentRun('toolu_A')!.state, SubAgentState.stopped);
+      chat.dispose();
+    });
+  });
+
+  group('every device sees the same', () {
+    final events = <Map<String, dynamic>>[
+      _init,
+      _call('toolu_1', 'Bash', {
+        'command': 'sleep 99',
+        'run_in_background': true,
+      }),
+      _listed([_shell('b1', 'sleeper')]),
+      _started('b1', 'toolu_1', 'sleeper'),
+      _call('toolu_A', 'Agent', {'description': 'worker'}),
+      _listed([_shell('b1', 'sleeper'), _agentTask('ag1', 'worker')]),
+      _started('ag1', 'toolu_A', 'worker', agent: true),
+      _says('inside', parent: 'toolu_A'),
+      _result_('ok'),
+    ];
+
+    String shape(AgentChat c) => jsonEncode({
+      'label': c.activityLabel,
+      'running': [for (final t in c.runningBackground) t.taskId],
+      'subs': c.subAgentsRunning,
+      'sub': [
+        for (final e in c.subAgentRun('toolu_A')!.entries) (e as ChatSaid).text,
+      ],
+      'rows': _main(c).length,
+    });
+
+    test(
+      'a device that replays the whole log ends where the live one did',
+      () async {
+        final (live, a) = await _open();
+        for (final e in events) {
+          a.ev(e);
+        }
+        await a.flush();
+        final (late, b) = await _open();
+        for (final e in events) {
+          b.ev(e);
+        }
+        await b.flush();
+        expect(shape(late), shape(live));
+        expect(live.activityLabel, 'Idle · 2 running');
+        live.dispose();
+        late.dispose();
+      },
+    );
+
+    test('a replay that begins after the task began is told what runs, and '
+        'the end it then sees makes its row', () async {
+      final (chat, a) = await _open();
+      // Nothing of the start: only a later event, then the relay's snapshot
+      // once the replay is over.
+      a.ev(_says('hello'));
+      a.relay('background', {
+        'tasks': [_shell('b1', 'sleeper'), _agentTask('ag1', 'worker')],
+      });
+      await a.flush();
+      expect(chat.activityLabel, 'Idle · 2 running');
+      expect(chat.subAgentsRunning, 1);
+      expect(chat.runningBackground.first.description, 'sleeper');
+
+      a.ev(_ended('b1', 'toolu_1', 'completed', summary: 'sleeper finished'));
+      a.ev(_listed([_agentTask('ag1', 'worker')]));
+      await a.flush();
+      expect(chat.activityLabel, 'Idle · 1 running');
+      expect(
+        _main(chat).whereType<ChatNotice>().single.text,
+        'sleeper finished',
+      );
+      chat.dispose();
+    });
+
+    test('a new process ends what the old one ran', () async {
+      final (chat, a) = await _open();
+      a.ev(_listed([_shell('b1', 'x')]));
+      await a.flush();
+      expect(chat.backgroundRunning, 1);
+      a.relay('started', {'session_id': 's'});
+      await a.flush();
+      expect(chat.backgroundRunning, 0);
+      expect(chat.backgroundTasks.single.status, BgStatus.ended);
+      a.ev(_listed([_shell('b2', 'y')]));
+      a.relay('exited', {'code': 0});
+      await a.flush();
+      expect(chat.backgroundRunning, 0);
+      chat.dispose();
+    });
+
+    test('after a gap the transcript\'s task-notification line is a row, not '
+        'a message of the user\'s, and the live one is not doubled', () async {
+      final notification = jsonEncode({
+        'type': 'user',
+        'origin': {'kind': 'task-notification'},
+        'message': {
+          'role': 'user',
+          'content': '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n<summary>Background command "sleeper" completed (exit code 0)</summary>\n</task-notification>',
+        },
+      });
+      final transcript = [
+        jsonEncode({
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'hello'},
+        }),
+        notification,
+      ];
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 'sess-1',
+        history: (_) async => transcript,
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 1, 'first_seq': 500});
+      attach.relay('live', {'upto': 600});
+      attach.ev(_says('after'));
+      await attach.flush();
+      await attach.flush();
+      final said = _main(chat)
+          .whereType<ChatSaid>()
+          .map((e) => '${e.mine}:${e.text}')
+          .toList();
+      expect(said, ['true:hello', 'false:after']);
+      final notes = _main(chat)
+          .whereType<ChatNotice>()
+          .map((n) => n.text)
+          .toList();
+      expect(
+        notes,
+        contains('Background command "sleeper" completed (exit code 0)'),
+      );
+      expect(notes.where((t) => t.contains('sleeper')).length, 1);
+      chat.dispose();
+    });
+  });
+
+  group('stop', () {
+    test(
+      'Stop asks Claude\'s own stop_task; a task already ended is left alone',
+      () async {
+        final (chat, a) = await _open();
+        a.ev(_listed([_shell('b1', 'long')]));
+        a.ev(_started('b1', 'toolu_1', 'long'));
+        await a.flush();
+        expect(chat.stopBackground('b1'), isTrue);
+        final stop = Map<String, dynamic>.of(a.written.single);
+        expect(stop.remove('request_id'), startsWith('jeansh-mac-stop-'));
+        expect(stop, {
+          'type': 'control_request',
+          'request': {'subtype': 'stop_task', 'task_id': 'b1'},
+        });
+        expect(chat.backgroundTasks.single.stopping, isTrue);
+
+        a.ev(_updated('b1', 'killed'));
+        a.ev(_ended('b1', 'toolu_1', 'stopped', summary: 'long'));
+        a.ev(_listed([]));
+        await a.flush();
+        expect(chat.backgroundRunning, 0);
+        // A second tap, or another device's, after it ended: nothing is sent.
+        final sent = a.written.length;
+        expect(chat.stopBackground('b1'), isFalse);
+        expect(chat.stopBackground('nope'), isFalse);
+        expect(a.written.length, sent);
+        chat.dispose();
+      },
+    );
+
+    test('Claude refusing a stop for a task that is still running says so; '
+        'for one that had just ended it says nothing', () async {
+      final (chat, a) = await _open();
+      a.ev(_listed([_shell('b1', 'long'), _shell('b2', 'other')]));
+      await a.flush();
+      chat.stopBackground('b1');
+      chat.stopBackground('b2');
+      final ids = [for (final w in a.written) w['request_id'] as String];
+      // b2 ended just before Claude read the stop.
+      a.ev(_ended('b2', 't2', 'completed', summary: 'other done'));
+      a.ev(_listed([_shell('b1', 'long')]));
+      a.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'error',
+          'request_id': ids[1],
+          'error': 'No running task',
+        },
+      });
+      a.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'error',
+          'request_id': ids[0],
+          'error': 'refused',
+        },
+      });
+      await a.flush();
+      final failed = _main(chat)
+          .whereType<ChatNotice>()
+          .where((n) => n.failed)
+          .toList();
+      expect(failed.single.text, 'The task was not stopped: refused');
+      expect(chat.backgroundTasks.first.stopping, isFalse);
+      chat.dispose();
+    });
+
+    test('nothing is sent while the attach is down', () async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+      );
+      await chat.connect();
+      attach.ev(_listed([_shell('b1', 'x')]));
+      await attach.flush();
+      expect(chat.stopBackground('b1'), isFalse);
+      expect(chat.backgroundTasks.single.stopping, isFalse);
+      chat.dispose();
+    });
+  });
+
+  group('task notification text', () {
+    test('parses a transcript\'s XML and refuses anything else', () {
+      final n = TaskNotificationText.parse(
+        '<task-notification>\n<task-id>a5cb</task-id>\n<tool-use-id>call_03</tool-use-id>\n<output-file>/tmp/a.output</output-file>\n<status>completed</status>\n<summary>Agent "x" done</summary>\n</task-notification>',
+      )!;
+      expect(n.taskId, 'a5cb');
+      expect(n.toolUseId, 'call_03');
+      expect(n.status, 'completed');
+      expect(n.summary, 'Agent "x" done');
+      expect(TaskNotificationText.parse('hello'), isNull);
+      expect(
+        TaskNotificationText.parse(
+          '<task-notification><task-id>a b</task-id></task-notification>',
+        ),
+        isNull,
+      );
+    });
+  });
+}
