@@ -285,7 +285,11 @@ class TerminalPaneViewState extends State<TerminalPaneView>
   /// and a field being typed into is a node rather than a scope, so neither
   /// is taken from. Watches only — the key still goes where it was going.
   bool _onHardwareKey(KeyEvent event) {
-    if (_shown == true &&
+    // Not for a pane that leaves the typing to the page's own box (the agent
+    // dock): there a focus parked on the scope is a box not yet chosen, and
+    // taking it would leave nothing for the typing to go to but this.
+    if (widget.grabsFocus &&
+        _shown == true &&
         FocusManager.instance.primaryFocus == _focusNode.enclosingScope) {
       _followFocus(keyboard: false);
       // The pending change would otherwise be applied in a microtask, long
@@ -300,7 +304,8 @@ class TerminalPaneViewState extends State<TerminalPaneView>
   /// gives it to no one, and a menu opened from the pane then gave it back to
   /// the scope as it closed.
   void _onFocusMoved() {
-    if (_shown == true &&
+    if (widget.grabsFocus &&
+        _shown == true &&
         FocusManager.instance.primaryFocus == _focusNode.enclosingScope) {
       _followFocus(keyboard: false);
     }
