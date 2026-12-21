@@ -144,6 +144,21 @@ Every client has a bounded queue (16384 lines / 16 MiB; a lone bigger line is st
 sent `dropped` and disconnected — it never delays Claude or the others — and
 reattaches with `--from <last seq + 1>`.
 
+## Reading background work from the host (#574)
+
+Three read-only commands, each named by ids and never by a path. `tasktail --session S
+--task T [--lines N] [--max BYTES]` prints the end of a background task's output (20 lines,
+16 KiB by default; at most 200 and 256 KiB; a line cut at 2000 bytes): the file is looked
+up as `<root>/claude-<uid>/<project>/<S>/tasks/<T>.output` under `CLAUDE_CODE_TMPDIR`,
+`/tmp` and the temp folder, and must be a regular file, no link, in this user's
+`claude-<uid>` folder, its resolved path still under the root; otherwise nothing is printed.
+`subagents --session S` lists the session's sub-agents, a line each, `<file> TAB <meta json,
+4 KB> TAB <tool calls in the last 2 MB> TAB <size> TAB <last timestamp>` (what Chat mode's
+listing prints, so one parser reads both; at most 200, links skipped), and `subagent
+--session S --file agent-ID [--max BYTES]` prints the user and assistant lines of that
+sub-agent's transcript (tail, a cut or 512 KiB-plus line dropped). A link in the way of the
+session's folder, its `subagents` folder or a file makes them print nothing.
+
 ## Log window
 
 The log is two segments of at most 16 MiB (`JEANSH_AGENT_LOG_MAX` bytes
