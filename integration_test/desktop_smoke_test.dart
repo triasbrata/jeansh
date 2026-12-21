@@ -7787,6 +7787,47 @@ touch '${done.path}'
     },
   );
 
+  // ↑ in the message box brings back what was sent, ↓ goes forward and the
+  // draft returns; Esc leaves.
+  _test(
+    'agent mode: ↑ in the box recalls the previous prompts and ↓ brings the '
+    'draft back',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'ECHO one');
+      await adeAnswer(tester, 'echo: ECHO one');
+      await adeSend(tester, 'ECHO two');
+      await adeAnswer(tester, 'echo: ECHO two');
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final input = find.descendant(of: box, matching: find.byType(EditableText));
+      String text() => tester.widget<EditableText>(input).controller.text;
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      tester.testTextInput.enterText('draft');
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'draft',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(text(), 'ECHO two');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(text(), 'ECHO one');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(text(), 'draft', reason: 'the draft comes back as it was');
+    },
+  );
+
   _test(
     'agent mode: tapping an Agent mode host opens a second window, and a '
     'host with the switch off does not',

@@ -1929,6 +1929,169 @@ void main() {
     });
   });
 
+  group('↑ brings back what was sent', () {
+    void said(_Wire w, String text) => w.logged('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': text},
+      },
+    });
+
+    EditableText box(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText).first);
+    String text(WidgetTester tester) => box(tester).controller.text;
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, '<task-notification>done</task-notification>');
+      said(wire, 'second prompt');
+      said(wire, 'second prompt');
+      said(wire, '/compact');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await tester.pump();
+      return (chat, wire);
+    }
+
+    Future<void> key(WidgetTester tester, LogicalKeyboardKey k) async {
+      await tester.sendKeyEvent(k);
+      await tester.pump();
+    }
+
+    testWidgets('↑ on an empty box goes back through the prompts, ↓ forward, '
+        'and past the newest the draft returns exactly', (tester) async {
+      final (chat, _) = await open(tester);
+      await tester.enterText(find.byType(EditableText).first, 'my draft');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'my draft',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '/compact');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(
+        text(tester),
+        'second prompt',
+        reason:
+            'the duplicate once, the '
+            'notification not at all',
+      );
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt', reason: 'the oldest is the end');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), '/compact');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'my draft', reason: 'the draft, as it was');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Esc restores the draft; an edit ends the browsing; Enter '
+        'sends a recalled prompt as a new message', (tester) async {
+      final (chat, wire) = await open(tester);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), '');
+      // Edit a recalled prompt, then send it.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first prompt, edited',
+          selection: TextSelection.collapsed(offset: 20),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        (wire.written.last['message'] as Map)['content'],
+        'first prompt, edited',
+      );
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('↑ in the middle of a multi-line text only moves the caret', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'one\ntwo\nthree',
+          selection: TextSelection.collapsed(offset: 10),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'one\ntwo\nthree');
+      // On the first line it is history.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'one\ntwo\nthree',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '/compact');
+      // ↓ with nothing recalled is not history.
+      await key(tester, LogicalKeyboardKey.escape);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'one\ntwo\nthree');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone a button lists the prompts, newest first, and a '
+        'tap puts one in the box', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, 'second prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('PROMPT HISTORY'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('history-0'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('history-1'))).dy),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('history-0')),
+          matching: find.text('second prompt'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('history-1')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(text(tester), 'first prompt');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('the message box wraps and grows', () {
     EditableTextState field(WidgetTester tester) =>
         tester.state<EditableTextState>(find.byType(EditableText));
