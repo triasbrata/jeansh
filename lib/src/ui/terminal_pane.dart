@@ -435,6 +435,13 @@ class TerminalPaneViewState extends State<TerminalPaneView>
   BufferRange? _selectionAtDown;
 
   void _mouseDown(PointerDownEvent event) {
+    // A press is a choice: the typing is this terminal's, even from a box
+    // that had it. A pane that grabs focus has it from its own rescue.
+    if (!widget.grabsFocus && !_focusNode.hasFocus && widget.focused) {
+      _focusNode.requestFocus();
+      _focusNode.consumeKeyboardToken();
+      FocusManager.instance.applyFocusChangesIfNeeded();
+    }
     _rightDown(event);
     // A press while a gesture is still held means its up never came — the
     // window blurred mid-drag — whatever the press is: a right click, or a
@@ -1244,12 +1251,6 @@ class TerminalPaneViewState extends State<TerminalPaneView>
               // Tapping a terminal that already has focus is how you ask for the
               // keyboard back, and focus alone will not raise it.
               onTapUp: (details, cell) {
-                // A click is a choice: the typing is this terminal's, from a
-                // box that had it too. (A pane that grabs focus has it from
-                // its own rescue.)
-                if (!widget.grabsFocus && !_focusNode.hasFocus) {
-                  _focusNode.requestFocus();
-                }
                 _click(TerminalMouseButton.left, details.globalPosition);
                 widget.onTap(this, cell);
               },
