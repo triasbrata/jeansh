@@ -7853,6 +7853,8 @@ touch '${done.path}'
     return row;
   }
 
+  final adeSeen = <String>[];
+
   /// Real pointer events for the length of [body]: the binding checks the
   /// flag is back off when the test ends, so it is put back here.
   Future<T> adeRealPointer<T>(Future<T> Function() body) async {
@@ -7872,8 +7874,6 @@ touch '${done.path}'
       binding.shouldPropagateDevicePointerEvents = false;
     }
   }
-
-  final adeSeen = <String>[];
 
   /// The view the size of the real window, 1280x720: [adeLaunch] makes it
   /// 1400x900, and a real click or drag lands where the X pointer is, not
