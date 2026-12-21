@@ -202,7 +202,6 @@ class _AgentTabViewState extends State<AgentTabView> {
     super.initState();
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
-    HardwareKeyboard.instance.addHandler(_onTypeKey);
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
