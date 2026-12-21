@@ -7863,6 +7863,14 @@ touch '${done.path}'
     }
   }
 
+  /// The view the size of the real window, 1280x720: [adeLaunch] makes it
+  /// 1400x900, and a real click or drag lands where the X pointer is, not
+  /// where the widgets think the pointer is.
+  Future<void> adeFit(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+
   /// What a failed ADE terminal flow printed to look at: where the terminal is
   /// and what the app logged of the clicks it was given.
   Future<void> adeDump(WidgetTester tester) async {
@@ -7907,6 +7915,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) => adeGuard(tester, () async {
       await adeStart(tester);
+      await adeFit(tester);
       final view = await adeTerm(tester);
       final row = await adePrinted(
         tester,
@@ -8029,6 +8038,7 @@ touch '${done.path}'
             "cd $adeHome/work/alpha && echo 'link target' > file.txt && "
             'mkdir -p adir',
       );
+      await adeFit(tester);
       final view = await adeTerm(tester);
       Future<void> clickWith(Offset at, LogicalKeyboardKey? key) async {
         if (key != null) await tester.sendKeyDownEvent(key);
@@ -8112,6 +8122,7 @@ touch '${done.path}'
         ..writeAsStringSync('dropped into the ade terminal\n');
       final folder = Directory('${dir.path}/a folder')..createSync();
       await adeStart(tester);
+      await adeFit(tester);
       final view = await adeTerm(tester);
       final over = tester.getCenter(find.byType(TerminalView).first);
 
@@ -8202,6 +8213,7 @@ touch '${done.path}'
         : adeSkip,
     (tester) => adeGuard(tester, () async {
       await adeStart(tester);
+      await adeFit(tester);
       final view = await adeTerm(tester);
       final composer = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
