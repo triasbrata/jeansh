@@ -7883,6 +7883,22 @@ touch '${done.path}'
       'toasts $shownToasts',
     );
     try {
+      if (finder.evaluate().isNotEmpty) {
+        final t = tester.widget<TerminalView>(finder.first);
+        debugPrint(
+          'ade dump: mouseMode ${t.terminal.mouseMode}, '
+          'mouseReport ${t.terminal.mouseReportMode}, '
+          'terminal focus ${t.focusNode?.hasFocus}, '
+          'primary focus ${FocusManager.instance.primaryFocus}, '
+          'tmux mouse: ${await adeSh('env -u TMUX_TMPDIR tmux show -g mouse')}, '
+          'size ${t.terminal.viewWidth}x${t.terminal.viewHeight}, '
+          'lines ${t.terminal.buffer.lines.length}',
+        );
+      }
+    } catch (e) {
+      debugPrint('ade dump: no terminal state: $e');
+    }
+    try {
       debugPrint('ade dump: window ${await _windowRect()}');
     } catch (e) {
       debugPrint('ade dump: no window rect: $e');
