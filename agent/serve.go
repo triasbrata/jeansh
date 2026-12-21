@@ -421,6 +421,8 @@ func (s *server) startChild(resume bool) error {
 	s.reqs = map[string]settingReq{}
 	s.bgRunning, s.bgRaw = 0, nil
 	s.sched.reset()
+	// What the transcript holds already is not a scheduled run of this process.
+	s.sched.metaOff = transcriptSize(s.meta.SessionID)
 	s.idleFrom = time.Time{}
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
@@ -556,7 +558,7 @@ func (s *server) onClaudeLine(line []byte) {
 		s.setBackgroundLocked(p.Tasks)
 	}
 	s.sched.observe(line, time.Now())
-	s.sched.lifecycle(line, time.Now(), s.seq+1, func() (string, string) { return lastMetaPrompt(s.meta.SessionID) })
+	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
 	switch p.Type {
 	case "control_response":
 		// Claude's answer to a change a device asked for: on success the
@@ -1287,9 +1289,10 @@ func (s *server) restartWith(c *client, perm string) {
 			return
 		}
 		s.restartPend = &pendingRestart{perm: perm, by: c.label}
+		// meta first, so that whoever hears of it finds it there (`list`).
+		s.statusLocked(true)
 		s.emitRelayLocked(map[string]any{"relay": "restart_deferred", "by": c.label, "permission_mode": perm,
 			"waiting_for": why, "tasks": s.bgRunning, "scheduled": s.sched.active(time.Now())})
-		s.statusLocked(true)
 		return
 	}
 	s.applyRestartLocked(perm, c.label)

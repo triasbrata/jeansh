@@ -216,9 +216,10 @@ type schedFire struct {
 }
 
 // lifecycle reads a system/command_lifecycle line. A fire starts with a state
-// "started" carrying wakeup_source and ends with "completed"; prompt is asked
-// for then, to read the transcript.
-func (c *sched) lifecycle(line []byte, now time.Time, seq uint64, prompt func() (text, uuid string)) {
+// "started" carrying wakeup_source and ends with "completed"; read is asked
+// for then, for the transcript's prompt lines after the offset the relay has
+// consumed up to.
+func (c *sched) lifecycle(line []byte, now time.Time, seq uint64, read func(off int64) []metaLine) {
 	if !bytes.Contains(line, []byte("command_lifecycle")) {
 		return
 	}
@@ -247,27 +248,40 @@ func (c *sched) lifecycle(line []byte, now time.Time, seq uint64, prompt func() 
 			return
 		}
 		delete(c.fires, ev.CommandUUID)
-		text, uuid := prompt()
-		c.fired(f, text, uuid)
+		var lines []metaLine
+		if read != nil {
+			lines = read(c.metaOff)
+		}
+		c.fired(f, lines)
 	}
 }
 
-// fired puts a run on the job whose prompt it ran: of several with the same
-// prompt, the one due first.
-func (c *sched) fired(f schedFire, prompt, uuid string) {
-	run := schedRun{At: f.at.UnixMilli(), Seq: f.seq, UUID: uuid}
+// fired puts a run on the job whose prompt it ran. Claude runs one scheduled
+// turn at a time and writes each one's prompt to the transcript as it takes
+// it, so the fires and those lines come in the same order: the first line,
+// after the ones already consumed, that a live job's prompt matches is this
+// fire's (a relay that is slow to read the stream still pairs them right).
+// Of several jobs with that prompt, the one due first.
+func (c *sched) fired(f schedFire, lines []metaLine) {
+	run := schedRun{At: f.at.UnixMilli(), Seq: f.seq}
 	var hit *schedJob
-	for _, j := range c.jobs {
-		if prompt == "" || j.prompt != prompt {
-			continue
+	for _, l := range lines {
+		for _, j := range c.jobs {
+			if l.text == "" || j.prompt != l.text {
+				continue
+			}
+			if hit == nil || (!j.next.IsZero() && (hit.next.IsZero() || j.next.Before(hit.next))) {
+				hit = j
+			}
 		}
-		if hit == nil || (!j.next.IsZero() && (hit.next.IsZero() || j.next.Before(hit.next))) {
-			hit = j
+		if hit != nil {
+			run.UUID = l.uuid
+			c.metaOff = l.end
+			break
 		}
 	}
 	c.ver++
 	if hit == nil {
-		run.Job = ""
 		c.orphans = append(c.orphans, run)
 		if len(c.orphans) > schedRunCap {
 			c.orphans = c.orphans[len(c.orphans)-schedRunCap:]
@@ -359,25 +373,66 @@ func less(a, b schedJobView) bool {
 
 // ---- the transcript ----------------------------------------------------------
 
-// lastMetaPrompt is the text of the newest isMeta user line of a session's
-// transcript (what a scheduled job's fire is recorded as) and its uuid.
-func lastMetaPrompt(session string) (text, uuid string) {
+// metaLine is a user line of the transcript marked isMeta (what a scheduled
+// job's fire is recorded as), with the offset just after it.
+type metaLine struct {
+	text, uuid string
+	end        int64
+}
+
+const metaScanMax = 1 << 20
+
+// transcriptSize is the size of a session's transcript, 0 when it has none.
+func transcriptSize(session string) int64 {
+	if path := findTranscriptBySession(session); path != "" {
+		if st, err := os.Stat(path); err == nil {
+			return st.Size()
+		}
+	}
+	return 0
+}
+
+// metaLinesAfter reads the isMeta user lines written after byte offset off
+// (a whole line each: one still being written is left for next time), at most
+// a mebibyte of the file at a time.
+func metaLinesAfter(session string, off int64) []metaLine {
 	path := findTranscriptBySession(session)
 	if path == "" {
-		return "", ""
+		return nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return nil
 	}
 	defer f.Close()
-	b, err := readTail(f, 256<<10)
+	st, err := f.Stat()
 	if err != nil {
-		return "", ""
+		return nil
 	}
-	lines := bytes.Split(b, []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := lines[i]
+	if off < 0 || off > st.Size() {
+		off = 0 // the file is not the one the offset was of
+	}
+	buf := make([]byte, 0, 64<<10)
+	chunk := make([]byte, 64<<10)
+	pos := off
+	for pos < st.Size() && int64(len(buf)) < metaScanMax {
+		n, err := f.ReadAt(chunk, pos)
+		buf = append(buf, chunk[:n]...)
+		pos += int64(n)
+		if err != nil {
+			break
+		}
+	}
+	var out []metaLine
+	at := off
+	for {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			break
+		}
+		l := buf[:i]
+		buf = buf[i+1:]
+		at += int64(i) + 1
 		if !bytes.Contains(l, []byte(`"isMeta"`)) {
 			continue
 		}
@@ -392,12 +447,12 @@ func lastMetaPrompt(session string) (text, uuid string) {
 		if json.Unmarshal(l, &ev) != nil || ev.Type != "user" || !ev.IsMeta {
 			continue
 		}
-		var s string
-		if json.Unmarshal(ev.Message.Content, &s) == nil {
-			return capText(s), ev.UUID
+		var text string
+		if json.Unmarshal(ev.Message.Content, &text) == nil {
+			out = append(out, metaLine{text: capText(text), uuid: ev.UUID, end: at})
 		}
 	}
-	return "", ""
+	return out
 }
 
 // schedFile is where the relay keeps the snapshot, for `schedules` and for the
