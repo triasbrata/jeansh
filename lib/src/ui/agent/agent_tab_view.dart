@@ -747,6 +747,12 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _onText() {
     _syncTokens();
+    if (_recall != null && _text.text != _recalled) {
+      // An edit: what is in the box is now the reader's own.
+      _recall = null;
+      _recalled = null;
+      _draft = '';
+    }
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -819,11 +825,165 @@ class _AgentTabViewState extends State<AgentTabView> {
     return KeyEventResult.ignored;
   }
 
+  // --- Prompt history, as Claude Code's own ↑ ------------------------------
+
+  /// Where in [_prompts] the box is, or null when it holds the reader's own
+  /// text; and what that was before the first ↑.
+  int? _recall;
+  String _draft = '';
+
+  /// What the box held as a recalled prompt was put in it: any other text is
+  /// an edit, which ends the browsing.
+  String? _recalled;
+
+  /// This agent's own prompts, oldest first, as every device sees them: what
+  /// the user typed, slash commands included, a run of the same prompt once.
+  /// What Claude Code wrote itself (a task notification, a meta line) is not
+  /// one.
+  List<String> get _prompts {
+    final out = <String>[];
+    for (final e in _chat?.entries ?? const <ChatEntry>[]) {
+      String? p;
+      if (e is ChatSaid && e.mine) {
+        final t = e.text.trim();
+        if (t.isNotEmpty && !t.startsWith('<')) p = e.text;
+      } else if (e is ChatCommand) {
+        p = '/${e.name} ${e.args}'.trim();
+      }
+      if (p != null && (out.isEmpty || out.last != p)) out.add(p);
+    }
+    return out;
+  }
+
+  bool get _caretOnFirstLine {
+    final v = _text.value;
+    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
+    return !v.text.substring(0, v.selection.baseOffset).contains('\n');
+  }
+
+  bool get _caretOnLastLine {
+    final v = _text.value;
+    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
+    return !v.text.substring(v.selection.baseOffset).contains('\n');
+  }
+
+  void _show(String text, {required bool atEnd}) {
+    _recalled = text;
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: atEnd ? text.length : 0),
+    );
+  }
+
+  /// ↑ ↓ and Esc as the CLI has them; null for a key that is not these now.
+  KeyEventResult? _historyKey(KeyEvent event, LogicalKeyboardKey key) {
+    if (_mentionOpen) return null;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed) {
+      return null;
+    }
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return null;
+    if (key == LogicalKeyboardKey.escape && _recall != null) {
+      if (event is KeyDownEvent) _leaveHistory(restore: true);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp && _caretOnFirstLine) {
+      final all = _prompts;
+      final at = _recall == null ? all.length : _recall!;
+      if (at <= 0) return null;
+      if (event is KeyDownEvent) {
+        if (_recall == null) _draft = _text.text;
+        _recall = at - 1;
+        _show(all[at - 1], atEnd: false);
+        setState(() {});
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown &&
+        _recall != null &&
+        _caretOnLastLine) {
+      if (event is KeyDownEvent) {
+        final all = _prompts;
+        final next = _recall! + 1;
+        if (next >= all.length) {
+          _leaveHistory(restore: true);
+        } else {
+          _recall = next;
+          _show(all[next], atEnd: true);
+          setState(() {});
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    return null;
+  }
+
+  /// Back to the reader's own text, as it was before the first ↑.
+  void _leaveHistory({required bool restore}) {
+    if (restore) {
+      _show(_draft, atEnd: true);
+    }
+    _recall = null;
+    _recalled = null;
+    _draft = '';
+    setState(() {});
+  }
+
+  /// The history list a phone opens, where there is no ↑.
+  Future<void> _historyList(BuildContext anchor) async {
+    final all = _prompts.reversed.toList();
+    if (all.isEmpty) return;
+    final picked = await showComposerPopup<String>(
+      context,
+      anchor: anchor,
+      builder: (ctx, close) {
+        final p = TermulThemeData.of(ctx).palette;
+        return Column(
+          key: const ValueKey('history-list'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TuiText('PROMPT HISTORY', size: 10, tone: TuiTextTone.dim),
+            ),
+            for (final (i, text) in all.take(30).indexed)
+              InkWell(
+                key: ValueKey('history-$i'),
+                onTap: () => close(text),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.text, fontSize: 13),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    _recall = null;
+    _recalled = null;
+    _show(picked, atEnd: true);
+    _recalled = null;
+    _focus.requestFocus();
+  }
+
   /// Enter sends and Shift+Enter makes a new line, wherever the box has the
   /// focus; the slash and `@` lists below this have had their word first.
   KeyEventResult _onEnterKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || !_focus.hasFocus) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final hist = _historyKey(event, key);
+    if (hist != null) return hist;
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
@@ -1099,6 +1259,9 @@ class _AgentTabViewState extends State<AgentTabView> {
         _mention = null;
       });
       _attachTick.poke();
+      _recall = null;
+      _recalled = null;
+      _draft = '';
       // What was just sent is seen, wherever the reader was.
       _pinned = true;
       _stickNext = true;
@@ -1601,6 +1764,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                       onPressed: _pickFiles,
                       icon: const Icon(Icons.add),
                     ),
+                    if (MediaQuery.sizeOf(context).width < composerSheetBelow &&
+                        _prompts.isNotEmpty)
+                      Builder(
+                        builder: (anchor) => IconButton(
+                          key: const ValueKey('history-button'),
+                          tooltip: 'Prompt history',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 20,
+                          onPressed: () => unawaited(_historyList(anchor)),
+                          icon: const Icon(Icons.history),
+                        ),
+                      ),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Focus(
