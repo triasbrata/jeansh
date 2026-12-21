@@ -349,7 +349,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final byReader = delta < 0 && !_pinning && !_runBack;
     if (byReader) _sentFirst = false;
     final follow = byReader
-        ? false
+        ? true
         : metrics.maxScrollExtent - metrics.pixels <= _atEnd || _follow;
     if (follow != _follow) {
       setState(() {
