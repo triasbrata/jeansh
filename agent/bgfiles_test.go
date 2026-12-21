@@ -107,7 +107,13 @@ func TestTaskTailNeverLeavesClaudesTaskFolder(t *testing.T) {
 		t.Skip("the test's own uid")
 	}
 
-	for _, task := range []string{"linked", "viadir", "theirs"} {
+	tasks := []string{"linked", "viadir", "theirs"}
+	if os.Getuid() < 0 {
+		// Windows has no user ids to tell a claude-<uid> folder by; its temp
+		// folder is the user's own already.
+		tasks = tasks[:2]
+	}
+	for _, task := range tasks {
 		if out, code := r.run(nil, "tasktail", "--session", sBg, "--task", task); code != 0 || strings.Contains(out, "TOPSECRET") {
 			t.Errorf("task %s: %d %q", task, code, out)
 		}

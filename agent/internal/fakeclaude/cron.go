@@ -159,7 +159,14 @@ func cronPeriod() time.Duration {
 func cronTranscript(prompt, uuid string) {
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".claude")
+		home := os.Getenv("USERPROFILE") // Windows; HOME there may be an MSYS path
+		if home == "" {
+			home = os.Getenv("HOME")
+		}
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		dir = filepath.Join(home, ".claude")
 	}
 	p := filepath.Join(dir, "projects", "-fake", sid+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o700)
