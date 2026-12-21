@@ -7863,13 +7863,49 @@ touch '${done.path}'
     }
   }
 
+  /// What a failed ADE terminal flow printed to look at: where the terminal is
+  /// and what the app logged of the clicks it was given.
+  Future<void> adeDump(WidgetTester tester) async {
+    final finder = find.byType(TerminalView);
+    debugPrint(
+      'ade dump: ${finder.evaluate().length} terminal views, '
+      'hit-testable ${finder.hitTestable().evaluate().length}, '
+      'rect ${finder.evaluate().isEmpty ? '-' : tester.getRect(finder.first)}, '
+      'view ${tester.view.physicalSize} x${tester.view.devicePixelRatio}, '
+      'toasts $shownToasts',
+    );
+    try {
+      debugPrint('ade dump: window ${await _windowRect()}');
+    } catch (e) {
+      debugPrint('ade dump: no window rect: $e');
+    }
+    inputLog.flush();
+    final lines = appLog.current.split('\n');
+    debugPrint(
+      'ade dump: app log tail:\n'
+      '${lines.sublist(lines.length > 25 ? lines.length - 25 : 0).join('\n')}',
+    );
+  }
+
+  Future<void> adeGuard(
+    WidgetTester tester,
+    Future<void> Function() body,
+  ) async {
+    try {
+      await body();
+    } catch (_) {
+      await adeDump(tester);
+      rethrow;
+    }
+  }
+
   // 1. Menu.
   _test(
     'agent mode: ade terminal menu: a double-click copies a word, a '
     'right-click opens Copy, Paste and Select all, a left click opens none, '
     'and a program reading the mouse does not take the menu away',
     skip: adeSkip,
-    (tester) async {
+    (tester) => adeGuard(tester, () async {
       await adeStart(tester);
       final view = await adeTerm(tester);
       final row = await adePrinted(
@@ -7954,7 +7990,7 @@ touch '${done.path}'
         await _escape(tester);
         view.terminal.keyInput(TerminalKey.keyC, ctrl: true);
       });
-    },
+    }),
   );
 
   // 2. Link.
@@ -7966,7 +8002,7 @@ touch '${done.path}'
         ? 'the stand-in browser is registered through XDG mime handlers, '
               'on CI'
         : adeSkip,
-    (tester) async {
+    (tester) => adeGuard(tester, () async {
       final data = Platform.environment['XDG_DATA_HOME']!;
       final opened = File('$data/e2e-opened-links-ade');
       if (opened.existsSync()) opened.deleteSync();
@@ -8059,7 +8095,7 @@ touch '${done.path}'
         () => shownToasts.any((m) => m.startsWith('Not found')),
         'a toast for a missing file',
       );
-    },
+    }),
   );
 
   // 3. Drop and picture paste.
@@ -8070,7 +8106,7 @@ touch '${done.path}'
     skip: !Platform.isLinux || Platform.environment['CI'] != 'true'
         ? "a real X drag, on CI's own display"
         : adeSkip,
-    (tester) async {
+    (tester) => adeGuard(tester, () async {
       final dir = _scratch();
       final file = File('${dir.path}/e2e-ade-drop.txt')
         ..writeAsStringSync('dropped into the ade terminal\n');
@@ -8153,7 +8189,7 @@ touch '${done.path}'
         isEmpty,
         reason: 'a drop on a folded dock said it uploaded',
       );
-    },
+    }),
   );
 
   // 4. Focus.
@@ -8164,7 +8200,7 @@ touch '${done.path}'
     skip: !Platform.isLinux || Platform.environment['CI'] != 'true'
         ? "real X keys, on CI's own display"
         : adeSkip,
-    (tester) async {
+    (tester) => adeGuard(tester, () async {
       await adeStart(tester);
       final view = await adeTerm(tester);
       final composer = find.byWidgetPredicate(
@@ -8216,7 +8252,7 @@ touch '${done.path}'
         isFalse,
         reason: 'typing meant for the composer reached the pty',
       );
-    },
+    }),
   );
 
   // ---- #516: Agent mode on This machine ---------------------------------------
