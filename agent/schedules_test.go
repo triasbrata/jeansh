@@ -113,11 +113,22 @@ func TestSchedulesMatchEachRunToItsOwnJobAndAOneShotEndsInTheHistory(t *testing.
 	a := r.attach("A")
 	a.user("CRON recurring-b")
 	a.user("CRON1 1 once-a")
-	done := a.mustWait("both ran", schedulesWith(func(e env) bool {
+	done, ok := a.wait(schedulesWith(func(e env) bool {
 		b := findJob(e, "jobs", "recurring-b")
 		o := findJob(e, "past", "once-a")
 		return b != nil && len(runsOf(b)) > 0 && o != nil && len(runsOf(o)) > 0
-	}))
+	}), 30*time.Second)
+	if !ok {
+		// What the relay last said, to see which of the two never came.
+		var last env
+		for _, e := range a.snapshot() {
+			if e.typ() == "relay:schedules" {
+				last = e
+			}
+		}
+		b, _ := json.Marshal(last.Ev)
+		t.Fatalf("both jobs never ran; the last schedules event: %s\nschedules.json: %s", b, mustRead(r.agentDir("w", "t")+"/schedules.json"))
+	}
 	o := findJob(done, "past", "once-a")
 	if o["state"] != "fired" || len(runsOf(o)) != 1 {
 		t.Errorf("the one-shot: %v", o)
@@ -462,4 +473,12 @@ func TestSchedAFireGoesToTheJobWhosePromptItRan(t *testing.T) {
 	if len(c.jobs["l1"].runs) != 1 || len(c.jobs["e1"].runs) != 0 {
 		t.Errorf("late %+v early %+v", c.jobs["l1"].runs, c.jobs["e1"].runs)
 	}
+}
+
+func mustRead(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err.Error()
+	}
+	return string(b)
 }
