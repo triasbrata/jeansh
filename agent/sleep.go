@@ -16,6 +16,12 @@ const exitBusy = 3
 // cmdSleep puts one agent, or every idle one, to sleep now: claude's process
 // is closed, the relay, log and clients stay, the next message wakes it.
 func cmdSleep(args []string) int {
+	// Nobody puts an agent to sleep: it sleeps when it has been idle for the
+	// time set (`idle`), and never while a turn, an ask, a background task or
+	// a scheduled job holds it. The command stays for the tests.
+	if os.Getenv("JEANSH_AGENT_TEST_SLEEP") != "1" {
+		return fail(2, "sleep: agents are not put to sleep on request; they sleep after the idle time set with `idle` (or never)")
+	}
 	fs := newFlags("sleep")
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")
@@ -74,7 +80,9 @@ func cmdSleep(args []string) int {
 func sleepOne(ws, tab string) map[string]any { return helloCmd(ws, tab, "sleep") }
 
 // helloCmd sends one command (hello with cmd) to a relay and reads its answer.
-func helloCmd(ws, tab, cmd string) map[string]any {
+func helloCmd(ws, tab, cmd string) map[string]any { return helloCmdValue(ws, tab, cmd, "") }
+
+func helloCmdValue(ws, tab, cmd, value string) map[string]any {
 	dir := agentDir(ws, tab)
 	cwd, _ := os.Getwd()
 	defer os.Chdir(cwd)
@@ -87,7 +95,7 @@ func helloCmd(ws, tab, cmd string) map[string]any {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	h, _ := json.Marshal(hello{Hello: 1, Cmd: cmd, Label: cmd + "-cmd"})
+	h, _ := json.Marshal(hello{Hello: 1, Cmd: cmd, Value: value, Label: cmd + "-cmd"})
 	if _, err := fmt.Fprintf(conn, "%s\n", h); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}

@@ -84,7 +84,9 @@ type server struct {
 	lastActive time.Time       // last input or output
 	sleepReq   bool            // the child is being closed to sleep, not to exit
 	queue      [][]byte        // user messages held while the child sleeps or wakes
-	idle       time.Duration
+	idleFrom   time.Time       // since when nothing holds the agent awake: the idle clock starts here or at the last activity, the later
+	sched      sched           // scheduled jobs (CronCreate, /loop, ScheduleWakeup) as the relay read them; they die with the process
+	statusSig  string          // what meta says about all this, to write it only when it changes
 
 	// Settings a device asked Claude to change live, by request_id: applied to
 	// meta (so a restart or a wake keeps them) once Claude says success.
@@ -92,7 +94,12 @@ type server struct {
 	wakeAfter  bool // a peer message wants it back as soon as the child is gone
 	restartReq bool // the child is being closed to come back with new flags
 	restartBy  string
+	// A restart for a new permission mode asked for while background tasks or
+	// scheduled jobs hold the agent: kept, and applied once they are gone.
+	restartPend *pendingRestart
 }
+
+type pendingRestart struct{ perm, by string }
 
 // settingReq is a control request a device sent to change Claude's mode,
 // model or effort: only these are forwarded.
@@ -207,10 +214,17 @@ func cmdServe(args []string) int {
 	if err != nil {
 		return startupFail(err.Error())
 	}
-	s.idle = idle
-	s.meta = &meta{Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
+	// This agent's own setting: the flag, else what an earlier run of the
+	// agent kept; with none, the host's follows.
+	override := ""
+	if *idleFlag != "" {
+		override = normIdle(idle, idle == 0)
+	} else if old, err := readMeta(dir); err == nil {
+		override = old.IdleOverride
+	}
+	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
 		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
-		Idle: idle.String()}
+		Idle: effectiveIdle(override).String()}
 	if err := s.startChild(*resume); err != nil {
 		return startupFail("cannot start Claude Code: " + err.Error())
 	}
@@ -286,7 +300,21 @@ loop:
 			emptySince = time.Now()
 		}
 		lastState = st
+		if st == "running" {
+			// The idle clock starts once nothing holds the agent awake.
+			if s.sleepable() != "" {
+				s.idleFrom = time.Time{}
+			} else if s.idleFrom.IsZero() {
+				s.idleFrom = time.Now()
+			}
+		}
+		s.statusLocked(false)
 		switch {
+		case st == "running" && s.restartPend != nil && s.sleepable() == "":
+			p := s.restartPend
+			s.restartPend = nil
+			s.applyRestartLocked(p.perm, p.by)
+			s.statusLocked(true)
 		case st == "running" && s.idleLocked():
 			s.beginSleepLocked()
 		case st == "sleeping" && !s.childAlive && n == 0 && time.Since(emptySince) >= sleepGrace(),
@@ -386,6 +414,8 @@ func (s *server) startChild(resume bool) error {
 	s.pending = map[string]struct{}{}
 	s.reqs = map[string]settingReq{}
 	s.bgRunning, s.bgRaw = 0, nil
+	s.sched.reset()
+	s.idleFrom = time.Time{}
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
 	writeMeta(s.dir, m)
@@ -427,8 +457,10 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
-		// Its tasks go with the process.
+		// Its tasks and scheduled jobs go with the process.
 		s.bgRunning, s.bgRaw = 0, nil
+		s.sched.reset()
+		s.restartPend = nil
 		s.childAlive = false
 		if s.sleepReq && !s.stopping.Load() {
 			// closed on purpose: the relay keeps the agent's place
@@ -517,6 +549,7 @@ func (s *server) onClaudeLine(line []byte) {
 	if p.Type == "system" && p.Subtype == "background_tasks_changed" {
 		s.setBackgroundLocked(p.Tasks)
 	}
+	s.sched.observe(line, time.Now())
 	switch p.Type {
 	case "control_response":
 		// Claude's answer to a change a device asked for: on success the
@@ -806,6 +839,17 @@ type hello struct {
 	From  uint64 `json:"from"`
 	Label string `json:"label"`
 	Cmd   string `json:"cmd"`
+	Value string `json:"value"`
+}
+
+func clientLabel(l string) string {
+	if l == "" {
+		l = "client"
+	}
+	if len(l) > 64 {
+		l = l[:64]
+	}
+	return l
 }
 
 func (s *server) handleConn(conn net.Conn) {
@@ -836,19 +880,37 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
-	if h.Cmd == "sleep" {
-		b, _ := json.Marshal(s.trySleep())
+	if h.Cmd == "idle" {
+		var r map[string]any
+		if _, never, def, err := parseIdleSetting(h.Value); err != nil {
+			r = map[string]any{"ok": false, "error": err.Error()}
+		} else {
+			val := ""
+			if !def {
+				d, _, _, _ := parseIdleSetting(h.Value)
+				val = normIdle(d, never)
+			}
+			r = s.setIdle(clientLabel(h.Label), val)
+		}
+		b, _ := json.Marshal(r)
 		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
 	}
-	label := h.Label
-	if label == "" {
-		label = "client"
+	if h.Cmd == "sleep" {
+		// Sleeping is the agent's own business, after the idle time the user
+		// set: nobody can force it. Tests may, with this in the relay's
+		// environment.
+		r := map[string]any{"ok": false, "error": "an agent sleeps by itself once it has been idle for the set time; it cannot be put to sleep on request"}
+		if os.Getenv("JEANSH_AGENT_TEST_SLEEP") == "1" {
+			r = s.trySleep()
+		}
+		b, _ := json.Marshal(r)
+		conn.Write(append(b, '\n'))
+		conn.Close()
+		return
 	}
-	if len(label) > 64 {
-		label = label[:64]
-	}
+	label := clientLabel(h.Label)
 	c := &client{label: label, conn: conn, q: make(chan []byte, queueLines), done: make(chan struct{})}
 
 	// Register and snapshot atomically: everything up to snap is replayed
@@ -930,6 +992,15 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	s.mu.Unlock()
 	if len(bg) > 0 {
 		banner(map[string]any{"relay": "background", "tasks": bg})
+	}
+	// A restart that waits for them.
+	s.mu.Lock()
+	pend := s.restartPend
+	nTasks, nJobs := s.bgRunning, s.sched.active(time.Now())
+	s.mu.Unlock()
+	if pend != nil {
+		banner(map[string]any{"relay": "restart_deferred", "by": pend.by, "permission_mode": pend.perm,
+			"tasks": nTasks, "scheduled": nJobs})
 	}
 	if w.Flush() != nil {
 		return
@@ -1173,17 +1244,9 @@ func (s *server) restartWith(c *client, perm string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	changed := func() {
-		if perm == "" {
-			return
-		}
-		s.meta.PermMode = perm
-		writeMeta(s.dir, s.meta)
-		s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": c.label, "permission_mode": perm})
-	}
 	switch s.state {
 	case "sleeping", "waking":
-		changed()
+		s.keepModeLocked(perm, c.label)
 		return
 	case "running":
 	default:
@@ -1191,11 +1254,36 @@ func (s *server) restartWith(c *client, perm string) {
 		return
 	}
 	if why := s.sleepable(); why != "" {
-		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": why})
+		// A turn or an ask is over soon and the person can try again; tasks
+		// and scheduled jobs can last for hours, so the restart waits for them
+		// and applies by itself.
+		if s.bgRunning == 0 && s.sched.active(time.Now()) == 0 || s.turnActive || len(s.pending) > 0 {
+			s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": why})
+			return
+		}
+		s.restartPend = &pendingRestart{perm: perm, by: c.label}
+		s.emitRelayLocked(map[string]any{"relay": "restart_deferred", "by": c.label, "permission_mode": perm,
+			"waiting_for": why, "tasks": s.bgRunning, "scheduled": s.sched.active(time.Now())})
+		s.statusLocked(true)
 		return
 	}
-	changed()
-	s.restartReq, s.restartBy = true, c.label
+	s.applyRestartLocked(perm, c.label)
+}
+
+// keepModeLocked stores a permission mode for the next start.
+func (s *server) keepModeLocked(perm, by string) {
+	if perm == "" {
+		return
+	}
+	s.meta.PermMode = perm
+	writeMeta(s.dir, s.meta)
+	s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": by, "permission_mode": perm})
+}
+
+// applyRestartLocked closes claude to come back with perm (--resume).
+func (s *server) applyRestartLocked(perm, by string) {
+	s.keepModeLocked(perm, by)
+	s.restartReq, s.restartBy = true, by
 	s.beginSleepLocked()
 }
 
@@ -1250,7 +1338,41 @@ func (s *server) setStateLocked(st string) {
 // idleLocked: the turn is finished, nothing waits for an answer, and nothing
 // has happened for the idle time (never when idle is 0).
 func (s *server) idleLocked() bool {
-	return s.idle > 0 && s.sleepable() == "" && time.Since(s.lastActive) >= s.idle
+	idle := effectiveIdle(s.meta.IdleOverride)
+	return idle > 0 && s.sleepable() == "" && time.Since(s.idleClockLocked()) >= idle
+}
+
+// idleClockLocked is when the idle time began: the last activity, or the
+// moment the last thing holding the agent awake (a turn, an ask, background
+// tasks, a scheduled job) let go, whichever is later.
+func (s *server) idleClockLocked() time.Time {
+	if s.idleFrom.After(s.lastActive) {
+		return s.idleFrom
+	}
+	return s.lastActive
+}
+
+// statusLocked keeps meta's account of what holds the agent and when it will
+// sleep current, for `list`: written when it changes (the time to the second).
+func (s *server) statusLocked(force bool) {
+	bg, cron := s.bgRunning, s.sched.active(time.Now())
+	var sleepAt int64
+	if s.state == "running" && s.sleepable() == "" {
+		if idle := effectiveIdle(s.meta.IdleOverride); idle > 0 {
+			sleepAt = s.idleClockLocked().Add(idle).Unix() * 1000
+		}
+	}
+	pend := ""
+	if s.restartPend != nil {
+		pend = s.restartPend.perm
+	}
+	sig := fmt.Sprintf("%d %d %d %s", bg, cron, sleepAt, pend)
+	if sig == s.statusSig && !force {
+		return
+	}
+	s.statusSig = sig
+	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
+	writeMeta(s.dir, s.meta)
 }
 
 // sleepable says why the agent cannot sleep now, "" when it can.
@@ -1265,6 +1387,9 @@ func (s *server) sleepable() string {
 	case s.bgRunning > 0:
 		// Closing claude would kill them.
 		return "background tasks are running"
+	case s.sched.active(time.Now()) > 0:
+		// Scheduled jobs live in claude's memory only.
+		return "scheduled jobs are active"
 	}
 	return ""
 }

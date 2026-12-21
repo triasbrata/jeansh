@@ -54,6 +54,8 @@ func run(args []string) int {
 		return cmdWS(rest)
 	case "sleep":
 		return cmdSleep(rest)
+	case "idle":
+		return cmdIdle(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
@@ -83,7 +85,7 @@ func usage() int {
   attach --ws W --tab T [--from SEQ] [--label L]
   list   [--ws W]
   stop   --ws W --tab T
-  sleep  --ws W --tab T | --all-idle
+  idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   search [--ws W] [--limit N] [--] QUERY
