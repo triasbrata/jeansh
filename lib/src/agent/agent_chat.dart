@@ -10,6 +10,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'agent_schedules.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
 import 'agent_permission_rules.dart';
@@ -175,6 +176,45 @@ class AgentChat extends ChangeNotifier {
 
   final Map<String, ChatToolRun> _tools = {};
 
+  // ---- scheduled jobs ---------------------------------------------------------
+
+  AgentSchedules _schedules = AgentSchedules.empty;
+
+  /// The agent's scheduled jobs, their runs and their history, as its relay
+  /// last said them (an event, and a banner to a device that attaches late).
+  AgentSchedules get schedules => _schedules;
+
+  final Set<String> _cancelling = {};
+
+  /// Whether a cancel of job [id] was asked for and has not been seen yet.
+  bool isCancelling(String id) => _cancelling.contains(id);
+
+  /// Asks the agent to cancel a scheduled job. Only claude can (CronDelete,
+  /// no control request does it), so this is a message: it wakes a sleeping
+  /// agent and uses one turn. The job shows as cancelling until the relay
+  /// reports it gone. False when it cannot be sent, or the job is not live.
+  bool cancelSchedule(String id) {
+    final j = _schedules.byId(id);
+    if (j == null || !j.active || _cancelling.contains(id)) return false;
+    if (!send(cancelScheduleMessage(id))) return false;
+    _cancelling.add(id);
+    notifyListeners();
+    return true;
+  }
+
+  /// The first thing said at or after the relay event [seq]: the turn a run
+  /// of a scheduled job began, which a conversation jumps to. Null when the
+  /// events are not on show (older than this device has read).
+  ChatEntry? turnOfSeq(int seq) {
+    for (final e in _entries) {
+      final id = _ids[e];
+      if (id == null || !id.startsWith('s:')) continue;
+      final at = int.tryParse(id.split(':')[1]);
+      if (at != null && at >= seq) return e;
+    }
+    return null;
+  }
+
   // ---- background work ------------------------------------------------------
 
   final BackgroundTasks _bg = BackgroundTasks();
@@ -237,6 +277,23 @@ class AgentChat extends ChangeNotifier {
       final up = _subRun(parent);
       if (!up.children.contains(call.id)) up.children.add(run.toolUseId);
     }
+  }
+
+  /// A background task's output as it is written: the last [lines] lines,
+  /// then each new one, ending when the task does (the helper asks this
+  /// agent's relay). Cancel the subscription to stop reading. Null when the
+  /// session or the task id is not one the helper takes.
+  Stream<String>? followTask(String taskId, {int lines = 20}) {
+    final session = sessionId;
+    if (session == null ||
+        !RegExp(r'^[0-9A-Za-z_-]{1,64}$').hasMatch(taskId) ||
+        !RegExp(r'^[0-9A-Za-z-]{8,64}$').hasMatch(session)) {
+      return null;
+    }
+    return followCommand(
+      open,
+      AgentCommands.taskFollow(ws, tab, session, taskId, lines: lines),
+    );
   }
 
   /// Reads the last lines of a task's output from the host into
@@ -874,6 +931,10 @@ class AgentChat extends ChangeNotifier {
           fromRelay: true,
         );
         _working = true;
+      case 'schedules':
+        _schedules = AgentSchedules.parse(ev);
+        // A job that is no longer live is no longer being cancelled.
+        _cancelling.removeWhere((id) => _schedules.byId(id)?.active != true);
       case 'background':
         // What runs now, said to a device whose replay began after the task
         // did: it wins over whatever the replay made of it.

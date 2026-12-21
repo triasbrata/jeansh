@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_program.dart';
+import 'agent_schedules.dart';
 import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
@@ -141,6 +142,23 @@ class AgentCommands {
   static String taskTail(String session, String task, {int lines = 20}) =>
       '$program tasktail --session ${agentQuote(session)}'
       ' --task ${agentQuote(task)} --lines $lines';
+
+  /// A background task's output as it is written, ending with the task: the
+  /// helper asks the agent's relay whether it still runs. By ids alone.
+  static String taskFollow(
+    String ws,
+    String tab,
+    String session,
+    String task, {
+    int lines = 20,
+  }) =>
+      '$program taskfollow --session ${agentQuote(session)}'
+      ' --task ${agentQuote(task)} --ws ${agentQuote(ws)}'
+      ' --tab ${agentQuote(tab)} --lines $lines';
+
+  /// An agent's scheduled jobs and their runs, as its relay last wrote them.
+  static String schedules(String ws, String tab) =>
+      '$program schedules --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
 
   /// A session's sub-agents, a line each, as Chat mode's listing prints them.
   static String subAgents(String session) =>
@@ -328,6 +346,10 @@ class AgentCli {
       return null;
     }
   }
+
+  /// An agent's scheduled jobs, from the host (what its relay last wrote).
+  Future<AgentSchedules> schedules(String ws, String tab) async =>
+      AgentSchedules.parse(_json(await _run(AgentCommands.schedules(ws, tab))));
 
   /// The last lines of a background task's output ('' when it has none).
   Future<String> taskTail(String session, String task) =>
