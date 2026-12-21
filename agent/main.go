@@ -68,6 +68,8 @@ func run(args []string) int {
 		return cmdTaskFollow(rest)
 	case "schedules":
 		return cmdSchedules(rest)
+	case "peers":
+		return cmdPeers(rest)
 	case "subagents":
 		return cmdSubAgents(rest)
 	case "subagent":
@@ -101,6 +103,7 @@ func usage() int {
   tasktail --session S --task T [--lines N] [--max BYTES]
   taskfollow --session S --task T [--ws W --tab T] [--lines N | --from BYTE] [--quiet D]
   schedules --ws W --tab T
+  peers --ws W --tab T [--limit N]
   subagents --session S | subagent --session S --file agent-ID [--max BYTES]
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D

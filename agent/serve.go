@@ -87,6 +87,7 @@ type server struct {
 	idleFrom   time.Time       // since when nothing holds the agent awake: the idle clock starts here or at the last activity, the later
 	sched      sched           // scheduled jobs (CronCreate, /loop, ScheduleWakeup) as the relay read them; they die with the process
 	statusSig  string          // what meta says about all this, to write it only when it changes
+	peers      peerState       // who this agent messages and is messaged by, from its transcript
 	schedVer   int             // the version of s.sched last sent to the devices and written to schedules.json
 
 	// Settings a device asked Claude to change live, by request_id: applied to
@@ -543,6 +544,11 @@ func (s *server) onClaudeLine(line []byte) {
 	s.lastActive = time.Now()
 	if p.Type == "result" {
 		s.turnActive = false
+	}
+	if p.Type == "result" || (p.Type == "system" && p.Subtype == "init") {
+		// A turn ends, or a turn begins (a peer's message is written to the
+		// transcript when it is taken): who talks with this agent may have changed.
+		defer s.kickPeers()
 	}
 	// A turn claude starts by itself, as when a background task ends and
 	// its notification wakes it, opens with `init` and its first answer: the
@@ -1010,6 +1016,14 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	s.mu.Unlock()
 	if len(bg) > 0 {
 		banner(map[string]any{"relay": "background", "tasks": bg})
+	}
+	// Who this agent talks with.
+	s.kickPeers()
+	s.mu.Lock()
+	peers := s.peers.list
+	s.mu.Unlock()
+	if len(peers) > 0 {
+		banner(peersEvent(peers))
 	}
 	// The scheduled jobs and the runs they have made.
 	s.mu.Lock()
