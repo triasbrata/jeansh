@@ -2110,16 +2110,6 @@ class DbTab {
   final String title;
 }
 
-/// Registry of open terminals, keyed by session id. A host can have any number
-/// of them: each tap in the host list opens another.
-///
-/// This is also where "take me back to my session" is decided, in one place,
-/// so a notification tap and a shared file land on the same terminal.
-///
-/// Sessions live only as long as the app process. If Android kills the app
-/// there is nothing to return to, and the next open is a fresh connection —
-/// keeping a backgrounded connection alive for long needs a foreground
-/// service, and on iOS is not possible at all.
 /// A tab of the app's own, on no host and in every profile. After every other
 /// tab, in this order, and never saved with them.
 enum AppPage {
@@ -2132,6 +2122,16 @@ enum AppPage {
   final String label;
 }
 
+/// Registry of open terminals, keyed by session id. A host can have any number
+/// of them: each tap in the host list opens another.
+///
+/// This is also where "take me back to my session" is decided, in one place,
+/// so a notification tap and a shared file land on the same terminal.
+///
+/// Sessions live only as long as the app process. If Android kills the app
+/// there is nothing to return to, and the next open is a fresh connection —
+/// keeping a backgrounded connection alive for long needs a foreground
+/// service, and on iOS is not possible at all.
 /// A tab as it is shown: what [SessionManager.select] is given.
 typedef _Landing = ({
   int? id,
@@ -2463,18 +2463,11 @@ class SessionManager extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (page == AppPage.settings) {
-      final before = _recent.reversed.where(_stillOpen).firstOrNull;
-      if (before != null) return _go(before);
-    } else if (_landOnRecent()) {
-      return;
-    }
-    final db = _dbTabs.lastOrNull;
-    if (db != null) {
-      select(null, db: db);
-    } else {
-      select(_sessions.keys.lastOrNull);
-    }
+    final before = page == AppPage.settings
+        ? _recent.reversed.where(_stillOpen).firstOrNull
+        : null;
+    if (before != null) return _go(before);
+    if (!_landOnRecent()) select(null);
   }
 
   void showTransfers({bool select = false}) =>

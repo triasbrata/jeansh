@@ -149,9 +149,7 @@ NavigatorState _navigator(WidgetTester tester) =>
     tester.state<NavigatorState>(find.byType(Navigator).first);
 
 SessionManager _sessions(WidgetTester tester) =>
-    tester
-        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-        .sessions;
+    tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false)).sessions;
 
 /// What the sidebar lists under Open tabs.
 List<String> _listed(WidgetTester tester) => [
@@ -356,6 +354,33 @@ void main() {
       expect(find.byType(SettingsPage), findsNothing);
       // The same chord with nothing open brings nothing back.
       expect(_sessions(tester).appPages, isEmpty);
+    }, variant: desk);
+
+    testWidgets('shares a split like any tab: closing the other pane focuses '
+        "it, and the split's close takes both", (tester) async {
+      await _start(tester, _Shell());
+      await _openTerminal(tester);
+      final terminal = 'terminal:${_sessions(tester).activeId}:';
+      await _gear(tester);
+      final groups = tester.widget<TabsShell>(find.byType(TabsShell)).groups!;
+      groups.join('settings', terminal);
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
+      expect(_sessions(tester).sessions, isEmpty);
+      expect(_sessions(tester).activePage, AppPage.settings);
+
+      _sessions(tester).select(null);
+      await _settle(tester);
+      await _openTerminal(tester);
+      groups.join('settings', 'terminal:${_sessions(tester).activeId}:');
+      await _settle(tester);
+      await tester.tap(find.byTooltip('Close split'));
+      await _settle(tester);
+      expect(_sessions(tester).appPages, isEmpty);
+      expect(_sessions(tester).sessions, isEmpty);
     }, variant: desk);
 
     testWidgets('with a page over the tabs, and in a narrow window, it is a '
