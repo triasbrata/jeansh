@@ -8012,20 +8012,6 @@ touch '${done.path}'
   /// The view the size of the real window, 1280x720: [adeLaunch] makes it
   /// 1400x900, and a real click or drag lands where the X pointer is, not
   /// where the widgets think the pointer is.
-  /// TEMP: what is under [at] top-first.
-  void adeHits(WidgetTester tester, Offset at, String tag) {
-    final result = HitTestResult();
-    WidgetsBinding.instance.hitTestInView(
-      result,
-      at,
-      tester.view.viewId,
-    );
-    debugPrint(
-      'ade hits $tag $at rect ${tester.getRect(find.byType(TerminalView).first)}: '
-      '${result.path.take(14).map((e) => e.target.runtimeType).join(' < ')}',
-    );
-  }
-
   Future<void> adeFit(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pump(const Duration(milliseconds: 600));
@@ -8053,10 +8039,6 @@ touch '${done.path}'
           'tmux mouse: ${await adeSh('env -u TMUX_TMPDIR tmux show -g mouse')}, '
           'size ${t.terminal.viewWidth}x${t.terminal.viewHeight}, '
           'lines ${t.terminal.buffer.lines.length}',
-        );
-        debugPrint(
-          'ade dump: text ${_text(t).join(' ⏎ ')}; host pane '
-          '${(await adeSh('env -u TMUX_TMPDIR tmux list-sessions -F "#{session_name}" | head -3; env -u TMUX_TMPDIR tmux capture-pane -p -t ade_alpha_alpha_1 | grep -v "^\$"')).replaceAll('\n', ' ⏎ ')}',
         );
       }
     } catch (e) {
@@ -8344,7 +8326,6 @@ touch '${done.path}'
       await adeFit(tester);
       final view = await adeTerm(tester);
       final over = tester.getCenter(find.byType(TerminalView).first);
-      adeHits(tester, over, 'drop');
 
       // Positive: the file goes to /tmp of the host and its path is typed.
       await _drag(tester, file.path, dir, onto: over);
@@ -8454,7 +8435,6 @@ touch '${done.path}'
 
       // Positive: a click on the terminal, then the keys go to the pty.
       final at = tester.getCenter(find.byType(TerminalView).first);
-      adeHits(tester, at, 'focus');
       await _osMouse(tester, ['move ${at.dx} ${at.dy}', 'down', 'up']);
       await tester.pump(const Duration(milliseconds: 500));
       await _xType(tester, 'zzterm', enter: false);
