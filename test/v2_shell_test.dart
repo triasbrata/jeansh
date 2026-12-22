@@ -337,7 +337,7 @@ void main() {
 
       await back(tester);
       expect(tabsShown(tester), isFalse);
-      expect(find.text('Database is not in the sidebar yet.'), findsOneWidget);
+      expect(find.byKey(DatabaseModeBody.bodyKey), findsOneWidget);
       // The same tab asked for again, from Home.
       await _tap(tester, bar('Home'));
       await _tap(tester, tabRow('orders'));

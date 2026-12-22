@@ -14,6 +14,7 @@ import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
+import 'files_actions.dart' show showFilesSheet;
 import 'home_store.dart';
 import 'sidebar_row.dart';
 
@@ -352,10 +353,43 @@ class HomeMode extends StatelessWidget {
   }
 }
 
+/// A menu at the pointer, or on a phone a [sheet] from the bottom.
+Future<void> showModeActions(
+  BuildContext context,
+  Offset at,
+  List<TuiMenuEntry<VoidCallback>> entries, {
+  required bool sheet,
+}) async {
+  if (sheet) {
+    (await showFilesSheet<VoidCallback>(context, entries))?.call();
+  } else {
+    await showActionsAt(context, at, entries);
+  }
+}
+
+/// [child] made tall enough for a finger, where [touch].
+Widget forFinger(Widget child, {required bool touch}) => touch
+    ? ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: SidebarRow.touchHeight,
+          minWidth: SidebarRow.touchHeight,
+        ),
+        child: child,
+      )
+    : child;
+
 /// The head of a mode that reads a host: the workspace and its host, the menu
 /// of others, and what the connection is doing.
 class HostHeader extends StatelessWidget {
-  const HostHeader({super.key, required this.store, this.dropped});
+  const HostHeader({
+    super.key,
+    required this.store,
+    this.dropped,
+    this.touch = false,
+  });
+
+  /// A phone's: taller, its menu a sheet.
+  final bool touch;
 
   final HomeStore store;
 
@@ -385,6 +419,7 @@ class HostHeader extends StatelessWidget {
             color: p.red,
             action: 'Reconnect',
             onAction: () => unawaited(store.ensureConnected(context)),
+            touch: touch,
           )
         else if (store.error != null)
           _Line(store.error!, color: p.red),
@@ -404,6 +439,7 @@ class HostHeader extends StatelessWidget {
         label: name == null ? host.displayName : '$name · ${host.displayName}',
         icon: Icons.layers_outlined,
         bold: true,
+        touch: touch,
         logName: 'Workspace switcher',
         mark: gone ? '●' : null,
         markColor: TermulThemeData.of(context).palette.red,
@@ -417,10 +453,11 @@ class HostHeader extends StatelessWidget {
         onTap: () {
           final box = row.findRenderObject()! as RenderBox;
           unawaited(
-            showActionsAt(
+            showModeActions(
               context,
               box.localToGlobal(Offset(0, box.size.height)),
               _switcherEntries(context, host),
+              sheet: touch,
             ),
           );
         },
@@ -469,7 +506,10 @@ class _Small extends StatelessWidget {
     required this.tooltip,
     required this.logName,
     required this.onPressed,
+    this.touch = false,
   });
+
+  final bool touch;
 
   final IconData icon;
   final String tooltip;
@@ -485,18 +525,21 @@ class _Small extends StatelessWidget {
       message: tooltip,
       excludeFromSemantics: true,
       child: InkResponse(
-        radius: 14,
+        radius: touch ? 22 : 14,
         onTap: () {
           logTap(context, logName, 'button');
           onPressed();
         },
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Icon(
-            icon,
-            size: 14,
-            color: TermulThemeData.of(context).palette.dim,
+        child: forFinger(
+          Padding(
+            padding: const EdgeInsets.all(5),
+            child: Icon(
+              icon,
+              size: touch ? 18 : 14,
+              color: TermulThemeData.of(context).palette.dim,
+            ),
           ),
+          touch: touch,
         ),
       ),
     ),
@@ -505,7 +548,16 @@ class _Small extends StatelessWidget {
 
 /// The caption over a group of rows, with its add button where it has one.
 class SidebarSection extends StatelessWidget {
-  const SidebarSection(this.title, {super.key, this.add, this.onAdd});
+  const SidebarSection(
+    this.title, {
+    super.key,
+    this.add,
+    this.onAdd,
+    this.touch = false,
+  });
+
+  /// A phone's: the add button sized for a finger.
+  final bool touch;
 
   final String title;
 
@@ -538,6 +590,7 @@ class SidebarSection extends StatelessWidget {
               tooltip: add!,
               logName: add!,
               onPressed: onAdd!,
+              touch: touch,
             ),
         ],
       ),
@@ -582,7 +635,15 @@ class _Under extends StatelessWidget {
 
 /// A sentence in the list, and what can be done about it.
 class _Line extends StatelessWidget {
-  const _Line(this.text, {required this.color, this.action, this.onAction});
+  const _Line(
+    this.text, {
+    required this.color,
+    this.action,
+    this.onAction,
+    this.touch = false,
+  });
+
+  final bool touch;
 
   final String text;
   final Color color;
@@ -596,6 +657,7 @@ class _Line extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       child: Wrap(
         spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(text, style: style),
           if (action != null)
@@ -603,12 +665,19 @@ class _Line extends StatelessWidget {
               button: true,
               child: InkWell(
                 onTap: onAction,
-                child: Text(
-                  action!,
-                  style: style.copyWith(
-                    color: TermulThemeData.of(context).palette.accent,
-                    fontWeight: FontWeight.w700,
+                child: forFinger(
+                  Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text(
+                      action!,
+                      style: style.copyWith(
+                        color: TermulThemeData.of(context).palette.accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
+                  touch: touch,
                 ),
               ),
             ),
@@ -625,8 +694,11 @@ class SidebarEmpty extends StatelessWidget {
     required this.detail,
     required this.action,
     required this.onPressed,
+    this.touch = false,
   });
 
+  /// A phone's: the button sized for a finger.
+  final bool touch;
   final String? title;
   final String detail;
   final String action;
@@ -650,7 +722,10 @@ class SidebarEmpty extends StatelessWidget {
           ],
           Text(detail, style: text.bodySmall!.copyWith(color: p.dim)),
           const SizedBox(height: 10),
-          TuiButton(label: action, logName: action, onPressed: onPressed),
+          forFinger(
+            TuiButton(label: action, logName: action, onPressed: onPressed),
+            touch: touch,
+          ),
         ],
       ),
     );

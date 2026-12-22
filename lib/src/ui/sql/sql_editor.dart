@@ -18,7 +18,9 @@ import 'sql_export_dialog.dart';
 import '../text_size.dart';
 import '../toast.dart';
 import '../tui.dart';
-import '../v2/sidebar_row.dart' show SidebarSpinner;
+import '../v2/home_mode.dart' show forFinger;
+import '../v2/shell_scope.dart';
+import '../v2/sidebar_row.dart' show SidebarRow, SidebarSpinner;
 
 /// One statement's outcome, shown as a result tab.
 class _Ran {
@@ -675,7 +677,13 @@ class SqlEditorState extends State<SqlEditor> {
           child: Row(
             children: [
               ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 96),
+                constraints: BoxConstraints(
+                  minWidth: 96,
+                  // A finger's height on a phone.
+                  minHeight: ShellScope.phone(context)
+                      ? SidebarRow.touchHeight
+                      : 0,
+                ),
                 child: TuiButton(
                   label: _running ? 'Running…' : 'Run',
                   logName: 'Run',
@@ -688,11 +696,14 @@ class SqlEditorState extends State<SqlEditor> {
               ),
               if (_running && widget.engine.canCancel) ...[
                 const SizedBox(width: 8),
-                TuiButton(
-                  label: 'Cancel',
-                  logName: 'Cancel run',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: cancel,
+                forFinger(
+                  TuiButton(
+                    label: 'Cancel',
+                    logName: 'Cancel run',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: cancel,
+                  ),
+                  touch: ShellScope.phone(context),
                 ),
               ],
             ],
@@ -862,7 +873,15 @@ class SqlEditorState extends State<SqlEditor> {
                 const SizedBox(width: 24),
                 IconButton(
                   tooltip: 'Run again',
-                  visualDensity: VisualDensity.compact,
+                  visualDensity: ShellScope.phone(context)
+                      ? VisualDensity.standard
+                      : VisualDensity.compact,
+                  constraints: ShellScope.phone(context)
+                      ? const BoxConstraints(
+                          minWidth: SidebarRow.touchHeight,
+                          minHeight: SidebarRow.touchHeight,
+                        )
+                      : null,
                   iconSize: 15,
                   color: p.muted,
                   icon: const Icon(Icons.refresh),
