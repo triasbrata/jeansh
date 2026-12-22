@@ -81,6 +81,7 @@ class FilesModeBody extends SidebarModeBody {
       final files = host == null || workspace == null
           ? null
           : _of(host, workspace);
+      final touch = ShellScope.phone(context);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -88,6 +89,7 @@ class FilesModeBody extends SidebarModeBody {
           const SizedBox(height: 8),
           if (noHosts())
             SidebarEmpty(
+              touch: touch,
               title: 'No workspace yet',
               detail: 'Add a host, then create a workspace on it.',
               action: 'Add host',
@@ -97,10 +99,11 @@ class FilesModeBody extends SidebarModeBody {
             HostHeader(
               store: store,
               dropped: files?.controller.hostDropped,
-              touch: ShellScope.phone(context),
+              touch: touch,
             ),
           if (host != null && files == null)
             SidebarEmpty(
+              touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
               action: 'Create a workspace',
               onPressed: () =>
@@ -112,7 +115,7 @@ class FilesModeBody extends SidebarModeBody {
               child: FilesMode(
                 key: ObjectKey(files.controller),
                 controller: files.controller,
-                phone: ShellScope.phone(context),
+                phone: touch,
                 activePath: _shownPath(host!),
                 onOpenFile: (path, {line, highlight}) =>
                     onOpenFile(host, path, line: line, highlight: highlight),
