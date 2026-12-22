@@ -1,3 +1,7 @@
+@TestOn('linux || mac-os')
+library;
+
+
 import 'dart:convert';
 import 'dart:io';
 
