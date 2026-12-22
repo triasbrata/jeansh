@@ -2110,6 +2110,18 @@ class DbTab {
   final String title;
 }
 
+/// A tab of the app's own, on no host and in every profile. After every other
+/// tab, in this order, and never saved with them.
+enum AppPage {
+  transfers('Transfers'),
+  settings('Settings');
+
+  const AppPage(this.label);
+
+  /// What its chip says until it is renamed.
+  final String label;
+}
+
 /// Registry of open terminals, keyed by session id. A host can have any number
 /// of them: each tap in the host list opens another.
 ///
@@ -2127,7 +2139,7 @@ typedef _Landing = ({
   String? path,
   WebTab? web,
   DbTab? db,
-  bool transfers,
+  AppPage? page,
 });
 
 class SessionManager extends ChangeNotifier {
@@ -2224,7 +2236,7 @@ class SessionManager extends ChangeNotifier {
       path: null,
       web: null,
       db: null,
-      transfers: false,
+      page: null,
     ),
   ];
 
@@ -2234,7 +2246,7 @@ class SessionManager extends ChangeNotifier {
     path: _activePath,
     web: _activeWeb,
     db: _activeDb,
-    transfers: _transfersActive,
+    page: _activePage,
   );
 
   void _remember() {
@@ -2246,7 +2258,7 @@ class SessionManager extends ChangeNotifier {
   }
 
   bool _stillOpen(_Landing tab) {
-    if (tab.transfers) return _transfersTab;
+    if (tab.page != null) return _pages.contains(tab.page);
     if (tab.db != null) return _dbTabs.contains(tab.db);
     final id = tab.id;
     if (id == null) return true;
@@ -2270,18 +2282,11 @@ class SessionManager extends ChangeNotifier {
         .where(
           (tab) =>
               _stillOpen(tab) &&
-              (tab.id != null || tab.db != null || tab.transfers),
+              (tab.id != null || tab.db != null || tab.page != null),
         )
         .firstOrNull;
     if (tab != null) {
-      select(
-        tab.id,
-        kind: tab.kind,
-        path: tab.path,
-        web: tab.web,
-        db: tab.db,
-        transfers: tab.transfers,
-      );
+      _go(tab);
       return true;
     }
     final session = _sessions.values.firstOrNull;
@@ -2294,12 +2299,22 @@ class SessionManager extends ChangeNotifier {
       select(null, db: db);
       return true;
     }
-    if (_transfersTab) {
-      select(null, transfers: true);
+    final page = appPages.firstOrNull;
+    if (page != null) {
+      select(null, page: page);
       return true;
     }
     return false;
   }
+
+  void _go(_Landing tab) => select(
+    tab.id,
+    kind: tab.kind,
+    path: tab.path,
+    web: tab.web,
+    db: tab.db,
+    page: tab.page,
+  );
 
   /// Shows the tab shown most recently that is still open, after the one
   /// showing was closed. False when none is, and the caller falls back.
@@ -2308,18 +2323,11 @@ class SessionManager extends ChangeNotifier {
     // A tab before the host list, which is always there to fall to.
     final tab =
         _recent.reversed
-            .where((tab) => tab.id != null || tab.db != null || tab.transfers)
+            .where((tab) => tab.id != null || tab.db != null || tab.page != null)
             .firstOrNull ??
         _recent.lastOrNull;
     if (tab == null) return false;
-    select(
-      tab.id,
-      kind: tab.kind,
-      path: tab.path,
-      web: tab.web,
-      db: tab.db,
-      transfers: tab.transfers,
-    );
+    _go(tab);
     return true;
   }
 
@@ -2352,36 +2360,40 @@ class SessionManager extends ChangeNotifier {
 
   DbTab? get activeDb => _activeDb;
 
-  /// Whether the Transfers tab is on the strip, after every other: see
-  /// [showTransfers]. Not saved with the tabs: what it lists ends with the
-  /// app.
-  bool _transfersTab = false;
+  final Set<AppPage> _pages = {};
 
-  bool get transfersTab => _transfersTab;
+  /// The app's own tabs on the strip, after every other: see [showPage].
+  List<AppPage> get appPages => [
+    for (final page in AppPage.values)
+      if (_pages.contains(page)) page,
+  ];
 
-  /// Whether the Transfers tab is the one showing. [activeId] is null then,
-  /// as for the host list.
-  bool _transfersActive = false;
+  AppPage? _activePage;
 
-  bool get transfersActive => _transfersActive;
+  /// Which of them is showing. [activeId] is null then, as for the host list.
+  AppPage? get activePage => _activePage;
+
+  bool get transfersTab => _pages.contains(AppPage.transfers);
+
+  bool get transfersActive => _activePage == AppPage.transfers;
 
   /// null selects the pinned host list, or with [db], that database's tab,
-  /// or with [transfers], the Transfers tab.
+  /// or with [page], that tab of the app's own.
   void select(
     int? id, {
     TabKind kind = TabKind.terminal,
     String? path,
     WebTab? web,
     DbTab? db,
-    bool transfers = false,
+    AppPage? page,
   }) {
-    final showTransfers = id == null && db == null && transfers;
+    final showPage = id == null && db == null ? page : null;
     if (_activeId == id &&
         _activeKind == kind &&
         _activePath == path &&
         _activeWeb == web &&
         _activeDb == db &&
-        _transfersActive == showTransfers) {
+        _activePage == showPage) {
       return;
     }
     _activeId = id;
@@ -2392,8 +2404,8 @@ class SessionManager extends ChangeNotifier {
     _activePath = kind == TabKind.file || kind == TabKind.diff ? path : null;
     _activeWeb = kind == TabKind.web ? web : null;
     _activeDb = id == null ? db : null;
-    _transfersActive = showTransfers;
-    if (showTransfers) _transfersTab = true;
+    _activePage = showPage;
+    if (showPage != null) _pages.add(showPage);
     _activeLine = null;
     // Going back to the host list leaves the last session standing as the
     // active one: a file shared from another app still has somewhere to go.
@@ -2432,34 +2444,36 @@ class SessionManager extends ChangeNotifier {
     }
   }
 
-  /// Puts the Transfers tab on the strip, after every other, and with
-  /// [select], shows it.
-  void showTransfers({bool select = false}) {
+  /// Puts [page]'s tab on the strip, after every other, and with [select],
+  /// shows it.
+  void showPage(AppPage page, {bool select = false}) {
     if (select) {
-      this.select(null, transfers: true);
-    } else if (!_transfersTab) {
-      _transfersTab = true;
+      this.select(null, page: page);
+    } else if (_pages.add(page)) {
       notifyListeners();
     }
   }
 
-  /// Takes the Transfers tab off the strip; what it lists carries on. The
-  /// one showing lands on its left-hand neighbour: the last database, else
-  /// the last session's shell, else the host list.
-  void closeTransfers() {
-    if (!_transfersTab) return;
-    _transfersTab = false;
-    final db = _dbTabs.lastOrNull;
-    if (!_transfersActive) {
+  /// Takes [page]'s tab off the strip. Settings goes back to whatever it was
+  /// opened from, Hosts included; Transfers, what it lists carrying on, lands
+  /// as a database's tab does.
+  void closePage(AppPage page) {
+    if (!_pages.remove(page)) return;
+    if (_activePage != page) {
       notifyListeners();
-    } else if (_landOnRecent()) {
-      // Back where the user was before it.
-    } else if (db != null) {
-      select(null, db: db);
-    } else {
-      select(_sessions.keys.lastOrNull);
+      return;
     }
+    final before = page == AppPage.settings
+        ? _recent.reversed.where(_stillOpen).firstOrNull
+        : null;
+    if (before != null) return _go(before);
+    if (!_landOnRecent()) select(null);
   }
+
+  void showTransfers({bool select = false}) =>
+      showPage(AppPage.transfers, select: select);
+
+  void closeTransfers() => closePage(AppPage.transfers);
 
   /// Opens a file picked in the drawer as a tab of its own, and shows it.
   /// Picking a file that already has a tab just goes back to it. [line] is
@@ -2650,7 +2664,7 @@ class SessionManager extends ChangeNotifier {
     _activePath = null;
     _activeWeb = null;
     _activeDb = null;
-    _transfersActive = false;
+    _activePage = null;
     _remember();
     notifyListeners();
   }
@@ -2722,7 +2736,7 @@ class SessionManager extends ChangeNotifier {
       _activePath = null;
       _activeWeb = null;
       _activeDb = null;
-      _transfersActive = false;
+      _activePage = null;
       // Better than the neighbour: the tab the user was in before this one.
       _landOnRecent();
     }
@@ -2751,7 +2765,7 @@ class SessionManager extends ChangeNotifier {
       _activePath = null;
       _activeWeb = null;
       _activeDb = null;
-      _transfersActive = false;
+      _activePage = null;
       _landOnRecent();
     }
     if (identical(_active, session)) {

@@ -37,7 +37,8 @@ import 'html_outside.dart';
 import 'hosts_page.dart';
 import 'pane_ops.dart';
 import 'pane_record_page.dart';
-import 'settings_page.dart' show askBeforeClosing, closeKeepsTmux;
+import 'settings_page.dart'
+    show SettingsPage, askBeforeClosing, closeKeepsTmux;
 import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
@@ -255,7 +256,7 @@ class _TabsShellState extends State<TabsShell> {
   }
 
   /// The profile the tab [id] belongs to; null when there is no such tab,
-  /// and for Transfers, which every profile has.
+  /// and for the app's own tabs, which every profile has.
   String? _profileOfTab(String? id) {
     for (final tab in _tabs()) {
       if (_idOf(tab) == id) return tab.session.host.profile;
@@ -280,7 +281,7 @@ class _TabsShellState extends State<TabsShell> {
     final owner = _profileOfTab(now);
     if (owner != null && owner != profileStore.activeId) {
       if (_activeWas != null &&
-          _activeWas != _transfersId &&
+          _pageOfId(_activeWas) == null &&
           _profileOfTab(_activeWas) == null) {
         // A tab closed and its neighbour is another profile's: stay.
         _showInProfile(null);
@@ -303,7 +304,7 @@ class _TabsShellState extends State<TabsShell> {
       _profile = next;
       // Already on one of its own: that is what asked for the switch.
       final now = _activeTabId();
-      if (_profileOfTab(now) != next && now != _transfersId) {
+      if (_profileOfTab(now) != next && _pageOfId(now) == null) {
         _showInProfile(_lastActive[next]);
       }
     }
@@ -398,7 +399,7 @@ class _TabsShellState extends State<TabsShell> {
 
   /// What moving the tab [id] takes along: the shell it hangs off with every
   /// tab of it, and every tab grouped with any of those, so a group moves as
-  /// one. The Transfers tab belongs to the app and stays.
+  /// one. The app's own tabs, Transfers and Settings, stay.
   TabMove? _moveOf(String id) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
@@ -431,7 +432,7 @@ class _TabsShellState extends State<TabsShell> {
     // What the tabs that move take along: their titles, and a tag only when
     // every tab of it goes; a tab whose tag stays behind leaves it.
     final sessions = widget.sessions;
-    final keyOf = _keyMap(tabs, databases, sessions.transfersTab);
+    final keyOf = _keyMap(tabs, databases, sessions.appPages);
     final moving = {for (final i in ids) ?keyOf[i]};
     final live = keyOf.values.toSet();
     final whole = {
@@ -604,11 +605,11 @@ class _TabsShellState extends State<TabsShell> {
   Map<String, String> _keyMap(
     List<TabRef> tabs,
     List<DbTab> databases,
-    bool showTransfers,
+    List<AppPage> appPages,
   ) => uniqueKeys({
     for (final tab in tabs) _idOf(tab): _stableKey(tab),
     for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
-    if (showTransfers) _transfersId: 'transfers',
+    for (final page in appPages) page.name: page.name,
   });
 
   /// What the strip is given to show and change tags and titles with, over
@@ -860,10 +861,24 @@ class _TabsShellState extends State<TabsShell> {
 
   bool _closing = false;
 
+  Widget _appPage(AppPage page) {
+    final key = _pageKeys.putIfAbsent(page.name, GlobalKey.new);
+    return switch (page) {
+      AppPage.transfers => TransfersPage(key: key),
+      AppPage.settings => SettingsPage(
+        key: key,
+        notifyKeys: widget.sessions.notifyKeys,
+        onClose: () => widget.sessions.closePage(AppPage.settings),
+        showing: widget.sessions.activePage == AppPage.settings,
+      ),
+    };
+  }
+
   /// The id of the tab showing, null for the host list.
   String? _activeTabId() {
     final sessions = widget.sessions;
-    if (sessions.transfersActive && sessions.transfersTab) return _transfersId;
+    final page = sessions.activePage;
+    if (page != null && sessions.appPages.contains(page)) return page.name;
     final db = sessions.activeDb;
     if (db != null && sessions.dbTabs.contains(db)) return _dbIdOf(db);
     final tab = _tabs()
@@ -929,7 +944,7 @@ class _TabsShellState extends State<TabsShell> {
     await _closeById(id);
   }
 
-  /// A tab, a database or the Transfers tab by its id, closed as its own
+  /// A tab, a database or one of the app's own tabs by its id, closed as its
   /// close button does. False when the database's tab kept itself open.
   Future<bool> _closeById(String id) async {
     final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
@@ -941,7 +956,8 @@ class _TabsShellState extends State<TabsShell> {
         .where((tab) => _dbIdOf(tab) == id)
         .firstOrNull;
     if (db != null) return _closeDatabase(db);
-    if (id == _transfersId) widget.sessions.closeTransfers();
+    final page = _pageOfId(id);
+    if (page != null) widget.sessions.closePage(page);
     return true;
   }
 
@@ -962,12 +978,13 @@ class _TabsShellState extends State<TabsShell> {
         .firstOrNull;
     if (db != null) {
       widget.sessions.select(null, db: db);
-    } else if (id == _transfersId) {
-      widget.sessions.showTransfers(select: true);
+      return;
     }
+    final page = _pageOfId(id);
+    if (page != null) widget.sessions.showPage(page, select: true);
   }
 
-  /// The same for a tab named by its id: a database's, or Transfers.
+  /// The same for a tab named by its id: a database's, or the app's own.
   Future<void> _askThenCloseId(String id) async {
     if (!await confirmCloseTab(context)) return;
     if (mounted) await _closeById(id);
@@ -1078,11 +1095,11 @@ class _TabsShellState extends State<TabsShell> {
   Widget build(BuildContext context) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
-    final showTransfers = widget.sessions.transfersTab;
+    final appPages = widget.sessions.appPages;
     final ids = [
       ...tabs.map(_idOf),
       ...databases.map(_dbIdOf),
-      if (showTransfers) _transfersId,
+      for (final page in appPages) page.name,
     ];
     _pageKeys.removeWhere((id, _) => !ids.contains(id));
     _menuKeys.removeWhere((id, _) => !ids.contains(id));
@@ -1092,12 +1109,12 @@ class _TabsShellState extends State<TabsShell> {
     final activePath = widget.sessions.activePath;
     final activeWeb = widget.sessions.activeWeb;
     final activeDb = widget.sessions.activeDb;
-    // A database's tab comes after every session's, and the Transfers tab
+    // A database's tab comes after every session's, and the app's own tabs
     // after them all. A tab that no longer exists falls back to the host list
     // rather than an out-of-range index.
-    final transfersIndex = tabs.length + databases.length + 1;
-    final activeIndex = showTransfers && widget.sessions.transfersActive
-        ? transfersIndex
+    final activePage = widget.sessions.activePage;
+    final activeIndex = activePage != null && appPages.contains(activePage)
+        ? tabs.length + databases.length + 1 + appPages.indexOf(activePage)
         : activeDb != null && databases.contains(activeDb)
         ? tabs.length + 1 + databases.indexOf(activeDb)
         : tabs.indexWhere(
@@ -1123,13 +1140,13 @@ class _TabsShellState extends State<TabsShell> {
     final shownIds = [
       ...shownTabs.map(_idOf),
       ...shownDbs.map(_dbIdOf),
-      if (showTransfers) _transfersId,
+      for (final page in appPages) page.name,
     ];
     final stripIndex = active == null ? 0 : shownIds.indexOf(active) + 1;
 
     // The tabs as the user dragged them, each named by what survives a
     // restart; two tabs with one name still keep an order apiece.
-    final keys = _keyMap(tabs, databases, showTransfers);
+    final keys = _keyMap(tabs, databases, appPages);
     final order = applyTabOrder(
       ids,
       (id) => keys[id]!,
@@ -1169,10 +1186,7 @@ class _TabsShellState extends State<TabsShell> {
     final pages = <String, Widget>{
       for (final tab in tabs) _idOf(tab): _pageFor(tab),
       for (final tab in databases) _dbIdOf(tab): _databasePage(tab),
-      if (showTransfers)
-        _transfersId: TransfersPage(
-          key: _pageKeys.putIfAbsent(_transfersId, GlobalKey.new),
-        ),
+      for (final page in appPages) page.name: _appPage(page),
     }.map((id, page) => MapEntry(id, _withTabMenu(id, page)));
     // What a tap on each tab's chip does, for a touch on its pane.
     final selects = <String, VoidCallback>{
@@ -1185,7 +1199,8 @@ class _TabsShellState extends State<TabsShell> {
         ),
       for (final tab in databases)
         _dbIdOf(tab): () => widget.sessions.select(null, db: tab),
-      _transfersId: () => widget.sessions.showTransfers(select: true),
+      for (final page in appPages)
+        page.name: () => widget.sessions.showPage(page, select: true),
     };
 
     Widget strip(TabPosition? side) => TabStrip(
@@ -1210,11 +1225,11 @@ class _TabsShellState extends State<TabsShell> {
         if (!await confirmCloseTab(context)) return;
         if (mounted) await _closeDatabase(tab);
       },
-      showTransfers: showTransfers,
-      onSelectTransfers: () => widget.sessions.showTransfers(select: true),
-      onCloseTransfers: () async {
+      appPages: appPages,
+      onSelectPage: (page) => widget.sessions.showPage(page, select: true),
+      onClosePage: (page) async {
         if (!await confirmCloseTab(context)) return;
-        widget.sessions.closeTransfers();
+        widget.sessions.closePage(page);
       },
       // The connect sheet, over the tab, as the terminal page's own
       // Try again opens it; a sign-in opens beside the tab.
@@ -1374,9 +1389,9 @@ class TabStrip extends StatefulWidget {
     this.onReconnectAwait,
     this.onNewTab,
     this.onEditHost,
-    this.showTransfers = false,
-    this.onSelectTransfers,
-    this.onCloseTransfers,
+    this.appPages = const [],
+    this.onSelectPage,
+    this.onClosePage,
     this.groups,
     this.moveLabel,
     this.onMove,
@@ -1416,10 +1431,10 @@ class TabStrip extends StatefulWidget {
   /// The databases open in tabs of their own, after every session's tabs.
   final List<DbTab> databases;
 
-  /// Whether the Transfers tab is on the strip, after all the others.
-  final bool showTransfers;
-  final VoidCallback? onSelectTransfers;
-  final VoidCallback? onCloseTransfers;
+  /// The app's own tabs on the strip, after all the others.
+  final List<AppPage> appPages;
+  final ValueChanged<AppPage>? onSelectPage;
+  final ValueChanged<AppPage>? onClosePage;
   final int activeIndex;
   final void Function(int? id, {TabKind kind, String? path, WebTab? web})
   onSelect;
@@ -1507,11 +1522,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
     for (final tab in sessions.dbTabs)
       if (profileStore.shows(tab.db.profileId)) tab,
   ];
-  final transfers = sessions.transfersTab;
   final keys = uniqueKeys({
     for (final tab in tabs) _idOf(tab): _TabsShellState._stableKey(tab),
     for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
-    if (transfers) _transfersId: 'transfers',
+    for (final page in sessions.appPages) page.name: page.name,
   });
   final byId = <String, ShellTab>{
     for (final tab in tabs)
@@ -1521,7 +1535,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
             sessions.tabTitles[_TabsShellState._stableKey(tab)] ?? _nameOf(tab),
         icon: _iconOf(tab),
         active:
-            !sessions.transfersActive &&
+            sessions.activePage == null &&
             sessions.activeDb == null &&
             sessions.activeId == tab.session.id &&
             sessions.activeKind == tab.kind &&
@@ -1544,14 +1558,14 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         select: () => sessions.select(null, db: tab),
       ),
-    if (transfers)
-      _transfersId: (
-        id: _transfersId,
-        label: sessions.tabTitles['transfers'] ?? 'Transfers',
-        icon: Icons.swap_vert,
-        active: sessions.transfersActive,
+    for (final page in sessions.appPages)
+      page.name: (
+        id: page.name,
+        label: sessions.tabTitles[page.name] ?? page.label,
+        icon: _pageIcon(page),
+        active: sessions.activePage == page,
         terminal: false,
-        select: () => sessions.showTransfers(select: true),
+        select: () => sessions.showPage(page, select: true),
       ),
   };
   return [
@@ -1614,9 +1628,8 @@ String _nameOf(TabRef tab) => switch (tab.kind) {
 String activeTabName(SessionManager sessions) {
   final db = sessions.activeDb;
   if (db != null) return sessions.tabTitles['db:${db.db.id}'] ?? db.title;
-  if (sessions.transfersActive) {
-    return sessions.tabTitles['transfers'] ?? 'Transfers';
-  }
+  final page = sessions.activePage;
+  if (page != null) return sessions.tabTitles[page.name] ?? page.label;
   final id = sessions.activeId;
   final session = id == null
       ? null
@@ -1634,8 +1647,14 @@ String activeTabName(SessionManager sessions) {
 /// The same, for a database's tab.
 String _dbIdOf(DbTab tab) => 'database:${tab.id}';
 
-/// The same, for the Transfers tab: there is only one.
-const _transfersId = 'transfers';
+/// The app's own tab [id] names, one of each at most; null for any other.
+AppPage? _pageOfId(String? id) =>
+    AppPage.values.where((page) => page.name == id).firstOrNull;
+
+IconData _pageIcon(AppPage page) => switch (page) {
+  AppPage.transfers => Icons.swap_vert,
+  AppPage.settings => Icons.settings_outlined,
+};
 
 class _TabStripState extends State<TabStrip> {
   /// Each tab's menu, by id, as this strip last drew it: a right-click inside
@@ -2002,15 +2021,15 @@ class _TabStripState extends State<TabStrip> {
     final ids = [
       ...widget.tabs.map(_idOf),
       ...widget.databases.map(_dbIdOf),
-      if (widget.showTransfers) _transfersId,
+      for (final page in widget.appPages) page.name,
     ];
     final names = [
       ...widget.tabs.map(_nameFor),
       ...widget.databases.map(
         (tab) => widget.tagging?.titles[_dbIdOf(tab)] ?? tab.title,
       ),
-      if (widget.showTransfers)
-        widget.tagging?.titles[_transfersId] ?? 'Transfers',
+      for (final page in widget.appPages)
+        widget.tagging?.titles[page.name] ?? page.label,
     ];
     final index = widget.activeIndex - 1;
     if (index < 0 || index >= ids.length) {
@@ -2494,7 +2513,9 @@ class _TabStripState extends State<TabStrip> {
     for (final tab in [...widget.databases]) {
       if (ids.contains(_dbIdOf(tab))) widget.onCloseDatabase?.call(tab);
     }
-    if (ids.contains(_transfersId)) widget.onCloseTransfers?.call();
+    for (final page in [...widget.appPages]) {
+      if (ids.contains(page.name)) widget.onClosePage?.call(page);
+    }
   }
 
   /// Below this width the side list shows icons alone.
@@ -2617,7 +2638,7 @@ class _TabStripState extends State<TabStrip> {
     final ids = [
       ...tabs.map(_idOf),
       ...databases.map(_dbIdOf),
-      if (widget.showTransfers) _transfersId,
+      for (final page in widget.appPages) page.name,
     ];
     _keys.removeWhere((id, _) => !ids.contains(id));
     final active = widget.activeIndex > 0 && widget.activeIndex <= ids.length
@@ -2754,35 +2775,39 @@ class _TabStripState extends State<TabStrip> {
         ],
       );
     }
-    if (widget.showTransfers) {
-      final transfersName = names[_transfersId] =
-          tagging?.titles[_transfersId] ?? 'Transfers';
-      final transfersOps = _paneOps(_transfersId);
-      if (_transfersId == active) _activeOps = () => _paneOps(_transfersId);
-      final menu = menus[_transfersId] = [
-        ..._paneMenu(transfersOps),
-        ...grouping(_transfersId),
-        ..._tagMenu(_transfersId, 'Transfers'),
+    for (final page in widget.appPages) {
+      final id = page.name;
+      final name = names[id] = tagging?.titles[id] ?? page.label;
+      final ops = _paneOps(id);
+      if (id == active) _activeOps = () => _paneOps(id);
+      final menu = menus[id] = [
+        ..._paneMenu(ops),
+        ...grouping(id),
+        ..._tagMenu(id, page.label),
       ];
-      final select = selects[_transfersId] = () =>
-          widget.onSelectTransfers?.call();
-      // Only this chip follows the transfers, lit while one is on its way
-      // as a live shell's is; the strip is built again only as tabs change.
-      chips[_transfersId] = ListenableBuilder(
-        key: _keys.putIfAbsent(_transfersId, GlobalKey.new),
-        listenable: transfers,
-        builder: (context, _) => _TabChip(
-          split: widget.groups?.of(_transfersId) != null,
-          icon: Icons.swap_vert,
-          label: transfersName,
-          selected: _transfersId == active,
-          connected: transfers.anyRunning,
-          expand: single,
-          onTap: () => _tapChip(_transfersId, select, 'Transfers'),
-          onClose: () => widget.onCloseTransfers?.call(),
-          menu: menu,
-        ),
+      final select = selects[id] = () => widget.onSelectPage?.call(page);
+      Widget chip(bool connected) => _TabChip(
+        split: widget.groups?.of(id) != null,
+        icon: _pageIcon(page),
+        label: name,
+        selected: id == active,
+        connected: connected,
+        expand: single,
+        onTap: () => _tapChip(id, select, page.label),
+        onClose: () => widget.onClosePage?.call(page),
+        menu: menu,
       );
+      final key = _keys.putIfAbsent(id, GlobalKey.new);
+      chips[id] = page == AppPage.transfers
+          // Only this chip follows the transfers, lit while one is on its
+          // way as a live shell's is; the strip is built again only as tabs
+          // change.
+          ? ListenableBuilder(
+              key: key,
+              listenable: transfers,
+              builder: (context, _) => chip(transfers.anyRunning),
+            )
+          : KeyedSubtree(key: key, child: chip(false));
     }
 
     final strip = [

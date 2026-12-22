@@ -14,6 +14,7 @@ import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
+import 'package:sshbox/src/ui/tab_groups.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/transfers_page.dart';
@@ -493,9 +494,9 @@ void main() {
                   onClose: (_) {},
                   onReconnect: (_) {},
                   onDuplicate: (_) {},
-                  showTransfers: true,
-                  onSelectTransfers: () => selected++,
-                  onCloseTransfers: () => closed++,
+                  appPages: const [AppPage.transfers],
+                  onSelectPage: (_) => selected++,
+                  onClosePage: (_) => closed++,
                 ),
               ],
             ),
@@ -507,6 +508,35 @@ void main() {
       expect(selected, 1);
       await tester.tap(find.byTooltip('Close Transfers'));
       expect(closed, 1);
+    });
+
+    testWidgets("closes with a split it shares, the strip closing it one by "
+        'one', (tester) async {
+      final closed = <AppPage>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                TabStrip(
+                  tabs: const [],
+                  activeIndex: 1,
+                  onSelect: (_, {kind = TabKind.terminal, path, web}) {},
+                  onClose: (_) {},
+                  onReconnect: (_) {},
+                  onDuplicate: (_) {},
+                  appPages: const [AppPage.transfers, AppPage.settings],
+                  groups: TabGroups()..join('settings', 'transfers'),
+                  onClosePage: closed.add,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Close split'));
+      await tester.pump();
+      expect(closed, [AppPage.transfers, AppPage.settings]);
     });
   });
 }
