@@ -8,6 +8,7 @@
 // finder can each reach it by that word.
 // TuiTextMenu: a text field's selection menu drawn with this file's own
 // rows, for a field's contextMenuBuilder.
+// A menu item can carry a leading widget, such as a colour's dot.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -32,10 +33,14 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
     this.destructive = false,
     this.checked,
     this.logName,
+    this.leading,
   });
 
   final T value;
   final String label;
+
+  /// Jeansh: drawn where the check mark goes, such as a colour's dot.
+  final Widget? leading;
 
   /// The name a tap is logged under: a fixed word from code, never a label
   /// built from a host, a file or a session.
@@ -160,6 +165,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       :final destructive,
       :final checked,
       :final logName,
+      :final leading,
     ) =>
       PopupMenuItem<T>(
         value: value,
@@ -173,6 +179,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
           enabled: enabled,
           destructive: destructive,
           checked: checked,
+          leading: leading,
         ),
       ),
   };
@@ -185,6 +192,7 @@ class _TuiMenuRow extends StatelessWidget {
     required this.enabled,
     required this.destructive,
     this.checked,
+    this.leading,
   });
 
   final String label;
@@ -192,6 +200,7 @@ class _TuiMenuRow extends StatelessWidget {
   final bool enabled;
   final bool destructive;
   final bool? checked;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +220,9 @@ class _TuiMenuRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 16,
-            child: checked == null
+            child: leading != null
+                ? Center(child: leading)
+                : checked == null
                 ? null
                 : Text(
                     checked! ? '✓' : '',

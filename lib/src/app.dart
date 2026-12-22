@@ -8,10 +8,13 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:xterm2/xterm.dart' show TerminalView;
 
 import 'chat/outbox.dart';
 import 'data/draft_store.dart';
 import 'data/host_repository.dart';
+import 'data/profile_delete.dart';
+import 'data/profile_store.dart';
 import 'data/secret_store.dart';
 import 'db/db_session.dart';
 import 'files/transfers.dart';
@@ -37,6 +40,7 @@ import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/agent_window.dart';
 import 'ui/tabs_shell.dart';
+import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
 import 'ui/tui.dart';
@@ -303,6 +307,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       FocusManager.instance.addEarlyKeyEventHandler(_onCloseKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onCycleKey);
     }
+    FocusManager.instance.addEarlyKeyEventHandler(_onSidebarKey);
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       FocusManager.instance.addEarlyKeyEventHandler(_zoomKeys.handle);
     }
@@ -472,6 +477,120 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       unawaited(_windowSet.cycle(reverse: back));
     }
     return KeyEventResult.handled;
+  }
+
+  /// [tabs], [window]'s, with the sidebar beside them.
+  Widget _withSidebar(AppWindow window, Widget tabs) => V2Shell(
+    repository: _repository,
+    secrets: _secrets,
+    sessions: window.sessions,
+    controller: _sidebarOf(window).shell,
+    tabs: _sidebarOf(window).tabs,
+    onDeleteProfile: _deleteProfile,
+    onOpenHost: (hostId) =>
+        openHost(hostId, restoredFirst: true, window: window),
+    child: tabs,
+  );
+
+  /// Each window's sidebar, as the keys and the strip reach it.
+  final _sidebars =
+      Expando<({V2ShellController shell, TabsShellController tabs})>();
+
+  ({V2ShellController shell, TabsShellController tabs}) _sidebarOf(
+    AppWindow window,
+  ) => _sidebars[window] ??= (
+    shell: V2ShellController(),
+    tabs: TabsShellController(),
+  );
+
+  final _sidebarKeysTaken = <LogicalKeyboardKey>{};
+
+  /// ⌘P and ⌘K open the palette, ⌘⇧F searches the files, in the window in
+  /// front while its sidebar is what shows. On Linux and Windows a focused
+  /// terminal keeps Ctrl+P and Ctrl+K, a shell's own keys, and Ctrl+Shift+P
+  /// opens the palette from anywhere.
+  KeyEventResult _onSidebarKey(KeyEvent event) {
+    // Locked: the app's chords do nothing; lockKeyGuard takes the key.
+    if (appLock.locked) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final search = key == LogicalKeyboardKey.keyF;
+    if (!search &&
+        key != LogicalKeyboardKey.keyP &&
+        key != LogicalKeyboardKey.keyK) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) {
+      return _sidebarKeysTaken.remove(key)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (event is KeyRepeatEvent) {
+      return _sidebarKeysTaken.contains(key)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final shift = keys.isShiftPressed;
+    final chord = mac
+        ? keys.isMetaPressed && !keys.isControlPressed && shift == search
+        : keys.isControlPressed &&
+              !keys.isMetaPressed &&
+              (search
+                  ? shift
+                  : shift
+                  ? key == LogicalKeyboardKey.keyP
+                  : FocusManager.instance.primaryFocus?.context
+                            ?.findAncestorWidgetOfExactType<TerminalView>() ==
+                        null);
+    final window = _window;
+    // A window of agents has a ⌘P of its own, and a page over the tabs keeps
+    // its keys.
+    if (!chord ||
+        keys.isAltPressed ||
+        window.agentHost != null ||
+        (window.navigator.currentState?.canPop() ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    final shell = _sidebarOf(window).shell;
+    if (!(search ? shell.searchFiles() : shell.openPalette())) {
+      return KeyEventResult.ignored;
+    }
+    appLog.add(search ? 'action search files key' : 'action palette key');
+    _sidebarKeysTaken.add(key);
+    return KeyEventResult.handled;
+  }
+
+  /// Removes a profile from the sidebar: its tabs closed in every window, its
+  /// hosts' notification keys revoked, then everything it saved.
+  Future<void> _deleteProfile(String id) async {
+    for (final window in _windowSet.windows) {
+      for (final session in window.sessions.sessions.toList()) {
+        // This machine's shells are no saved host's.
+        if (isLocalHostId(session.host.id) && session.host.profile == id) {
+          await window.sessions.close(session.id);
+        }
+      }
+    }
+    await deleteProfile(
+      id,
+      repository: _repository,
+      secrets: _secrets,
+      forwards: portForwards,
+      onHost: (host) async {
+        for (final window in _windowSet.windows) {
+          await window.sessions.closeHost(host.id);
+        }
+        unawaited(_notifyKeys.revoke(host.id));
+      },
+      onDatabase: (db) {
+        for (final window in _windowSet.windows) {
+          for (final tab in window.sessions.dbTabs.toList()) {
+            if (tab.db.id == db.id) window.sessions.closeDb(tab);
+          }
+        }
+      },
+    );
   }
 
   bool _closeKeyTaken = false;
@@ -733,9 +852,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       tmux: localTmux.value,
       tmuxMissing: _noTmux.contains(hostId),
     );
-    final transport = widget.transport;
-    if (shell == null || transport == null) return shell;
-    return (host: shell.host, transport: transport);
+    if (shell == null) return null;
+    return (
+      host: shell.host.copyWith(profileId: profileStore.stamp),
+      transport: widget.transport ?? shell.transport,
+    );
   }
 
   /// What an Agent window connects through: this machine's own transport for
@@ -1120,6 +1241,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.removeEarlyKeyEventHandler(_onSettingsKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onNewWindowKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onSidebarKey);
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeEarlyKeyEventHandler(_zoomKeys.handle);
     unawaited(_linkSubscription?.cancel());
@@ -1252,7 +1374,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                         unawaited(_openTerminalOf(window, window.agentHost!)),
                     onClose: () => _windowSet.closeWindow(window),
                   )
-                : TabsShell(
+                : _withSidebar(window, TabsShell(
+                    controller: _sidebarOf(window).tabs,
                     repository: _repository,
                     secrets: _secrets,
                     sessions: window.sessions,
@@ -1332,7 +1455,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                             window: window,
                           )
                         : null,
-                  ),
+                  )),
           ),
         );
       },

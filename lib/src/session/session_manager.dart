@@ -20,6 +20,7 @@ import '../net/mac_discovery.dart';
 import '../chat/outbox.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
+import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
 import '../files/file_browser.dart';
@@ -2668,9 +2669,9 @@ class SessionManager extends ChangeNotifier {
   /// in, else its newest — and shows it. Null when it has none: a new one
   /// connects in its sheet first.
   LiveSession? resume(String hostId) {
-    final existing = _active?.host.id == hostId
+    final existing = _active?.host.id == hostId && _reachable(_active!)
         ? _active
-        : sessionsFor(hostId).lastOrNull;
+        : sessionsFor(hostId).where(_reachable).lastOrNull;
     if (existing != null) select(existing.id);
     return existing;
   }
@@ -2683,7 +2684,14 @@ class SessionManager extends ChangeNotifier {
   /// that was — the saved tabs keep their order and no more — and the strip
   /// is what the user can see. Null when there is none.
   LiveSession? restoredTab(String hostId) =>
-      sessionsFor(hostId).where((s) => s.restored).firstOrNull;
+      sessionsFor(hostId).where((s) => s.restored && _reachable(s)).firstOrNull;
+
+  /// This machine's own shells are every profile's to open, each keeping its
+  /// own, so a card's tap goes back only to one of the profile showing. A
+  /// saved host is one profile's, whichever is showing.
+  static bool _reachable(LiveSession session) =>
+      !isLocalHostId(session.host.id) ||
+      profileStore.shows(session.host.profileId);
 
   /// Closes a tab and leaves its tmux session running on the host: Detach.
   ///
@@ -2995,6 +3003,9 @@ class SessionManager extends ChangeNotifier {
           {
             'hostId': session.host.id,
             'tmux': session.tmuxName,
+            // A saved host has its profile; this machine's shell keeps the
+            // one it was opened in.
+            if (isLocalHostId(session.host.id)) 'profile': session.host.profile,
             if (session.tmuxForced) 'tmuxForced': true,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
@@ -3067,8 +3078,12 @@ class SessionManager extends ChangeNotifier {
         if (tab is! Map<String, dynamic>) continue;
         final id = tab['hostId'];
         final local = id is String ? localShell?.call(id) : null;
+        final profile = tab['profile'];
         final saved =
-            local?.host ?? hosts.where((host) => host.id == id).firstOrNull;
+            local?.host.copyWith(
+              profileId: profile is String ? profile : defaultProfileId,
+            ) ??
+            hosts.where((host) => host.id == id).firstOrNull;
         if (saved == null) continue;
         // A tab Resume opened on a host with tmux off comes back on tmux, the
         // host itself staying as saved.

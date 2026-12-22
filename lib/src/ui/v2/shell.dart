@@ -1,0 +1,625 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../data/host_repository.dart';
+import '../../data/profile_store.dart';
+import '../../data/secret_store.dart';
+import '../../models/host_profile.dart';
+import '../../session/session_manager.dart';
+import '../../update/updater.dart';
+import '../host_edit_page.dart';
+import '../settings_page.dart' show openSettings;
+import '../tabs_shell.dart';
+import '../termul/termul_theme.dart';
+import '../termul/tui_tooltip.dart';
+import '../title_bar.dart';
+import '../update_dialog.dart';
+import 'home_mode.dart';
+import 'palette.dart';
+import 'profile_bar.dart';
+import 'shell_scope.dart';
+import 'sidebar_mode.dart';
+
+/// What the app's keys ask of a window's sidebar.
+class V2ShellController {
+  _V2ShellState? _state;
+
+  /// Opens the ⌘P palette. False where there is no sidebar to open it from.
+  bool openPalette() => _state?._palette() ?? false;
+
+  /// ⌘⇧F: the Files mode and its search. False where there is no sidebar.
+  bool searchFiles() => _state?._searchFiles() ?? false;
+}
+
+/// The v2 window: the sidebar, and the tabs in a panel beside it. A narrow
+/// window has the tabs alone.
+class V2Shell extends StatefulWidget {
+  const V2Shell({
+    super.key,
+    required this.repository,
+    required this.secrets,
+    required this.sessions,
+    required this.tabs,
+    required this.onOpenHost,
+    required this.onDeleteProfile,
+    required this.child,
+    this.controller,
+  });
+
+  final HostRepository repository;
+  final SecretStore secrets;
+  final SessionManager sessions;
+
+  /// The [TabsShell] under [child]'s.
+  final TabsShellController tabs;
+  final Future<void> Function(String hostId) onOpenHost;
+
+  /// Removes a profile and everything it holds, in every window.
+  final Future<void> Function(String id) onDeleteProfile;
+
+  final V2ShellController? controller;
+  final Widget child;
+
+  static const narrowBelow = 720.0;
+
+  /// Below this the sidebar starts as its rail, leaving the page the room it
+  /// is laid out for.
+  static const roomyFrom = 880.0;
+  static const width = 256.0;
+  static const railWidth = 60.0;
+  static const collapsedKey = 'sshbox.v2.sidebar.collapsed';
+
+  @override
+  State<V2Shell> createState() => _V2ShellState();
+}
+
+class _V2ShellState extends State<V2Shell> {
+  SidebarMode _mode = SidebarMode.home;
+  bool _collapsed = false;
+  bool _beside = false;
+
+  /// The window has room for the whole sidebar, and whether the user opened
+  /// it in one that does not.
+  bool _roomy = true;
+  bool _opened = false;
+
+  bool get _railed => _collapsed || (!_roomy && !_opened);
+
+  /// The profile showing's hosts; null until read.
+  List<HostProfile>? _hosts;
+
+  late final Map<SidebarMode, SidebarModeBody> _bodies = {
+    for (final mode in SidebarMode.values)
+      if (mode != SidebarMode.home) mode: PlaceholderModeBody(mode),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?._state = this;
+    profileStore.addListener(_loadHosts);
+    widget.repository.changes.addListener(_loadHosts);
+    _loadHosts();
+    _loadCollapsed();
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller?._state == this) widget.controller?._state = null;
+    profileStore.removeListener(_loadHosts);
+    widget.repository.changes.removeListener(_loadHosts);
+    for (final body in _bodies.values) {
+      body.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadHosts() async {
+    final hosts = await widget.repository.inProfile();
+    if (mounted) setState(() => _hosts = hosts);
+  }
+
+  Future<void> _loadCollapsed() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _collapsed = prefs.getBool(V2Shell.collapsedKey) ?? false);
+    }
+  }
+
+  Future<void> _setCollapsed(bool collapsed) async {
+    setState(() {
+      _collapsed = collapsed;
+      _opened = !collapsed;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(V2Shell.collapsedKey, collapsed);
+  }
+
+  /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
+  void _show(SidebarMode mode) {
+    setState(() => _mode = mode);
+    if (_railed) _setCollapsed(false);
+  }
+
+  bool _searchFiles() {
+    if (!_beside) return false;
+    _show(SidebarMode.files);
+    _bodies[SidebarMode.files]!.search();
+    return true;
+  }
+
+  bool _palette() {
+    if (!_beside) return false;
+    showPalette(context, [
+      for (final tab in shellTabs(widget.sessions))
+        (label: tab.label, detail: 'tab', icon: tab.icon, run: tab.select),
+      for (final host in _hosts ?? const <HostProfile>[])
+        (
+          label: host.displayName,
+          detail: '${host.username}@${host.host}',
+          icon: Icons.dns_outlined,
+          run: () => widget.onOpenHost(host.id),
+        ),
+      (
+        label: 'Hosts',
+        detail: 'dashboard',
+        icon: Icons.home_outlined,
+        run: () => widget.sessions.select(null),
+      ),
+      for (final mode in SidebarMode.values)
+        (
+          label: '${mode.label} mode',
+          detail: 'sidebar',
+          icon: mode.icon,
+          run: () => _show(mode),
+        ),
+      for (final profile in profileStore.profiles)
+        if (profile.id != profileStore.activeId)
+          (
+            label: profile.name,
+            detail: 'profile',
+            icon: Icons.person_outline,
+            run: () => profileStore.select(profile.id),
+          ),
+      (label: 'Add host', detail: '', icon: Icons.add, run: _addHost),
+      (
+        label: 'New profile',
+        detail: '',
+        icon: Icons.person_add_outlined,
+        run: () => newProfile(context),
+      ),
+      (
+        label: 'Settings',
+        detail: '',
+        icon: Icons.settings_outlined,
+        run: _settings,
+      ),
+    ]);
+    return true;
+  }
+
+  Future<void> _addHost() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => HostEditPage(
+        repository: widget.repository,
+        secrets: widget.secrets,
+        notifyKeys: widget.sessions.notifyKeys,
+      ),
+    ),
+  );
+
+  void _settings() => openSettings(
+    Navigator.of(context),
+    notifyKeys: widget.sessions.notifyKeys,
+  );
+
+  Future<void> _update() async {
+    final update = updateAvailable.value;
+    if (update == null) return checkForUpdates(context);
+    await showUpdate(context, update);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final beside = _beside = box.maxWidth >= V2Shell.narrowBelow;
+        _roomy = box.maxWidth >= V2Shell.roomyFrom;
+        // Windows and Linux draw the window's buttons over the strip's own
+        // right end, so the panel stays flush there.
+        final inset = beside && !drawsWindowButtons;
+        final radius = BorderRadius.circular(inset ? 10 : 0);
+        final row = Row(
+          children: [
+            if (!beside)
+              const SizedBox.shrink()
+            else
+              SafeArea(
+                right: false,
+                child: _railed ? _rail(context) : _sidebar(context),
+              ),
+            Expanded(
+              child: Padding(
+                padding: inset
+                    ? const EdgeInsets.fromLTRB(0, 8, 8, 8)
+                    : EdgeInsets.zero,
+                child: DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    border: inset ? Border.all(color: p.border) : null,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: ShellScope(beside: beside, child: widget.child),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+        final shell = Material(color: p.sidebar, child: row);
+        // The sidebar and the strip are the title bar's own.
+        return beside && drawsInTitleBar
+            ? MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: shell,
+              )
+            : shell;
+      },
+    );
+  }
+
+  /// The band beside the Mac's window buttons: it moves the window.
+  Widget _band({required Widget child}) => SizedBox(
+    height: 40,
+    child: Stack(
+      children: [
+        if (drawsInTitleBar)
+          const Positioned.fill(
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: dragWindow,
+            ),
+          ),
+        child,
+      ],
+    ),
+  );
+
+  Widget _spot(
+    BuildContext context, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    bool on = false,
+  }) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      selected: on,
+      child: Container(
+        decoration: BoxDecoration(
+          color: on ? p.selection : null,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: TuiIconButton(
+          icon: '·',
+          data: icon,
+          color: on ? p.accent : p.dim,
+          size: 32,
+          tooltip: tooltip,
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+
+  Widget _toggle(BuildContext context) => _spot(
+    context,
+    icon: Icons.view_sidebar_outlined,
+    tooltip: _railed ? 'Show sidebar' : 'Hide sidebar',
+    onPressed: () => _setCollapsed(!_railed),
+  );
+
+  Widget _updates(BuildContext context) => ValueListenableBuilder(
+    valueListenable: updateAvailable,
+    builder: (context, update, _) => Stack(
+      children: [
+        _spot(
+          context,
+          icon: Icons.file_download_outlined,
+          tooltip: update == null
+              ? 'Check for updates'
+              : 'Update ${update.version}',
+          onPressed: _update,
+        ),
+        if (update != null)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IgnorePointer(
+              child: Container(
+                key: const ValueKey('update-badge'),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: TermulThemeData.of(context).palette.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _gear(BuildContext context) => _spot(
+    context,
+    icon: Icons.settings_outlined,
+    tooltip: 'Settings',
+    onPressed: _settings,
+  );
+
+  BoxDecoration _well(BuildContext context) => BoxDecoration(
+    color: TermulThemeData.of(context).palette.surface.withValues(alpha: 0.5),
+    borderRadius: BorderRadius.circular(10),
+  );
+
+  Widget _sidebar(BuildContext context) {
+    final body = _mode == SidebarMode.home
+        ? ListenableBuilder(
+            listenable: Listenable.merge([widget.sessions, profileStore]),
+            builder: (context, _) => HomeMode(
+              sessions: widget.sessions,
+              tabs: widget.tabs,
+              noHosts: _hosts?.isEmpty ?? false,
+              onAddHost: _addHost,
+            ),
+          )
+        : _bodies[_mode]!.build(context);
+    return SizedBox(
+      width: V2Shell.width,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _band(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _toggle(context),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([widget.sessions, profileStore]),
+              builder: (context, _) => Breadcrumb(
+                colour: profileStore.active.colour,
+                crumbs: [
+                  profileStore.active.name,
+                  shellTabs(widget.sessions)
+                          .where((tab) => tab.active && !tab.terminal)
+                          .firstOrNull
+                          ?.label ??
+                      'Hosts',
+                ],
+                onTap: _palette,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: _well(context),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final mode in SidebarMode.values)
+                    Expanded(
+                      child: _spot(
+                        context,
+                        icon: mode.icon,
+                        tooltip: mode.label,
+                        on: mode == _mode,
+                        onPressed: () => _show(mode),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: body,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              decoration: _well(context),
+              child: Row(
+                children: [
+                  _updates(context),
+                  Expanded(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ProfileDots(onDelete: widget.onDeleteProfile),
+                      ),
+                    ),
+                  ),
+                  _gear(context),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rail(BuildContext context) => ValueListenableBuilder(
+    valueListenable: titleBar,
+    builder: (context, measured, _) => SizedBox(
+      // Wide enough that the panel starts clear of the Mac's buttons.
+      width: measured.inset - 8 > V2Shell.railWidth
+          ? measured.inset - 8
+          : V2Shell.railWidth,
+      child: Column(
+        children: [
+          _band(child: const SizedBox.expand()),
+          Expanded(
+            child: Container(
+              width: 48,
+              margin: const EdgeInsets.only(top: 8, bottom: 10),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              decoration: _well(context),
+              child: Column(
+                children: [
+                  _toggle(context),
+                  _spot(
+                    context,
+                    icon: Icons.search,
+                    tooltip: 'Search',
+                    onPressed: _palette,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final mode in SidebarMode.values)
+                    _spot(
+                      context,
+                      icon: mode.icon,
+                      tooltip: mode.label,
+                      on: mode == _mode,
+                      onPressed: () => _show(mode),
+                    ),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: SingleChildScrollView(
+                        child: ProfileDots(
+                          vertical: true,
+                          onDelete: widget.onDeleteProfile,
+                        ),
+                      ),
+                    ),
+                  ),
+                  _updates(context),
+                  _gear(context),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// The ⌘P field: where the user is, profile first. Too narrow for all of it,
+/// the front goes first and the last is cut short.
+class Breadcrumb extends StatelessWidget {
+  const Breadcrumb({
+    super.key,
+    required this.colour,
+    required this.crumbs,
+    required this.onTap,
+  });
+
+  final ProfileColour colour;
+  final List<String> crumbs;
+  final VoidCallback onTap;
+
+  static const _separator = '  ›  ';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final dim = Theme.of(context).textTheme.bodyMedium!
+        .copyWith(fontSize: 13, color: p.dim);
+    final last = dim.copyWith(color: p.text, fontWeight: FontWeight.w600);
+    final scaler = MediaQuery.textScalerOf(context);
+    double widthOf(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Search, ${crumbs.join(' › ')}',
+      excludeSemantics: true,
+      child: Material(
+        color: p.surface.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  ProfileDot(colour),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, room) {
+                        var from = 0;
+                        double need() =>
+                            widthOf(
+                              [
+                                for (final crumb in crumbs.sublist(
+                                  from,
+                                  crumbs.length - 1,
+                                ))
+                                  '$crumb$_separator',
+                              ].join(),
+                              dim,
+                            ) +
+                            widthOf(crumbs.last, last);
+                        while (from < crumbs.length - 1 &&
+                            need() > room.maxWidth) {
+                          from++;
+                        }
+                        return Text.rich(
+                          TextSpan(
+                            children: [
+                              for (final crumb in crumbs.sublist(
+                                from,
+                                crumbs.length - 1,
+                              ))
+                                TextSpan(text: '$crumb$_separator'),
+                              TextSpan(text: crumbs.last, style: last),
+                            ],
+                          ),
+                          style: dim,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

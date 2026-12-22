@@ -80,10 +80,16 @@ class TuiIconButton extends StatelessWidget {
     this.onPressed,
     this.size = 36,
     this.iconSize = 16,
+    this.data,
+    this.color,
   });
 
   /// Mono glyph or short mark (`×`, `⚙`, `＋`, …).
   final String icon;
+
+  /// Jeansh: a drawn icon in place of the glyph, and the ink it takes.
+  final IconData? data;
+  final Color? color;
   final String tooltip;
   final VoidCallback? onPressed;
   final double size;
@@ -112,15 +118,21 @@ class TuiIconButton extends StatelessWidget {
               // takes it along.
               child: ExcludeSemantics(
                 child: SelectionContainer.disabled(
-                  child: Text(
-                    icon,
-                    style: TextStyle(
-                      fontFamily: TermulFonts.mono,
-                      fontSize: iconSize,
-                      height: 1,
-                      color: enabled ? p.text : p.dim,
-                    ),
-                  ),
+                  child: data != null
+                      ? Icon(
+                          data,
+                          size: iconSize,
+                          color: enabled ? color ?? p.text : p.dim,
+                        )
+                      : Text(
+                          icon,
+                          style: TextStyle(
+                            fontFamily: TermulFonts.mono,
+                            fontSize: iconSize,
+                            height: 1,
+                            color: enabled ? p.text : p.dim,
+                          ),
+                        ),
                 ),
               ),
             ),

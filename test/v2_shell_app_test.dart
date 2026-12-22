@@ -1,0 +1,309 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/app.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/tui.dart';
+import 'package:xterm2/xterm.dart';
+
+/// A shell that is up at once and keeps every byte the terminal sends it.
+class _Shell implements SessionTransport, TerminalSession {
+  final sent = <String>[];
+
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  void send(String data) => sent.add(data);
+
+  @override
+  Future<void> dispose() async {}
+
+  /// resize and failure: nothing to do, nothing to say.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _BareNotifications extends FlutterLocalNotificationsPlatform {}
+
+const work = 'work';
+
+const theirs = HostProfile(
+  id: 'theirs',
+  label: 'work box',
+  host: '127.0.0.1',
+  port: 1,
+  username: 'you',
+  profileId: work,
+);
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Map<String, Object> _prefs({String active = defaultProfileId}) => {
+  'sshbox.telemetry.notice': true,
+  'sshbox.hosts.v1': jsonEncode([theirs.toJson()]),
+  ProfileStore.storageKey: jsonEncode({
+    'active': active,
+    'profiles': [
+      Profile.personal.toJson(),
+      const Profile(id: work, name: 'Work').toJson(),
+    ],
+  }),
+};
+
+Future<void> _start(WidgetTester tester, _Shell shell) async {
+  tester.view.physicalSize = const Size(1200, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  profileStore.reset();
+  // main() does this before the app is run.
+  await profileStore.load();
+  FlutterLocalNotificationsPlatform.instance = _BareNotifications();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('com.llfbandit.app_links/messages'),
+    (_) async => null,
+  );
+  messenger.setMockStreamHandler(
+    const EventChannel('com.llfbandit.app_links/events'),
+    MockStreamHandler.inline(onListen: (_, _) {}),
+  );
+  await tester.pumpWidget(
+    SshboxApp(key: UniqueKey(), transport: (_, _) => shell),
+  );
+  await _settle(tester);
+}
+
+/// [key] with the platform's modifiers held.
+Future<void> _chord(
+  WidgetTester tester,
+  LogicalKeyboardKey key, {
+  bool shift = false,
+  bool repeat = false,
+}) async {
+  final modifier = defaultTargetPlatform == TargetPlatform.macOS
+      ? LogicalKeyboardKey.metaLeft
+      : LogicalKeyboardKey.controlLeft;
+  await tester.sendKeyDownEvent(modifier);
+  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyDownEvent(key);
+  if (repeat) await tester.sendKeyRepeatEvent(key);
+  await tester.sendKeyUpEvent(key);
+  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyUpEvent(modifier);
+  await _settle(tester);
+}
+
+final _palette = find.byType(TuiDialog);
+final _files = find.text('Files is not in the sidebar yet.');
+
+Future<void> _escape(WidgetTester tester) async {
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await _settle(tester);
+}
+
+Future<void> _openTerminal(WidgetTester tester) async {
+  await tester.tap(find.text('Local shell'));
+  await _settle(tester);
+  await tester.tap(find.byType(TerminalView));
+  await _settle(tester);
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues(_prefs()));
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  // The Local shell as a plain one, which [_Shell] is.
+  setUp(() => localTmux.value = (on: false, path: ''));
+  tearDown(() => localTmux.value = (on: true, path: ''));
+  tearDown(profileStore.reset);
+
+  testWidgets(
+    '⌘P and ⌘K open the palette, ⌘⇧F the files, and a page over the tabs '
+    'keeps them',
+    (tester) async {
+      await _start(tester, _Shell());
+      await _chord(tester, LogicalKeyboardKey.keyP, repeat: true);
+      expect(_palette, findsOneWidget);
+      await _escape(tester);
+      await _chord(tester, LogicalKeyboardKey.keyK);
+      expect(_palette, findsOneWidget);
+      await _escape(tester);
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+      expect(_files, findsOneWidget);
+
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'on Linux a terminal keeps Ctrl+P and Ctrl+K, and Ctrl+Shift+P opens the '
+    'palette from it',
+    (tester) async {
+      final shell = _Shell();
+      await _start(tester, shell);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+      await _escape(tester);
+
+      await _openTerminal(tester);
+      shell.sent.clear();
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyK);
+      expect(_palette, findsNothing);
+      expect(shell.sent, ['\x10', '\x0b']);
+      await _chord(tester, LogicalKeyboardKey.keyP, shift: true);
+      expect(_palette, findsOneWidget);
+      await _escape(tester);
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+      expect(_files, findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets("a host picked in the palette opens in the window's tabs", (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    await _start(tester, _Shell());
+    await _chord(tester, LogicalKeyboardKey.keyP);
+    await tester.enterText(find.byType(TextField), 'work box');
+    await _settle(tester);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(find.byType(TerminalView), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a narrow window leaves the chords alone', (tester) async {
+    await _start(tester, _Shell());
+    tester.view.physicalSize = const Size(400, 800);
+    await _settle(tester);
+    await _chord(tester, LogicalKeyboardKey.keyP);
+    expect(_palette, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a Local shell stays with the profile it was opened in, after a '
+      'restart too', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    final shell = _Shell();
+    await _start(tester, shell);
+    await _openTerminal(tester);
+    await _settle(tester);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('sshbox.tabs.v1'), contains('"profile":"$work"'));
+
+    await profileStore.select(defaultProfileId);
+    await _settle(tester);
+    expect(find.byType(TerminalView), findsNothing);
+    // Personal's card opens its own rather than going to Work's.
+    await _openTerminal(tester);
+    var saved = jsonDecode(prefs.getString('sshbox.tabs.v1')!) as Map;
+    expect(
+      [for (final tab in saved['sessions'] as List) (tab as Map)['profile']],
+      [work, defaultProfileId],
+    );
+
+    // Started again on Personal: Work's tab is still Work's.
+    await _start(tester, shell);
+    final strip = tester.widget<TabStrip>(find.byType(TabStrip));
+    expect(
+      [for (final tab in strip.tabs) tab.session.host.profile],
+      [defaultProfileId],
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('deleting a profile closes its tabs and removes what it held', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      ..._prefs(active: work),
+      // Work's database, its tab left open by the last run.
+      'sshbox.databases.v1': jsonEncode([
+        const DbConnection(
+          id: 'wdb',
+          kind: DbKind.redis,
+          hostId: 'theirs',
+          port: 6379,
+          name: 'work cache',
+          profileId: work,
+        ).toJson(),
+      ]),
+      'sshbox.tabs.v1': jsonEncode({
+        'sessions': [],
+        'databases': ['wdb'],
+      }),
+    });
+    await _start(tester, _Shell());
+    expect(find.text('work cache'), findsWidgets);
+    await _openTerminal(tester);
+    await tester.tap(find.byTooltip('Hosts'));
+    await _settle(tester);
+    await tester.tap(find.text('you@127.0.0.1:1'));
+    await _settle(tester);
+    TabStrip strip() => tester.widget<TabStrip>(find.byType(TabStrip));
+    expect(strip().tabs, hasLength(2));
+
+    await tester.tapAt(
+      tester.getCenter(find.bySemanticsLabel('Profile Work')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    await tester.tap(find.text('Delete…'));
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Delete'));
+    // What a host kept in files goes too, and files take real time.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await _settle(tester);
+
+    expect(profileStore.activeId, defaultProfileId);
+    expect(strip().tabs, isEmpty);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('sshbox.hosts.v1'), '[]');
+    expect(prefs.getString('sshbox.databases.v1'), '[]');
+    expect(find.text('work cache'), findsNothing);
+    final saved = jsonDecode(prefs.getString('sshbox.tabs.v1')!) as Map;
+    expect(saved['sessions'], isEmpty);
+    expect(saved['databases'], isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+}

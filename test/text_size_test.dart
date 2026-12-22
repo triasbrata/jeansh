@@ -115,9 +115,15 @@ Future<void> _start(WidgetTester tester, _Box box, Size size) async {
   await _settle(tester);
 }
 
+/// The strip's first chip: Home, or Hosts beside the sidebar.
+Finder _dashboard() {
+  final hosts = find.byTooltip('Hosts');
+  return hosts.evaluate().isEmpty ? find.byTooltip('Home') : hosts;
+}
+
 /// A shell on the host, from Home's card.
 Future<void> _open(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Home'));
+  await tester.tap(_dashboard());
   await tester.pump();
   await tester.tap(find.text('me@127.0.0.1:1'));
   await _settle(tester);
@@ -293,7 +299,7 @@ void main() {
       }
       expect(find.byType(TerminalKeyBar), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Home'));
+      await tester.tap(_dashboard());
       await _settle(tester);
       unawaitedDialog(tester);
       await _settle(tester);
