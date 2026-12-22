@@ -1,0 +1,578 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../../agent/workspace.dart';
+import '../../files/file_browser.dart';
+import '../../files/project_search.dart';
+import '../../telemetry/app_log.dart';
+
+/// The host a [FilesModeController] reads, as the shell hands it over.
+class FilesHost {
+  const FilesHost({
+    required this.name,
+    required this.browser,
+    required this.run,
+    required this.isConnected,
+    required this.reconnect,
+  });
+
+  /// The host's name, for what is said about it.
+  final String name;
+
+  /// The browser for the connection as it is now; a reconnect makes a new
+  /// one. It stays the caller's to close.
+  final FileBrowser Function() browser;
+
+  /// A command on the host beside the shell, `CommandCapable.run`. Null on a
+  /// host with no `sh`, such as Windows, where Files is not offered yet.
+  final Stream<String> Function(String command)? run;
+
+  final bool Function() isConnected;
+
+  /// Connects again; completes once it has, or has given up.
+  final Future<void> Function() reconnect;
+}
+
+/// What the box above the tree asks: names of files, or what is in them.
+enum FilesSearchMode { name, content }
+
+/// Why something could not be read: the card's title and what it says.
+typedef FilesFailure = ({String title, String detail});
+
+/// One line of the tree. Null [entry] is a line saying something about the
+/// folder above: that it is empty, or could not be read.
+typedef FilesRow = ({RemoteEntry? entry, int depth, bool unreadable});
+
+/// A project's matching lines: those listed, and how many there were.
+typedef FilesGroup = ({AgentProject project, List<SearchHit> hits, int total});
+
+/// Everything the sidebar's Files mode knows about one workspace: the tree of
+/// the selected project, the name filter and the content search. It outlives
+/// the view, so switching the sidebar's mode loses nothing.
+class FilesModeController extends ChangeNotifier {
+  FilesModeController({
+    required this.host,
+    required this._projects,
+    required this._projectId,
+    required this.workspaceName,
+  });
+
+  final FilesHost host;
+  final String workspaceName;
+
+  List<AgentProject> _projects;
+  String _projectId;
+
+  List<AgentProject> get projects => _projects;
+  String get projectId => _projectId;
+
+  /// The selected project: the tree shown is its own.
+  AgentProject? get project {
+    for (final p in _projects) {
+      if (p.id == _projectId) return p;
+    }
+    return _projects.firstOrNull;
+  }
+
+  static const debounce = Duration(milliseconds: 250);
+
+  /// How many projects are searched at once: each takes a channel, and a
+  /// server allows about ten.
+  static const parallel = 4;
+
+  final nameText = TextEditingController();
+  final contentText = TextEditingController();
+
+  /// The box's focus, which [searchContent] takes.
+  final focus = FocusNode();
+
+  var _mode = FilesSearchMode.name;
+  FilesSearchMode get mode => _mode;
+
+  /// Set once a read or a search fails because the connection went, and
+  /// cleared by the next that succeeds: the shell's red dot.
+  final hostDropped = ValueNotifier(false);
+
+  var _disposed = false;
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// A read may end after the controller has gone.
+  void _drop(bool dropped) {
+    if (!_disposed) hostDropped.value = dropped;
+  }
+
+  // --- the tree -------------------------------------------------------
+
+  String? _home;
+
+  /// A Windows host answers SFTP with `/C:/…`, and has no `sh`.
+  bool get supported =>
+      host.run != null && !RegExp(r'^/[A-Za-z]:').hasMatch(_home ?? '');
+
+  /// Listings by folder, kept across projects, so a project picked again is
+  /// on show at once.
+  final Map<String, List<RemoteEntry>> _listings = {};
+  final Set<String> _expanded = {};
+  final Set<String> _loading = {};
+  final Set<String> _unreadable = {};
+
+  /// Each project's folder as an absolute path, once read.
+  final Map<String, String> _roots = {};
+  final Map<String, Map<String, String>> _marks = {};
+
+  /// Each project's file names, read for the filter the first time it is
+  /// typed in.
+  final Map<String, List<String>> _files = {};
+  final Set<String> _reading = {};
+  final Set<String> _readingFiles = {};
+  final Map<String, FilesFailure> _failures = {};
+
+  /// The file last tapped.
+  String? selected;
+
+  String? get root => _roots[_projectId];
+  bool get reading => _reading.contains(_projectId);
+  bool get readingFiles => _readingFiles.contains(_projectId);
+  FilesFailure? get failure => _failures[_projectId];
+  bool get hasTree => _listings.containsKey(root);
+
+  bool isExpanded(String folder) => _expanded.contains(folder);
+  bool isLoading(String folder) =>
+      _loading.contains(folder) && !_listings.containsKey(folder);
+  String? markOf(String path) {
+    final root = this.root;
+    if (root == null || !RemotePath.isWithin(path, root)) return null;
+    return _marks[_projectId]?[path.substring(
+      root == '/' ? 1 : root.length + 1,
+    )];
+  }
+
+  /// [project]'s folder as it is said: from home where it lies under it.
+  String shownPath(AgentProject project) {
+    final home = _home;
+    final path = _roots[project.id] ?? project.path;
+    if (home == null || home == '/' || !RemotePath.isWithin(path, home)) {
+      return path;
+    }
+    return '~${path.substring(home.length)}';
+  }
+
+  /// Reads the selected project if it has not been yet.
+  Future<void> open() async {
+    if (hasTree || failure != null || reading) return;
+    await refresh();
+  }
+
+  /// Reads the selected project again, the tree staying on show meanwhile.
+  Future<void> refresh() async {
+    final project = this.project;
+    if (project == null || host.run == null) return;
+    final id = project.id;
+    if (!_reading.add(id)) return;
+    _files.remove(id);
+    _failures.remove(id);
+    _changed();
+    try {
+      final browser = host.browser();
+      final home = _home ??= await browser.resolveHome();
+      if (!supported) return;
+      final root = RemotePath.resolve(project.path, home);
+      _roots[id] = root;
+      _listings[root] = await browser.list(root);
+      _drop(false);
+      _changed();
+      await Future.wait([
+        _readMarks(id, root),
+        for (final folder in _expanded.toList())
+          if (folder != root && RemotePath.isWithin(folder, root))
+            _list(folder, project),
+      ]);
+      if (nameText.text.isNotEmpty && id == _projectId) await _readFiles();
+    } on Object catch (error) {
+      _fail(id, project, error);
+    } finally {
+      _reading.remove(id);
+      _changed();
+    }
+  }
+
+  void _fail(String id, AgentProject project, Object error) {
+    final gone = !host.isConnected();
+    if (gone) _drop(true);
+    _listings.remove(_roots[id]);
+    _failures[id] = (
+      title: 'Could not read ${shownPath(project)}',
+      detail: gone
+          ? '${host.name} is not connected. Retry reconnects, then reads the '
+                'folder again.'
+          : '$error',
+    );
+  }
+
+  /// Connects again where the connection went, then reads the folder.
+  Future<void> retry() async {
+    if (!host.isConnected()) await host.reconnect();
+    await refresh();
+  }
+
+  Future<void> _readMarks(String id, String root) async {
+    try {
+      final lines = await host.run!(projectStatusCommand(root)).toList();
+      _marks[id] = parseProjectStatus(lines);
+    } on Object {
+      // No marks is all this costs; the listing says if the host is gone.
+    }
+    _changed();
+  }
+
+  Future<void> _list(String folder, AgentProject? project) async {
+    _loading.add(folder);
+    _unreadable.remove(folder);
+    _changed();
+    try {
+      _listings[folder] = await host.browser().list(folder);
+    } on Object catch (error) {
+      if (!host.isConnected() && project != null) {
+        _fail(project.id, project, error);
+      } else {
+        _listings.remove(folder);
+        _unreadable.add(folder);
+      }
+    } finally {
+      _loading.remove(folder);
+      _changed();
+    }
+  }
+
+  /// Opens a folder, or shuts it.
+  Future<void> toggle(String folder) async {
+    if (_expanded.remove(folder)) {
+      _changed();
+      return;
+    }
+    _expanded.add(folder);
+    await _list(folder, project);
+  }
+
+  /// The tree as its lines, dotfiles only where [dotfiles] says.
+  List<FilesRow> rows({required bool dotfiles}) {
+    final rows = <FilesRow>[];
+    void walk(String folder, int depth) {
+      for (final entry in _listings[folder] ?? const <RemoteEntry>[]) {
+        if (entry.isHidden && !dotfiles) continue;
+        rows.add((entry: entry, depth: depth, unreadable: false));
+        final path = entry.path;
+        if (!entry.isTraversable || !_expanded.contains(path)) continue;
+        if (_unreadable.contains(path)) {
+          rows.add((entry: null, depth: depth + 1, unreadable: true));
+          continue;
+        }
+        final before = rows.length;
+        walk(path, depth + 1);
+        if (rows.length == before && _listings.containsKey(path)) {
+          rows.add((entry: null, depth: depth + 1, unreadable: false));
+        }
+      }
+    }
+
+    final root = this.root;
+    if (root != null) walk(root, 0);
+    return rows;
+  }
+
+  // --- the name filter ------------------------------------------------
+
+  void filterNames(String text) {
+    _changed();
+    if (text.isNotEmpty) unawaited(_readFiles());
+  }
+
+  Future<void> _readFiles() async {
+    final id = _projectId;
+    final root = _roots[id];
+    if (root == null || _files.containsKey(id) || !_readingFiles.add(id)) {
+      return;
+    }
+    _changed();
+    try {
+      final lines = await host.run!(projectFilesCommand(root)).toList();
+      final files = parseProjectFiles(lines);
+      if (files != null) _files[id] = files;
+    } on Object {
+      // Typed in again, it is asked again.
+      if (!host.isConnected()) _drop(true);
+    } finally {
+      _readingFiles.remove(id);
+      _changed();
+    }
+  }
+
+  /// The tree narrowed to the files whose name holds what is typed, under the
+  /// folders leading to them, and how many there are. Null while the names
+  /// are not read.
+  ({List<FilesRow> rows, int count})? filtered({required bool dotfiles}) {
+    final files = _files[_projectId];
+    final root = this.root;
+    if (files == null || root == null) return null;
+    final needle = nameText.text.toLowerCase();
+    final matches = <List<String>>[
+      for (final file in files)
+        if (file.split('/') case final parts
+            when parts.last.toLowerCase().contains(needle) &&
+                (dotfiles || !parts.any((part) => part.startsWith('.'))))
+          parts,
+    ];
+    final tree = <String, Object>{};
+    for (final parts in matches) {
+      var folder = tree;
+      for (final part in parts.take(parts.length - 1)) {
+        folder = folder.putIfAbsent(
+          part,
+          () => <String, Object>{},
+        ) as Map<String, Object>;
+      }
+      folder[parts.last] = true;
+    }
+    final rows = <FilesRow>[];
+    void walk(Map<String, Object> folder, String path, int depth) {
+      final names = folder.keys.toList()
+        ..sort((a, b) {
+          final kind = (folder[a] is Map ? 0 : 1) - (folder[b] is Map ? 0 : 1);
+          return kind != 0 ? kind : a.toLowerCase().compareTo(b.toLowerCase());
+        });
+      for (final name in names) {
+        final child = folder[name];
+        final full = RemotePath.join(path, name);
+        rows.add((
+          entry: RemoteEntry(
+            name: name,
+            path: full,
+            kind: child is Map
+                ? RemoteEntryKind.directory
+                : RemoteEntryKind.file,
+          ),
+          depth: depth,
+          unreadable: false,
+        ));
+        if (child is Map<String, Object>) walk(child, full, depth + 1);
+      }
+    }
+
+    walk(tree, root, 0);
+    return (rows: rows, count: matches.length);
+  }
+
+  // --- content search -------------------------------------------------
+
+  Timer? _wait;
+  var _generation = 0;
+  final Map<StreamSubscription<String>, Completer<List<String>?>> _running = {};
+  final Map<String, ProjectHits> _results = {};
+  final Set<String> _pending = {};
+  final Set<String> _folded = {};
+
+  /// The word the results are for.
+  String searched = '';
+  FilesFailure? searchFailure;
+
+  bool get searching => _pending.isNotEmpty;
+
+  /// The result last tapped.
+  SearchHit? selectedHit;
+
+  int get total => _results.values.fold(0, (sum, r) => sum + r.total);
+  bool get capped => total > searchCap;
+
+  bool isFolded(String projectId) => _folded.contains(projectId);
+
+  void fold(String projectId) {
+    if (!_folded.remove(projectId)) _folded.add(projectId);
+    _changed();
+  }
+
+  /// The projects with matches, in the workspace's order. At most
+  /// [searchCap] lines between them, shared so that one project's many never
+  /// hide another's few.
+  List<FilesGroup> get groups {
+    final found = [
+      for (final p in _projects)
+        if (_results[p.id] case final r? when r.total > 0) (project: p, r: r),
+    ];
+    final share = <String, int>{};
+    var room = searchCap;
+    var left = found.length;
+    for (final f
+        in found.toList()
+          ..sort((a, b) => a.r.hits.length.compareTo(b.r.hits.length))) {
+      final take = f.r.hits.length.clamp(0, room ~/ left);
+      share[f.project.id] = take;
+      room -= take;
+      left--;
+    }
+    return [
+      for (final f in found)
+        (
+          project: f.project,
+          hits: f.r.hits.take(share[f.project.id]!).toList(),
+          total: f.r.total,
+        ),
+    ];
+  }
+
+  /// ⌘⇧F: shows the content search and puts the caret in its box.
+  void searchContent() {
+    setMode(FilesSearchMode.content);
+    focus.requestFocus();
+  }
+
+  void setMode(FilesSearchMode mode) {
+    if (_mode == mode) return;
+    _mode = mode;
+    // A name filter does not carry into the search, which has its own box.
+    nameText.clear();
+    _changed();
+  }
+
+  /// Searches for what is in the box once typing pauses.
+  void searchTyped() {
+    _wait?.cancel();
+    if (contentText.text.trim().isEmpty) {
+      _stop();
+      searched = '';
+      _results.clear();
+      searchFailure = null;
+    } else {
+      _wait = Timer(debounce, () => unawaited(search()));
+    }
+    _changed();
+  }
+
+  void _stop() {
+    _generation++;
+    _pending.clear();
+    for (final MapEntry(key: run, value: done) in _running.entries.toList()) {
+      unawaited(run.cancel());
+      done.complete(null);
+    }
+    _running.clear();
+  }
+
+  /// Searches every project of the workspace for what is in the box, each
+  /// one's matches shown as they come.
+  Future<void> search() async {
+    _wait?.cancel();
+    final query = contentText.text;
+    if (query.trim().isEmpty || host.run == null) return;
+    _stop();
+    final generation = _generation;
+    appLog.add('action files search');
+    searched = query;
+    searchFailure = null;
+    selectedHit = null;
+    _results.clear();
+    _folded.clear();
+    final queue = [..._projects];
+    _pending.addAll(queue.map((p) => p.id));
+    _changed();
+
+    Future<void> worker() async {
+      while (queue.isNotEmpty && generation == _generation) {
+        final project = queue.removeAt(0);
+        try {
+          final home = _home ??= await host.browser().resolveHome();
+          if (generation != _generation) return;
+          final folder = RemotePath.resolve(project.path, home);
+          final lines = await _collect(projectSearchCommand(folder, query));
+          if (generation != _generation) return;
+          final found = lines == null
+              ? null
+              : parseProjectSearch(folder, lines);
+          if (found == null) return _searchStopped();
+          _results[project.id] = found;
+          _drop(false);
+        } on Object {
+          if (generation != _generation) return;
+          return _searchStopped();
+        }
+        _pending.remove(project.id);
+        _changed();
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+  }
+
+  Future<List<String>?> _collect(String command) {
+    final done = Completer<List<String>?>();
+    final lines = <String>[];
+    late final StreamSubscription<String> run;
+    run = host.run!(command).listen(
+      lines.add,
+      onError: (Object error) {
+        _running.remove(run);
+        if (!done.isCompleted) done.completeError(error);
+      },
+      onDone: () {
+        _running.remove(run);
+        if (!done.isCompleted) done.complete(lines);
+      },
+      cancelOnError: true,
+    );
+    _running[run] = done;
+    return done.future;
+  }
+
+  void _searchStopped() {
+    final gone = !host.isConnected();
+    _stop();
+    if (gone) _drop(true);
+    searchFailure = (
+      title: 'Search stopped',
+      detail: gone
+          ? '${host.name} dropped during the search.'
+          : 'The search on ${host.name} did not finish.',
+    );
+    _changed();
+  }
+
+  Future<void> retrySearch() async {
+    if (!host.isConnected()) await host.reconnect();
+    await search();
+  }
+
+  // --- what the shell changes -----------------------------------------
+
+  /// Shows another project's tree.
+  void selectProject(String id) {
+    if (id == _projectId) return;
+    _projectId = id;
+    nameText.clear();
+    selected = null;
+    _changed();
+    unawaited(open());
+  }
+
+  /// The workspace's projects as they are now.
+  void update(List<AgentProject> projects, String projectId) {
+    _projects = projects;
+    _changed();
+    selectProject(projectId);
+    unawaited(open());
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _wait?.cancel();
+    _stop();
+    nameText.dispose();
+    contentText.dispose();
+    focus.dispose();
+    hostDropped.dispose();
+    super.dispose();
+  }
+}

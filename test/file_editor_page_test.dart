@@ -534,6 +534,49 @@ void main() {
     expect(_editor(tester).selection.extentIndex, 0);
   });
 
+  testWidgets('marks the searched word on the line it opens at', (
+    tester,
+  ) async {
+    final browser = FakeFileBrowser();
+    Widget editor(int line, String? word) => MaterialApp(
+      home: FileEditorPage(
+        browser: browser,
+        path: '/home/me/notes.txt',
+        line: line,
+        highlight: word,
+      ),
+    );
+    CodeEditorStyle style() => tester
+        .widget<CodeEditor>(find.byType(CodeEditor, skipOffstage: false))
+        .style!;
+
+    await tester.pumpWidget(editor(2, 'LINE'));
+    await tester.pumpAndSettle();
+    var selection = _editor(tester).selection;
+    expect(
+      (selection.baseIndex, selection.baseOffset, selection.extentOffset),
+      (1, 7, 11),
+    );
+    expect(_editor(tester).selectedText, 'line');
+    expect(style().cursorLineColor, isNotNull);
+
+    // Another word on the same line.
+    await tester.pumpWidget(editor(2, 'second'));
+    await tester.pumpAndSettle();
+    expect(_editor(tester).selectedText, 'second');
+
+    // A word the line no longer holds leaves the caret at its start.
+    await tester.pumpWidget(editor(1, 'gone'));
+    await tester.pumpAndSettle();
+    selection = _editor(tester).selection;
+    expect((selection.extentIndex, selection.extentOffset), (0, 0));
+    expect(selection.isCollapsed, isTrue);
+
+    await tester.pumpWidget(editor(1, null));
+    await tester.pumpAndSettle();
+    expect(style().cursorLineColor, isNull);
+  });
+
   group('hardware keyboard', () {
     // The test's platform is Android, where re_editor binds no keys of its
     // own beyond Backspace and Enter: exactly the tablet's case.

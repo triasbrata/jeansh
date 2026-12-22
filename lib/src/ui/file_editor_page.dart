@@ -43,6 +43,7 @@ class FileEditorPage extends StatelessWidget {
     this.onClose,
     this.draftKey,
     this.line,
+    this.highlight,
     this.onOpenWeb,
     this.onOpenHtml,
     this.host,
@@ -59,6 +60,10 @@ class FileEditorPage extends StatelessWidget {
   final String? draftKey;
   final int? line;
 
+  /// A word to mark on [line], as a search result's is: its first match there,
+  /// whatever its case.
+  final String? highlight;
+
   @override
   Widget build(BuildContext context) => isImageFile(path)
       ? _ImageFileTab(
@@ -74,6 +79,7 @@ class FileEditorPage extends StatelessWidget {
           onClose: onClose,
           draftKey: draftKey,
           line: line,
+          highlight: highlight,
           onOpenWeb: onOpenWeb,
           onOpenHtml: onOpenHtml,
         );
@@ -153,6 +159,7 @@ class _TextFileTab extends StatefulWidget {
     this.onClose,
     this.draftKey,
     this.line,
+    this.highlight,
     this.onOpenWeb,
     this.onOpenHtml,
     this.host,
@@ -187,6 +194,9 @@ class _TextFileTab extends StatefulWidget {
   /// 1-based line to put the cursor on once the file is in, as a search
   /// result names it. A new value moves it there again.
   final int? line;
+
+  /// See [FileEditorPage.highlight].
+  final String? highlight;
 
   @override
   State<_TextFileTab> createState() => _TextFileTabState();
@@ -569,20 +579,35 @@ class _TextFileTabState extends State<_TextFileTab> {
   void didUpdateWidget(_TextFileTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     final line = widget.line;
-    if (line != null && line != oldWidget.line && !_loading && _error == null) {
+    if (line != null &&
+        (line != oldWidget.line || widget.highlight != oldWidget.highlight) &&
+        !_loading &&
+        _error == null) {
       // A line is a place in the text, so a Markdown file shows its source.
       _rich = false;
-      _jumpTo(line);
+      _jumpTo(line, word: widget.highlight);
     }
   }
 
   /// Puts the cursor at the start of 1-based [line] and scrolls it into the
-  /// middle of the view.
-  void _jumpTo(int line) {
-    _controller.selection = CodeLineSelection.collapsed(
-      index: (line - 1).clamp(0, _controller.lineCount - 1),
-      offset: 0,
-    );
+  /// middle of the view. A [word] found on that line is selected, so it
+  /// stands out.
+  void _jumpTo(int line, {String? word}) {
+    final index = (line - 1).clamp(0, _controller.lineCount - 1);
+    final found = word == null || word.isEmpty
+        ? null
+        : RegExp(
+            RegExp.escape(word),
+            caseSensitive: false,
+          ).firstMatch(_controller.codeLines[index].text);
+    _controller.selection = found == null
+        ? CodeLineSelection.collapsed(index: index, offset: 0)
+        : CodeLineSelection(
+            baseIndex: index,
+            baseOffset: found.start,
+            extentIndex: index,
+            extentOffset: found.end,
+          );
     _controller.makeCursorCenterIfInvisible();
   }
 
@@ -808,7 +833,7 @@ class _TextFileTabState extends State<_TextFileTab> {
       // After the frame: centring the cursor needs the new text laid out.
       if (line != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _jumpTo(line);
+          if (mounted) _jumpTo(line, word: widget.highlight);
         });
       }
     } on FileBrowserException catch (error) {
@@ -1319,6 +1344,10 @@ class _TextFileTabState extends State<_TextFileTab> {
                       // alignment matters.
                       fontFamily: TermulFonts.mono,
                       codeTheme: _codeThemes[Theme.of(context).brightness],
+                      // The line a search result was opened at stands out.
+                      cursorLineColor: widget.highlight == null
+                          ? null
+                          : TermulThemeData.of(context).palette.selection,
                     ),
                     indicatorBuilder: (context, editing, chunks, notifier) =>
                         DefaultCodeLineNumber(

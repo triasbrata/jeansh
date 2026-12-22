@@ -1,0 +1,215 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/files/project_search.dart';
+
+/// [command] run by a real sh, as the host would, with [path] as its PATH.
+Future<List<String>> _run(String command, {String? path}) async {
+  final result = await Process.run(
+    '/bin/sh',
+    ['-c', command],
+    environment: {'PATH': ?path, 'HOME': '/nonexistent'},
+    stdoutEncoding: const Utf8Codec(allowMalformed: true),
+  );
+  return const LineSplitter().convert(result.stdout as String);
+}
+
+void main() {
+  late Directory root;
+
+  void write(String name, String text) => File('${root.path}/$name')
+    ..createSync(recursive: true)
+    ..writeAsStringSync(text);
+
+  setUp(() {
+    // A name with a space, a quote and a $( ) in it.
+    root = Directory.systemTemp.createTempSync("j it's \$(x) ");
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  group('content search', () {
+    setUp(() {
+      write('internal/limiter.go', 'package x\nfunc (l) RateLimit(c)\n');
+      write('internal/limiter_test.go', '  err := l.ratelimit()\n');
+      write('.env', 'RATELIMIT=1\n');
+      write('.gitignore', 'ignored.txt\n');
+      write('ignored.txt', 'rateLimit\n');
+      write('.git/config', 'rateLimit\n');
+      write('node_modules/dep/index.js', 'rateLimit\n');
+      write('image.bin', 'rateLimit\u0000\u0001\u0002');
+      write('dash.txt', '-n a.c \$(touch pwned) it\'s\n');
+    });
+
+    Future<ProjectHits> search(
+      String query, {
+      int limit = searchCap,
+      String? path,
+    }) async {
+      final lines = await _run(
+        projectSearchCommand(root.path, query, limit: limit),
+        path: path,
+      );
+      return parseProjectSearch(root.path, lines)!;
+    }
+
+    test('ignores case, skips .git and node_modules, keeps the rest', () async {
+      final found = await search('rateLimit');
+
+      final names = [
+        for (final hit in found.hits)
+          '${hit.path.substring(root.path.length + 1)}:${hit.line}',
+      ];
+      expect(names, [
+        '.env:1',
+        'ignored.txt:1',
+        'internal/limiter.go:2',
+        'internal/limiter_test.go:1',
+      ]);
+      expect(found.total, 4);
+      expect(found.hits[2].preview, 'func (l) RateLimit(c)');
+      expect(found.hits.last.preview, 'err := l.ratelimit()');
+    });
+
+    test(
+      'takes the word as written, never as a pattern or a command',
+      () async {
+        expect((await search('a.c')).total, 1);
+        expect((await search('aXc')).total, 0);
+        expect((await search('-n')).total, 1);
+        expect((await search('\$(touch pwned)')).total, 1);
+        expect((await search("it's")).total, 1);
+        expect(File('${root.path}/pwned').existsSync(), isFalse);
+        expect(File('pwned').existsSync(), isFalse);
+      },
+    );
+
+    test('sends at most the limit and says how many there were', () async {
+      final found = await search('rateLimit', limit: 2);
+
+      expect(found.hits, hasLength(2));
+      expect(found.total, 4);
+    });
+
+    test('cuts a long line around its match', () async {
+      write('min.js', '${'a' * 5000}rateLimit${'b' * 5000}\n');
+
+      final hit = (await search('rateLimit')).hits
+          .singleWhere((hit) => hit.path.endsWith('min.js'));
+
+      expect(hit.preview.length, lessThan(260));
+      expect(hit.preview, startsWith('…'));
+      expect(hit.preview, contains('rateLimit'));
+    });
+
+    test('grep alone finds the same lines as ripgrep', () async {
+      // Only the system's folders: no ripgrep there on a Mac or a runner
+      // image that keeps it elsewhere. The extra folders the script adds are
+      // dropped too, HOME pointing nowhere.
+      final withGrep = await _run(
+        projectSearchCommand(
+          root.path,
+          'rateLimit',
+        ).replaceFirst('command -v rg ', 'command -v no-such-rg '),
+      );
+      final usual = await _run(
+        projectSearchCommand(root.path, 'rateLimit'),
+        path: Platform.environment['PATH'],
+      );
+
+      expect(withGrep, usual);
+    });
+
+    test('a folder that is not there is missing, not an error', () async {
+      final lines = await _run(projectSearchCommand('${root.path}/nope', 'x'));
+
+      expect(parseProjectSearch('/nope', lines)!.missing, isTrue);
+    });
+
+    test('an answer with no end did not finish', () {
+      expect(parseProjectSearch('/p', const []), isNull);
+      expect(parseProjectSearch('/p', const ['./a:1:x']), isNull);
+      expect(parseProjectSearch('/p', const ['JEND x']), isNull);
+    });
+  });
+
+  group('file list', () {
+    test('every file but those under .git and node_modules', () async {
+      write('a.go', '');
+      write('dir/b c.go', '');
+      write('.env', '');
+      write('.git/HEAD', '');
+      write('node_modules/x.js', '');
+
+      final files = parseProjectFiles(
+        await _run(projectFilesCommand(root.path)),
+      )!;
+
+      expect(files..sort(), ['.env', 'a.go', 'dir/b c.go']);
+    });
+
+    test('nothing for a folder gone, null when cut short', () async {
+      expect(
+        parseProjectFiles(await _run(projectFilesCommand('${root.path}/no'))),
+        isEmpty,
+      );
+      expect(parseProjectFiles(const ['./a']), isNull);
+      expect(parseProjectFiles(const []), isNull);
+    });
+  });
+
+  group('git marks', () {
+    Future<void> git(List<String> arguments) async {
+      final result = await Process.run('git', [
+        '-C',
+        root.path,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        '-c',
+        'commit.gpgsign=false',
+        ...arguments,
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+    }
+
+    Future<Map<String, String>> marks(String folder) async =>
+        parseProjectStatus(
+          await _run(
+            projectStatusCommand(folder),
+            path: Platform.environment['PATH'],
+          ),
+        );
+
+    test('new files are A, changed ones M, relative to the folder', () async {
+      write('svc/changed.go', 'one\n');
+      write('svc/gone.go', 'one\n');
+      write('outside.go', 'one\n');
+      await git(['init', '-q']);
+      await git(['add', '-A']);
+      await git(['commit', '-qm', 'first']);
+      write('svc/changed.go', 'two\n');
+      write('svc/deep/untracked.go', 'new\n');
+      write('svc/added.go', 'new\n');
+      await git(['add', 'svc/added.go']);
+      // A host set to say paths from the top of the repository.
+      await git(['config', 'status.relativePaths', 'false']);
+      File('${root.path}/svc/gone.go').deleteSync();
+      write('outside.go', 'two\n');
+
+      expect(await marks('${root.path}/svc'), {
+        'changed.go': 'M',
+        'added.go': 'A',
+        'deep/untracked.go': 'A',
+      });
+    });
+
+    test('a folder in no repository has none', () async {
+      write('a.go', '');
+
+      expect(await marks(root.path), isEmpty);
+      expect(await marks('${root.path}/nope'), isEmpty);
+    });
+  });
+}
