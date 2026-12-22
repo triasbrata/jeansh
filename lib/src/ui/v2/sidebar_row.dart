@@ -30,6 +30,7 @@ class SidebarRow extends StatelessWidget {
   const SidebarRow({
     super.key,
     required this.label,
+    this.emphasize = const [],
     this.depth = 0,
     this.chevron,
     this.icon,
@@ -50,6 +51,9 @@ class SidebarRow extends StatelessWidget {
   });
 
   final String label;
+
+  /// Words, in lower case, to mark wherever the label holds them.
+  final List<String> emphasize;
 
   /// How many steps in the row sits.
   final int depth;
@@ -100,6 +104,38 @@ class SidebarRow extends StatelessWidget {
   static const double minHeight = 30;
   static const double indent = 16;
 
+  /// The label, what matches [emphasize] in [strong].
+  TextSpan _marked(TextStyle strong) {
+    final lower = label.toLowerCase();
+    // A letter whose lower case is longer would put the marks out of place.
+    if (emphasize.isEmpty || lower.length != label.length) {
+      return TextSpan(text: label);
+    }
+    final marked = List.filled(label.length, false);
+    for (final word in emphasize) {
+      for (
+        var at = lower.indexOf(word);
+        at >= 0;
+        at = lower.indexOf(word, at + word.length)
+      ) {
+        marked.fillRange(at, at + word.length, true);
+      }
+    }
+    final spans = <TextSpan>[];
+    var from = 0;
+    for (var i = 1; i <= label.length; i++) {
+      if (i < label.length && marked[i] == marked[from]) continue;
+      spans.add(
+        TextSpan(
+          text: label.substring(from, i),
+          style: marked[from] ? strong : null,
+        ),
+      );
+      from = i;
+    }
+    return TextSpan(children: spans);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -140,8 +176,10 @@ class SidebarRow extends StatelessWidget {
         Row(
           children: [
             Flexible(
-              child: Text(
-                label,
+              child: Text.rich(
+                _marked(
+                  base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
+                ),
                 maxLines: 1,
                 softWrap: false,
                 overflow: TextOverflow.ellipsis,

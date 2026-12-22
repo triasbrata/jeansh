@@ -26,6 +26,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -143,7 +144,7 @@ Future<void> _chord(
   await _settle(tester);
 }
 
-final _palette = find.byType(TuiDialog);
+final _palette = find.byKey(paletteKey);
 final _files = find.byKey(FilesModeBody.bodyKey);
 
 Future<void> _escape(WidgetTester tester) async {
@@ -588,7 +589,7 @@ void main() {
       kind: PointerDeviceKind.mouse,
     );
     await _settle(tester);
-    await tester.tap(find.text('Delete…'));
+    await tester.tap(find.text('Delete'));
     await _settle(tester);
     await tester.tap(find.bySemanticsLabel('Delete'));
     // What a host kept in files goes too, and files take real time.

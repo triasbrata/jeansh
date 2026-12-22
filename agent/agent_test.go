@@ -914,7 +914,7 @@ func wsDocJSON(id string, tabs ...string) string {
 
 func TestWorkspaces(t *testing.T) {
 	r := newRig(t)
-	if out, _ := r.run(nil, "ws", "list"); out != `{"workspaces":[]}` {
+	if out, _ := r.run(nil, "ws", "list"); out != `{"prefs":{},"workspaces":[]}` {
 		t.Fatalf("empty list: %s", out)
 	}
 	if _, code := r.run(nil, "ws", "get", "ws-1"); code != 4 {
@@ -1023,7 +1023,7 @@ func TestWorkspaceRejectsBadInput(t *testing.T) {
 			t.Errorf("%s accepted: %d %s", name, code, out)
 		}
 	}
-	if l, _ := r.run(nil, "ws", "list"); l != `{"workspaces":[]}` {
+	if l, _ := r.run(nil, "ws", "list"); l != `{"prefs":{},"workspaces":[]}` {
 		t.Errorf("a refused put left something: %s", l)
 	}
 }
@@ -1134,7 +1134,7 @@ func TestWorkspaceV2Validation(t *testing.T) {
 			t.Errorf("%s accepted: %d %s", name, code, out)
 		}
 	}
-	if l, _ := r.run(nil, "ws", "list"); l != `{"workspaces":[]}` {
+	if l, _ := r.run(nil, "ws", "list"); l != `{"prefs":{},"workspaces":[]}` {
 		t.Errorf("a refused put left something: %s", l)
 	}
 	// the same tab id in two different workspaces is fine

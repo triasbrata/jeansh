@@ -139,8 +139,9 @@ class _Memo {
 
   /// By workspace id.
   final Map<String, String> open = {};
-  final Map<String, String> favourite = {};
-  final Map<String, Set<String>> archived = {};
+
+  /// The host's defaults and archived projects, as last read.
+  WorkspacePrefs prefs = const WorkspacePrefs();
 
   /// Null while the host was never read.
   List<Workspace>? cache;
@@ -148,8 +149,7 @@ class _Memo {
   Map<String, dynamic> toJson() => {
     'ws': ?workspace,
     'open': open,
-    'default': favourite,
-    'archived': {for (final e in archived.entries) e.key: e.value.toList()},
+    'prefs': prefs.toJson(),
     if (cache != null) 'cache': [for (final w in cache!) w.toJson()],
   };
 
@@ -165,14 +165,7 @@ class _Memo {
     }
 
     strings(json['open'], memo.open);
-    strings(json['default'], memo.favourite);
-    if (json['archived'] case final Map archived) {
-      for (final e in archived.entries) {
-        if (e.value case final List ids) {
-          memo.archived['${e.key}'] = ids.whereType<String>().toSet();
-        }
-      }
-    }
+    memo.prefs = WorkspacePrefs.fromJson(json['prefs']);
     if (json['cache'] case final List cache) {
       memo.cache = [for (final w in cache) ?Workspace.fromJson(w)];
     }
@@ -323,11 +316,15 @@ class HomeStore extends ChangeNotifier {
 
   List<Workspace> get workspaces => _memo.cache ?? const [];
 
+  /// The one picked here, else the host's default, else the first.
   Workspace? get workspace =>
       workspaces.where((w) => w.id == _memo.workspace).firstOrNull ??
+      workspaces
+          .where((w) => w.id == _memo.prefs.defaultWorkspace)
+          .firstOrNull ??
       workspaces.firstOrNull;
 
-  Set<String> get _hidden => _memo.archived[workspace?.id] ?? const {};
+  Set<String> get _hidden => _memo.prefs.archived[workspace?.id] ?? const {};
 
   List<AgentProject> get projects => [
     for (final p in workspace?.projects ?? const <AgentProject>[])
@@ -339,7 +336,22 @@ class HomeStore extends ChangeNotifier {
       if (_hidden.contains(p.id)) p,
   ];
 
-  String? get defaultProject => _memo.favourite[workspace?.id];
+  /// The workspace and project of [hostId] that the file at [path] lies in,
+  /// by what was last read of them; null where it is in none.
+  ({String workspace, String project})? placeOf(String hostId, String path) {
+    for (final ws in _memos[hostId]?.cache ?? const <Workspace>[]) {
+      for (final p in ws.projects) {
+        // A folder from home is known here only by how it ends.
+        final within = p.path.startsWith('~/')
+            ? path.contains('${p.path.substring(1)}/')
+            : path.startsWith('${p.path}/');
+        if (within) return (workspace: ws.name, project: p.name);
+      }
+    }
+    return null;
+  }
+
+  String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
   /// The one project open: the one opened last, else the default, else the
   /// first.
@@ -412,24 +424,32 @@ class HomeStore extends ChangeNotifier {
     _changed();
   }
 
-  void setDefault(String id) {
-    final ws = workspace?.id;
-    if (ws == null) return;
-    _memo.favourite[ws] = id;
-    _changed();
-  }
+  /// For every device: [id] is the project its workspace opens on, and that
+  /// workspace the one the host opens on.
+  Future<void> setDefault(BuildContext context, String id) =>
+      _setPref(context, WorkspaceChange.defaultProject, id);
 
-  /// Hides a project on this device; its agents and folder stay.
-  void archive(String id) {
-    final ws = workspace?.id;
-    if (ws == null) return;
-    (_memo.archived[ws] ??= {}).add(id);
-    _changed();
-  }
+  /// Hides a project on every device; its agents and folder stay.
+  Future<void> archive(BuildContext context, String id) =>
+      _setPref(context, WorkspaceChange.archive, id);
 
-  void restore(String id) {
-    _memo.archived[workspace?.id]?.remove(id);
-    _changed();
+  Future<void> restore(BuildContext context, String id) =>
+      _setPref(context, WorkspaceChange.restore, id);
+
+  Future<void> _setPref(
+    BuildContext context,
+    WorkspaceChange change,
+    String project,
+  ) async {
+    final ws = workspace?.id;
+    if (ws == null || !await ensureConnected(context) || !context.mounted) {
+      return;
+    }
+    final live = _here!;
+    await _guard(context, live, () async {
+      await live.model.setPref(ws, change, project);
+      return null;
+    });
   }
 
   void _changed() {
@@ -490,7 +510,9 @@ class HomeStore extends ChangeNotifier {
   void _read(_Live live) {
     final model = live.model;
     if (model.loaded && model.error == null) {
-      (_memos.putIfAbsent(live.host.id, _Memo.new)).cache = model.workspaces;
+      _memos.putIfAbsent(live.host.id, _Memo.new)
+        ..cache = model.workspaces
+        ..prefs = model.prefs;
       unawaited(_save());
     }
     _tell();

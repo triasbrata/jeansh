@@ -3,10 +3,13 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -21,6 +24,7 @@ import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -149,12 +153,15 @@ class _Box extends ChangeNotifier {
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
+  /// The files each project holds, as a search by name reads them.
+  var names = const ['main.go'];
+
   /// The commands Files mode reads line by line.
   Stream<String> lines(String command) {
     if (searchFails) return Stream.error(StateError('gone'));
     if (command.contains('status --porcelain')) return const Stream.empty();
     if (command.contains('find . ')) {
-      return Stream.fromIterable(const ['main.go', 'JEND']);
+      return Stream.fromIterable([...names, 'JEND']);
     }
     return Stream.fromIterable(
       command.contains("sh '/srv/api' ")
@@ -348,8 +355,6 @@ Map<String, Object> _cached() => {
       'mine': {
         'ws': 'shop',
         'open': <String, String>{},
-        'default': <String, String>{},
-        'archived': <String, Object>{},
         'cache': [_workspace('shop')],
       },
     },
@@ -506,6 +511,8 @@ void main() {
 
     await _menu(tester, 'web', 'Set as default');
     expect(_under('web', 'default'), findsOneWidget);
+    expect(rig.box.agent.prefs['default_workspace'], 'shop');
+    expect(rig.box.agent.prefs['default'], {'shop': 'web'});
 
     await _menu(tester, 'web', 'Rename…');
     await tester.enterText(find.byType(TextField), 'Site');
@@ -532,7 +539,7 @@ void main() {
     // Started again: the default project is the one open, unless another
     // was.
     final kept = await _kept();
-    expect(kept['hosts']['mine']['default'], {'shop': 'web'});
+    expect(kept['hosts']['mine']['prefs']['default'], {'shop': 'web'});
     await rig.end(tester);
     final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
     expect(_under('Site', 'default'), findsOneWidget);
@@ -737,6 +744,234 @@ void main() {
     final rig = await _open(tester, prefs: {HomeStore.key: 'not json'});
     expect(_row('my box'), findsOneWidget);
     await rig.end(tester);
+  });
+
+  test('prefs of any odd shape read as far as they make sense', () {
+    final none = WorkspacePrefs.fromJson('no');
+    expect(none.defaultWorkspace, isNull);
+    expect(none.defaultProject, isEmpty);
+    final odd = WorkspacePrefs.fromJson({
+      'default_workspace': 3,
+      'default': {'a': 1, 'b': 'p'},
+      'archived': {
+        'a': 'x',
+        'b': ['q', 2],
+      },
+    });
+    expect(odd.defaultWorkspace, isNull);
+    expect(odd.toJson(), {
+      'default': {'b': 'p'},
+      'archived': {
+        'b': ['q'],
+      },
+    });
+    expect(
+      AgentCommands.wsPref('shop', WorkspaceChange.restore, "a'b"),
+      endsWith(r"""ws pref 'shop' restore 'a'\''b'"""),
+    );
+  });
+
+  group('what the host keeps for every device', () {
+    /// My box with two workspaces, `shop` first.
+    void two(_Rig rig) {
+      _shop(rig);
+      rig.box.agent.files['zoo'] = _workspace('zoo', projects: ['cage', 'pen']);
+    }
+
+    testWidgets("another device's default and archived projects show here", (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (rig) {
+          two(rig);
+          rig.box.agent.prefs.addAll({
+            'default_workspace': 'zoo',
+            'default': {'zoo': 'pen'},
+            'archived': {
+              'zoo': ['cage'],
+            },
+          });
+        },
+      );
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      expect(_row('zoo · my box'), findsOneWidget);
+      expect(_under('pen', 'default'), findsOneWidget);
+      expect(_row('cage'), findsNothing);
+      expect(_row('Archived (1)'), findsOneWidget);
+
+      // Read again with the rest: the other device changes its mind.
+      rig.box.agent.prefs['archived'] = <String, dynamic>{};
+      await rig.home.refresh();
+      await _settle(tester);
+      expect(_row('cage'), findsOneWidget);
+
+      // A workspace picked here stays, whatever the default.
+      rig.home.pickWorkspace('shop');
+      await _settle(tester);
+      expect(_row('shop · my box'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('an archive made while disconnected connects first', (
+      tester,
+    ) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      await _menu(tester, 'web', 'Archive project');
+      expect(rig.connects, ['mine']);
+      expect(rig.box.agent.prefs['archived'], {
+        'shop': ['web'],
+      });
+      expect(_row('web'), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host that cannot keep it says so, and nothing changes', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: _shop);
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      rig.box.refuses = true;
+      await _menu(tester, 'web', 'Set as default');
+      expect(find.textContaining('something unexpected'), findsOneWidget);
+      expect(_under('web', 'default'), findsNothing);
+      await rig.end(tester);
+      await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
+  group('the ⌘P palette over a workspace', () {
+    Finder inPalette(String text) =>
+        find.descendant(of: find.byKey(paletteKey), matching: find.text(text));
+    String crumbs(WidgetTester tester) =>
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^Search, '))).label;
+
+    Future<_Rig> open(WidgetTester tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Tree();
+        },
+      );
+      // Read from the host.
+      await _tap(tester, _in('Reconnect'));
+      return rig;
+    }
+
+    Future<void> palette(
+      WidgetTester tester,
+      _Rig rig, [
+      String typed = '',
+    ]) async {
+      expect(rig.controller.openPalette(), isTrue);
+      await _settle(tester);
+      if (typed.isNotEmpty) {
+        await tester.enterText(find.byType(TextField), typed);
+        await _settle(tester);
+      }
+    }
+
+    Future<void> go(WidgetTester tester) async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+    }
+
+    testWidgets('lists its agents, projects and a new agent, five of a kind '
+        'before anything is typed', (tester) async {
+      final rig = await open(tester);
+      await palette(tester, rig);
+      for (final title in ['AGENTS', 'PROJECTS', 'HOSTS', 'COMMANDS']) {
+        expect(inPalette(title), findsOneWidget, reason: title);
+      }
+      expect(inPalette('busy'), findsOneWidget);
+      expect(inPalette('asleep'), findsOneWidget);
+      expect(inPalette('gone'), findsNothing);
+      expect(inPalette('main.go'), findsNothing);
+      await _tap(tester, inPalette('New agent'));
+      expect(rig.opened.single.focus.newAgent, isTrue);
+      expect(rig.opened.single.focus.project, 'api');
+
+      await palette(tester, rig, 'gone');
+      expect(inPalette('HOSTS'), findsNothing);
+      await go(tester);
+      expect(rig.opened.last.focus.tab, 'api-gone');
+
+      await palette(tester, rig, 'web my box');
+      await go(tester);
+      expect(rig.home.project!.id, 'web');
+      await rig.end(tester);
+    });
+
+    testWidgets('finds a file of any project by name, opens it and picks its '
+        'project; an open one is listed once, as recent', (tester) async {
+      final rig = await open(tester);
+      rig.box.names = const ['main.go', 'cmd/run.go'];
+      await palette(tester, rig, 'run.go');
+      // A file in a folder says where.
+      expect(inPalette('api · cmd'), findsOneWidget);
+      await _tap(tester, _named('Close'));
+      await palette(tester, rig, 'main');
+      expect(inPalette('FILES'), findsOneWidget);
+      // Both projects' trees hold one.
+      expect(inPalette('main.go'), findsNWidgets(2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await go(tester);
+      expect(rig.files, ['mine /srv/web/main.go null null']);
+      expect(rig.home.project!.id, 'web');
+
+      final session = rig.sessions.open(
+        mine,
+        transport: (_, _) => _FileShell(),
+      );
+      await session.connect(secrets: rig.secrets);
+      rig.sessions.openFile(session.id, '/srv/api/main.go');
+      await _settle(tester);
+      // The field says where the file showing is.
+      expect(crumbs(tester), 'Search, Personal › shop › api');
+      await palette(tester, rig, 'main');
+      expect(inPalette('recent · api'), findsOneWidget);
+      expect(inPalette('main.go'), findsNWidgets(2));
+      await _tap(tester, _named('Close'));
+
+      rig.sessions.openFile(session.id, '/etc/hosts');
+      await _settle(tester);
+      expect(crumbs(tester), isNot(contains('shop')));
+      await palette(tester, rig);
+      expect(inPalette('recent'), findsOneWidget);
+      await _tap(tester, inPalette('hosts'));
+      expect(rig.sessions.activePath, '/etc/hosts');
+      await rig.end(tester);
+    });
+
+    testWidgets('a project under home is known by how its path ends', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) => rig.box.agent.files['shop'] = {
+          ..._workspace('shop'),
+          'projects': [
+            {
+              'id': 'dots',
+              'name': 'dots',
+              'path': '~/dots',
+              'tabs': <Object>[],
+            },
+          ],
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      expect(rig.home.placeOf('mine', '/home/me/dots/vimrc'), (
+        workspace: 'shop',
+        project: 'dots',
+      ));
+      expect(rig.home.placeOf('mine', '/home/me/other/vimrc'), isNull);
+      expect(rig.home.placeOf('nobody', '/home/me/dots/vimrc'), isNull);
+      await rig.end(tester);
+    });
   });
 
   group('Files mode', () {

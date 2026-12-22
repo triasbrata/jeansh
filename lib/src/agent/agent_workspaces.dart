@@ -18,6 +18,10 @@ class AgentWorkspaces extends ChangeNotifier {
   List<Workspace> _workspaces = const [];
   List<Workspace> get workspaces => _workspaces;
 
+  /// The defaults and archived projects the host keeps.
+  WorkspacePrefs get prefs => _prefs;
+  WorkspacePrefs _prefs = const WorkspacePrefs();
+
   Map<String, String> _states = const {};
   Map<String, AgentInfo> _infos = const {};
 
@@ -119,8 +123,9 @@ class AgentWorkspaces extends ChangeNotifier {
   /// it still exists.
   Future<void> load() async {
     try {
-      final list = await cli.workspaces();
-      _workspaces = list;
+      final read = await cli.workspaces();
+      _workspaces = read.workspaces;
+      _prefs = read.prefs;
       error = null;
       await refreshStates(notify: false);
     } on AgentCliException catch (e) {
@@ -160,6 +165,16 @@ class AgentWorkspaces extends ChangeNotifier {
   /// A relay told a tab's agent went to sleep, woke or exited.
   void setState(String ws, String tab, String state) {
     _states = {..._states, '$ws/$tab': state};
+    _changed();
+  }
+
+  /// Sets a default, or archives or restores, for every device.
+  Future<void> setPref(
+    String ws,
+    WorkspaceChange change,
+    String project,
+  ) async {
+    _prefs = await cli.setPref(ws, change, project);
     _changed();
   }
 

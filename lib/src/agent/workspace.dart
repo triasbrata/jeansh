@@ -348,3 +348,47 @@ String agentTitleFrom(String prompt) {
 
 /// "1 agent", "2 agents": the count with its noun.
 String agentsLabel(int n) => n == 1 ? '1 agent' : '$n agents';
+
+/// What every device shows the same way, kept by the host beside its
+/// workspaces: the workspace and projects set as default, and the projects
+/// archived.
+class WorkspacePrefs {
+  const WorkspacePrefs({
+    this.defaultWorkspace,
+    this.defaultProject = const {},
+    this.archived = const {},
+  });
+
+  final String? defaultWorkspace;
+
+  /// By workspace id.
+  final Map<String, String> defaultProject;
+  final Map<String, Set<String>> archived;
+
+  static WorkspacePrefs fromJson(Object? json) {
+    if (json is! Map) return const WorkspacePrefs();
+    return WorkspacePrefs(
+      defaultWorkspace: switch (json['default_workspace']) {
+        final String id => id,
+        _ => null,
+      },
+      defaultProject: {
+        if (json['default'] case final Map byWorkspace)
+          for (final e in byWorkspace.entries)
+            if (e.value case final String id) '${e.key}': id,
+      },
+      archived: {
+        if (json['archived'] case final Map byWorkspace)
+          for (final e in byWorkspace.entries)
+            if (e.value case final List ids)
+              '${e.key}': ids.whereType<String>().toSet(),
+      },
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'default_workspace': ?defaultWorkspace,
+    'default': defaultProject,
+    'archived': {for (final e in archived.entries) e.key: e.value.toList()},
+  };
+}

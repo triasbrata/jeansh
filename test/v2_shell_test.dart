@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -25,7 +26,10 @@ import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/update/updater.dart';
 
 const work = 'work';
@@ -78,6 +82,45 @@ Future<DbSession> _never(
   required Future<bool> Function(HostKeyCheck check) confirmHostKey,
   required void Function(Uri) onSignIn,
 }) => Completer<DbSession>().future;
+
+/// The database 'orders', saved.
+final _saved = {
+  'sshbox.databases.v1': jsonEncode([
+    const DbConnection(
+      id: 'orders',
+      kind: DbKind.redis,
+      hostId: 'mine',
+      port: 6379,
+      name: 'orders',
+    ).toJson(),
+  ]),
+};
+
+/// A copy whose download is there at once, and whose restart only records.
+class _Updates extends Updater {
+  _Updates() : super(host: 'https://builds.example.test', version: '1.0.0+1');
+
+  String? refusal;
+  UpdateException? fails;
+  final installed = <String>[];
+
+  @override
+  Future<File?> download(
+    Update update, {
+    Directory? into,
+    void Function(int done, int total)? onProgress,
+    Future<void>? cancelled,
+  }) async => File('/nowhere/jeansh');
+
+  @override
+  String? get installRefusal => refusal;
+
+  @override
+  Future<void> restartInto(Update update, File archive) async {
+    if (fails != null) throw fails!;
+    installed.add(archive.path);
+  }
+}
 
 class _Rig {
   final secrets = InMemorySecretStore();
@@ -371,7 +414,7 @@ void main() {
     await _tap(tester, _named('Profile Work'));
     expect(profileStore.activeId, work);
     await _tap(tester, _named('Search'));
-    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.byKey(paletteKey), findsOneWidget);
   });
 
   testWidgets('⌘⇧F opens Files, from the rail too', (tester) async {
@@ -383,7 +426,7 @@ void main() {
 
   testWidgets('the palette narrows by every word, moves with the arrows and '
       'goes with Enter', (tester) async {
-    final rig = await _open(tester);
+    final rig = await _open(tester, prefs: _saved);
     rig.database('orders');
     await _settle(tester);
     rig.sessions.select(null);
@@ -392,10 +435,21 @@ void main() {
     await _tap(tester, rig.field);
     Finder inPalette(String text) =>
         find.descendant(of: find.byType(Dialog), matching: find.text(text));
+    // A line by its label: a database's line says its host too.
+    Finder line(String label) => find.byWidgetPredicate(
+      (w) =>
+          w is SidebarRow && w.label == label && w.icon == Icons.dns_outlined,
+    );
     expect(inPalette('orders'), findsOneWidget);
-    expect(inPalette('my box'), findsOneWidget);
+    expect(line('my box'), findsOneWidget);
     expect(inPalette('work box'), findsNothing, reason: "Personal's alone");
-    expect(inPalette('New profile'), findsOneWidget);
+    expect(inPalette('Open Settings'), findsOneWidget);
+    expect(inPalette('Ctrl+,'), findsOneWidget);
+    expect(
+      inPalette('New profile'),
+      findsNothing,
+      reason: 'the rest of the commands wait to be typed for',
+    );
 
     await tester.enterText(find.byType(TextField), 'box 10.0');
     await _settle(tester);
@@ -420,7 +474,7 @@ void main() {
 
   testWidgets('the palette shows a tab, switches profile, adds a host and '
       'opens Settings', (tester) async {
-    final rig = await _open(tester);
+    final rig = await _open(tester, prefs: _saved);
     rig.database('orders');
     await _settle(tester);
     rig.sessions.select(null);
@@ -438,7 +492,7 @@ void main() {
     expect(rig.sessions.activeDb?.db.id, 'orders');
     await pick('dashboard');
     expect(rig.sessions.activeDb, isNull);
-    await pick('Work profile');
+    await pick('switch work');
     expect(profileStore.activeId, work);
     await pick('New profile');
     expect(find.text('NAME'), findsOneWidget);
@@ -449,6 +503,133 @@ void main() {
     await _settle(tester);
     await pick('Settings');
     expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
+  testWidgets('the palette marks what was typed, says when nothing matches, '
+      'and esc closes it', (tester) async {
+    final rig = await _open(tester);
+    bool focused() =>
+        tester.widget<Breadcrumb>(find.byType(Breadcrumb)).focused;
+    expect(focused(), isFalse);
+    await _tap(tester, rig.field);
+    expect(focused(), isTrue);
+
+    await tester.enterText(find.byType(TextField), 'Y BO');
+    await _settle(tester);
+    final label = tester.widget<Text>(
+      find
+          .descendant(of: find.byKey(paletteKey), matching: find.text('my box'))
+          .first,
+    );
+    expect(
+      [
+        for (final span in (label.textSpan! as TextSpan).children!)
+          ((span as TextSpan).text, span.style?.fontWeight),
+      ],
+      [
+        ('m', null),
+        ('y', FontWeight.w700),
+        (' ', null),
+        ('bo', FontWeight.w700),
+        ('x', null),
+      ],
+    );
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await _settle(tester);
+    expect(find.text("No results for 'zzz'"), findsOneWidget);
+    // Nothing to move over or go to.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(find.byKey(paletteKey), findsOneWidget);
+
+    await _tap(tester, _named('Close'));
+    expect(find.byKey(paletteKey), findsNothing);
+    expect(focused(), isFalse);
+    expect(rig.opened, isEmpty);
+  });
+
+  testWidgets('asked for twice at once, it is one palette', (tester) async {
+    final rig = await _open(tester);
+    expect(rig.controller.openPalette(), isTrue);
+    expect(rig.controller.openPalette(), isTrue);
+    await _settle(tester);
+    expect(find.byKey(paletteKey), findsOneWidget);
+  });
+
+  testWidgets('the arrows keep the picked line in sight', (tester) async {
+    await _open(tester, size: const Size(1200, 360));
+    await _tap(tester, find.bySemanticsLabel(RegExp('^Search, ')));
+    await tester.enterText(find.byType(TextField), 'o');
+    await _settle(tester);
+    final list = find.descendant(
+      of: find.byKey(paletteKey),
+      matching: find.byType(SingleChildScrollView),
+    );
+    double at() => Scrollable.of(
+      tester.element(
+        find.descendant(of: list, matching: find.text('COMMANDS')),
+      ),
+    ).position.pixels;
+    expect(at(), 0);
+    // Round to the last line.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await _settle(tester);
+    expect(at(), greaterThan(0));
+  });
+
+  testWidgets('a downloaded update restarts from the card by the icon', (
+    tester,
+  ) async {
+    await _open(tester);
+    final updates = _Updates();
+    const update = Update(
+      version: '9.9.9',
+      build: 999,
+      path: 'x',
+      size: 1,
+      sha256: 'x',
+    );
+    updateAvailable.value = update;
+    addTearDown(() {
+      updateAvailable.value = null;
+      updateDownload.value = null;
+    });
+    startDownload(update, updates);
+    await _settle(tester);
+
+    Future<void> restart() async {
+      await _tap(tester, _named('Update 9.9.9').first);
+      expect(find.text('Version 9.9.9 is ready'), findsOneWidget);
+      expect(find.text('Restart to finish updating.'), findsOneWidget);
+      await _tap(tester, _named('Restart to update'));
+    }
+
+    updates.fails = const UpdateException('The disk is full.');
+    await restart();
+    expect(
+      find.text('The disk is full. It is in your Downloads instead.'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 10));
+    await _settle(tester);
+
+    // A copy that cannot be replaced is left to the dialog to explain.
+    updates
+      ..fails = null
+      ..refusal = 'Cannot replace itself.';
+    startDownload(update, updates);
+    await _settle(tester);
+    await _tap(tester, _named('Update 9.9.9').first);
+    expect(find.text('Version 9.9.9 is available'), findsOneWidget);
+    await _tap(tester, _named('Later'));
+
+    updates.refusal = null;
+    startDownload(update, updates);
+    await _settle(tester);
+    await restart();
+    expect(updates.installed, ['/nowhere/jeansh']);
   });
 
   testWidgets('a tap on a line of the palette goes there', (tester) async {
@@ -556,8 +737,14 @@ void main() {
     expect(find.byKey(badge), findsOneWidget);
     // The sidebar's, ahead of the chip on the Home page.
     await _tap(tester, _named('Update 9.9.9').first);
-    expect(find.textContaining('9.9.9'), findsWidgets);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('Version 9.9.9 is available'), findsOneWidget);
+    await _tap(tester, _named('Later'));
+    expect(find.text('Version 9.9.9 is available'), findsNothing);
+
+    await _tap(tester, _named('Update 9.9.9').first);
+    await _tap(tester, _named('Update'));
+    expect(find.text('Version 9.9.9 is available'), findsNothing);
+    expect(find.byType(Dialog), findsOneWidget, reason: 'its download');
     await tester.tapAt(const Offset(5, 5));
     await _settle(tester);
 
@@ -566,12 +753,26 @@ void main() {
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
-  testWidgets('a new profile is named, coloured and shown; a blank name makes '
-      'none', (tester) async {
+  testWidgets('a new profile is named, coloured and shown; a blank or a taken '
+      'name makes none', (tester) async {
     await _open(tester);
     await _tap(tester, _named('New profile'));
-    await _tap(tester, find.bySemanticsLabel('Create'));
+    TuiButton create() => tester.widget<TuiButton>(
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Create'),
+    );
+    expect(create().onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
     expect(profileStore.profiles, hasLength(2));
+
+    await tester.enterText(find.byType(TextField), ' work ');
+    await _settle(tester);
+    expect(find.text("A profile named 'work' already exists"), findsOneWidget);
+    expect(create().onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(profileStore.profiles, hasLength(2));
+
     await tester.enterText(find.byType(TextField), 'Lab');
     await _tap(tester, _named('Pink'));
     await _tap(tester, find.bySemanticsLabel('Create'));
@@ -588,16 +789,59 @@ void main() {
       await _tap(tester, find.text(item));
     }
 
-    await menu('Work', 'Rename…');
-    await tester.enterText(find.byType(TextField), 'Office');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    Future<void> enter(String name) async {
+      await tester.enterText(find.byType(TextField), name);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+    }
+
+    await menu('Work', 'Rename');
+    expect(find.text('Enter to save · Esc to cancel'), findsOneWidget);
+    await enter('  ');
+    expect(find.text('RENAME PROFILE'), findsOneWidget, reason: 'blank');
+    await enter('personal');
+    expect(
+      find.text("A profile named 'personal' already exists"),
+      findsOneWidget,
+    );
+    expect(profileStore.profiles.last.name, 'Work');
+    // Its own name is not taken.
+    await enter('Work');
+    expect(find.text('RENAME PROFILE'), findsNothing);
+
+    await menu('Work', 'Rename');
+    await tester.enterText(find.byType(TextField), 'Gone');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
+    expect(find.text('RENAME PROFILE'), findsNothing);
+    expect(profileStore.profiles.last.name, 'Work');
+
+    await menu('Work', 'Rename');
+    await enter('Office');
     expect(profileStore.profiles.last.name, 'Office');
 
-    await menu('Office', 'Colour…');
-    expect(find.text('Orange ✓'), findsOneWidget);
-    await _tap(tester, find.text('Purple'));
+    // The colours sit in the menu, the profile's own ringed.
+    await tester.longPress(_named('Profile Office'));
+    await _settle(tester);
+    TuiSwatch swatch(String name) => tester.widget<TuiSwatch>(
+      find.byWidgetPredicate((w) => w is TuiSwatch && w.label == name),
+    );
+    // Its own entry of the menu, holding no one value.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is PopupMenuEntry &&
+            w is! PopupMenuItem &&
+            w.height == 36 &&
+            !w.represents(null),
+      ),
+      findsOneWidget,
+    );
+    expect(swatch('Orange').selected, isTrue);
+    expect(swatch('Purple').selected, isFalse);
+    await _tap(tester, _named('Purple'));
     expect(profileStore.profiles.last.colour, ProfileColour.purple);
+    expect(find.byType(TuiSwatch), findsNothing);
   });
 
   testWidgets(
@@ -614,19 +858,25 @@ void main() {
       }
 
       await rightClick('Work');
-      await _tap(tester, find.text('Delete…'));
-      expect(find.textContaining('Removes its 1 host, keys'), findsOneWidget);
+      await _tap(tester, find.text('Delete'));
+      expect(find.text('Delete Work?'), findsOneWidget);
+      expect(
+        find.textContaining('Removes its hosts, SSH keys'),
+        findsOneWidget,
+      );
       await _tap(tester, find.bySemanticsLabel('Cancel'));
       expect(rig.deleted, isEmpty);
 
       await rightClick('Work');
-      await _tap(tester, find.text('Delete…'));
+      await _tap(tester, find.text('Delete'));
       await _tap(tester, find.bySemanticsLabel('Delete'));
       expect(rig.deleted, [work]);
       expect(_named('Profile Work'), findsNothing);
 
       await rightClick('Personal');
-      expect(find.text('last profile'), findsOneWidget);
+      expect(find.text('Last profile'), findsOneWidget);
+      await _tap(tester, find.text('Delete'));
+      expect(find.textContaining('Removes its'), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

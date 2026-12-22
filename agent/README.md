@@ -24,7 +24,8 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
 | `import status --session S` | `{"found","live","busy","id","state","status","cwd"}`: whether the session is still alive (`claude` refuses to resume one that runs in the background, "running in the background (id)", unless `--fork-session`; pass it to `start` after `--`). `found:false` for a session `claude agents` does not know |
 | `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
-| `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input |
+| `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input. `ws list` also gives `prefs` |
+| `ws pref ID default\|archive\|restore PROJECT` | what every device shows alike, printed as `{"prefs":{…}}`: `default` also makes the workspace the default one; exit 4 = no such workspace |
 
 Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
 
@@ -45,6 +46,11 @@ left). Reading never rewrites a v1 file; the next `put` stores v2.
 The host stamps `updated` on every `put`; `--if-updated TS` refuses (exit 3,
 `{"error":"conflict","updated":<stored>}`) unless the stored `updated` equals TS
 (`new` = must not exist yet), so the app reloads.
+
+Defaults and archived projects are in `~/.local/share/jeansh/prefs.json`, beside the folder and
+not in it, so the workspace schema is unchanged and an older agent never reads it:
+`{default_workspace, default:{ws:project}, archived:{ws:[project]}}`. `ws delete` drops the
+workspace's entries.
 
 ## Search
 
