@@ -56,6 +56,7 @@ class V2Shell extends StatefulWidget {
     required this.home,
     required this.onOpenAgent,
     required this.onOpenFile,
+    this.fileActions,
     required this.child,
     this.controller,
   });
@@ -79,6 +80,9 @@ class V2Shell extends StatefulWidget {
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
+
+  /// What Files mode's menus ask of the window; null leaves them out.
+  final SidebarFileActions? fileActions;
 
   final V2ShellController? controller;
   final Widget child;
@@ -148,6 +152,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 noHosts: () => _hosts?.isEmpty ?? false,
                 onAddHost: _addHost,
                 onOpenFile: widget.onOpenFile,
+                actions: widget.fileActions,
               )
             : PlaceholderModeBody(mode),
   };
