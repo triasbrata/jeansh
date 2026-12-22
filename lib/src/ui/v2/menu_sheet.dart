@@ -1,0 +1,58 @@
+import 'package:flutter/material.dart';
+
+import '../../telemetry/tap_log.dart';
+import '../tui.dart';
+
+/// The phone's menu: the desktop menu's own [entries], in a sheet. Answers
+/// with the value of the row tapped.
+Future<T?> showMenuSheet<T>(
+  BuildContext context,
+  List<TuiMenuEntry<T>> entries,
+) {
+  final app = Navigator.of(context, rootNavigator: true).context;
+  final p = TermulThemeData.of(context).palette;
+  return showTuiSheet<T>(
+    app,
+    builder: (sheet) => Flexible(
+      // A long menu on a short screen scrolls.
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.only(bottom: 8),
+        children: [
+          for (final entry in entries)
+            switch (entry) {
+              TuiMenuHeader(:final label) => Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                child: Text(
+                  label.toUpperCase(),
+                  style: Theme.of(sheet).textTheme.labelSmall!
+                      .copyWith(color: p.muted),
+                ),
+              ),
+              TuiMenuItem(
+                :final value,
+                :final label,
+                :final leading,
+                :final checked,
+                :final enabled,
+                :final logName,
+              ) =>
+                TuiSheetOption(
+                  label: label,
+                  leading: leading,
+                  selected: checked ?? false,
+                  enabled: enabled,
+                  minHeight: 48,
+                  onTap: () {
+                    logTap(context, logName, 'sheet item');
+                    Navigator.of(sheet).pop(value);
+                  },
+                ),
+              // The divider, the one other entry these menus hold.
+              _ => Divider(height: 9, color: p.border),
+            },
+        ],
+      ),
+    ),
+  );
+}

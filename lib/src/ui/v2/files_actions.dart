@@ -8,7 +8,6 @@ import '../../files/transfers.dart';
 import '../../telemetry/app_log.dart';
 import '../file_download.dart';
 import '../folder_download.dart';
-import '../../telemetry/tap_log.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'files_controller.dart';
@@ -17,58 +16,6 @@ import 'files_controller.dart';
 /// the save dialog and the questions on the way. Each goes through the app's
 /// navigator, so it goes on when the sidebar shows another mode. On a phone
 /// ([sheet]) a menu or a question is a sheet from the bottom.
-
-/// The phone's menu: the desktop menu's own [entries], in a sheet. Answers
-/// with the value of the row tapped.
-Future<T?> showFilesSheet<T>(
-  BuildContext context,
-  List<TuiMenuEntry<T>> entries,
-) {
-  final app = Navigator.of(context, rootNavigator: true).context;
-  final p = TermulThemeData.of(context).palette;
-  return showTuiSheet<T>(
-    app,
-    builder: (sheet) => Flexible(
-      // A long menu on a short screen scrolls.
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: 8),
-        children: [
-          for (final entry in entries)
-            switch (entry) {
-              TuiMenuHeader(:final label) => Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                child: Text(
-                  label.toUpperCase(),
-                  style: Theme.of(sheet).textTheme.labelSmall!
-                      .copyWith(color: p.muted),
-                ),
-              ),
-              TuiMenuItem(
-                :final value,
-                :final label,
-                :final leading,
-                :final checked,
-                :final logName,
-              ) =>
-                TuiSheetOption(
-                  label: label,
-                  leading: leading,
-                  selected: checked ?? false,
-                  minHeight: 48,
-                  onTap: () {
-                    logTap(context, logName, 'sheet item');
-                    Navigator.of(sheet).pop(value);
-                  },
-                ),
-              // The divider, the one other entry these menus hold.
-              _ => Divider(height: 9, color: p.border),
-            },
-        ],
-      ),
-    ),
-  );
-}
 
 /// Brings down what [job] names, a file or a folder, its row following.
 Future<void> runDownload(

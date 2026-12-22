@@ -20,6 +20,7 @@ import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'files_actions.dart';
 import 'files_controller.dart';
+import 'menu_sheet.dart';
 import 'files_rows.dart';
 import 'sidebar_row.dart';
 
@@ -410,7 +411,7 @@ class _FilesModeState extends State<FilesMode> {
         ),
     ];
     final id = widget.phone
-        ? await showFilesSheet<String>(context, entries)
+        ? await showMenuSheet<String>(context, entries)
         : await showTuiMenu<String>(context, anchor: button, entries: entries);
     if (id == null || !mounted) return;
     _files.selectProject(id);
@@ -645,7 +646,7 @@ class _FilesModeState extends State<FilesMode> {
     List<TuiMenuEntry<VoidCallback>> entries,
   ) async {
     if (widget.phone) {
-      (await showFilesSheet<VoidCallback>(context, entries))?.call();
+      (await showMenuSheet<VoidCallback>(context, entries))?.call();
     } else {
       await showActionsAt(context, at, entries);
     }

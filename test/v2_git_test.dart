@@ -57,9 +57,13 @@ class _Host extends ChangeNotifier {
   /// Keeps a push from finishing until it is completed.
   Completer<void>? holdPush;
 
+  /// The same, for a read of the status.
+  Completer<void>? holdStatus;
+
   Stream<String> lines(String command) async* {
     asked.add(command);
     if (command.contains("'push'")) await holdPush?.future;
+    if (command.contains("'status'")) await holdStatus?.future;
     _running++;
     try {
       final process = await Process.start(
@@ -288,6 +292,26 @@ bool _enabled(WidgetTester tester, String label) =>
         )
         .onPressed !=
     null;
+
+/// The window made a phone's, on its Git mode.
+Future<void> _phone(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(400, 800);
+  await _settle(tester);
+  await _tap(tester, _named('Git mode'));
+}
+
+Finder _button(String label) =>
+    find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+
+Finder _action(String tooltip) =>
+    find.byWidgetPredicate((w) => w is SidebarAction && w.tooltip == tooltip);
+
+/// How tall a button is, all of it taking the tap: a finger needs 44.
+double _height(WidgetTester tester, Finder finder) =>
+    tester.getSize(finder).height;
+
+Finder _inSheet(String text) =>
+    find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
 
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
@@ -930,6 +954,253 @@ void main() {
       },
       variant: mac,
     );
+  });
+
+  group('on a phone', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    testWidgets('a narrow window lays Git out for a thumb', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      bool phone() => tester.widget<GitMode>(find.byType(GitMode)).phone;
+      expect(phone(), isFalse);
+      // The sidebar stays as it was.
+      expect(tester.getSize(_action('Refresh')), const Size(24, 24));
+      expect(tester.getSize(_row('limiter.go')).height, lessThan(44));
+
+      await _phone(tester);
+
+      expect(phone(), isTrue);
+      for (final tooltip in [
+        'Refresh',
+        'Stage limiter.go',
+        'Unstage limiter_test.go',
+      ]) {
+        expect(
+          tester.getSize(_action(tooltip)),
+          const Size(44, 44),
+          reason: tooltip,
+        );
+      }
+      for (final label in [
+        'Staged (1)',
+        'Changes (1)',
+        'limiter.go',
+        'edit limiter.go',
+      ]) {
+        expect(
+          tester.getSize(_row(label)).height,
+          greaterThanOrEqualTo(44),
+          reason: label,
+        );
+      }
+      for (final label in ['Push', 'Pull', 'Commit 1 file']) {
+        expect(
+          _height(tester, _button(label)),
+          greaterThanOrEqualTo(44),
+          reason: label,
+        );
+      }
+      expect(
+        tester
+            .getSize(
+              find.ancestor(of: _in('main'), matching: find.byType(InkWell)),
+            )
+            .height,
+        greaterThanOrEqualTo(44),
+      );
+
+      // The header is as tall while it reads.
+      final held = rig.host.holdStatus = Completer<void>();
+      final header = tester.getTopLeft(_named('Branch main'));
+      await _tap(tester, _named('Refresh'));
+      expect(find.byType(SidebarSpinner), findsOneWidget);
+      expect(tester.getTopLeft(_named('Branch main')), header);
+      held.complete();
+      await _settle(tester);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('the branch menu, the repository picker and a new branch', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.git('api', ['branch', 'other']);
+          host.repository('api/sub');
+          host.write('api/.git/info/exclude', 'sub/\n');
+          host.workspace();
+        },
+      );
+      await _phone(tester);
+
+      await _tap(tester, _named('Branch main'));
+      expect(_inSheet('BRANCHES'), findsOneWidget);
+      // The branch checked out is marked.
+      bool marked(String branch) => tester
+          .widget<TuiSheetOption>(
+            find.ancestor(
+              of: _inSheet(branch),
+              matching: find.byType(TuiSheetOption),
+            ),
+          )
+          .selected;
+      expect([marked('main'), marked('other')], [true, false]);
+      await _tap(tester, _inSheet('other'));
+      expect(rig.host.git('api', ['branch', '--show-current']), 'other');
+
+      await _tap(tester, _named('Branch other'));
+      await _tap(tester, _inSheet('New branch…'));
+      for (final label in ['Cancel', 'Create']) {
+        expect(
+          _height(tester, _button(label)),
+          greaterThanOrEqualTo(44),
+          reason: label,
+        );
+      }
+      await _tap(tester, _named('Cancel'));
+
+      final picker = find.ancestor(
+        of: _in('Git · api'),
+        matching: find.byType(InkWell),
+      );
+      expect(_height(tester, picker), greaterThanOrEqualTo(44));
+      await _tap(tester, picker);
+      expect(_inSheet('REPOSITORIES'), findsOneWidget);
+      await _tap(tester, _inSheet('sub'));
+      expect(_in('Git · sub'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a long press opens a change’s sheet, and discarding asks in '
+        'one', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      await _phone(tester);
+
+      Future<void> press() async {
+        await tester.longPress(_row('limiter.go'));
+        await _settle(tester, 15);
+      }
+
+      await press();
+      await _tap(tester, _inSheet('Open diff'));
+      expect(rig.opened.single.title, 'limiter.go · diff');
+
+      await press();
+      await _tap(tester, _inSheet('Discard changes…'));
+      expect(_inSheet('This cannot be undone.'), findsOneWidget);
+      await _tap(tester, _named('Cancel'));
+      expect(rig.host.read('api/limiter.go'), 'one\ntwo!\nthree\n');
+
+      await press();
+      await _tap(tester, _inSheet('Discard changes…'));
+      await _tap(tester, _named('Discard'));
+      expect(rig.host.read('api/limiter.go'), 'one\ntwo\n');
+      expect(_row('limiter.go'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('the sheet does not offer to discard a conflict', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.cloned();
+          host.commit('theirs', 'limiter.go', 'theirs\n');
+          host.git('theirs', ['push', '--quiet']);
+          host.commit('api', 'limiter.go', 'mine\n');
+          host.workspace();
+        },
+      );
+      await _phone(tester);
+      await _tap(tester, _named('Pull'));
+
+      await tester.longPress(_row('limiter.go'));
+      await _settle(tester, 15);
+
+      final option = tester.widget<TuiSheetOption>(
+        find.ancestor(
+          of: find.text('Discard changes…'),
+          matching: find.byType(TuiSheetOption),
+        ),
+      );
+      expect(option.enabled, isFalse);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a card’s button takes a thumb: a push rejected, a host lost '
+        'and no repository', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.cloned();
+          host.workspace();
+        },
+      );
+      await _phone(tester);
+      await tester.runAsync(() async {
+        rig.host.commit('theirs', 'theirs.txt', 't\n');
+        rig.host.git('theirs', ['push', '--quiet']);
+        rig.host.commit('api', 'mine.txt', 'm\n');
+      });
+      await _tap(tester, _named('Refresh'));
+      await _tap(tester, _named('Push'));
+      // The sync row's button and the card's own.
+      expect(_height(tester, _button('Pull').last), greaterThanOrEqualTo(44));
+
+      Directory(rig.host.path('api/.git')).renameSync(rig.host.path('gone'));
+      await _tap(tester, _named('Refresh'));
+      expect(_height(tester, _button('Initialize')), greaterThanOrEqualTo(44));
+
+      rig.reachable = false;
+      rig.host.drop();
+      await _settle(tester);
+      expect(_height(tester, _button('Retry').last), greaterThanOrEqualTo(44));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a section shut and the place in the list are kept while the '
+        'body is away', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          for (var i = 0; i < 30; i++) {
+            host.write('api/new$i.txt', 'x\n');
+          }
+          host.write('api/staged.txt', 'x\n');
+          host.git('api', ['add', 'staged.txt']);
+          host.workspace();
+        },
+      );
+      await _phone(tester);
+      ScrollPosition place() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(GitMode),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      await _tap(tester, _row('Staged (1)'));
+      place().jumpTo(300);
+      await tester.pump();
+
+      await _tap(tester, _named('Home mode'));
+      expect(find.byType(GitMode), findsNothing);
+      await _tap(tester, _named('Git mode'));
+
+      expect(place().pixels, 300);
+      place().jumpTo(0);
+      await tester.pump();
+      expect(_row('Staged (1)'), findsOneWidget);
+      expect(_row('staged.txt'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
   });
 
   testWidgets('with no host, no workspace or no project, says which', (

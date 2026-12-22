@@ -9,6 +9,7 @@ import '../../session/session_manager.dart';
 import 'git_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 
 /// Opens a diff of [host]'s repository in a tab.
@@ -107,6 +108,7 @@ class GitModeBody extends SidebarModeBody {
       hostName: host.displayName,
       connected: store.connected,
       connecting: store.connecting,
+      phone: ShellScope.phone(context),
       onRetry: () async {
         if (context.mounted) await store.ensureConnected(context);
       },

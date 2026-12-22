@@ -13,6 +13,7 @@ import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'git_controller.dart';
+import 'menu_sheet.dart';
 import 'sidebar_row.dart';
 
 export 'git_controller.dart';
@@ -31,6 +32,7 @@ class GitMode extends StatefulWidget {
     required this.onRetry,
     required this.onOpenDiff,
     this.activeKey,
+    this.phone = false,
   });
 
   final GitModeController controller;
@@ -50,6 +52,10 @@ class GitMode extends StatefulWidget {
   /// The key of the diff tab showing, whose row is marked.
   final String? activeKey;
 
+  /// The phone's layout: the body of a whole screen, rows and buttons sized
+  /// for a finger, and a sheet from the bottom for each menu and question.
+  final bool phone;
+
   @override
   State<GitMode> createState() => _GitModeState();
 }
@@ -57,7 +63,34 @@ class GitMode extends StatefulWidget {
 class _GitModeState extends State<GitMode> {
   GitModeController get _git => widget.controller;
 
-  final _shut = <String>{};
+  // Not PageStorage: the message box inside the list would share its slot.
+  late final ScrollController _scroll = ScrollController(
+    initialScrollOffset: _git.scroll,
+    keepScrollOffset: false,
+  )..addListener(() => _git.scroll = _scroll.offset);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// [child] made tall enough for a finger, on a phone.
+  Widget _touch(Widget child) => widget.phone
+      ? ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: SidebarRow.touchHeight,
+            minWidth: SidebarRow.touchHeight,
+          ),
+          child: child,
+        )
+      : child;
+
+  /// A menu under [anchor], or on a phone a sheet.
+  Future<T?> _choose<T>(BuildContext anchor, List<TuiMenuEntry<T>> entries) =>
+      widget.phone
+      ? showMenuSheet<T>(context, entries)
+      : showTuiMenu<T>(context, anchor: anchor, entries: entries);
 
   @override
   void initState() {
@@ -96,6 +129,7 @@ class _GitModeState extends State<GitMode> {
         _header(),
         Expanded(
           child: ListView(
+            controller: _scroll,
             padding: const EdgeInsets.only(bottom: 8),
             children: _body(),
           ),
@@ -126,30 +160,33 @@ class _GitModeState extends State<GitMode> {
                       label: 'Repository',
                       child: InkWell(
                         onTap: () => unawaited(_pickRepo(anchor)),
-                        child: Row(
-                          children: [
-                            Flexible(child: label),
-                            Icon(
-                              Icons.keyboard_arrow_down,
-                              size: 14,
-                              color: _p.dim,
-                            ),
-                          ],
+                        child: _touch(
+                          Row(
+                            children: [
+                              Flexible(child: label),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: _p.dim,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
           ),
           if (_git.reading)
-            const Padding(
-              padding: EdgeInsets.all(5),
-              child: SidebarSpinner(size: 14),
+            SizedBox.square(
+              dimension: widget.phone ? SidebarRow.touchHeight : 24,
+              child: const Center(child: SidebarSpinner(size: 14)),
             )
           else
             SidebarAction(
               icon: Icons.refresh,
               tooltip: 'Refresh',
               logName: 'Refresh git',
+              touch: widget.phone,
               onPressed: widget.connected && !_git.acting
                   ? () => unawaited(_git.refresh(fetch: true))
                   : null,
@@ -160,24 +197,20 @@ class _GitModeState extends State<GitMode> {
   }
 
   Future<void> _pickRepo(BuildContext anchor) async {
-    final picked = await showTuiMenu<String>(
-      context,
-      anchor: anchor,
-      entries: [
-        const TuiMenuHeader('Repositories'),
-        for (final repo in _git.repos)
-          TuiMenuItem(
-            value: repo.root,
-            // A worktree's folder name rarely says whose it is.
-            label: switch (repo.mainRoot) {
-              final main? =>
-                '${repo.name} (worktree of ${RemotePath.basename(main)})',
-              null => repo.name,
-            },
-            checked: repo.root == _git.repo?.root,
-          ),
-      ],
-    );
+    final picked = await _choose<String>(anchor, [
+      const TuiMenuHeader('Repositories'),
+      for (final repo in _git.repos)
+        TuiMenuItem(
+          value: repo.root,
+          // A worktree's folder name rarely says whose it is.
+          label: switch (repo.mainRoot) {
+            final main? =>
+              '${repo.name} (worktree of ${RemotePath.basename(main)})',
+            null => repo.name,
+          },
+          checked: repo.root == _git.repo?.root,
+        ),
+    ]);
     if (picked != null) _git.pick(picked);
   }
 
@@ -186,6 +219,7 @@ class _GitModeState extends State<GitMode> {
     if (!widget.connected || _git.readError != null) {
       return [
         _Card(
+          phone: widget.phone,
           icon: Icons.warning_amber_rounded,
           title: 'Could not read Git status',
           detail: widget.connected
@@ -203,6 +237,7 @@ class _GitModeState extends State<GitMode> {
     if (_git.notRepository) {
       return [
         _Card(
+          phone: widget.phone,
           icon: Icons.account_tree_outlined,
           title: 'Not a Git repository',
           detail: '${widget.title} is not under version control.',
@@ -222,6 +257,7 @@ class _GitModeState extends State<GitMode> {
       if (_git.progress case final progress?) _progress(progress),
       if (_git.rejected)
         _Card(
+          phone: widget.phone,
           icon: Icons.warning_amber_rounded,
           title: const GitPushRejected().message,
           action: 'Pull',
@@ -264,7 +300,10 @@ class _GitModeState extends State<GitMode> {
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: pick,
-            child: Padding(
+            child: Container(
+              constraints: BoxConstraints(
+                minHeight: widget.phone ? SidebarRow.touchHeight : 0,
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
               child: Row(
                 children: [
@@ -292,28 +331,25 @@ class _GitModeState extends State<GitMode> {
   Future<void> _pickBranch(BuildContext anchor) async {
     logTap(context, 'Branch', 'row');
     final icon = Icon(Icons.account_tree_outlined, size: 14, color: _p.dim);
-    final picked = await showTuiMenu<VoidCallback>(
-      context,
-      anchor: anchor,
-      entries: [
-        const TuiMenuHeader('Branches'),
-        for (final branch in _git.branches)
-          TuiMenuItem(
-            value: () => unawaited(_git.switchTo(branch)),
-            label: branch.name,
-            leading: icon,
-            shortcut: branch.current ? '✓' : null,
-            logName: 'Switch branch',
-          ),
-        const TuiMenuDivider(),
+    final picked = await _choose<VoidCallback>(anchor, [
+      const TuiMenuHeader('Branches'),
+      for (final branch in _git.branches)
         TuiMenuItem(
-          value: _git.startBranch,
-          label: 'New branch…',
-          leading: Icon(Icons.add, size: 14, color: _p.dim),
-          logName: 'New branch',
+          value: () => unawaited(_git.switchTo(branch)),
+          label: branch.name,
+          leading: icon,
+          shortcut: branch.current ? '✓' : null,
+          checked: branch.current,
+          logName: 'Switch branch',
         ),
-      ],
-    );
+      const TuiMenuDivider(),
+      TuiMenuItem(
+        value: _git.startBranch,
+        label: 'New branch…',
+        leading: Icon(Icons.add, size: 14, color: _p.dim),
+        logName: 'New branch',
+      ),
+    ]);
     picked?.call();
   }
 
@@ -342,18 +378,22 @@ class _GitModeState extends State<GitMode> {
       Wrap(
         spacing: 8,
         children: [
-          TuiButton(
-            label: 'Cancel',
-            logName: 'Cancel',
-            variant: TuiButtonVariant.ghost,
-            onPressed: _git.cancelBranch,
+          _touch(
+            TuiButton(
+              label: 'Cancel',
+              logName: 'Cancel',
+              variant: TuiButtonVariant.ghost,
+              onPressed: _git.cancelBranch,
+            ),
           ),
-          TuiButton(
-            label: 'Create',
-            logName: 'Create branch',
-            onPressed: _git.acting
-                ? null
-                : () => unawaited(_git.createBranch()),
+          _touch(
+            TuiButton(
+              label: 'Create',
+              logName: 'Create branch',
+              onPressed: _git.acting
+                  ? null
+                  : () => unawaited(_git.createBranch()),
+            ),
           ),
         ],
       ),
@@ -386,22 +426,26 @@ class _GitModeState extends State<GitMode> {
               ),
             ),
           ),
-          TuiButton(
-            label: 'Push',
-            logName: 'Push',
-            variant: TuiButtonVariant.ghost,
-            onPressed: push && !_git.acting
-                ? () => unawaited(_git.push())
-                : null,
+          _touch(
+            TuiButton(
+              label: 'Push',
+              logName: 'Push',
+              variant: TuiButtonVariant.ghost,
+              onPressed: push && !_git.acting
+                  ? () => unawaited(_git.push())
+                  : null,
+            ),
           ),
           const SizedBox(width: 6),
-          TuiButton(
-            label: 'Pull',
-            logName: 'Pull',
-            variant: TuiButtonVariant.ghost,
-            onPressed: pull && !_git.acting
-                ? () => unawaited(_git.pull())
-                : null,
+          _touch(
+            TuiButton(
+              label: 'Pull',
+              logName: 'Pull',
+              variant: TuiButtonVariant.ghost,
+              onPressed: pull && !_git.acting
+                  ? () => unawaited(_git.pull())
+                  : null,
+            ),
           ),
         ],
       ),
@@ -425,7 +469,7 @@ class _GitModeState extends State<GitMode> {
     GitRepo repo, {
     required bool staged,
   }) {
-    final open = !_shut.contains(title);
+    final open = !_git.shut.contains(title);
     // Two files of one name are told apart by their folders.
     final names = <String, int>{};
     for (final entry in entries) {
@@ -439,8 +483,9 @@ class _GitModeState extends State<GitMode> {
         bold: true,
         tone: _p.muted,
         logName: '$title section',
+        touch: widget.phone,
         onTap: () => setState(() {
-          if (!_shut.remove(title)) _shut.add(title);
+          if (!_git.shut.remove(title)) _git.shut.add(title);
         }),
       ),
       if (open)
@@ -488,6 +533,7 @@ class _GitModeState extends State<GitMode> {
         icon: staged ? Icons.remove : Icons.add,
         tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
         logName: staged ? 'Unstage' : 'Stage',
+        touch: widget.phone,
         onPressed: _git.acting ? null : move,
       ),
     );
@@ -504,41 +550,59 @@ class _GitModeState extends State<GitMode> {
     GitStatusEntry entry, {
     required VoidCallback open,
     required VoidCallback stage,
-  }) => showActionsAt(context, at, [
-    TuiMenuItem(
-      value: open,
-      label: 'Open diff',
-      leading: Icon(Icons.description_outlined, size: 14, color: _p.dim),
-      logName: 'Open diff',
-    ),
-    TuiMenuItem(
-      value: stage,
-      label: 'Stage',
-      leading: Icon(Icons.add, size: 14, color: _p.dim),
-      logName: 'Stage',
-    ),
-    const TuiMenuDivider(),
-    TuiMenuItem(
-      value: () => unawaited(_discard(entry)),
-      label: 'Discard changes…',
-      leading: Icon(Icons.delete_outline, size: 14, color: _p.dim),
-      // A conflict is settled by hand: there is no one version to go back to.
-      enabled: entry.worktree != GitChange.conflicted,
-      logName: 'Discard',
-    ),
-  ]);
+  }) async {
+    final entries = <TuiMenuEntry<VoidCallback>>[
+      TuiMenuItem(
+        value: open,
+        label: 'Open diff',
+        leading: Icon(Icons.description_outlined, size: 14, color: _p.dim),
+        logName: 'Open diff',
+      ),
+      TuiMenuItem(
+        value: stage,
+        label: 'Stage',
+        leading: Icon(Icons.add, size: 14, color: _p.dim),
+        logName: 'Stage',
+      ),
+      const TuiMenuDivider(),
+      TuiMenuItem(
+        value: () => unawaited(_discard(entry)),
+        label: 'Discard changes…',
+        leading: Icon(Icons.delete_outline, size: 14, color: _p.dim),
+        // A conflict is settled by hand: there is no one version to go back to.
+        enabled: entry.worktree != GitChange.conflicted,
+        logName: 'Discard',
+      ),
+    ];
+    if (widget.phone) {
+      (await showMenuSheet<VoidCallback>(context, entries))?.call();
+    } else {
+      await showActionsAt(context, at, entries);
+    }
+  }
 
   Future<void> _discard(GitStatusEntry entry) async {
-    final sure = await showTuiConfirmDialog(
-      context,
-      title: 'Discard changes to ${RemotePath.basename(entry.path)}?',
-      message: entry.worktree == GitChange.untracked
-          ? 'The file is deleted. This cannot be undone.'
-          : 'This cannot be undone.',
-      confirmLabel: 'Discard',
-      cancelLabel: 'Cancel',
-    );
-    if (sure && mounted) await _say(_git.discard(entry));
+    final title = 'Discard changes to ${RemotePath.basename(entry.path)}?';
+    final message = entry.worktree == GitChange.untracked
+        ? 'The file is deleted. This cannot be undone.'
+        : 'This cannot be undone.';
+    final sure = widget.phone
+        ? await showTuiConfirmSheet(
+            Navigator.of(context, rootNavigator: true).context,
+            title: title,
+            message: message,
+            confirmLabel: 'Discard',
+            cancelLabel: 'Cancel',
+            confirmVariant: TuiButtonVariant.danger,
+          )
+        : await showTuiConfirmDialog(
+            context,
+            title: title,
+            message: message,
+            confirmLabel: 'Discard',
+            cancelLabel: 'Cancel',
+          );
+    if (sure == true && mounted) await _say(_git.discard(entry));
   }
 
   Widget _commitBox(int staged) => Padding(
@@ -563,16 +627,18 @@ class _GitModeState extends State<GitMode> {
           const SizedBox(height: 8),
           ValueListenableBuilder(
             valueListenable: _git.message,
-            builder: (context, message, _) => TuiButton(
-              label: staged == 0
-                  ? 'Commit'
-                  : 'Commit $staged ${staged == 1 ? 'file' : 'files'}',
-              logName: 'Commit',
-              centered: true,
-              onPressed:
-                  staged == 0 || message.text.trim().isEmpty || _git.acting
-                  ? null
-                  : () => unawaited(_commit()),
+            builder: (context, message, _) => _touch(
+              TuiButton(
+                label: staged == 0
+                    ? 'Commit'
+                    : 'Commit $staged ${staged == 1 ? 'file' : 'files'}',
+                logName: 'Commit',
+                centered: true,
+                onPressed:
+                    staged == 0 || message.text.trim().isEmpty || _git.acting
+                    ? null
+                    : () => unawaited(_commit()),
+              ),
             ),
           ),
         ],
@@ -611,6 +677,7 @@ class _GitModeState extends State<GitMode> {
       label: commit.subject,
       selected: widget.activeKey == key || _git.committed == commit.sha,
       logName: 'Git commit',
+      touch: widget.phone,
       subtitle: Text(
         '${commit.sha} · $who · ${commit.when}',
         maxLines: 1,
@@ -706,6 +773,7 @@ class _Card extends StatelessWidget {
     required this.action,
     required this.onPressed,
     this.alarm = false,
+    this.phone = false,
   });
 
   final IconData icon;
@@ -716,6 +784,9 @@ class _Card extends StatelessWidget {
 
   /// Something failed: its edge and icon are red.
   final bool alarm;
+
+  /// Its button is made tall enough for a finger.
+  final bool phone;
 
   @override
   Widget build(BuildContext context) {
@@ -753,11 +824,16 @@ class _Card extends StatelessWidget {
             Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
           ],
           const SizedBox(height: 10),
-          TuiButton(
-            label: action,
-            logName: action,
-            variant: TuiButtonVariant.ghost,
-            onPressed: onPressed,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: phone ? SidebarRow.touchHeight : 0,
+            ),
+            child: TuiButton(
+              label: action,
+              logName: action,
+              variant: TuiButtonVariant.ghost,
+              onPressed: onPressed,
+            ),
           ),
         ],
       ),
