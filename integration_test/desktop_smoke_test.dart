@@ -4818,9 +4818,12 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(input, text);
     await tester.pump();
+    // Read now: once sent, the Send button can give way to Stop, and [input],
+    // found from it, no longer matches anything (run 51025804969).
+    final box = tester.widget<EditableText>(input).controller;
     await tester.tap(send, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
-    if (tester.widget<EditableText>(input).controller.text == text) {
+    if (box.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump(const Duration(milliseconds: 300));
