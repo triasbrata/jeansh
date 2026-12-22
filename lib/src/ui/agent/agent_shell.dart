@@ -2143,6 +2143,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         project: e.value.project,
                         run: run,
                         open: open,
+                        // A normal tab's own tmux, in control mode; a test that
+                        // hands in a pty keeps plain tmux in it.
+                        openCommand:
+                            widget.openPty == null &&
+                                !widget.session.agentOnWindows
+                            ? widget.session.openChannel
+                            : null,
                         windows:
                             widget.session.agentOnWindows &&
                             widget.terminalRun == null,

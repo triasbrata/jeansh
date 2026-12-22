@@ -567,6 +567,18 @@ class LiveSession extends ChangeNotifier {
     if (_openFiles.remove(path)) _notify();
   }
 
+  /// The open file [from] is at [to] now: its tab keeps its place.
+  void renameFile(String from, String to) {
+    final at = _openFiles.indexOf(from);
+    if (at < 0) return;
+    if (_openFiles.contains(to)) {
+      _openFiles.removeAt(at);
+    } else {
+      _openFiles[at] = to;
+    }
+    _notify();
+  }
+
   bool _chatOpen = false;
 
   /// Whether this session has a chat tab beside its shell. At most one: it is
@@ -2601,6 +2613,17 @@ class SessionManager extends ChangeNotifier {
       _activeLine = line;
       _activeHighlight = highlight;
       notifyListeners();
+    }
+  }
+
+  /// The host calls an open file something else now. The tab showing it
+  /// goes on showing it.
+  void renameFile(int id, String from, String to) {
+    final session = _sessions[id];
+    if (session == null) return;
+    session.renameFile(from, to);
+    if (_activeId == id && _activeKind == TabKind.file && _activePath == from) {
+      select(id, kind: TabKind.file, path: to);
     }
   }
 
