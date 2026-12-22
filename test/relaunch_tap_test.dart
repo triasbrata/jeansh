@@ -133,6 +133,10 @@ void _quietPlatform(
   String? launchedBy,
   String? tappedNotification,
 }) {
+  // A window too narrow for the sidebar, as the phone the flows run on is.
+  tester.view.physicalSize = const Size(700, 600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   final messenger = tester.binding.defaultBinaryMessenger;
   AndroidFlutterLocalNotificationsPlugin.registerWith();
   messenger.setMockMethodCallHandler(
