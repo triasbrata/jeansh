@@ -28,7 +28,12 @@ class HomeMode extends StatelessWidget {
     required this.noHosts,
     required this.onAddHost,
     required this.onOpenAgent,
+    this.listShells = false,
   });
+
+  /// Lists the shells under Open tabs too: a phone has no strip beside the
+  /// list to reach one from.
+  final bool listShells;
 
   final SessionManager sessions;
   final TabsShellController tabs;
@@ -48,7 +53,7 @@ class HomeMode extends StatelessWidget {
     final all = shellTabs(sessions);
     final others = [
       for (final tab in all)
-        if (!tab.terminal) tab,
+        if (listShells || !tab.terminal) tab,
     ];
     final host = noHosts ? null : store.host;
     return ListView(

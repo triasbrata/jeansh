@@ -2403,6 +2403,10 @@ class SessionManager extends ChangeNotifier {
 
   bool get transfersActive => _activePage == AppPage.transfers;
 
+  /// Counts the asks for the tab already showing: a shell with something
+  /// over the tabs takes it off, though nothing here changed.
+  final askedAgain = ValueNotifier<int>(0);
+
   /// null selects the pinned host list, or with [db], that database's tab,
   /// or with [page], that tab of the app's own.
   void select(
@@ -2420,6 +2424,7 @@ class SessionManager extends ChangeNotifier {
         _activeWeb == web &&
         _activeDb == db &&
         _activePage == showPage) {
+      askedAgain.value++;
       return;
     }
     _activeId = id;
