@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart' show Uint8List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -201,4 +202,53 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('the pane menu splits the terminal through tmux and offers '
+      'Close pane once there are two', (tester) async {
+    final (tmux, _) = await pump(tester, 'b25d,80x24,0,0,1');
+    final click = await tester.startGesture(
+      tester.getCenter(find.byType(TerminalView)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await click.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Split pane vertically'), findsOneWidget);
+    await tester.tap(find.text('Split pane vertically'));
+    await tester.pumpAndSettle();
+    await _frames(tester);
+    expect(
+      tmux.commands.any(
+        (c) => c.startsWith('split-window -h -t %1 -c "#{pane_current_path}"'),
+      ),
+      isTrue,
+      reason: tmux.commands.join(' | '),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('with two panes the menu closes the focused one through tmux', (
+    tester,
+  ) async {
+    final (tmux, _) = await pump(
+      tester,
+      'b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,2}',
+    );
+    final click = await tester.startGesture(
+      tester.getCenter(find.byType(TerminalView).first),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await click.up();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Close pane'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Close pane'));
+    await tester.pumpAndSettle();
+    await _frames(tester);
+    expect(
+      tmux.commands.any((c) => c.startsWith('kill-pane -t %1')),
+      isTrue,
+      reason: tmux.commands.join(' | '),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
