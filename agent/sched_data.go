@@ -498,7 +498,7 @@ func cmdSchedules(args []string) int {
 	if !validID(*ws) || !validID(*tab) {
 		return fail(2, "schedules: --ws and --tab required")
 	}
-	b, err := os.ReadFile(filepath.Join(agentDir(*ws, *tab), schedFile))
+	b, err := readFileRetry(filepath.Join(agentDir(*ws, *tab), schedFile))
 	if err != nil {
 		return printJSON(schedSnapshot{Jobs: []schedJobView{}, Past: []schedJobView{}})
 	}

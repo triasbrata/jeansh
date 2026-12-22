@@ -132,7 +132,7 @@ func searchTabs(only string) []searchTab {
 		if only != "" && n[:len(n)-5] != only {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(wsRoot(), n))
+		b, err := readFileRetry(filepath.Join(wsRoot(), n))
 		if err != nil {
 			continue
 		}

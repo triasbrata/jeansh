@@ -203,7 +203,7 @@ func cmdServe(args []string) int {
 	if err := s.openLog(); err != nil {
 		return startupFail("cannot open the event log: " + err.Error())
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, schedFile)); err == nil {
+	if b, err := readFileRetry(filepath.Join(dir, schedFile)); err == nil {
 		s.sched.load(b)
 		s.schedVer = s.sched.ver
 	}

@@ -23,6 +23,10 @@ jobs:
   # runner, against the fake claude, with AF_UNIX sockets, LockFileEx and a
   # detached daemon. Both Windows builds must compile too.
   agent-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3, 4, 5]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -37,8 +41,8 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          go test -count=150 -v -run 'ClaudeExitRecordedRelayLingers' . > "$RUNNER_TEMP/stress.log" 2>&1 || true
-          go test -count=30 -v -run 'SchedulesReachALate|SchedulesMatchEach' . >> "$RUNNER_TEMP/stress.log" 2>&1 || true
+          go test -count=60 -v -run 'ClaudeExitRecordedRelayLingers' . > "$RUNNER_TEMP/stress.log" 2>&1 || true
+          go test -count=10 -v -run 'SchedulesReachALate|SchedulesMatchEach|PresendAnswers' . >> "$RUNNER_TEMP/stress.log" 2>&1 || true
           go test -count=3 -v -run 'MetaStaysReadable' . >> "$RUNNER_TEMP/stress.log" 2>&1 || true
           grep -c -- '--- PASS' "$RUNNER_TEMP/stress.log" || true
           grep -E -A80 -- '_test.go:[0-9]+: (first never ran|socket left|timed out|relay left|write:|.*reads failed)' "$RUNNER_TEMP/stress.log" | head -n 250 || true

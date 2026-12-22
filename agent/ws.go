@@ -53,7 +53,7 @@ func cmdWS(args []string) int {
 	})
 	switch sub {
 	case "get":
-		b, err := os.ReadFile(wsPath(id))
+		b, err := readFileRetry(wsPath(id))
 		if err != nil {
 			return fail(exitNotFound, "workspace %s not found", id)
 		}
@@ -83,7 +83,7 @@ func wsList() int {
 		if e.IsDir() || filepath.Ext(n) != ".json" || !validID(n[:len(n)-5]) {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(wsRoot(), n))
+		b, err := readFileRetry(filepath.Join(wsRoot(), n))
 		if err != nil || !json.Valid(b) {
 			continue
 		}
@@ -312,7 +312,7 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	defer lk.Close()
 
 	if ifSet {
-		cur, err := os.ReadFile(wsPath(id))
+		cur, err := readFileRetry(wsPath(id))
 		var stored struct {
 			Updated string `json:"updated"`
 		}
