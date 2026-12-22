@@ -152,6 +152,43 @@ void main() {
       expect(enabled(tester, 'Select all'), isTrue);
     }, variant: linux);
 
+    testWidgets('a key with the focus parked on the route does not pull the '
+        'typing into the terminal: the page\'s message box takes it', (
+      tester,
+    ) async {
+      await pumpView(tester);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus,
+        isA<FocusScopeNode>(),
+        reason: 'the focus is parked on a scope',
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pump();
+
+      expect(
+        FocusManager.instance.primaryFocus,
+        isA<FocusScopeNode>(),
+        reason: 'the terminal took the focus back on a key',
+      );
+      expect(pty.typed, isEmpty);
+    }, variant: linux);
+
+    testWidgets('a click on the terminal gives it the typing', (tester) async {
+      await pumpView(tester);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+
+      await tester.tapAt(cellAt(tester, 4), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pump();
+      expect(pty.text, contains('h'));
+    }, variant: linux);
+
     testWidgets('a left click opens no menu', (tester) async {
       await pumpView(tester);
       await tester.tapAt(cellAt(tester, 4), kind: PointerDeviceKind.mouse);
