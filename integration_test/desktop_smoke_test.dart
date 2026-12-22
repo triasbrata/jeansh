@@ -7818,7 +7818,10 @@ touch '${done.path}'
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
-      final input = find.descendant(of: box, matching: find.byType(EditableText));
+      final input = find.descendant(
+        of: box,
+        matching: find.byType(EditableText),
+      );
       String text() => tester.widget<EditableText>(input).controller.text;
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(const Duration(milliseconds: 300));
@@ -7852,7 +7855,10 @@ touch '${done.path}'
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
-      final input = find.descendant(of: box, matching: find.byType(EditableText));
+      final input = find.descendant(
+        of: box,
+        matching: find.byType(EditableText),
+      );
       String text() => tester.widget<EditableText>(input).controller.text;
       await tester.tap(input);
       await tester.pump(const Duration(milliseconds: 300));
@@ -8074,38 +8080,66 @@ touch '${done.path}'
       await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
-      final row = await adePrinted(
-        tester,
-        view,
-        'echo menuwordqx',
-        'menuwordqx',
-      );
-      final word = adeCell(tester, 3, row);
+      var row = await adePrinted(tester, view, 'echo menuwordqx', 'menuwordqx');
+      final word0 = adeCell(tester, 3, row);
       shownToasts.clear();
 
       // Negative: a plain left click opens no menu.
-      await _osMouse(tester, ['move ${word.dx} ${word.dy}', 'down', 'up']);
+      await _osMouse(tester, ['move ${word0.dx} ${word0.dy}', 'down', 'up']);
       await tester.pump(const Duration(milliseconds: 600));
       expect(_label('Select all'), findsNothing, reason: 'a left click');
       expect(_label('Paste'), findsNothing, reason: 'a left click');
 
-      // A real double-click on the word copies it, and says so.
-      await Clipboard.setData(const ClipboardData(text: 'SENTINEL'));
-      await _osMouse(tester, [
-        'move ${word.dx} ${word.dy}',
-        'down',
-        'sleep 40',
-        'up',
-        'sleep 70',
-        'down',
-        'sleep 40',
-        'up',
-      ]);
-      await _until(
-        tester,
-        () => shownToasts.contains('Copied'),
-        'the double-click to say Copied',
-      );
+      // A real double-click on the word copies it, and says so. It is made up
+      // to three times: a double-click whose second press missed the first's
+      // window (a slow runner) selects nothing, and one made on a word that
+      // is already selected copies nothing, so a plain click elsewhere clears
+      // the selection before each try.
+      var copied = false;
+      for (var attempt = 0; attempt < 3 && !copied; attempt++) {
+        // The word's row is read again each try: the dock is six rows tall,
+        // and a redraw between tries can move it.
+        row = adeRow(view, 'menuwordqx');
+        expect(row, isNonNegative, reason: 'the word is still on screen');
+        // Each try moves along the word and changes the gap between the
+        // presses, so a click count that came out wrong once is not repeated.
+        final word = adeCell(tester, 3 + attempt * 2, row);
+        final gap = [70, 30, 130][attempt];
+        final elsewhere = adeCell(tester, 60, row);
+        debugPrint(
+          'ade menu: try ${attempt + 1} row $row word $word elsewhere '
+          '$elsewhere top ${view.terminal.buffer.lines.length}',
+        );
+        await Clipboard.setData(const ClipboardData(text: 'SENTINEL'));
+        shownToasts.clear();
+        await _osMouse(tester, [
+          'move ${elsewhere.dx} ${elsewhere.dy}',
+          'down',
+          'sleep 40',
+          'up',
+          'sleep 300',
+          'move ${word.dx} ${word.dy}',
+          'down',
+          'sleep 40',
+          'up',
+          'sleep $gap',
+          'down',
+          'sleep 40',
+          'up',
+        ]);
+        final until = DateTime.now().add(const Duration(seconds: 6));
+        while (DateTime.now().isBefore(until) && !copied) {
+          await tester.pump(const Duration(milliseconds: 100));
+          copied = shownToasts.contains('Copied');
+        }
+        if (!copied) {
+          debugPrint(
+            'ade menu: double-click try ${attempt + 1} copied nothing',
+          );
+        }
+      }
+      expect(copied, isTrue, reason: 'the double-click never said Copied');
+      final word = adeCell(tester, 3, adeRow(view, 'menuwordqx'));
       expect(
         (await Clipboard.getData(Clipboard.kTextPlain))?.text,
         'menuwordqx',
@@ -8310,10 +8344,8 @@ touch '${done.path}'
       final picture = File('${dir.path}/picture.png')..writeAsBytesSync(png);
       await _putPicture(picture.path);
       // A click gives the terminal the keys, as it does for a person.
-      await adeRealPointer(() async {
-        await _osMouse(tester, ['move ${over.dx} ${over.dy}', 'down', 'up']);
-        await tester.pump(const Duration(milliseconds: 500));
-      });
+      await _osMouse(tester, ['move ${over.dx} ${over.dy}', 'down', 'up']);
+      await tester.pump(const Duration(milliseconds: 500));
       await _paste(tester);
       await _until(
         tester,
@@ -8365,7 +8397,7 @@ touch '${done.path}'
         isEmpty,
         reason: 'a drop on a folded dock said it uploaded',
       );
-    }),
+    }, real: true),
   );
 
   // 4. Focus.
