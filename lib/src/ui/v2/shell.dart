@@ -17,10 +17,12 @@ import '../host_edit_page.dart';
 import '../settings_page.dart'
     show SettingsTabHost, openSettings, settingsTabHosts;
 import '../tabs_shell.dart';
+import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../update_dialog.dart';
+import 'database_body.dart';
 import 'files_body.dart';
 import 'files_controller.dart';
 import 'git_body.dart';
@@ -58,8 +60,10 @@ class V2Shell extends StatefulWidget {
     required this.onOpenAgent,
     required this.onOpenFile,
     required this.onOpenDiff,
+    this.fileActions,
     required this.child,
     this.controller,
+    this.openDatabase,
   });
 
   final HostRepository repository;
@@ -85,8 +89,15 @@ class V2Shell extends StatefulWidget {
   /// Opens a diff in a tab, from the sidebar's Git mode.
   final OpenSidebarDiff onOpenDiff;
 
+  /// What Files mode's menus ask of the window; null leaves them out.
+  final SidebarFileActions? fileActions;
+
   final V2ShellController? controller;
   final Widget child;
+
+  /// How the sidebar's Database mode connects; a test's stand-in, or the
+  /// saved host's SSH connection.
+  final DbOpener? openDatabase;
 
   static const narrowBelow = 720.0;
 
@@ -153,6 +164,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             noHosts: _noHosts,
             onAddHost: _addHost,
             onOpenFile: widget.onOpenFile,
+            actions: widget.fileActions,
           ),
           SidebarMode.git => GitModeBody(
             store: widget.home,
@@ -160,6 +172,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             noHosts: _noHosts,
             onAddHost: _addHost,
             onOpenDiff: widget.onOpenDiff,
+          ),
+          SidebarMode.database => DatabaseModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            repository: widget.repository,
+            secrets: widget.secrets,
+            open:
+                widget.openDatabase ??
+                (db, {required confirmHostKey, required onSignIn}) =>
+                    DbSession.open(
+                      db,
+                      secrets: widget.secrets,
+                      confirmHostKey: confirmHostKey,
+                      onSignIn: onSignIn,
+                    ),
+            noHosts: _noHosts,
+            onAddHost: _addHost,
           ),
           _ => PlaceholderModeBody(mode),
         },

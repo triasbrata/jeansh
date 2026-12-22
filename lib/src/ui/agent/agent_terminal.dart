@@ -14,6 +14,7 @@ import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
+import '../../session/tmux.dart' show TmuxSession;
 import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
 import '../../platform.dart';
@@ -21,6 +22,7 @@ import '../ctrl_click.dart' show LinkCandidate;
 import '../settings_page.dart' show terminalSettings;
 import '../terminal_page.dart' show openUrl;
 import '../terminal_pane_host.dart';
+import '../tmux_panes.dart' show TmuxPaneLayout;
 import '../text_size.dart' show ContentText;
 import '../tui.dart';
 import 'agent_dialogs.dart';
@@ -29,6 +31,9 @@ import 'agent_dialogs.dart';
 /// tells the pty (a test makes it short).
 @visibleForTesting
 Duration agentTerminalResizeDelay = const Duration(milliseconds: 120);
+
+/// Opens a command on the host with no pty: what tmux's control mode runs on.
+typedef OpenCommand = Future<CommandChannel> Function(String command);
 
 typedef OpenPty = Future<CommandChannel> Function(
   String command,
@@ -73,7 +78,13 @@ class AgentTerminalView extends StatefulWidget {
     this.upload,
     this.openWeb,
     this.openPath,
+    this.openCommand,
   });
+
+  /// Where tmux runs in control mode, as a normal tab's does: Jeansh draws
+  /// the session's panes itself, so tmux's own status bar never shows. Null
+  /// attaches plain tmux inside a pty ([open]) instead.
+  final OpenCommand? openCommand;
 
   /// This terminal is the one on screen: only that one is typed into, and
   /// only that one takes the typing from the window coming back to the front.
@@ -114,6 +125,19 @@ class AgentTerminalView extends StatefulWidget {
 }
 
 class _AgentTerminalViewState extends State<AgentTerminalView> {
+  /// Whether this terminal is tmux's own control mode, panes and all, rather
+  /// than a pty with plain tmux in it.
+  bool get _control => widget.openCommand != null && widget.shell.isEmpty;
+
+  TmuxSession? _tmux;
+
+  /// Where the typing can go: the pty is open, or tmux has attached.
+  bool get _ready => _control ? _tmux != null : _channel != null;
+
+  Terminal get _pasteTarget =>
+      (_control ? _tmux?.focused?.terminal : null) ??
+      (_terminal ??= ClipboardTerminal(maxLines: 5000));
+
   Terminal? _terminal;
   CommandChannel? _channel;
   StreamSubscription<Uint8List>? _sub;
@@ -130,16 +154,21 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     hostId: widget.hostId,
     hostName: widget.hostName,
     sendRaw: _write,
-    pasteTerminal: () => _terminal!,
+    pasteTerminal: () => _pasteTarget,
     openWeb: (url) => widget.openWeb?.call(url) ?? openUrl(context, url),
     upload: widget.upload,
     openPath: widget.openPath,
     onChanged: () => setState(() {}),
     grabsFocus: false,
+    viaTmux: () => _control,
   );
 
   /// Raw bytes to the pty, as typed; nothing while it is not open.
   void _write(String data) {
+    if (_control) {
+      _tmux?.send(data);
+      return;
+    }
     _channel?.write(Uint8List.fromList(utf8.encode(data)));
   }
 
@@ -150,7 +179,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
   void _typeAsIs(String text) {
     _typingFor = true;
     try {
-      _terminal?.textInput(text);
+      (_control ? _tmux?.focused?.terminal : _terminal)?.textInput(text);
     } finally {
       _typingFor = false;
     }
@@ -162,6 +191,9 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     _panes.init();
     widget.typeInto?.addListener(_typeWanted);
     WidgetsBinding.instance.addPostFrameCallback((_) => _typeWanted());
+    // Not after a frame: an app at rest draws none, and this must not wait
+    // for one.
+    if (_control) scheduleMicrotask(_connectControl);
   }
 
   @override
@@ -180,7 +212,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     final input = widget.typeInto?.value;
     if (input == null || !(widget.accepts?.call(input) ?? true)) return;
     widget.typeInto!.value = null;
-    if (_channel != null) {
+    if (_ready) {
       _typeAsIs(input.text);
     } else {
       _queued += input.text;
@@ -203,9 +235,54 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     _resizeTimer?.cancel();
     widget.typeInto?.removeListener(_typeWanted);
     _panes.dispose();
+    _tmux?.dispose();
     unawaited(_sub?.cancel());
     _channel?.close();
     super.dispose();
+  }
+
+  /// Attaches in control mode, as a tab does, and waits for tmux to say it is
+  /// there; typing waits for that.
+  Future<void> _connectControl() async {
+    if (_opening || _tmux != null || !mounted) return;
+    _opening = true;
+    try {
+      final tmux = TmuxSession(
+        name: widget.name,
+        channel: await widget.openCommand!(
+          TmuxSession.agentCommand(widget.name, widget.folder),
+        ),
+        newTerminal: () => ClipboardTerminal(maxLines: 5000),
+        transform: (data) => _typingFor ? data : _panes.outgoing(data),
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+        onEnded: () {
+          if (mounted) setState(() => _error = 'The terminal ended.');
+        },
+        record: null,
+      );
+      final attached = await tmux.attached.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => false,
+      );
+      if (!mounted || !attached) {
+        final problem = tmux.problem ?? 'tmux did not answer.';
+        tmux.dispose();
+        if (mounted) setState(() => _error = problem);
+        return;
+      }
+      setState(() => _tmux = tmux);
+      if (_queued.isNotEmpty) {
+        final text = _queued;
+        _queued = '';
+        _typeAsIs(text);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      _opening = false;
+    }
   }
 
   Future<void> _connect(int columns, int rows) async {
@@ -248,26 +325,30 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     }
   }
 
+  /// The terminal of the pty path, made once, whose size the pty follows.
+  Terminal _plainTerminal() =>
+      _terminal ??= ClipboardTerminal(maxLines: 5000)
+        ..onResize = (cols, rows, _, _) {
+          if (cols <= 2 || rows <= 1) return;
+          // The pty opens at the size the view first had.
+          if (_channel == null) {
+            unawaited(_connect(cols, rows));
+            return;
+          }
+          // Then it follows the view: a dock dragged taller, folded and opened,
+          // maximised, a window resized, a tab shown again. Dragging fires it
+          // often, so the last size alone is sent, a moment after it settles.
+          _wanted = (cols, rows);
+          _resizeTimer?.cancel();
+          _resizeTimer = Timer(agentTerminalResizeDelay, _sendSize);
+        };
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
       return Center(child: TuiText(_error!, tone: TuiTextTone.red));
     }
-    final terminal = _terminal ??= ClipboardTerminal(maxLines: 5000)
-      ..onResize = (cols, rows, _, _) {
-        if (cols <= 2 || rows <= 1) return;
-        // The pty opens at the size the view first had.
-        if (_channel == null) {
-          unawaited(_connect(cols, rows));
-          return;
-        }
-        // Then it follows the view: a dock dragged taller, folded and opened,
-        // maximised, a window resized, a tab shown again. Dragging fires it
-        // often, so the last size alone is sent, a moment after it settles.
-        _wanted = (cols, rows);
-        _resizeTimer?.cancel();
-        _resizeTimer = Timer(agentTerminalResizeDelay, _sendSize);
-      };
+    final terminal = _control ? null : _plainTerminal();
     // The key bar and the magic key stand in for a phone's missing keyboard;
     // a desktop has a real one.
     final phone = !isDesktop;
@@ -275,7 +356,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
       children: [
         Expanded(
           child: _panes.dropTarget(
-            enabled: _channel != null && widget.shown,
+            enabled: _ready && widget.shown,
             Stack(
               fit: StackFit.expand,
               children: [
@@ -283,30 +364,48 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
                   valueListenable: terminalSettings,
                   builder: (context, style, _) => ContentText(
                     scale: false,
-                    child: _panes.paneView(
-                      terminal,
-                      style,
-                      focused: widget.shown,
-                      padding: const EdgeInsets.all(6),
-                      where: 'agent terminal',
-                    ),
+                    child: terminal != null
+                        ? _panes.paneView(
+                            terminal,
+                            style,
+                            focused: widget.shown,
+                            padding: const EdgeInsets.all(6),
+                            where: 'agent terminal',
+                          )
+                        : _tmux == null
+                        ? const SizedBox.expand()
+                        : TmuxPaneLayout(
+                            tmux: _tmux!,
+                            textStyle: style,
+                            padding: const EdgeInsets.all(6),
+                            // Every pane sends through the session, which sends
+                            // to the focused one.
+                            pane: (pane, focused) => _panes.paneView(
+                              pane.terminal,
+                              style,
+                              focused: focused && widget.shown,
+                              autoResize: false,
+                              where: 'agent terminal pane %${pane.id}',
+                              hostSize: () =>
+                                  (pane.cells.width, pane.cells.height),
+                            ),
+                          ),
                   ),
                 ),
                 ?_panes.uploadBar(),
-                if (phone && _channel != null)
-                  Positioned.fill(child: _panes.magicKey()),
+                if (phone && _ready) Positioned.fill(child: _panes.magicKey()),
               ],
             ),
           ),
         ),
         if (phone)
           _panes.keyBarWidget(
-            showKeys: _channel != null,
+            showKeys: _ready,
             leading: [
               if (widget.upload != null)
                 IconButton(
                   tooltip: 'Upload a file to /tmp',
-                  onPressed: _channel != null && _panes.sending == null
+                  onPressed: _ready && _panes.sending == null
                       ? _panes.attachFile
                       : null,
                   icon: const Icon(Icons.attach_file),
@@ -338,6 +437,7 @@ class AgentTerminalDock extends StatefulWidget {
     required this.project,
     required this.run,
     required this.open,
+    this.openCommand,
     this.pollEvery = const Duration(seconds: 5),
     this.folded,
     this.folderMissing = false,
@@ -386,6 +486,10 @@ class AgentTerminalDock extends StatefulWidget {
   final AgentProject project;
   final TerminalRun run;
   final OpenPty open;
+
+  /// Control mode's channel for each terminal: see
+  /// [AgentTerminalView.openCommand].
+  final OpenCommand? openCommand;
   final Duration pollEvery;
 
   /// Overrides the layout's size where this device decides otherwise (a
@@ -598,6 +702,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                                 name: t.session,
                                 folder: widget.project.path,
                                 open: widget.open,
+                                openCommand: widget.openCommand,
                                 typeInto: t.n == current?.n
                                     ? agentTerminalInput
                                     : null,

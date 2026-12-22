@@ -255,6 +255,14 @@ const _draftLimit = 256 * 1024;
 const editorFontSizeKey = 'editor.fontSize';
 const _prefsWordWrap = 'editor.wordWrap';
 
+/// The text editors on screen, or behind a tab that is.
+final _editors = <_TextFileTabState>{};
+
+/// Whether the editor of the file [draftKey] names holds edits not saved.
+bool hasUnsavedEdits(String draftKey) => _editors.any(
+  (editor) => editor._dirty && editor.widget.draftKey == draftKey,
+);
+
 class _TextFileTabState extends State<_TextFileTab> {
   final _controller = CodeLineEditingController();
 
@@ -517,6 +525,7 @@ class _TextFileTabState extends State<_TextFileTab> {
   @override
   void initState() {
     super.initState();
+    _editors.add(this);
     appLog.add('action editor open');
     _controller.addListener(_onEdited);
     _pageFocus.addListener(_claimSaveChord);
@@ -545,6 +554,7 @@ class _TextFileTabState extends State<_TextFileTab> {
 
   @override
   void dispose() {
+    _editors.remove(this);
     // Flushed rather than dropped: closing a session takes its file tabs down
     // without asking, and this is all that is left of the edit.
     if (_draftTimer?.isActive ?? false) {

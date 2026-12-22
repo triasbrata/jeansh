@@ -18,12 +18,14 @@ import 'data/profile_delete.dart';
 import 'data/profile_store.dart';
 import 'data/secret_store.dart';
 import 'db/db_session.dart';
+import 'files/file_browser.dart' show RemotePath;
 import 'files/transfers.dart';
 import 'models/host_profile.dart';
 import 'notifications/notification_gateway.dart';
 import 'notifications/notify_key.dart';
 import 'notifications/push_messaging.dart';
 import 'platform.dart';
+import 'session/duplicate_command.dart' show duplicateInput;
 import 'session/local_transport.dart';
 import 'session/port_forwards.dart';
 import 'session/session_keepalive.dart';
@@ -36,6 +38,8 @@ import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/duplicate_tab.dart';
+import 'ui/file_editor_page.dart' show hasUnsavedEdits;
+import 'ui/html_outside.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
@@ -499,6 +503,16 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
     onOpenDiff: (host, diff) => unawaited(_openSidebarDiff(window, host, diff)),
+    fileActions: (
+      openTerminal: (host, folder) =>
+          unawaited(_openSidebarTerminal(window, host, folder)),
+      typePath: (host, path) =>
+          unawaited(_typeSidebarPath(window, host, path)),
+      openHtml: (host, path) =>
+          unawaited(_openSidebarHtml(window, host, path)),
+      removed: (host, path) => _sidebarRemoved(window, host, path),
+      renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
+    ),
     child: tabs,
   );
 
@@ -1199,8 +1213,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session != null) window.sessions.openDiff(session.id, diff);
   }
 
-  /// The shell of [host] a tab from the sidebar sits beside, connected first
-  /// where there is none; null when it did not come to that.
+  /// A connection to [host] for what the sidebar opens: a tab's that is up,
+  /// else one brought back from an earlier run, else a new one. Null when
+  /// none came up.
   Future<LiveSession?> _sidebarSession(
     AppWindow window,
     HostProfile host,
@@ -1226,8 +1241,145 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           transport: widget.transport,
         );
       }
+      if (session == null) return null;
     }
     return session;
+  }
+
+  Future<LiveSession?> _newTerminal(AppWindow window, HostProfile host) async {
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return null;
+    return openInSheet(
+      context,
+      window.sessions,
+      host,
+      secrets: _secrets,
+      transport: widget.transport,
+    );
+  }
+
+  /// Files' Open in terminal: a new shell, which starts by going there.
+  Future<void> _openSidebarTerminal(
+    AppWindow window,
+    HostProfile host,
+    String folder,
+  ) async {
+    final input = duplicateInput(cwd: folder);
+    if (input == null) return _refusePath(window);
+    final session = await _newTerminal(window, host);
+    // Held until the shell is up, where it is still at a sign-in.
+    session?.sendRaw(input);
+  }
+
+  /// Files' Type path: at the prompt of the shell showing, else of the
+  /// host's newest, else of a new one.
+  Future<void> _typeSidebarPath(
+    AppWindow window,
+    HostProfile host,
+    String path,
+  ) async {
+    if (LiveSession.hasControl(path)) return _refusePath(window);
+    final sessions = window.sessions;
+    final up = sessions.sessionsFor(host.id).where((s) => s.isConnected);
+    final session =
+        up.where((s) => s.id == sessions.activeId).firstOrNull ??
+        up.lastOrNull ??
+        await _newTerminal(window, host);
+    if (session == null) return;
+    sessions.select(session.id);
+    session.sendRaw('${LiveSession.shellQuote(path)} ');
+  }
+
+  void _refusePath(AppWindow window) {
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    showToast(context, LiveSession.controlRefusal, type: TuiToastType.warning);
+  }
+
+  /// Rendered in a web tab, or in the machine's own browser where there is
+  /// no web view.
+  Future<void> _openSidebarHtml(
+    AppWindow window,
+    HostProfile host,
+    String path,
+  ) async {
+    final session = await _sidebarSession(window, host);
+    if (session == null) return;
+    if (hasWebView) return window.sessions.openHtml(session.id, path);
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    await openHtmlOutside(context, session.fileBrowser, path);
+  }
+
+  /// Every open file of [host] at [path] or under it, in every window.
+  Iterable<(SessionManager, LiveSession, String)> _openUnder(
+    HostProfile host,
+    String path,
+  ) => [
+    for (final window in _windowSet.windows)
+      for (final session in window.sessions.sessionsFor(host.id))
+        for (final file in session.openFiles)
+          if (file == path || file.startsWith('$path/'))
+            (window.sessions, session, file),
+  ];
+
+  /// What is said for tabs left as they were because closing them would
+  /// have lost what was typed in them.
+  void _keptUnsaved(AppWindow window, List<String> kept) {
+    final context = window.navigator.currentContext;
+    if (kept.isEmpty || context == null || !context.mounted) return;
+    showToast(
+      context,
+      'Left open with unsaved edits: ${kept.join(', ')}',
+      type: TuiToastType.warning,
+    );
+  }
+
+  /// Gone from the host: the tabs showing it close, those with unsaved edits
+  /// aside, whose text is all that is left of the file.
+  void _sidebarRemoved(AppWindow from, HostProfile host, String path) {
+    final kept = <String>[];
+    for (final (sessions, session, file) in _openUnder(host, path)) {
+      if (hasUnsavedEdits('${host.id}:$file')) {
+        kept.add(RemotePath.basename(file));
+      } else {
+        sessions.closeFile(session.id, file);
+      }
+    }
+    _keptUnsaved(from, kept);
+    for (final window in _windowSet.windows) {
+      for (final session in window.sessions.sessionsFor(host.id)) {
+        for (final tab in session.webTabs) {
+          final html = tab.htmlPath;
+          if (html != null && (html == path || html.startsWith('$path/'))) {
+            window.sessions.closeWeb(session.id, tab);
+          }
+        }
+      }
+    }
+  }
+
+  /// Renamed on the host: the tabs showing it follow, those with unsaved
+  /// edits aside, which keep the name they were read under.
+  void _sidebarRenamed(
+    AppWindow window,
+    HostProfile host,
+    String from,
+    String to,
+  ) {
+    final kept = <String>[];
+    for (final (sessions, session, file) in _openUnder(host, from)) {
+      if (hasUnsavedEdits('${host.id}:$file')) {
+        kept.add(RemotePath.basename(file));
+      } else {
+        sessions.renameFile(
+          session.id,
+          file,
+          '$to${file.substring(from.length)}',
+        );
+      }
+    }
+    _keptUnsaved(window, kept);
   }
 
   Future<bool> _connectRestored(AppWindow window, LiveSession restored) async {

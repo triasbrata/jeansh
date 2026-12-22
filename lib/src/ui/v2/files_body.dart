@@ -20,6 +20,24 @@ typedef OpenSidebarFile = void Function(
   String? highlight,
 });
 
+/// What Files mode asks of its window beyond opening a file.
+typedef SidebarFileActions = ({
+  /// A new terminal on the host, in the folder.
+  void Function(HostProfile host, String folder) openTerminal,
+
+  /// The path at a shell's prompt.
+  void Function(HostProfile host, String path) typePath,
+
+  /// The HTML file, rendered.
+  void Function(HostProfile host, String path) openHtml,
+
+  /// The path is gone from the host: what shows it closes.
+  void Function(HostProfile host, String path) removed,
+
+  /// The file or folder is called something else now.
+  void Function(HostProfile host, String from, String to) renamed,
+});
+
 /// The sidebar's Files mode on the host and workspace Home picks: the header,
 /// then [FilesMode] with a controller for each workspace, kept while the
 /// window is.
@@ -30,6 +48,7 @@ class FilesModeBody extends SidebarModeBody {
     required this.noHosts,
     required this.onAddHost,
     required this.onOpenFile,
+    this.actions,
   });
 
   static const bodyKey = ValueKey('files-body');
@@ -41,6 +60,9 @@ class FilesModeBody extends SidebarModeBody {
   final bool Function() noHosts;
   final VoidCallback onAddHost;
   final OpenSidebarFile onOpenFile;
+
+  /// Null leaves out of the menus what only a window can do.
+  final SidebarFileActions? actions;
 
   /// By `host/workspace`.
   final Map<String, _Files> _files = {};
@@ -88,6 +110,21 @@ class FilesModeBody extends SidebarModeBody {
                 activePath: _shownPath(host!),
                 onOpenFile: (path, {line, highlight}) =>
                     onOpenFile(host, path, line: line, highlight: highlight),
+                onOpenTerminal: actions == null
+                    ? null
+                    : (folder) => actions!.openTerminal(host, folder),
+                onTypePath: actions == null
+                    ? null
+                    : (path) => actions!.typePath(host, path),
+                onOpenHtml: actions == null
+                    ? null
+                    : (path) => actions!.openHtml(host, path),
+                onRemoved: actions == null
+                    ? null
+                    : (path) => actions!.removed(host, path),
+                onRenamed: actions == null
+                    ? null
+                    : (from, to) => actions!.renamed(host, from, to),
                 onSelectProject: (id) {
                   files.controller.selectProject(id);
                   store.openProject(id);
@@ -114,9 +151,11 @@ class FilesModeBody extends SidebarModeBody {
   _Files _of(HostProfile host, Workspace workspace) {
     final projects = store.projects;
     final projectId = store.project?.id ?? '';
+    final defaultId = store.defaultProject;
     final said = [
       for (final p in projects) '${p.id} ${p.name} ${p.path}',
       projectId,
+      defaultId,
     ].join('\n');
     final files = _files.putIfAbsent(
       '${host.id}/${workspace.id}',
@@ -126,6 +165,7 @@ class FilesModeBody extends SidebarModeBody {
           projects: projects,
           projectId: projectId,
           workspaceName: workspace.name,
+          defaultProjectId: defaultId,
         ),
         said,
       ),
@@ -141,7 +181,13 @@ class FilesModeBody extends SidebarModeBody {
       // It tells its listeners at once, which a build cannot take.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (files.gone) return;
-        if (changed) files.controller.update(projects, projectId);
+        if (changed) {
+          files.controller.update(
+            projects,
+            projectId,
+            defaultProjectId: defaultId,
+          );
+        }
         // What could not be read while away is read now.
         if (back &&
             (files.controller.failure != null ||

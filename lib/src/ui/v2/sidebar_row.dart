@@ -282,9 +282,12 @@ class SidebarRow extends StatelessWidget {
 /// A turning arrow: something is being read from the host. It stands still
 /// where the platform has animations off.
 class SidebarSpinner extends StatefulWidget {
-  const SidebarSpinner({super.key, this.size = 14});
+  const SidebarSpinner({super.key, this.size = 14, this.color});
 
   final double size;
+
+  /// Null for the accent.
+  final Color? color;
 
   @override
   State<SidebarSpinner> createState() => _SidebarSpinnerState();
@@ -319,7 +322,7 @@ class _SidebarSpinnerState extends State<SidebarSpinner>
     child: Icon(
       Icons.refresh,
       size: widget.size,
-      color: TermulThemeData.of(context).palette.accent,
+      color: widget.color ?? TermulThemeData.of(context).palette.accent,
     ),
   );
 }

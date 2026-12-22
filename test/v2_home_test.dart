@@ -206,6 +206,7 @@ class _Rig {
   bool tmux = true;
   FileBrowser? browser;
   Completer<void>? gate;
+  SidebarFileActions? actions;
 
   _Box get box => boxes['mine']!;
 
@@ -249,6 +250,7 @@ class _Rig {
           onOpenDiff: (_, _) {},
           onOpenAgent: (host, focus) =>
               opened.add((host: host.id, focus: focus)),
+          fileActions: actions,
           child: TabsShell(
             controller: tabs,
             repository: repository,
@@ -1030,6 +1032,72 @@ void main() {
       rig.home.openProject('api');
       await _settle(tester);
       expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('offers what only a window can do where the window says how, '
+        'for the host shown', (tester) async {
+      final asked = <String>[];
+      final rig = await _open(
+        tester,
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Tree();
+          rig.actions = (
+            openTerminal: (host, folder) =>
+                asked.add('terminal ${host.id} $folder'),
+            typePath: (host, path) => asked.add('type ${host.id} $path'),
+            openHtml: (host, path) => asked.add('html ${host.id} $path'),
+            removed: (host, path) => asked.add('removed ${host.id} $path'),
+            renamed: (host, from, to) =>
+                asked.add('renamed ${host.id} $from $to'),
+          );
+        },
+      );
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, _named('Files'));
+      final mode = tester.widget<FilesMode>(find.byType(FilesMode));
+      mode.onOpenTerminal!('/srv/api');
+      mode.onTypePath!('/srv/api/a');
+      mode.onOpenHtml!('/srv/api/a.html');
+      mode.onRemoved!('/srv/api/old');
+      mode.onRenamed!('/srv/api/a', '/srv/api/b');
+      expect(asked, [
+        'terminal mine /srv/api',
+        'type mine /srv/api/a',
+        'html mine /srv/api/a.html',
+        'removed mine /srv/api/old',
+        'renamed mine /srv/api/a /srv/api/b',
+      ]);
+      await rig.end(tester);
+    });
+
+    testWidgets('without a window to say how, those are left out', (
+      tester,
+    ) async {
+      final rig = await files(tester);
+      final mode = tester.widget<FilesMode>(find.byType(FilesMode));
+      expect(mode.onOpenTerminal, isNull);
+      expect(mode.onTypePath, isNull);
+      expect(mode.onOpenHtml, isNull);
+      expect(mode.onRemoved, isNull);
+      expect(mode.onRenamed, isNull);
+      await rig.end(tester);
+    });
+
+    testWidgets("knows the host's default project, and hears of a new one", (
+      tester,
+    ) async {
+      final rig = await files(tester);
+      String? known() => tester
+          .widget<FilesMode>(find.byType(FilesMode))
+          .controller
+          .defaultProjectId;
+      expect(known(), isNull);
+      await _tap(tester, _named('Home'));
+      await _menu(tester, 'web', 'Set as default');
+      await _tap(tester, _named('Files'));
+      expect(known(), 'web');
       await rig.end(tester);
     });
 

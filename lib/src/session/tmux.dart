@@ -527,6 +527,23 @@ class TmuxSession {
   static String attachExisting(String name) =>
       _attach('attach-session -t "=\$n"', name);
 
+  /// The folder step of a script given the folder as `$2`: `~` is the home, a
+  /// folder that is not there the home too. Leaves it in `$d`.
+  static const folderStep =
+      r'd=$2; case $d in "~") d=$HOME;; "~/"*) d=$HOME/${d#"~/"};; esac; '
+      r'[ -d "$d" ] || d=$HOME; ';
+
+  /// What the host runs for a terminal under an agent (Agent mode): the same
+  /// control-mode client a tab runs, so Jeansh draws the panes itself and no
+  /// status bar of tmux's appears, but with the session started in [folder]
+  /// and `window-size latest`, so the window follows the client that last
+  /// moved, as the dock's old pty attach did.
+  static String agentCommand(String name, String folder) => _attach(
+    'new-session -A -s "\$n" -c "\$d" \\; set-option window-size latest',
+    name,
+    folder: folder,
+  );
+
   /// [command] and [attachExisting], which differ only in the tmux command
   /// they end with — given here with the name as `$n`.
   ///
@@ -541,9 +558,9 @@ class TmuxSession {
   /// The `shift` matters: what follows puts tmux's own arguments in `$@` and
   /// runs `"$@"` whether it set them or not, so the name left sitting in `$1`
   /// would be handed to tmux as a command of its own.
-  static String _attach(String tmuxCommand, String name) =>
+  static String _attach(String tmuxCommand, String name, {String? folder}) =>
       "sh -c '"
-      r'n=$1; shift; '
+      '${folder == null ? r'n=$1; shift; ' : "n=\$1; $folderStep shift 2; "}'
       '$_findTmux'
       r'"$t" show -gv update-environment 2>/dev/null | tr "\n" " " | '
       'grep -q "FORCE_HYPERLINK" || '
@@ -552,7 +569,8 @@ class TmuxSession {
       '\\;; ${PaneRecord.prune}'
       'export FORCE_HYPERLINK=1; '
       r'exec "$t" -u -C "$@" '
-      "$tmuxCommand 2>&1' sh ${quoteArgument(name)}";
+      "$tmuxCommand 2>&1' sh ${quoteArgument(name)}"
+      "${folder == null ? '' : ' ${quoteArgument(folder)}'}";
 
   /// What the host runs to say whether the session called [name] is still
   /// there, as its last line: `yes` or `no`. `=` makes the name exact, where

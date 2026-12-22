@@ -8,9 +8,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/app.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -31,6 +34,7 @@ import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
+import 'fake_web_view.dart';
 
 /// A shell that is up at once and keeps every byte the terminal sends it.
 class _Shell implements SessionTransport, TerminalSession {
@@ -66,8 +70,10 @@ class _Shell implements SessionTransport, TerminalSession {
 
 /// [_Shell] with files to read.
 class _FilesShell extends _Shell implements FileBrowseCapable {
+  final files = FakeFileBrowser();
+
   @override
-  FileBrowser openFileBrowser() => FakeFileBrowser();
+  FileBrowser openFileBrowser() => files;
 }
 
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
@@ -339,6 +345,206 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  group("Files' menus", () {
+    SidebarFileActions actions(WidgetTester tester) => tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .fileActions!;
+    Future<void> end(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    Future<void> pick(WidgetTester tester, String path) async {
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenFile(theirs, path);
+      await _settle(tester);
+    }
+
+    List<String> open(WidgetTester tester) =>
+        _sessions(tester).sessions.single.openFiles;
+
+    /// An edit not saved, in the editor of the tab opened last.
+    void type(WidgetTester tester) =>
+        tester
+                .widgetList<CodeEditor>(
+                  find.byType(CodeEditor, skipOffstage: false),
+                )
+                .last
+                .controller!
+                .text =
+            'typed';
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    setUp(() => SharedPreferences.setMockInitialValues(_prefs(active: work)));
+    // The shared one waits on work of the first test that read it, which a
+    // later test's clock never runs: an editor would stay at loading.
+    setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
+
+    testWidgets('open a terminal in a folder, and type a path at the shell '
+        'showing', (tester) async {
+      final shell = _Shell();
+      await _start(tester, shell);
+      actions(tester).openTerminal(theirs, "/srv/my app");
+      await _settle(tester);
+      expect(shell.sent, contains("cd '/srv/my app'\n"));
+      final first = _sessions(tester).sessions.single;
+
+      actions(tester).openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, hasLength(2));
+
+      // The one showing, not the newest.
+      _sessions(tester).select(first.id);
+      await _settle(tester);
+      shell.sent.clear();
+      actions(tester).typePath(theirs, "/srv/it's");
+      await _settle(tester);
+      expect(shell.sent.join(), contains("'/srv/it'\\''s' "));
+      expect(_sessions(tester).activeId, first.id);
+      expect(_sessions(tester).sessions, hasLength(2));
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('type a path at a new shell where the host has none', (
+      tester,
+    ) async {
+      final shell = _Shell();
+      await _start(tester, shell);
+      actions(tester).typePath(theirs, '/srv/api');
+      await _settle(tester);
+      expect(shell.sent, contains('/srv/api '));
+      expect(find.byType(TerminalView), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('type nothing that holds a control character', (tester) async {
+      final shell = _Shell();
+      await _start(tester, shell);
+      for (final ask in [
+        () => actions(tester).typePath(theirs, '/x\u0015rm'),
+        () => actions(tester).openTerminal(theirs, '/x\u0015rm'),
+      ]) {
+        ask();
+        await _settle(tester);
+        expect(find.textContaining('control character'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+      }
+      expect(shell.sent, isEmpty);
+      expect(_sessions(tester).sessions, isEmpty);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('show an HTML file in a web tab', (tester) async {
+      WebViewPlatform.instance = FakeWebViewPlatform();
+      await _start(tester, _FilesShell());
+      actions(tester).openHtml(theirs, '/home/me/dev/index.html');
+      await _settle(tester);
+      final session = _sessions(tester).sessions.single;
+      expect(session.webTabs.single.htmlPath, '/home/me/dev/index.html');
+
+      // Its file gone, it closes; another folder's going leaves it.
+      actions(tester).removed(theirs, '/home/me/de');
+      await _settle(tester);
+      expect(session.webTabs, hasLength(1));
+      actions(tester).removed(theirs, '/home/me/dev');
+      await _settle(tester);
+      expect(session.webTabs, isEmpty);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('close the tabs of what is deleted, and keep one with unsaved '
+        'edits', (tester) async {
+      await _start(tester, _FilesShell());
+      await pick(tester, '/home/me/dev/main.dart');
+      await pick(tester, '/home/me/notes.txt');
+
+      // A name that only begins alike is another folder's.
+      actions(tester).removed(theirs, '/home/me/de');
+      await _settle(tester);
+      expect(open(tester), hasLength(2));
+
+      type(tester);
+      await _settle(tester);
+      actions(tester).removed(theirs, '/home/me');
+      await _settle(tester);
+      expect(open(tester), ['/home/me/notes.txt']);
+      expect(
+        find.text('Left open with unsaved edits: notes.txt'),
+        findsOneWidget,
+      );
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('follow a rename, keeping the tab showing where it is', (
+      tester,
+    ) async {
+      final shell = _FilesShell();
+      // What the host has once each rename is made.
+      for (final path in ['/home/me/lib/main.dart', '/home/me/a.txt']) {
+        shell.files.contents[path] = 'there\n';
+      }
+      await _start(tester, shell);
+      await pick(tester, '/home/me/dev/main.dart');
+      await pick(tester, '/home/me/notes.txt');
+      FileEditorPage page() =>
+          tester.widget<FileEditorPage>(find.byType(FileEditorPage));
+
+      // A folder, under a tab that is not showing.
+      actions(tester).renamed(theirs, '/home/me/dev', '/home/me/lib');
+      await _settle(tester);
+      expect(open(tester), ['/home/me/lib/main.dart', '/home/me/notes.txt']);
+      expect(page().path, '/home/me/notes.txt');
+
+      // The file showing.
+      actions(tester).renamed(theirs, '/home/me/notes.txt', '/home/me/a.txt');
+      await _settle(tester);
+      expect(open(tester), ['/home/me/lib/main.dart', '/home/me/a.txt']);
+      expect(page().path, '/home/me/a.txt');
+
+      // Onto a name already open: one tab, not two.
+      actions(tester)
+          .renamed(theirs, '/home/me/a.txt', '/home/me/lib/main.dart');
+      await _settle(tester);
+      expect(open(tester), ['/home/me/lib/main.dart']);
+      expect(page().path, '/home/me/lib/main.dart');
+
+      // With unsaved edits it keeps the name it was read under.
+      type(tester);
+      await _settle(tester);
+      actions(tester).renamed(theirs, '/home/me/lib', '/home/me/src');
+      await _settle(tester);
+      expect(open(tester), ['/home/me/lib/main.dart']);
+      expect(
+        find.text('Left open with unsaved edits: main.dart'),
+        findsOneWidget,
+      );
+      await end(tester);
+    }, variant: mac);
+    testWidgets('show an HTML file outside, where there is no web view', (
+      tester,
+    ) async {
+      await _start(tester, _FilesShell());
+      await pick(tester, '/home/me/notes.txt');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (_) async => true,
+      );
+      await tester.runAsync(() async {
+        actions(tester).openHtml(theirs, '/home/me/index.html');
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await _settle(tester);
+      expect(find.textContaining('is shown in your browser'), findsOneWidget);
+      await tester.tap(find.text('DONE'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 500)),
+      );
+      await _settle(tester);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
 
   testWidgets('a file picked in the sidebar connects the tab brought back from '
       'an earlier run', (tester) async {

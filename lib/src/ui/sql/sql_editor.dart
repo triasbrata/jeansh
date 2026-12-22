@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import 'sql_export_dialog.dart';
 import '../text_size.dart';
 import '../toast.dart';
 import '../tui.dart';
+import '../v2/sidebar_row.dart' show SidebarSpinner;
 
 /// One statement's outcome, shown as a result tab.
 class _Ran {
@@ -44,6 +46,8 @@ class SqlEditor extends StatefulWidget {
     this.history,
     this.favorites,
     this.initialText = '',
+    this.page = false,
+    this.onText,
   });
 
   final SqlEngine engine;
@@ -55,6 +59,13 @@ class SqlEditor extends StatefulWidget {
   /// Named queries, kept on this device for the connection.
   final FavoriteQueries? favorites;
   final String initialText;
+
+  /// A query tab's layout: numbered lines and Run alone, the result under
+  /// them. What else the box can do, the tab asks of [SqlEditorState].
+  final bool page;
+
+  /// Told the box's text each time it changes.
+  final ValueChanged<String>? onText;
 
   @override
   State<SqlEditor> createState() => SqlEditorState();
@@ -68,6 +79,18 @@ class SqlEditorState extends State<SqlEditor> {
   var _ran = <_Ran>[];
   var _tab = 0;
   var _running = false;
+
+  /// What the last run sent, from what text: run again by the refresh.
+  var _sent = (texts: const <String>[], script: '');
+
+  /// The line of the box an error points at, until the text changes, and
+  /// what the card says of it, which stays with the result.
+  int? _errorLine;
+  String? _errorAt;
+
+  late var _seen = widget.initialText;
+
+  String get text => _text.text;
 
   /// Table name → its schema, and the columns read so far for each.
   final _schemaOf = <String, String>{};
@@ -149,6 +172,12 @@ class SqlEditorState extends State<SqlEditor> {
   }
 
   void _onChange() {
+    if (_text.text != _seen) {
+      _seen = _text.text;
+      // The numbers beside the box follow its lines.
+      if (widget.page) setState(() => _errorLine = null);
+      widget.onText?.call(_seen);
+    }
     final next = _suggest();
     if (next.join('\n') != _hints.join('\n')) setState(() => _hints = next);
   }
@@ -184,6 +213,16 @@ class SqlEditorState extends State<SqlEditor> {
       showToast(context, 'Nothing to run', type: TuiToastType.warning);
       return;
     }
+    await _execute(texts, script);
+  }
+
+  /// Sends the last run's statements again.
+  Future<void> rerun() async {
+    if (_running || _sent.texts.isEmpty) return;
+    await _execute(_sent.texts, _sent.script);
+  }
+
+  Future<void> _execute(List<String> texts, String script) async {
     appLog.add('action database run ${widget.engine.dialect.name}');
     final gate = widget.gate;
     // MySQL and MariaDB commit each DDL statement by themselves. Where the
@@ -222,10 +261,13 @@ class SqlEditorState extends State<SqlEditor> {
         return;
       }
     }
+    _sent = (texts: texts, script: script);
     setState(() {
       _running = true;
       _ran = [];
       _tab = 0;
+      _errorLine = null;
+      _errorAt = null;
     });
     final done = <_Ran>[];
     for (final t in texts) {
@@ -263,6 +305,13 @@ class SqlEditorState extends State<SqlEditor> {
     final range = ran.range;
     final at = script.indexOf(t);
     if (range == null || at < 0) return;
+    if (script != _text.text) return;
+    final line =
+        '\n'.allMatches(script.substring(0, at + range.start)).length + 1;
+    setState(() {
+      _errorLine = line;
+      _errorAt = 'LINE $line: ${script.split('\n')[line - 1]}';
+    });
     _text.selection = TextSelection(
       baseOffset: at + range.start,
       extentOffset: at + range.end,
@@ -293,7 +342,7 @@ class SqlEditorState extends State<SqlEditor> {
     if (widget.engine.canCancel) await widget.engine.cancel();
   }
 
-  Future<void> _history() async {
+  Future<void> history() async {
     final h = widget.history;
     if (h == null) return;
     final all = await h.entries(connectionId: widget.connectionId);
@@ -372,6 +421,22 @@ class SqlEditorState extends State<SqlEditor> {
     await run(all: true);
   }
 
+  /// Writes out the result on screen, when it has rows.
+  Future<void> export() async {
+    final ran = _ran.isEmpty ? null : _ran[_tab.clamp(0, _ran.length - 1)];
+    final set = ran?.set;
+    if (ran == null || set == null || set.columns.isEmpty) {
+      showToast(context, 'No result to export', type: TuiToastType.warning);
+      return;
+    }
+    await exportResult(
+      context,
+      widget.engine.dialect,
+      set,
+      table: singleTableOf(ran.sql),
+    );
+  }
+
   /// A result row whole, one `column: value` a line, with Copy.
   void _showRow(SqlResultSet set, int index) {
     final text = [
@@ -440,101 +505,288 @@ class SqlEditorState extends State<SqlEditor> {
           if (_hints.isNotEmpty) accept(_hints.first);
         },
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: TextField(
-              key: const ValueKey('sql-box'),
-              controller: _text,
-              focusNode: _focus,
-              style: mono,
-              minLines: 4,
-              maxLines: 10,
-              autocorrect: false,
-              enableSuggestions: false,
-              keyboardType: TextInputType.multiline,
-              decoration: const InputDecoration(
-                hintText: 'SELECT …',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          if (_hints.isNotEmpty)
-            SizedBox(
-              height: 36,
-              child: ListView(
-                key: const ValueKey('hints'),
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: [
-                  for (final h in _hints)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: TuiButton(
-                        key: ValueKey('hint-$h'),
-                        label: h,
-                        logName: 'Complete',
-                        variant: TuiButtonVariant.ghost,
-                        onPressed: () => accept(h),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+      child: widget.page
+          ? _pageLayout(p, mono)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TuiButton(
-                  label: 'Run',
-                  prefix: '▶',
-                  logName: 'Run',
-                  onPressed: _running ? null : run,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                  child: TextField(
+                    key: const ValueKey('sql-box'),
+                    controller: _text,
+                    focusNode: _focus,
+                    style: mono,
+                    minLines: 4,
+                    maxLines: 10,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.multiline,
+                    decoration: const InputDecoration(
+                      hintText: 'SELECT …',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
                 ),
-                TuiButton(
-                  label: 'Run all',
-                  logName: 'Run all',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: _running ? null : () => run(all: true),
+                if (_hints.isNotEmpty) _hintRow(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TuiButton(
+                        label: 'Run',
+                        prefix: '▶',
+                        logName: 'Run',
+                        onPressed: _running ? null : run,
+                      ),
+                      TuiButton(
+                        label: 'Run all',
+                        logName: 'Run all',
+                        variant: TuiButtonVariant.ghost,
+                        onPressed: _running ? null : () => run(all: true),
+                      ),
+                      if (_running && widget.engine.canCancel)
+                        TuiButton(
+                          label: 'Cancel',
+                          logName: 'Cancel run',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: cancel,
+                        ),
+                      if (widget.favorites != null) ...[
+                        TuiButton(
+                          label: 'Save',
+                          prefix: '★',
+                          logName: 'Save favorite',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: _saveFavorite,
+                        ),
+                        TuiButton(
+                          label: 'Favorites',
+                          logName: 'Favorites',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: _favorites,
+                        ),
+                      ],
+                      if (widget.history != null)
+                        TuiButton(
+                          label: 'History',
+                          logName: 'History',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: history,
+                        ),
+                    ],
+                  ),
                 ),
-                if (_running && widget.engine.canCancel)
-                  TuiButton(
-                    label: 'Cancel',
-                    logName: 'Cancel run',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: cancel,
-                  ),
-                if (widget.favorites != null) ...[
-                  TuiButton(
-                    label: 'Save',
-                    prefix: '★',
-                    logName: 'Save favorite',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: _saveFavorite,
-                  ),
-                  TuiButton(
-                    label: 'Favorites',
-                    logName: 'Favorites',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: _favorites,
-                  ),
-                ],
-                if (widget.history != null)
-                  TuiButton(
-                    label: 'History',
-                    logName: 'History',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: _history,
-                  ),
+                Expanded(child: _results(p, mono)),
               ],
             ),
+    );
+  }
+
+  /// The server's refusal, with the line of the box it names.
+  Widget _errorCard(_Ran r, String error, TermulPalette p, TextStyle mono) {
+    final [first, ...rest] = error.split('\n');
+    final more = [
+      ?_errorAt,
+      for (final l in rest)
+        if (!l.startsWith('Position: ')) l,
+    ];
+    return Align(
+      alignment: Alignment.topCenter,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+        child: Container(
+          key: const ValueKey('sql-error'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: p.red.withValues(alpha: 0.14),
+            border: Border.all(color: p.red),
+            borderRadius: BorderRadius.circular(8),
           ),
-          Expanded(child: _results(p, mono)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 16, color: p.red),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      first.startsWith(RegExp('[A-Z]{5,}:'))
+                          ? first
+                          : 'ERROR: $first',
+                      style: mono.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    if (more.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        more.join('\n'),
+                        style: mono.copyWith(fontSize: 12, color: p.muted),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _hintRow() => SizedBox(
+    height: 36,
+    child: ListView(
+      key: const ValueKey('hints'),
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      children: [
+        for (final h in _hints)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: TuiButton(
+              key: ValueKey('hint-$h'),
+              label: h,
+              logName: 'Complete',
+              variant: TuiButtonVariant.ghost,
+              onPressed: () => accept(h),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _pageLayout(TermulPalette p, TextStyle mono) => LayoutBuilder(
+    builder: (context, box) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: box.maxHeight * 0.45),
+          child: _numbered(context, p, mono),
+        ),
+        if (_hints.isNotEmpty) _hintRow(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+          child: Row(
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 96),
+                child: TuiButton(
+                  label: _running ? 'Running…' : 'Run',
+                  logName: 'Run',
+                  leading: _running
+                      ? SidebarSpinner(size: 13, color: p.bg)
+                      : null,
+                  // Filled while it runs, and a second press does nothing.
+                  onPressed: run,
+                ),
+              ),
+              if (_running && widget.engine.canCancel) ...[
+                const SizedBox(width: 8),
+                TuiButton(
+                  label: 'Cancel',
+                  logName: 'Cancel run',
+                  variant: TuiButtonVariant.ghost,
+                  onPressed: cancel,
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(child: _results(p, mono)),
+      ],
+    ),
+  );
+
+  /// The box with its lines numbered, none of them wrapped, and the one an
+  /// error points at marked.
+  Widget _numbered(BuildContext context, TermulPalette p, TextStyle mono) {
+    const tall = 2.0;
+    final strut = StrutStyle.fromTextStyle(
+      mono,
+      height: tall,
+      forceStrutHeight: true,
+    );
+    final line = MediaQuery.textScalerOf(context).scale(mono.fontSize!) * tall;
+    final lines = '\n'.allMatches(_text.text).length + 1;
+    final wrong = _errorLine;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Stack(
+        children: [
+          if (wrong != null)
+            Positioned(
+              key: const ValueKey('sql-error-line'),
+              top: (wrong - 1) * line,
+              left: 4,
+              right: 4,
+              height: line,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: p.red.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 64,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 24),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        for (var n = 1; n <= lines; n++)
+                          TextSpan(
+                            text: n == lines ? '$n' : '$n\n',
+                            style: n == wrong ? TextStyle(color: p.red) : null,
+                          ),
+                      ],
+                    ),
+                    key: const ValueKey('sql-lines'),
+                    style: mono.copyWith(color: p.dim, height: tall),
+                    strutStyle: strut,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, room) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(right: 24),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: math.max(0, room.maxWidth - 24),
+                      ),
+                      child: IntrinsicWidth(
+                        child: TextField(
+                          key: const ValueKey('sql-box'),
+                          controller: _text,
+                          focusNode: _focus,
+                          style: mono.copyWith(height: tall),
+                          strutStyle: strut,
+                          maxLines: null,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.multiline,
+                          decoration: const InputDecoration.collapsed(
+                            hintText: 'SELECT …',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -569,6 +821,7 @@ class SqlEditorState extends State<SqlEditor> {
 
   Widget _one(_Ran r, TermulPalette p, TextStyle mono) {
     final error = r.error;
+    if (error != null && widget.page) return _errorCard(r, error, p, mono);
     if (error != null) {
       final range = r.range;
       final line = range == null
@@ -590,36 +843,62 @@ class SqlEditorState extends State<SqlEditor> {
       fontSize: 12,
       color: p.muted,
     );
-    final head = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '${set.columns.isEmpty ? set.note : '${set.rows.length} row${set.rows.length == 1 ? '' : 's'}'}'
-              '${set.truncated ? ' (first ${set.rows.length} shown)' : ''}'
-              ' · ${r.ms} ms',
-              key: const ValueKey('sql-note'),
-              style: note,
-            ),
-          ),
-          if (set.columns.isNotEmpty)
-            TuiButton(
-              label: 'Export',
-              logName: 'Export',
-              variant: TuiButtonVariant.ghost,
-              onPressed: () => unawaited(
-                exportResult(
-                  context,
-                  widget.engine.dialect,
-                  set,
-                  table: singleTableOf(r.sql),
+    final rows =
+        '${set.columns.isEmpty ? set.note : '${set.rows.length} row${set.rows.length == 1 ? '' : 's'}'}'
+        '${set.truncated ? ' (first ${set.rows.length} shown)' : ''}'
+        ' · ${r.ms} ms';
+    final head = widget.page
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 6),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    rows,
+                    key: const ValueKey('sql-note'),
+                    style: note,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 24),
+                IconButton(
+                  tooltip: 'Run again',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 15,
+                  color: p.muted,
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _running ? null : rerun,
+                ),
+              ],
             ),
-        ],
-      ),
-    );
+          )
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    rows,
+                    key: const ValueKey('sql-note'),
+                    style: note,
+                  ),
+                ),
+                if (set.columns.isNotEmpty)
+                  TuiButton(
+                    label: 'Export',
+                    logName: 'Export',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: () => unawaited(
+                      exportResult(
+                        context,
+                        widget.engine.dialect,
+                        set,
+                        table: singleTableOf(r.sql),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
     if (set.columns.isEmpty) {
       return Align(alignment: Alignment.topLeft, child: head);
     }
@@ -683,6 +962,18 @@ class SqlEditorState extends State<SqlEditor> {
     );
   }
 }
+
+/// A name for [sql], asked before it is kept: null when the user gave up.
+/// [taken] are the names the connection has.
+Future<String?> askFavoriteName(
+  BuildContext context, {
+  required String sql,
+  required List<String> taken,
+}) => showDialog<String>(
+  context: context,
+  builder: (context) =>
+      _FavoriteNameDialog(title: 'Save query', sql: sql, taken: taken),
+);
 
 class _HistoryDialog extends StatefulWidget {
   const _HistoryDialog(this.entries, {this.onFavorite});
