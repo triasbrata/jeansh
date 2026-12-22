@@ -37,6 +37,7 @@ class SidebarRow extends StatelessWidget {
     this.badge,
     this.mark,
     this.markColor,
+    this.trailing,
     this.subtitle,
     this.selected = false,
     this.bold = false,
@@ -63,6 +64,11 @@ class SidebarRow extends StatelessWidget {
   /// A letter at the right edge, such as git's `M`.
   final String? mark;
   final Color? markColor;
+
+  /// A control at the right end, such as a ✕ that closes what the row names.
+  /// A tap on it is its own and does not run [onTap]. The caller keeps it
+  /// within [minHeight], or the row grows.
+  final Widget? trailing;
 
   /// A second line, under the label.
   final Widget? subtitle;
@@ -205,6 +211,10 @@ class SidebarRow extends StatelessWidget {
                         color: markColor,
                       ),
                     ),
+                  ],
+                  if (trailing != null) ...[
+                    const SizedBox(width: 6),
+                    trailing!,
                   ],
                 ],
               ),
