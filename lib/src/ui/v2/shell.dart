@@ -362,6 +362,19 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
+  /// A terminal's Git button: the Git mode, when what it shows is that
+  /// terminal's host. The host picked in the sidebar is never switched.
+  bool _showGit(String hostId) {
+    final home = widget.home;
+    if (!_beside || home.host?.id != hostId || home.project == null) {
+      return false;
+    }
+    _show(SidebarMode.git);
+    // The sidebar's connection is its own, and may not be up yet.
+    if (!home.connected) unawaited(home.ensureConnected(context));
+    return true;
+  }
+
   bool _palette() {
     // Asked again before it is up, it is still the one palette.
     if (!_paletteOpen) unawaited(_openPalette());
@@ -699,7 +712,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     context: context,
                     removeTop: phone,
                     removeBottom: bar,
-                    child: ShellScope(beside: beside, child: widget.child),
+                    child: ShellScope(
+                      beside: beside,
+                      showGit: _showGit,
+                      child: widget.child,
+                    ),
                   ),
                 ),
               ),

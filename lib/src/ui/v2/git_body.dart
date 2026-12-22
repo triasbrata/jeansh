@@ -106,6 +106,7 @@ class GitModeBody extends SidebarModeBody {
       title: name,
       hostName: host.displayName,
       connected: store.connected,
+      connecting: store.connecting,
       onRetry: () async {
         if (context.mounted) await store.ensureConnected(context);
       },
