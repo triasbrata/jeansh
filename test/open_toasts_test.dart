@@ -169,7 +169,7 @@ void main() {
     _quietPlatform(tester);
     final box = _Box('left alone');
     await _start(tester, over: box);
-    await tester.tap(find.byTooltip('Home'));
+    await tester.tap(find.byTooltip('Hosts').first);
     await tester.pump();
     await tester.tap(find.text('e2e@127.0.0.1:1'));
     // The install's answer, as a toast, and the secret that went on stdin.
@@ -195,7 +195,7 @@ void main() {
     _quietPlatform(tester);
     final box = _Box('installed');
     await _start(tester, over: box);
-    await tester.tap(find.byTooltip('Home'));
+    await tester.tap(find.byTooltip('Hosts').first);
     await tester.pump();
     await tester.tap(find.text('e2e@127.0.0.1:1'));
     await _settle(tester);

@@ -29,6 +29,7 @@ import 'git_body.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'palette.dart';
+import 'phone_chrome.dart';
 import 'profile_bar.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
@@ -154,6 +155,22 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   bool _paletteOpen = false;
 
+  /// On a phone, the tabs cover the mode screen. They do from the start: the
+  /// first thing there is to do is to pick a host.
+  bool _tabsShown = true;
+
+  /// The window was wide at the last look.
+  bool _wasBeside = false;
+
+  /// The tab showing at the last look, '' for Hosts, the tabs open then, and
+  /// the one that came over a mode screen: closing that one goes back to the
+  /// screen.
+  String _seen = '';
+  Set<String> _known = {};
+  String? _revealed;
+  bool _looking = false;
+  bool _asked = false;
+
   late final Map<SidebarMode, SidebarModeBody> _bodies = {
     for (final mode in SidebarMode.values)
       if (mode != SidebarMode.home)
@@ -201,6 +218,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     super.initState();
     widget.controller?._state = this;
     profileStore.addListener(_loadHosts);
+    widget.sessions.addListener(_follow);
+    widget.sessions.askedAgain.addListener(_askedAgain);
+    _seen = _activeTab();
+    _known = {for (final tab in shellTabs(widget.sessions)) tab.id};
     widget.repository.changes.addListener(_loadHosts);
     _loadHosts();
     _loadCollapsed();
@@ -214,11 +235,75 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       settingsTabHosts[navigator] = null;
     }
     profileStore.removeListener(_loadHosts);
+    widget.sessions.removeListener(_follow);
+    widget.sessions.askedAgain.removeListener(_askedAgain);
     widget.repository.changes.removeListener(_loadHosts);
     for (final body in _bodies.values) {
       body.dispose();
     }
     super.dispose();
+  }
+
+  String _activeTab() =>
+      shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull?.id ??
+      '';
+
+  /// The strip changed. It is looked at once the change is whole: a close
+  /// takes its tab away first and shows the next one after, and only the two
+  /// together say that nothing new was asked for.
+  void _follow() {
+    if (_looking) return;
+    _looking = true;
+    scheduleMicrotask(_look);
+  }
+
+  /// The tab already showing was asked for.
+  void _askedAgain() {
+    _asked = true;
+    _follow();
+  }
+
+  /// Another tab shows: on a phone it comes over the mode screen, unless
+  /// only because the one before it closed.
+  void _look() {
+    final asked = _asked;
+    _asked = _looking = false;
+    if (!mounted) return;
+    final now = _activeTab();
+    final before = _seen;
+    if (now == before && !asked) return;
+    final open = {for (final tab in shellTabs(widget.sessions)) tab.id};
+    final known = _known;
+    _known = open;
+    final closed = before.isNotEmpty && !open.contains(before);
+    setState(() {
+      _seen = now;
+      if (!closed) {
+        // A file opened on the connection just made for it: the file is
+        // what the screen showed.
+        if (before == _revealed && !known.contains(now)) _revealed = now;
+        _uncover();
+      } else if (before == _revealed) {
+        _tabsShown = false;
+        _revealed = null;
+      }
+    });
+  }
+
+  void _uncover() {
+    if (_tabsShown) return;
+    _tabsShown = true;
+    _revealed = _seen.isEmpty ? null : _seen;
+  }
+
+  /// Android's back over a tab: to the mode screen. A file and Settings
+  /// answer it themselves, closing what they hold.
+  void _back(bool popped, Object? _) {
+    if (popped) return;
+    final kind = widget.sessions.activeKind;
+    final file = widget.sessions.activeId != null && kind == TabKind.file;
+    if (file || widget.sessions.activePage == AppPage.settings) return;
+    setState(() => _tabsShown = false);
   }
 
   Future<void> _loadHosts() async {
@@ -264,12 +349,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
   void _show(SidebarMode mode) {
-    setState(() => _mode = mode);
-    if (_railed) _setCollapsed(false);
+    setState(() {
+      _mode = mode;
+      _tabsShown = false;
+    });
+    if (_beside && _railed) _setCollapsed(false);
   }
 
   bool _searchFiles() {
-    if (!_beside) return false;
     _show(SidebarMode.files);
     _bodies[SidebarMode.files]!.search();
     return true;
@@ -289,7 +376,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   bool _palette() {
-    if (!_beside) return false;
     // Asked again before it is up, it is still the one palette.
     if (!_paletteOpen) unawaited(_openPalette());
     return true;
@@ -527,11 +613,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final update = updateAvailable.value;
     if (update == null) return checkForUpdates(context);
     final box = icon.findRenderObject()! as RenderBox;
-    await showUpdatePopover(
-      context,
-      update,
-      at: box.localToGlobal(Offset.zero),
-    );
+    var at = box.localToGlobal(Offset.zero);
+    // A card under a header starts below it, not over it.
+    if (at.dy < MediaQuery.sizeOf(context).height / 2) {
+      at += Offset(0, box.size.height);
+    }
+    await showUpdatePopover(context, update, at: at);
   }
 
   @override
@@ -541,6 +628,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       builder: (context, box) {
         final beside = _beside = box.maxWidth >= V2Shell.narrowBelow;
         _roomy = box.maxWidth >= V2Shell.roomyFrom;
+        // A window made narrow keeps what the user was looking at.
+        if (_wasBeside && !beside) _tabsShown = true;
+        _wasBeside = beside;
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there.
         final inset = beside && !drawsWindowButtons;
@@ -567,18 +657,22 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   ),
                   child: ClipRRect(
                     borderRadius: radius,
-                    child: ShellScope(
-                      beside: beside,
-                      showGit: _showGit,
-                      child: widget.child,
-                    ),
+                    child: _panel(context, beside),
                   ),
                 ),
               ),
             ),
           ],
         );
-        final shell = Material(color: p.sidebar, child: row);
+        final shell = Material(
+          color: p.sidebar,
+          child: PopScope(
+            // Hosts is where back leaves the app, as ever.
+            canPop: beside || !_tabsShown || _activeTab().isEmpty,
+            onPopInvokedWithResult: _back,
+            child: row,
+          ),
+        );
         // The sidebar and the strip are the title bar's own.
         return beside && drawsInTitleBar
             ? MediaQuery.removePadding(
@@ -590,6 +684,119 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       },
     );
   }
+
+  /// The tabs, and on a phone the header over them, the mode screen in their
+  /// place and the mode bar under it. The tabs stay at the same place in the
+  /// tree at every width, so their shells live through a resize.
+  Widget _panel(BuildContext context, bool beside) {
+    final phone = !beside;
+    final shown = beside || _tabsShown;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    // Over a tab the screen is all its own; Hosts and the modes have the bar.
+    final bar = phone && keyboard == 0 && (!shown || _activeTab().isEmpty);
+    return Column(
+      children: [
+        if (phone) _header(context) else const SizedBox.shrink(),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Visibility, not Offstage alone: a page asks it whether it is
+              // on screen.
+              Visibility(
+                visible: shown,
+                maintainState: true,
+                child: ExcludeFocus(
+                  excluding: !shown,
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: phone,
+                    removeBottom: bar,
+                    child: ShellScope(
+                      beside: beside,
+                      showGit: _showGit,
+                      child: widget.child,
+                    ),
+                  ),
+                ),
+              ),
+              if (!shown)
+                ColoredBox(
+                  color: TermulThemeData.of(context).palette.sidebar,
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: true,
+                    removeBottom: bar,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(10, 0, 10, keyboard),
+                      child: ShellScope(
+                        beside: false,
+                        child: Builder(
+                          builder: (context) => _modeBody(context, phone: true),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (bar)
+          // Over Hosts none of the four is the screen.
+          PhoneModeBar(mode: shown ? null : _mode, onMode: _show)
+        else
+          const SizedBox.shrink(),
+      ],
+    );
+  }
+
+  Widget _header(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
+    builder: (context, _) {
+      final where = _where();
+      return PhoneHeader(
+        tabs: shellTabs(widget.sessions).length + 1,
+        // Workspace and project say enough beside the profile's avatar.
+        field: Breadcrumb(
+          colour: null,
+          crumbs: [if (where.length < 2) profileStore.active.name, ...where],
+          focused: _paletteOpen,
+          onTap: _palette,
+        ),
+        onProfiles: (avatar) => unawaited(
+          showProfileSheet(
+            context,
+            waiting: widget.home.waiting,
+            onDelete: widget.onDeleteProfile,
+            onUpdates: () => unawaited(_update(avatar)),
+            onSettings: _settings,
+          ),
+        ),
+        // The tabs are listed in Home.
+        onTabs: () => _show(SidebarMode.home),
+      );
+    },
+  );
+
+  Widget _modeBody(BuildContext context, {bool phone = false}) =>
+      _mode == SidebarMode.home
+      ? ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.sessions,
+            profileStore,
+            widget.home,
+          ]),
+          builder: (context, _) => HomeMode(
+            sessions: widget.sessions,
+            tabs: widget.tabs,
+            store: widget.home,
+            onOpenAgent: widget.onOpenAgent,
+            noHosts: _hosts?.isEmpty ?? false,
+            onAddHost: _addHost,
+            listShells: phone,
+          ),
+        )
+      : _bodies[_mode]!.build(context);
 
   /// The band beside the Mac's window buttons: it moves the window.
   Widget _band({required Widget child}) => SizedBox(
@@ -689,23 +896,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   );
 
   Widget _sidebar(BuildContext context) {
-    final body = _mode == SidebarMode.home
-        ? ListenableBuilder(
-            listenable: Listenable.merge([
-              widget.sessions,
-              profileStore,
-              widget.home,
-            ]),
-            builder: (context, _) => HomeMode(
-              sessions: widget.sessions,
-              tabs: widget.tabs,
-              store: widget.home,
-              onOpenAgent: widget.onOpenAgent,
-              noHosts: _hosts?.isEmpty ?? false,
-              onAddHost: _addHost,
-            ),
-          )
-        : _bodies[_mode]!.build(context);
+    final body = _modeBody(context);
     return SizedBox(
       width: V2Shell.width,
       child: Column(
@@ -871,7 +1062,9 @@ class Breadcrumb extends StatelessWidget {
   /// Its palette is open: the field wears a focus ring.
   final bool focused;
 
-  final ProfileColour colour;
+  /// Null on a phone, whose avatar says the profile; the field ends in a
+  /// search mark there.
+  final ProfileColour? colour;
   final List<String> crumbs;
   final VoidCallback onTap;
 
@@ -917,8 +1110,10 @@ class Breadcrumb extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  ProfileDot(colour),
-                  const SizedBox(width: 8),
+                  if (colour case final colour?) ...[
+                    ProfileDot(colour),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, room) {
@@ -958,6 +1153,10 @@ class Breadcrumb extends StatelessWidget {
                       },
                     ),
                   ),
+                  if (colour == null) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.search, size: 16, color: p.dim),
+                  ],
                 ],
               ),
             ),

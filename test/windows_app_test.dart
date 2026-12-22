@@ -601,7 +601,7 @@ void main() {
       final shell = _Shell(signIn: Completer());
       await _start(tester, shell);
 
-      await tester.tap(find.byTooltip('Home'));
+      await tester.tap(find.byTooltip('Hosts').first);
       await tester.pump();
       await tester.tap(
         find.descendant(

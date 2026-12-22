@@ -28,6 +28,16 @@ class ShellScope extends InheritedWidget {
   static bool besideSidebar(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside ?? false;
 
+  /// Under the v2 shell at any width: its bar has a Home of its own, so the
+  /// first tab is Hosts.
+  static bool inside(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>() != null;
+
+  /// On a phone, where a mode's body fills the screen: a body lays itself out
+  /// for a thumb then. False in the sidebar.
+  static bool phone(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside == false;
+
   @override
   bool updateShouldNotify(ShellScope old) => old.beside != beside;
 }

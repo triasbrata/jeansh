@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'termul_theme.dart';
 
 /// A small card over the page, its bottom left corner just above [at] (global
-/// coordinates). Esc or a tap beside it closes it with null.
+/// coordinates), or, for an [at] in the top half, its top left corner just
+/// below it. Esc or a tap beside it closes it with null.
 Future<T?> showTuiPopover<T>(
   BuildContext context, {
   required Offset at,
@@ -18,15 +19,20 @@ Future<T?> showTuiPopover<T>(
   builder: (context) {
     final p = TermulThemeData.of(context).palette;
     final screen = MediaQuery.sizeOf(context);
+    // Above the top half there is no room for a card to stand on.
+    final below = at.dy < screen.height / 2;
     return Stack(
       children: [
         Positioned(
           left: at.dx.clamp(8, screen.width - width - 8),
+          top: below ? at.dy + 8 : null,
           // Never under the keyboard.
-          bottom: (screen.height - at.dy + 8).clamp(
-            MediaQuery.viewInsetsOf(context).bottom + 8,
-            screen.height,
-          ),
+          bottom: below
+              ? null
+              : (screen.height - at.dy + 8).clamp(
+                  MediaQuery.viewInsetsOf(context).bottom + 8,
+                  screen.height,
+                ),
           width: width,
           child: Material(
             color: p.panel,
