@@ -15,13 +15,17 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
+import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_file_browser.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -96,6 +100,42 @@ class _Folders implements FileBrowser {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// A shell that is up at once, with files.
+class _FileShell extends _Shell implements FileBrowseCapable, CommandCapable {
+  _FileShell() : super(null, null);
+
+  @override
+  FileBrowser openFileBrowser() => FakeFileBrowser();
+
+  @override
+  Stream<String> run(String command, {bool pty = false}) =>
+      Stream.value(command);
+}
+
+/// The projects' folders on a host.
+class _Tree extends _Folders {
+  /// Set to have every listing fail, as a connection gone does.
+  bool gone = false;
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async {
+    if (gone) throw const FileBrowserException('gone');
+    final name = switch (path) {
+      '/srv/api' => 'main.go',
+      '/srv/web' => 'app.ts',
+      _ => null,
+    };
+    return [
+      if (name != null)
+        RemoteEntry(
+          name: name,
+          path: '$path/$name',
+          kind: RemoteEntryKind.file,
+        ),
+    ];
+  }
+}
+
 /// A host's side of one connection: jeansh-agent, and a tmux with its
 /// sessions.
 class _Box extends ChangeNotifier {
@@ -105,6 +145,23 @@ class _Box extends ChangeNotifier {
   bool closed = false;
   bool refuses = false;
   bool noNewTerminal = false;
+
+  /// Set to have a search's commands fail, as a connection gone does.
+  bool searchFails = false;
+
+  /// The commands Files mode reads line by line.
+  Stream<String> lines(String command) {
+    if (searchFails) return Stream.error(StateError('gone'));
+    if (command.contains('status --porcelain')) return const Stream.empty();
+    if (command.contains('find . ')) {
+      return Stream.fromIterable(const ['main.go', 'JEND']);
+    }
+    return Stream.fromIterable(
+      command.contains("sh '/srv/api' ")
+          ? const ['./main.go:3:func needle()', 'JEND 1']
+          : const ['JEND 0'],
+    );
+  }
 
   Future<String> run(String command) async {
     if (command.contains('list-sessions')) return tmux.join('\n');
@@ -133,9 +190,11 @@ class _Rig {
   late final repository = HostRepository(secrets);
   final sessions = SessionManager();
   final tabs = TabsShellController();
+  final controller = V2ShellController();
   final boxes = <String, _Box>{'mine': _Box(), 'other': _Box()};
   final connects = <String>[];
   final opened = <({String host, AgentFocus focus})>[];
+  final files = <String>[];
   bool reachable = true;
   bool tmux = true;
   FileBrowser? browser;
@@ -159,6 +218,7 @@ class _Rig {
         device: 'here',
         tmux: tmux,
         browser: browser,
+        commands: box.lines,
       );
     },
   );
@@ -176,6 +236,9 @@ class _Rig {
           onOpenHost: (_) async {},
           onDeleteProfile: (_) async {},
           home: home,
+          controller: controller,
+          onOpenFile: (host, path, {line, highlight}) =>
+              files.add('${host.id} $path $line $highlight'),
           onOpenAgent: (host, focus) =>
               opened.add((host: host.id, focus: focus)),
           child: TabsShell(
@@ -675,12 +738,192 @@ void main() {
     await rig.end(tester);
   });
 
+  group('Files mode', () {
+    Finder inFiles(String label) =>
+        find.descendant(of: find.byType(FilesMode), matching: _row(label));
+
+    /// The sidebar on the shop workspace, connected, in Files mode.
+    Future<_Rig> files(WidgetTester tester, {_Tree? tree}) async {
+      final rig = await _open(
+        tester,
+        before: (rig) {
+          _shop(rig);
+          rig.browser = tree ?? _Tree();
+        },
+      );
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, _named('Files'));
+      return rig;
+    }
+
+    testWidgets('with no host saved, offers to add one', (tester) async {
+      final rig = await _open(tester, hosts: const []);
+      await _tap(tester, _named('Files'));
+      expect(find.text('ADD HOST'), findsOneWidget);
+      expect(find.byType(FilesMode), findsNothing);
+      expect(rig.controller.searchFiles(), isTrue);
+      expect(rig.connects, isEmpty);
+      await _tap(tester, find.text('ADD HOST'));
+      expect(find.byType(FilesMode), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets('with no workspace, offers to make one', (tester) async {
+      final rig = await _open(tester);
+      await _tap(tester, _named('Files'));
+      expect(_row('my box'), findsOneWidget);
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      expect(rig.connects, ['mine']);
+      await rig.end(tester);
+    });
+
+    testWidgets("shows the project's tree, opens a file, and follows the "
+        'project picked in either mode', (tester) async {
+      final rig = await files(tester);
+      expect(_row('shop · my box'), findsOneWidget);
+      await _tap(tester, inFiles('main.go'));
+      expect(rig.files, ['mine /srv/api/main.go null null']);
+
+      // Picked from the header's menu: Home has it too.
+      await _tap(tester, find.text('api').first);
+      await _tap(tester, find.text('web').last);
+      expect(inFiles('app.ts'), findsOneWidget);
+      expect(rig.home.project!.id, 'web');
+
+      // And picked in Home, Files shows it.
+      rig.home.openProject('api');
+      await _settle(tester);
+      expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('marks the file the tab showing holds', (tester) async {
+      final rig = await files(tester);
+      bool marked() => tester.widget<SidebarRow>(inFiles('main.go')).selected;
+      expect(marked(), isFalse);
+      final session = rig.sessions.open(
+        mine,
+        transport: (_, _) => _FileShell(),
+      );
+      await session.connect(secrets: rig.secrets);
+      rig.sessions.openFile(session.id, '/srv/api/main.go');
+      await _settle(tester);
+      expect(marked(), isTrue);
+      // A result's line and word go to the tab's editor, and the next tab
+      // shown drops them.
+      rig.sessions.openFile(
+        session.id,
+        '/srv/api/main.go',
+        line: 3,
+        highlight: 'needle',
+      );
+      await _settle(tester);
+      final page = tester.widget<FileEditorPage>(find.byType(FileEditorPage));
+      expect(page.line, 3);
+      expect(page.highlight, 'needle');
+      rig.sessions.select(session.id);
+      expect(rig.sessions.activeHighlight, isNull);
+      await rig.end(tester);
+    });
+
+    testWidgets('searches every project and opens a result at its line, the '
+        'word marked', (tester) async {
+      final rig = await files(tester);
+      await _tap(tester, _named('Home'));
+      expect(rig.controller.searchFiles(), isTrue);
+      await _settle(tester);
+      expect(find.byType(FilesMode), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(FilesMode),
+          matching: find.byType(TextField),
+        ),
+        'needle',
+      );
+      await _settle(tester);
+      await _tap(tester, inFiles('main.go'));
+      expect(rig.files, ['mine /srv/api/main.go 3 needle']);
+      await rig.end(tester);
+    });
+
+    testWidgets('a connection gone dots the header, and coming back reads '
+        'again', (tester) async {
+      final tree = _Tree();
+      final rig = await files(tester, tree: tree);
+      tree.gone = true;
+      rig.box.drop();
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(find.textContaining('Could not read'), findsOneWidget);
+      expect(tester.widget<SidebarRow>(_row('shop · my box')).mark, '●');
+      expect(find.text('my box is disconnected ·'), findsOneWidget);
+
+      // Retry connects again from here.
+      tree.gone = false;
+      await _tap(tester, _named('Retry'));
+      expect(rig.connects, ['mine', 'mine']);
+      expect(inFiles('main.go'), findsOneWidget);
+      expect(tester.widget<SidebarRow>(_row('shop · my box')).mark, isNull);
+      await rig.end(tester);
+    });
+
+    testWidgets('what went wrong while away is read again once the host is '
+        'back', (tester) async {
+      final tree = _Tree();
+      final rig = await files(tester, tree: tree);
+      tree.gone = true;
+      rig.box.drop();
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Refresh'));
+      tree.gone = false;
+      rig.box.back();
+      await _settle(tester);
+      expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host never reached says so, and Retry connects', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Tree();
+        },
+      );
+      await _tap(tester, _named('Files'));
+      expect(find.textContaining('Could not read'), findsOneWidget);
+      expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
+      await _tap(tester, _named('Retry'));
+      expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('its own search does nothing with no host to search', (
+      tester,
+    ) async {
+      final host = FilesModeBody(
+        store: HomeStore(connect: (_, _) async => null),
+        sessions: SessionManager(),
+        noHosts: () => false,
+        onAddHost: () {},
+        onOpenFile: (_, _, {line, highlight}) {},
+      );
+      expect(host.search(), isFalse);
+      host.dispose();
+      host.store.dispose();
+    });
+  });
+
   group('the connection the app makes', () {
     Future<HomeLink?> connect(
       WidgetTester tester,
       AgentInstall install, {
       bool cancel = false,
       bool signIn = false,
+      bool full = false,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final sessions = SessionManager();
@@ -699,14 +942,15 @@ void main() {
       final made = homeConnect(
         () => sessions,
         InMemorySecretStore(),
-        transport: (_, banner) =>
-            _Shell(cancel || signIn ? Completer<void>() : null, () {
-              if (signIn) {
-                banner(
-                  'To authenticate, visit: https://login.tailscale.com/a/abc',
-                );
-              }
-            }),
+        transport: (_, banner) => full
+            ? _FileShell()
+            : _Shell(cancel || signIn ? Completer<void>() : null, () {
+                if (signIn) {
+                  banner(
+                    'To authenticate, visit: https://login.tailscale.com/a/abc',
+                  );
+                }
+              }),
         ensure: (_, _) async => install,
       )(context, mine);
       await _settle(tester);
@@ -733,6 +977,21 @@ void main() {
       expect(link!.isConnected(), isTrue);
       expect(link.tmux, isTrue);
       expect(link.browser, isNull);
+      expect(link.commands, isNull);
+      link.close();
+      await _settle(tester);
+    });
+
+    testWidgets('reads files and runs commands where the session can', (
+      tester,
+    ) async {
+      final link = await connect(
+        tester,
+        const AgentInstall.installed(path: '/a', version: '1'),
+        full: true,
+      );
+      expect(link!.browser, isA<FakeFileBrowser>());
+      expect(await link.commands!('echo').toList(), ['echo']);
       link.close();
       await _settle(tester);
     });

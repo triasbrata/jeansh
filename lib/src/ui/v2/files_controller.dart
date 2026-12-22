@@ -59,7 +59,9 @@ class FilesModeController extends ChangeNotifier {
   });
 
   final FilesHost host;
-  final String workspaceName;
+
+  /// As the workspace is called now.
+  String workspaceName;
 
   List<AgentProject> _projects;
   String _projectId;

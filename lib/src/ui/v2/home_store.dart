@@ -31,9 +31,13 @@ class HomeLink {
     this.device = '',
     this.tmux = true,
     this.browser,
+    this.commands,
   });
 
   final AgentRun run;
+
+  /// A command whose output is read line by line; null where there is none.
+  final Stream<String> Function(String command)? commands;
 
   /// Tells when [isConnected] may have changed.
   final Listenable changes;
@@ -105,6 +109,7 @@ HomeConnect homeConnect(
     device: agentDeviceName(),
     tmux: !session.agentOnWindows,
     browser: session.canBrowseFiles ? session.fileBrowser : null,
+    commands: session.commands,
   );
 };
 
@@ -303,6 +308,9 @@ class HomeStore extends ChangeNotifier {
 
   _Memo get _memo => _memos.putIfAbsent(host?.id ?? '', _Memo.new);
   _Live? get _here => _live[host?.id];
+
+  /// The connection to [hostId], where the sidebar has one.
+  HomeLink? linkTo(String hostId) => _live[hostId]?.link;
 
   bool get connected => _here?.link.isConnected() ?? false;
   bool get connecting => _connecting.contains(host?.id);

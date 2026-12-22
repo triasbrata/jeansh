@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_focus.dart';
@@ -54,26 +55,13 @@ class HomeMode extends StatelessWidget {
       padding: const EdgeInsets.only(top: 8),
       children: [
         if (noHosts)
-          _Empty(
+          SidebarEmpty(
             title: 'No workspace yet',
             detail: 'Add a host, then create a workspace on it.',
             action: 'Add host',
             onPressed: onAddHost,
           ),
-        if (host != null) ...[
-          _switcher(context, host),
-          if (store.connecting)
-            _Line('Connecting to ${host.displayName}…', color: p.dim)
-          else if (!store.connected && store.known)
-            _Line(
-              '${host.displayName} is disconnected ·',
-              color: p.red,
-              action: 'Reconnect',
-              onAction: () => unawaited(store.ensureConnected(context)),
-            )
-          else if (store.error != null)
-            _Line(store.error!, color: p.red),
-        ],
+        if (host != null) HostHeader(store: store),
         SidebarRow(
           label: 'Hosts',
           icon: Icons.dns_outlined,
@@ -114,76 +102,13 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// `edot · dev-box`: the workspace and its host, and the menu of others.
-  Widget _switcher(BuildContext context, HostProfile host) {
-    final name = store.workspace?.name;
-    return Builder(
-      builder: (row) => SidebarRow(
-        label: name == null ? host.displayName : '$name · ${host.displayName}',
-        icon: Icons.layers_outlined,
-        bold: true,
-        logName: 'Workspace switcher',
-        trailing: IgnorePointer(
-          child: Icon(
-            Icons.keyboard_arrow_down,
-            size: 14,
-            color: TermulThemeData.of(context).palette.dim,
-          ),
-        ),
-        onTap: () {
-          final box = row.findRenderObject()! as RenderBox;
-          unawaited(
-            showActionsAt(
-              context,
-              box.localToGlobal(Offset(0, box.size.height)),
-              _switcherEntries(context, host),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  List<TuiMenuEntry<VoidCallback>> _switcherEntries(
-    BuildContext context,
-    HostProfile host,
-  ) => [
-    if (store.workspaces.isNotEmpty) ...[
-      TuiMenuHeader('Workspaces on ${host.displayName}'),
-      for (final ws in store.workspaces)
-        TuiMenuItem(
-          value: () => store.pickWorkspace(ws.id),
-          label: ws.name,
-          checked: ws.id == store.workspace?.id,
-          logName: 'Pick workspace',
-        ),
-    ],
-    if (store.otherHosts.isNotEmpty) ...[
-      const TuiMenuHeader('Other hosts'),
-      for (final other in store.otherHosts)
-        TuiMenuItem(
-          value: () => unawaited(store.pickHost(context, other.id)),
-          label: other.displayName,
-          leading: const Icon(Icons.dns_outlined, size: 14),
-          logName: 'Pick host',
-        ),
-    ],
-    const TuiMenuDivider(),
-    TuiMenuItem(
-      value: () => unawaited(store.newWorkspace(context)),
-      label: 'New workspace…',
-      leading: const Icon(Icons.add, size: 14),
-      logName: 'New workspace',
-    ),
-  ];
-
   /// The projects, then the open one's agents and terminals; or, with no
   /// workspace to show, the way to make one.
   List<Widget> _workspace(BuildContext context, HostProfile host) {
     final ws = store.workspace;
     if (ws == null) {
       return [
-        _Empty(
+        SidebarEmpty(
           detail: 'A workspace holds projects, agents and terminals.',
           action: 'Create a workspace',
           onPressed: () =>
@@ -414,6 +339,116 @@ class HomeMode extends StatelessWidget {
   }
 }
 
+/// The head of a mode that reads a host: the workspace and its host, the menu
+/// of others, and what the connection is doing.
+class HostHeader extends StatelessWidget {
+  const HostHeader({super.key, required this.store, this.dropped});
+
+  final HomeStore store;
+
+  /// Set where a mode found the connection gone: a red dot on the row.
+  final ValueListenable<bool>? dropped;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final host = store.host!;
+    final dropped = this.dropped;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        dropped == null
+            ? _switcher(context, host)
+            : ValueListenableBuilder(
+                valueListenable: dropped,
+                builder: (context, gone, _) =>
+                    _switcher(context, host, gone: gone),
+              ),
+        if (store.connecting)
+          _Line('Connecting to ${host.displayName}…', color: p.dim)
+        else if (!store.connected && store.known)
+          _Line(
+            '${host.displayName} is disconnected ·',
+            color: p.red,
+            action: 'Reconnect',
+            onAction: () => unawaited(store.ensureConnected(context)),
+          )
+        else if (store.error != null)
+          _Line(store.error!, color: p.red),
+      ],
+    );
+  }
+
+  /// `edot · dev-box`: the workspace and its host, and the menu of others.
+  Widget _switcher(
+    BuildContext context,
+    HostProfile host, {
+    bool gone = false,
+  }) {
+    final name = store.workspace?.name;
+    return Builder(
+      builder: (row) => SidebarRow(
+        label: name == null ? host.displayName : '$name · ${host.displayName}',
+        icon: Icons.layers_outlined,
+        bold: true,
+        logName: 'Workspace switcher',
+        mark: gone ? '●' : null,
+        markColor: TermulThemeData.of(context).palette.red,
+        trailing: IgnorePointer(
+          child: Icon(
+            Icons.keyboard_arrow_down,
+            size: 14,
+            color: TermulThemeData.of(context).palette.dim,
+          ),
+        ),
+        onTap: () {
+          final box = row.findRenderObject()! as RenderBox;
+          unawaited(
+            showActionsAt(
+              context,
+              box.localToGlobal(Offset(0, box.size.height)),
+              _switcherEntries(context, host),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<TuiMenuEntry<VoidCallback>> _switcherEntries(
+    BuildContext context,
+    HostProfile host,
+  ) => [
+    if (store.workspaces.isNotEmpty) ...[
+      TuiMenuHeader('Workspaces on ${host.displayName}'),
+      for (final ws in store.workspaces)
+        TuiMenuItem(
+          value: () => store.pickWorkspace(ws.id),
+          label: ws.name,
+          checked: ws.id == store.workspace?.id,
+          logName: 'Pick workspace',
+        ),
+    ],
+    if (store.otherHosts.isNotEmpty) ...[
+      const TuiMenuHeader('Other hosts'),
+      for (final other in store.otherHosts)
+        TuiMenuItem(
+          value: () => unawaited(store.pickHost(context, other.id)),
+          label: other.displayName,
+          leading: const Icon(Icons.dns_outlined, size: 14),
+          logName: 'Pick host',
+        ),
+    ],
+    const TuiMenuDivider(),
+    TuiMenuItem(
+      value: () => unawaited(store.newWorkspace(context)),
+      label: 'New workspace…',
+      leading: const Icon(Icons.add, size: 14),
+      logName: 'New workspace',
+    ),
+  ];
+}
+
 /// A small control at a row's right end.
 class _Small extends StatelessWidget {
   const _Small({
@@ -562,8 +597,9 @@ class _Line extends StatelessWidget {
   }
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty({
+class SidebarEmpty extends StatelessWidget {
+  const SidebarEmpty({
+    super.key,
     this.title,
     required this.detail,
     required this.action,
