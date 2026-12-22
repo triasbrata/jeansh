@@ -7666,11 +7666,8 @@ touch '${done.path}'
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
-      expect(
-        find.textContaining('flowchart TD'),
-        findsNothing,
-        reason: 'drawn, not shown as text',
-      );
+      expect(find.textContaining('flowchart TD'), findsNothing,
+          reason: 'drawn, not shown as text');
       await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
       await adeWait(
         tester,
@@ -8382,8 +8379,9 @@ touch '${done.path}'
       await _paste(tester);
       await _until(
         tester,
-        () =>
-            RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(_text(view).join()),
+        () => RegExp(
+          r'/tmp/\S*pasted-\d{8}-\d{6}',
+        ).hasMatch(_text(view).join()),
         'the pasted picture\'s path at the prompt',
         timeout: const Duration(seconds: 40),
       );
