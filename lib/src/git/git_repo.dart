@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+
 import '../telemetry/app_log.dart';
 
 /// Runs a command wherever the session runs — over SSH for a saved host, in a
@@ -146,27 +147,44 @@ class GitRepo {
   /// `--porcelain=v1` rather than the human format: it is promised not to
   /// change between git versions, and it says the index and the working tree
   /// in two columns, which is what the two lists on the page are.
+  ///
+  /// `-z`, because without it git writes a name with a space or a byte
+  /// outside ASCII in quotes and escapes, which is not the file's name and
+  /// which no other command takes back.
   Future<List<GitStatusEntry>> status() async {
-    final text = await _git(['status', '--porcelain=v1', '--untracked-files']);
+    final text = await _git([
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files',
+    ]);
     final entries = <GitStatusEntry>[];
-    for (final line in text.split('\n')) {
-      if (line.length < 4) continue;
-      final index = line.substring(0, 1);
-      final worktree = line.substring(1, 2);
-      var path = line.substring(3);
-      // A rename is written `old -> new`; the new name is the one to show and
-      // the one every other command takes.
-      final arrow = path.indexOf(' -> ');
-      if (arrow != -1) path = path.substring(arrow + 4);
+    final records = text.split('\u0000');
+    for (var i = 0; i < records.length; i++) {
+      var record = records[i];
+      // What git says on stderr comes in the same stream, on lines of its
+      // own ahead of the record it landed beside.
+      while (!_record.hasMatch(record) && record.contains('\n')) {
+        record = record.substring(record.indexOf('\n') + 1);
+      }
+      if (!_record.hasMatch(record)) continue;
+      final index = record.substring(0, 1);
+      final worktree = record.substring(1, 2);
       entries.add((
-        path: path,
+        path: record.substring(3),
         staged: GitChange.of(index),
         worktree: GitChange.of(worktree),
       ));
+      // A rename or a copy is followed by the name it came from, which
+      // nothing here shows or takes.
+      if ('RC'.contains(index) || 'RC'.contains(worktree)) i++;
     }
     entries.sort((a, b) => a.path.compareTo(b.path));
     return entries;
   }
+
+  /// The two status letters and the space a record of [status] starts with.
+  static final _record = RegExp(r'^[ MTADRCU?!]{2} .');
 
   /// The diff of one path: what is staged for it, or what is not.
   ///
