@@ -4631,8 +4631,16 @@ touch '${done.path}'
     for (final key in prefs.getKeys().toList()) {
       if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
     }
+    // The dock's terminals are tmux control clients, and a server told to
+    // go while one of them is still leaving can stay behind refusing every
+    // client ("server exited unexpectedly"): so wait for it to be gone, and
+    // end what is left of it, before the next test makes its own.
     await adeSh(
       'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
+      'for i in 1 2 3 4 5 6 7 8; do '
+      'env -u TMUX_TMPDIR tmux ls >/dev/null 2>&1 || break; sleep 0.25; done; '
+      'pkill -x tmux 2>/dev/null; sleep 0.3; '
+      'rm -f /tmp/tmux-\$(id -u)/default; '
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
       'rm -rf $adeHome/.local/share/jeansh $adeHome/.local/state/jeansh '
       '$adeHome/.claude/projects $adeState $adeHome/work $adeHome/other; '
