@@ -448,6 +448,9 @@ void main() {
       final fixture = await _pump(tester);
 
       await _tap(tester, find.text('svc-auth'));
+      // The menu grows open; its last rows take no tap until it has.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
       expect(find.text('svc-order'), findsOneWidget);
       expect(find.text('web-admin'), findsOneWidget);
       await _tap(tester, find.text('svc-order'));
