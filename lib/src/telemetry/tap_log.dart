@@ -27,6 +27,7 @@ String tapWhere(BuildContext context) {
       'SettingsPage' => 'settings',
       'HostsPage' => 'home',
       'FileBrowserPage' => 'files',
+      'FilesMode' => 'files',
       'PortForwardingPage' => 'ports',
       'HostEditPage' => 'host editor',
       _ => null,

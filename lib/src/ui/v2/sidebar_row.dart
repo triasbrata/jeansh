@@ -120,7 +120,7 @@ class SidebarRow extends StatelessWidget {
       ),
     };
 
-    final row = Column(
+    final body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -200,7 +200,7 @@ class SidebarRow extends StatelessWidget {
                     ),
                     const SizedBox(width: 7),
                   ],
-                  Expanded(child: row),
+                  Expanded(child: body),
                   if (mark != null) ...[
                     const SizedBox(width: 6),
                     Text(
