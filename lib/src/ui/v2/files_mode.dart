@@ -44,6 +44,7 @@ class FilesMode extends StatefulWidget {
     this.onOpenHtml,
     this.onRemoved,
     this.onRenamed,
+    this.phone = false,
   });
 
   final FilesModeController controller;
@@ -73,6 +74,10 @@ class FilesMode extends StatefulWidget {
 
   /// [from] is now [to], a file or a folder.
   final void Function(String from, String to)? onRenamed;
+
+  /// The phone's layout: the body of a whole screen, rows and buttons sized
+  /// for a finger, and a sheet from the bottom for each menu and question.
+  final bool phone;
 
   @override
   State<FilesMode> createState() => _FilesModeState();
@@ -168,7 +173,9 @@ class _FilesModeState extends State<FilesMode> {
     }
 
     return Container(
-      constraints: const BoxConstraints(minHeight: 36),
+      constraints: BoxConstraints(
+        minHeight: widget.phone ? SidebarRow.touchHeight : 36,
+      ),
       padding: const EdgeInsets.only(left: 10, right: 4),
       decoration: BoxDecoration(
         color: _p.bg,
@@ -250,7 +257,10 @@ class _FilesModeState extends State<FilesMode> {
           _files.focus.requestFocus();
         },
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.phone ? 10 : 6,
+            vertical: widget.phone ? 11 : 3,
+          ),
           decoration: BoxDecoration(
             color: on ? _p.selection : null,
             borderRadius: BorderRadius.circular(5),
@@ -271,17 +281,33 @@ class _FilesModeState extends State<FilesMode> {
   Widget _iconButton(IconData icon, String name, VoidCallback onTap) => Tooltip(
     message: name,
     child: InkResponse(
-      radius: 14,
+      radius: widget.phone ? 22 : 14,
       onTap: () {
         logTap(context, name, 'button');
         onTap();
       },
-      child: Padding(
-        padding: const EdgeInsets.all(5),
-        child: Icon(icon, size: 14, color: _p.dim),
-      ),
+      child: widget.phone
+          ? SizedBox.square(
+              dimension: SidebarRow.touchHeight,
+              child: Icon(icon, size: 18, color: _p.dim),
+            )
+          : Padding(
+              padding: const EdgeInsets.all(5),
+              child: Icon(icon, size: 14, color: _p.dim),
+            ),
     ),
   );
+
+  /// [child] made tall enough for a finger, on a phone.
+  Widget _touch(Widget child) => widget.phone
+      ? ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: SidebarRow.touchHeight,
+            minWidth: SidebarRow.touchHeight,
+          ),
+          child: child,
+        )
+      : child;
 
   // --- the tree ---------------------------------------------------------
 
@@ -294,26 +320,35 @@ class _FilesModeState extends State<FilesMode> {
       child: Row(
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 110),
+            constraints: BoxConstraints(maxWidth: widget.phone ? 180 : 110),
             child: Builder(
               builder: (button) => Semantics(
                 container: true,
                 button: true,
                 child: InkWell(
                   onTap: () => unawaited(_pickProject(button)),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          project.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _text(12, weight: FontWeight.w700),
+                  child: _touch(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            project.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _text(
+                              widget.phone ? 14 : 12,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
-                      Icon(Icons.keyboard_arrow_down, size: 14, color: _p.dim),
-                    ],
+                        Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 14,
+                          color: _p.dim,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -356,27 +391,27 @@ class _FilesModeState extends State<FilesMode> {
 
   Future<void> _pickProject(BuildContext button) async {
     logTap(context, 'Switch project', 'menu');
-    final id = await showTuiMenu<String>(
-      context,
-      anchor: button,
-      entries: [
-        TuiMenuHeader('Projects in ${_files.workspaceName}'),
-        for (final project in _files.projects)
-          TuiMenuItem(
-            value: project.id,
-            label: project.id == _files.defaultProjectId
-                ? '${project.name} · default'
-                : project.name,
-            logName: 'Project',
-            leading: Icon(
-              Icons.folder_outlined,
-              size: 14,
-              color: project.id == _files.project?.id ? _p.accent : _p.dim,
-            ),
-            shortcut: project.id == _files.project?.id ? '✓' : null,
+    final entries = <TuiMenuEntry<String>>[
+      TuiMenuHeader('Projects in ${_files.workspaceName}'),
+      for (final project in _files.projects)
+        TuiMenuItem(
+          value: project.id,
+          label: project.id == _files.defaultProjectId
+              ? '${project.name} · default'
+              : project.name,
+          logName: 'Project',
+          leading: Icon(
+            Icons.folder_outlined,
+            size: 14,
+            color: project.id == _files.project?.id ? _p.accent : _p.dim,
           ),
-      ],
-    );
+          shortcut: project.id == _files.project?.id ? '✓' : null,
+          checked: project.id == _files.project?.id,
+        ),
+    ];
+    final id = widget.phone
+        ? await showFilesSheet<String>(context, entries)
+        : await showTuiMenu<String>(context, anchor: button, entries: entries);
     if (id == null || !mounted) return;
     _files.selectProject(id);
     widget.onSelectProject?.call(id);
@@ -487,6 +522,7 @@ class _FilesModeState extends State<FilesMode> {
     edit: edit,
     depth: depth,
     onSubmit: () => unawaited(_commit()),
+    touch: widget.phone,
   );
 
   Widget _jobRow(FilesJob job, int depth) => FilesJobRow(
@@ -494,8 +530,11 @@ class _FilesModeState extends State<FilesMode> {
     files: _files,
     job: job,
     depth: depth,
+    touch: widget.phone,
     onRetry: () => unawaited(
-      job.upload ? _files.upload(job) : runDownload(context, _files, job),
+      job.upload
+          ? _files.upload(job)
+          : runDownload(context, _files, job, sheet: widget.phone),
     ),
   );
 
@@ -559,6 +598,7 @@ class _FilesModeState extends State<FilesMode> {
     final folder = entry.isTraversable;
     final mark = _files.markOf(entry.path);
     final line = SidebarRow(
+      touch: widget.phone,
       label: entry.name,
       depth: row.depth,
       chevron: !folder
@@ -599,6 +639,18 @@ class _FilesModeState extends State<FilesMode> {
     leading: Icon(icon, size: 14, color: _p.muted),
   );
 
+  /// A menu at the pointer, or on a phone a sheet.
+  Future<void> _menu(
+    Offset at,
+    List<TuiMenuEntry<VoidCallback>> entries,
+  ) async {
+    if (widget.phone) {
+      (await showFilesSheet<VoidCallback>(context, entries))?.call();
+    } else {
+      await showActionsAt(context, at, entries);
+    }
+  }
+
   /// What can be made in [folder].
   List<TuiMenuEntry<VoidCallback>> _newEntries(String folder) => [
     _item(
@@ -614,7 +666,9 @@ class _FilesModeState extends State<FilesMode> {
     _item(
       Icons.upload_outlined,
       'Upload here…',
-      () => unawaited(pickAndUpload(context, _files, folder)),
+      () => unawaited(
+        pickAndUpload(context, _files, folder, sheet: widget.phone),
+      ),
     ),
   ];
 
@@ -622,7 +676,7 @@ class _FilesModeState extends State<FilesMode> {
     final root = _files.root;
     if (root == null) return;
     final terminal = widget.onOpenTerminal;
-    await showActionsAt(context, at, [
+    await _menu(at, [
       ..._newEntries(root),
       if (terminal != null)
         _item(Icons.terminal, 'Open in terminal', () => terminal(root)),
@@ -662,6 +716,7 @@ class _FilesModeState extends State<FilesMode> {
         context,
         _files,
         FilesJob(upload: false, anchor: entry.path, name: entry.name, zip: zip),
+        sheet: widget.phone,
       ),
     );
 
@@ -694,7 +749,7 @@ class _FilesModeState extends State<FilesMode> {
         ),
     ];
 
-    await showActionsAt(context, at, [
+    await _menu(at, [
       if (folder) ...[
         ..._newEntries(entry.path),
         const TuiMenuDivider(),
@@ -723,7 +778,9 @@ class _FilesModeState extends State<FilesMode> {
 
   Future<void> _delete(RemoteEntry entry) async {
     final removed = widget.onRemoved;
-    if (await confirmDelete(context, _files, entry)) removed?.call(entry.path);
+    if (await confirmDelete(context, _files, entry, sheet: widget.phone)) {
+      removed?.call(entry.path);
+    }
   }
 
   void _openEntry(RemoteEntry entry) {
@@ -795,6 +852,7 @@ class _FilesModeState extends State<FilesMode> {
       for (final group in groups) ...[
         SidebarRow(
           key: ValueKey(group.project.id),
+          touch: widget.phone,
           label: group.project.name,
           chevron: _files.isFolded(group.project.id)
               ? SidebarChevron.closed
@@ -819,13 +877,15 @@ class _FilesModeState extends State<FilesMode> {
         ? names.join()
         : '${names.take(names.length - 1).join(', ')} and ${names.last}';
     return [
-      _note('$chord focuses this field from anywhere.'),
+      // A phone has no keys to press.
+      if (!widget.phone) _note('$chord focuses this field from anywhere.'),
       _note('Search runs across $where as you type, ignoring case.'),
     ];
   }
 
   Widget _hit(SearchHit hit) => SidebarRow(
     key: ValueKey('${hit.path}:${hit.line}'),
+    touch: widget.phone,
     label: RemotePath.basename(hit.path),
     detail: ':${hit.line}',
     icon: Icons.insert_drive_file_outlined,
@@ -930,11 +990,13 @@ class _FilesModeState extends State<FilesMode> {
             const SizedBox(height: 6),
             Text(failure.detail, style: _text(11, color: _p.dim)),
             const SizedBox(height: 8),
-            TuiButton(
-              label: 'Retry',
-              logName: 'Retry',
-              variant: TuiButtonVariant.ghost,
-              onPressed: () => unawaited(retry()),
+            _touch(
+              TuiButton(
+                label: 'Retry',
+                logName: 'Retry',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () => unawaited(retry()),
+              ),
             ),
           ],
         ),

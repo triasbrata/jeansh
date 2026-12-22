@@ -2,7 +2,9 @@
 // lib/components/tui_sheet.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Jeansh: TuiSheetOption takes an optional [TuiSheetOption.leading] and
+// [TuiSheetOption.minHeight], and a sheet keeps clear of the system bar at
+// the foot of a phone; otherwise as upstream.
 
 import 'package:flutter/material.dart';
 
@@ -45,7 +47,10 @@ Future<T?> showTuiSheet<T>(
       maxHeight: size.height * maxHeightFactor,
     ),
     builder: (ctx) {
-      final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
+      // The keyboard, or with none up the system bar.
+      final bottomInset =
+          MediaQuery.viewInsetsOf(ctx).bottom +
+          MediaQuery.paddingOf(ctx).bottom;
       return Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: Column(
@@ -181,6 +186,8 @@ class TuiSheetOption extends StatelessWidget {
     this.selected = false,
     this.enabled = true,
     this.onTap,
+    this.leading,
+    this.minHeight = 0,
   });
 
   final String label;
@@ -188,6 +195,12 @@ class TuiSheetOption extends StatelessWidget {
   final bool selected;
   final bool enabled;
   final VoidCallback? onTap;
+
+  /// Jeansh: drawn before the label, such as a menu row's icon.
+  final Widget? leading;
+
+  /// Jeansh: the least height of the row, for a finger.
+  final double minHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -199,10 +212,12 @@ class TuiSheetOption extends StatelessWidget {
       child: InkWell(
         onTap: enabled ? onTap : null,
         hoverColor: p.selection,
-        child: Padding(
+        child: Container(
+          constraints: BoxConstraints(minHeight: minHeight),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           child: Row(
             children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 12)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

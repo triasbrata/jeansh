@@ -15,12 +15,16 @@ class FilesNameField extends StatefulWidget {
     required this.edit,
     required this.depth,
     required this.onSubmit,
+    this.touch = false,
   });
 
   final FilesModeController files;
   final FilesEdit edit;
   final int depth;
   final VoidCallback onSubmit;
+
+  /// A phone's field: taller, with a ✕ for the Esc it has no key for.
+  final bool touch;
 
   @override
   State<FilesNameField> createState() => _FilesNameFieldState();
@@ -62,8 +66,10 @@ class _FilesNameFieldState extends State<FilesNameField> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            constraints: const BoxConstraints(minHeight: 28),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            constraints: BoxConstraints(
+              minHeight: widget.touch ? SidebarRow.touchHeight : 28,
+            ),
+            padding: EdgeInsets.only(left: 8, right: widget.touch ? 0 : 8),
             decoration: BoxDecoration(
               color: p.bg,
               borderRadius: BorderRadius.circular(6),
@@ -96,7 +102,11 @@ class _FilesNameFieldState extends State<FilesNameField> {
                       onChanged: (_) => widget.files.editTyped(),
                       // Kept focused: a refused name is typed again.
                       onEditingComplete: widget.onSubmit,
-                      onTapOutside: (_) => widget.files.cancelEdit(),
+                      // A finger scrolling the tree starts outside the
+                      // field: on a phone only the ✕ cancels.
+                      onTapOutside: widget.touch
+                          ? null
+                          : (_) => widget.files.cancelEdit(),
                       decoration: const InputDecoration(
                         isDense: true,
                         filled: false,
@@ -108,6 +118,18 @@ class _FilesNameFieldState extends State<FilesNameField> {
                     ),
                   ),
                 ),
+                if (widget.touch)
+                  Tooltip(
+                    message: 'Cancel',
+                    child: InkResponse(
+                      radius: 22,
+                      onTap: widget.files.cancelEdit,
+                      child: SizedBox.square(
+                        dimension: SidebarRow.touchHeight,
+                        child: Icon(Icons.close, size: 18, color: p.dim),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -134,12 +156,14 @@ class FilesJobRow extends StatelessWidget {
     required this.job,
     required this.depth,
     required this.onRetry,
+    this.touch = false,
   });
 
   final FilesModeController files;
   final FilesJob job;
   final int depth;
   final VoidCallback onRetry;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -155,15 +179,21 @@ class FilesJobRow extends StatelessWidget {
       return SidebarRow(
         label: job.name,
         depth: depth,
+        touch: touch,
         chevron: SidebarChevron.blank,
         icon: job.upload ? Icons.upload_outlined : Icons.download_outlined,
         iconColor: failure == null ? p.accent : p.red,
         trailing: Tooltip(
           message: failure == null ? 'Cancel transfer' : 'Remove',
           child: InkResponse(
-            radius: 14,
+            radius: touch ? 22 : 14,
             onTap: () => files.dismiss(job),
-            child: Icon(Icons.close, size: 14, color: p.dim),
+            child: touch
+                ? SizedBox.square(
+                    dimension: SidebarRow.touchHeight,
+                    child: Icon(Icons.close, size: 18, color: p.dim),
+                  )
+                : Icon(Icons.close, size: 14, color: p.dim),
           ),
         ),
         subtitle: failure == null
@@ -187,11 +217,16 @@ class FilesJobRow extends StatelessWidget {
                 children: [
                   Text(failure, style: small.copyWith(color: p.red)),
                   const SizedBox(height: 3),
-                  TuiButton(
-                    label: 'Retry',
-                    logName: 'Retry transfer',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: onRetry,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: touch ? SidebarRow.touchHeight : 0,
+                    ),
+                    child: TuiButton(
+                      label: 'Retry',
+                      logName: 'Retry transfer',
+                      variant: TuiButtonVariant.ghost,
+                      onPressed: onRetry,
+                    ),
                   ),
                 ],
               ),

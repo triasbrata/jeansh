@@ -48,6 +48,7 @@ class SidebarRow extends StatelessWidget {
     this.tone,
     this.onTap,
     this.logName,
+    this.touch = false,
   });
 
   final String label;
@@ -101,7 +102,11 @@ class SidebarRow extends StatelessWidget {
   /// The fixed word a tap is logged under; never anything from the host.
   final String? logName;
 
+  /// Tall enough for a finger, as on a phone.
+  final bool touch;
+
   static const double minHeight = 30;
+  static const double touchHeight = 44;
   static const double indent = 16;
 
   /// The label, what matches [emphasize] in [strong].
@@ -227,7 +232,9 @@ class SidebarRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           hoverColor: p.selection.withValues(alpha: p.selection.a / 2),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: minHeight),
+            constraints: BoxConstraints(
+              minHeight: touch ? touchHeight : minHeight,
+            ),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 4 + indent * depth,
