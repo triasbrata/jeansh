@@ -8040,6 +8040,15 @@ touch '${done.path}'
           'size ${t.terminal.viewWidth}x${t.terminal.viewHeight}, '
           'lines ${t.terminal.buffer.lines.length}',
         );
+        final chain = <String>[];
+        FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+          chain.add(e.widget.runtimeType.toString());
+          return chain.length < 12;
+        });
+        debugPrint(
+          'ade dump: focus chain ${chain.join(' < ')}; text '
+          '${_text(t).where((l) => l.trim().isNotEmpty).join(' ⏎ ')}',
+        );
       }
     } catch (e) {
       debugPrint('ade dump: no terminal state: $e');

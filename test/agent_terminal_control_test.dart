@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show Uint8List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -151,4 +152,53 @@ void main() {
     await pump(tester, 'b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,2}');
     expect(find.byType(TerminalView), findsNWidgets(2));
   });
+
+  testWidgets(
+    'a click on the terminal takes the typing from a box that had it',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final tmux = _Tmux('b25d,80x24,0,0,1');
+      final box = FocusNode();
+      addTearDown(box.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: Column(
+              children: [
+                TextField(focusNode: box),
+                SizedBox(
+                  height: 500,
+                  child: AgentTerminalView(
+                    name: 'ade_blur_svc_1',
+                    folder: '/srv/svc',
+                    typeInto: ValueNotifier(null),
+                    open: (command, cols, rows) async =>
+                        throw StateError('a pty was opened'),
+                    openCommand: tmux.open,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _frames(tester);
+      box.requestFocus();
+      await tester.pump();
+      expect(box.hasFocus, isTrue);
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.byType(TerminalView)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.up();
+      await _frames(tester, 3);
+      expect(box.hasFocus, isFalse, reason: 'the click moved the typing');
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.focusNode!.hasFocus, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }
