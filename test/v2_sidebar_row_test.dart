@@ -132,4 +132,42 @@ void main() {
     expect(appLog.current, contains('tap Open file'));
     expect(appLog.current, isNot(contains('secret-name')));
   });
+
+  testWidgets('a tap on the trailing control is not a tap on the row', (
+    tester,
+  ) async {
+    var opened = 0;
+    var closed = 0;
+    await _pump(
+      tester,
+      SidebarRow(
+        label: 'psql',
+        mark: 'M',
+        onTap: () => opened++,
+        trailing: InkResponse(
+          onTap: () => closed++,
+          child: const Icon(Icons.close, size: 14, semanticLabel: 'Close'),
+        ),
+      ),
+    );
+
+    // At the right end, after the mark, without making the row taller.
+    expect(tester.getTopRight(find.byIcon(Icons.close)).dx, 236 - 8);
+    expect(
+      tester.getTopRight(find.text('M')).dx,
+      lessThan(_left(tester, find.byIcon(Icons.close))),
+    );
+    expect(
+      tester.getSize(find.byType(SidebarRow)).height,
+      SidebarRow.minHeight,
+    );
+
+    await tester.tap(find.byIcon(Icons.close));
+    expect((opened, closed), (0, 1));
+
+    await tester.tap(find.text('psql'));
+    expect((opened, closed), (1, 1));
+    // A screen reader reaches it as a control of its own.
+    expect(find.bySemanticsLabel('Close'), findsOneWidget);
+  });
 }
