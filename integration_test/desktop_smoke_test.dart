@@ -7996,6 +7996,17 @@ touch '${done.path}'
     binding.shouldPropagateDevicePointerEvents = true;
     void seen(PointerEvent e) {
       if (e is PointerHoverEvent) return;
+      if (e is PointerDownEvent && e.kind == PointerDeviceKind.mouse) {
+        final hit = HitTestResult();
+        WidgetsBinding.instance.hitTestInView(hit, e.position, e.viewId);
+        final views = find.byType(TerminalView).evaluate();
+        debugPrint(
+          'ade down: ptr ${e.pointer} view ${e.viewId} at ${e.position} '
+          'terminals ${views.length} '
+          '${views.map((v) => (v.renderObject! as RenderBox).localToGlobal(Offset.zero) & (v.renderObject! as RenderBox).size).toList()} '
+          'path ${hit.path.take(5).map((h) => h.target.runtimeType).join(' < ')}',
+        );
+      }
       adeSeen.add('${e.runtimeType} ${e.kind} ${e.position} b${e.buttons}');
       if (adeSeen.length > 20) adeSeen.removeAt(0);
     }
