@@ -8521,6 +8521,45 @@ touch '${done.path}'
     },
   );
 
+  // A prompt and command exactly as wide as the terminal: bash forces the wrap,
+  // goes back to draw again, and the output used to land on a row still marked
+  // as the command's continuation. Which runner's host name did that by luck is
+  // set here by the prompt.
+  _test(
+    'agent mode: a command that exactly fills the terminal\'s width leaves its '
+    'output a line of its own',
+    skip: adeSkip,
+    (tester) async {
+      const command = 'echo menuwordqx';
+      await adeStart(tester);
+      await adeFit(tester);
+      final view = await adeTerm(tester);
+      // The width has to have settled before the prompt is measured by it.
+      await tester.pump(const Duration(seconds: 1));
+      final width = view.terminal.viewWidth;
+      final prompt = '${'p' * (width - command.length - 2)}> ';
+      await adePrinted(tester, view, "PS1='$prompt'; clear", prompt);
+      await adePrinted(tester, view, command, 'menuwordqx');
+      expect(view.terminal.viewWidth, width, reason: 'the width moved');
+      final lines = view.terminal.buffer.lines;
+      final row = adeRow(view, 'menuwordqx');
+      // What makes this leg mean anything: the command's row is full.
+      expect(
+        [
+          for (var i = 0; i < row; i++) lines[i].getText(),
+        ].any((l) => l.startsWith(prompt) && l.length == width),
+        isTrue,
+        reason: 'the command did not exactly fill the row: ${_text(view)}',
+      );
+      final word = view.terminal.buffer.getWordBoundary(CellOffset(3, row))!;
+      expect(
+        view.terminal.buffer.getText(word),
+        'menuwordqx',
+        reason: 'the output row is read with the command: ${_text(view)}',
+      );
+    },
+  );
+
   // 4. Focus.
   _test(
     'agent mode: ade terminal focus: a click on the terminal types into it, '
