@@ -629,6 +629,99 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('on a phone the minimize button opens the folded dock and '
+        'folds it again', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h, size: const Size(400, 800));
+      expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
+      await tester.tap(_k('terminal-minimize'));
+      await _frames(tester, 10);
+      expect(agentLayout.terminal, AgentTerminalSize.normal);
+      expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 190);
+      await tester.tap(_k('terminal-minimize'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      await _end(tester);
+    });
+
+    testWidgets('a minimize button folds the dock to its bar and opens it '
+        'again, its icon and tooltip following', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      IconData icon() => tester
+          .widget<Icon>(
+            find.descendant(
+              of: _k('terminal-minimize'),
+              matching: find.byType(Icon),
+            ),
+          )
+          .icon!;
+      expect(icon(), Icons.keyboard_arrow_down);
+      await tester.tap(_k('terminal-minimize'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
+      expect(icon(), Icons.keyboard_arrow_up);
+      await tester.tap(_k('terminal-minimize'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.normal);
+      expect(icon(), Icons.keyboard_arrow_down);
+      await _end(tester);
+    });
+
+    testWidgets('a tap on the bar\'s empty part folds and opens it, and the '
+        'arrow still does', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.tap(_k('terminal-header-blank'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      await tester.tap(_k('terminal-header-blank'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.normal);
+      await tester.tap(_k('terminal-fold'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      await _end(tester);
+    });
+
+    testWidgets('maximize and restore swap their icon', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      IconData icon() => tester
+          .widget<Icon>(
+            find.descendant(
+              of: _k('terminal-maximize'),
+              matching: find.byType(Icon),
+            ),
+          )
+          .icon!;
+      expect(icon(), Icons.open_in_full);
+      await tester.tap(_k('terminal-maximize'));
+      await _frames(tester);
+      expect(icon(), Icons.close_fullscreen);
+      await tester.tap(_k('terminal-maximize'));
+      await _frames(tester);
+      expect(icon(), Icons.open_in_full);
+      expect(agentLayout.terminal, AgentTerminalSize.normal);
+      await _end(tester);
+    });
+
+    testWidgets('a dock with no terminal in it folds too', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.longPress(_k('terminal-tab-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close…'));
+      await _frames(tester, 10);
+      expect(find.text('No terminal in this project yet.'), findsOneWidget);
+      await tester.tap(_k('terminal-minimize'));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
+      await _end(tester);
+    });
+
     testWidgets('normal drags to a height that is kept; maximized covers '
         'nearly the whole area and the conversation is a thin bar, and '
         'restoring finds it as it was', (tester) async {
