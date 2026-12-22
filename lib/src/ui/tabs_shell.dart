@@ -29,6 +29,7 @@ import 'chat_page.dart';
 import 'connect_sheet.dart';
 import 'db_browser_page.dart';
 import 'db_editor_page.dart' show DbBadge;
+import 'db_tab_pages.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
 import 'git_page.dart';
@@ -608,7 +609,7 @@ class _TabsShellState extends State<TabsShell> {
     List<AppPage> appPages,
   ) => uniqueKeys({
     for (final tab in tabs) _idOf(tab): _stableKey(tab),
-    for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+    for (final tab in databases) _dbIdOf(tab): tab.stableKey,
     for (final page in appPages) page.name: page.name,
   });
 
@@ -842,7 +843,9 @@ class _TabsShellState extends State<TabsShell> {
   /// go: closing it takes the page, and them, with it.
   Future<bool> _closeDatabase(DbTab tab) async {
     final page = _pageKeys[_dbIdOf(tab)]?.currentState;
-    if (page is DbBrowserPageState && !await page.mayDrop()) return false;
+    if (page is DbTabPageState && !await (page as DbTabPageState).mayDrop()) {
+      return false;
+    }
     widget.sessions.closeDb(tab);
     return true;
   }
@@ -1079,22 +1082,40 @@ class _TabsShellState extends State<TabsShell> {
 
   /// A database's tab. Its page connects when first built, and lets the
   /// connection go when the tab closes.
-  Widget _databasePage(DbTab tab) => !_shown.contains(_dbIdOf(tab))
-      ? const SizedBox.shrink()
-      : DbBrowserPage(
-          key: _pageKeys.putIfAbsent(_dbIdOf(tab), GlobalKey.new),
-          db: tab.db,
-          title: tab.title,
-          open:
-              widget.openDatabase ??
-              (db, {required confirmHostKey, required onSignIn}) =>
-                  DbSession.open(
-                    db,
-                    secrets: widget.secrets,
-                    confirmHostKey: confirmHostKey,
-                    onSignIn: onSignIn,
-                  ),
+  Widget _databasePage(DbTab tab) {
+    if (!_shown.contains(_dbIdOf(tab))) return const SizedBox.shrink();
+    final key = _pageKeys.putIfAbsent(_dbIdOf(tab), GlobalKey.new);
+    final open =
+        widget.openDatabase ??
+        (db, {required confirmHostKey, required onSignIn}) => DbSession.open(
+          db,
+          secrets: widget.secrets,
+          confirmHostKey: confirmHostKey,
+          onSignIn: onSignIn,
         );
+    return switch (tab.view) {
+      null => DbBrowserPage(
+        key: key,
+        db: tab.db,
+        title: tab.title,
+        open: open,
+        show: tab.show,
+      ),
+      TableTabView() => DbTablePage(
+        key: key,
+        tab: tab,
+        links: widget.sessions.dbLinks,
+        open: open,
+      ),
+      QueryTabView() => DbQueryPage(
+        key: key,
+        tab: tab,
+        links: widget.sessions.dbLinks,
+        open: open,
+        onChanged: widget.sessions.dbTabChanged,
+      ),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1569,8 +1590,8 @@ List<ShellTab> shellTabs(SessionManager sessions) {
     for (final tab in databases)
       _dbIdOf(tab): (
         id: _dbIdOf(tab),
-        label: sessions.tabTitles['db:${tab.db.id}'] ?? tab.title,
-        icon: Icons.storage,
+        label: sessions.tabTitles[tab.stableKey] ?? tab.title,
+        icon: _dbIcon(tab),
         active: sessions.activeDb == tab,
         terminal: false,
         database: true,
@@ -1652,7 +1673,7 @@ String _nameOf(TabRef tab) => switch (tab.kind) {
 /// list of windows a tab can move to.
 String activeTabName(SessionManager sessions) {
   final db = sessions.activeDb;
-  if (db != null) return sessions.tabTitles['db:${db.db.id}'] ?? db.title;
+  if (db != null) return sessions.tabTitles[db.stableKey] ?? db.title;
   final page = sessions.activePage;
   if (page != null) return sessions.tabTitles[page.name] ?? page.label;
   final id = sessions.activeId;
@@ -1671,6 +1692,10 @@ String activeTabName(SessionManager sessions) {
 
 /// The same, for a database's tab.
 String _dbIdOf(DbTab tab) => 'database:${tab.id}';
+
+/// A table's tab is marked as one; the browser and a query as the database.
+IconData _dbIcon(DbTab tab) =>
+    tab.view is TableTabView ? Icons.table_chart_outlined : Icons.storage;
 
 /// The app's own tab [id] names, one of each at most; null for any other.
 AppPage? _pageOfId(String? id) =>
@@ -2579,12 +2604,10 @@ class _TabStripState extends State<TabStrip> {
                     icon: Icons.home_outlined,
                     label: icons
                         ? null
-                        : ShellScope.besideSidebar(context)
+                        : ShellScope.inside(context)
                         ? 'Hosts'
                         : 'Home',
-                    tooltip: ShellScope.besideSidebar(context)
-                        ? 'Hosts'
-                        : 'Home',
+                    tooltip: ShellScope.inside(context) ? 'Hosts' : 'Home',
                     selected: widget.activeIndex == 0,
                     onTap: () => widget.onSelect(null),
                   ),
@@ -2781,13 +2804,16 @@ class _TabStripState extends State<TabStrip> {
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
-        icon: Icons.storage,
+        icon: _dbIcon(tab),
         mark: _envMarked(
           tab.db.safety.env.color,
           'tab-env-${tab.id}',
-          DbBadge(tab.db.kind, size: _TabChip._iconSize),
+          // A table or a query says which it is; its environment still shows.
+          tab.view == null
+              ? DbBadge(tab.db.kind, size: _TabChip._iconSize)
+              : Icon(_dbIcon(tab), size: _TabChip._iconSize),
         ),
-        label: dbName,
+        label: tab.dirty ? '$dbName •' : dbName,
         selected: id == active,
         expand: single,
         onTap: () => _tapChip(id, select, tab.title),
@@ -2862,7 +2888,7 @@ class _TabStripState extends State<TabStrip> {
     // Beside the sidebar the window's buttons are over that, not the strip.
     final beside = ShellScope.besideSidebar(context);
     final inset = drawsInTitleBar && !beside ? titleBar.value.inset : 0.0;
-    final homeName = beside ? 'Hosts' : 'Home';
+    final homeName = ShellScope.inside(context) ? 'Hosts' : 'Home';
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.
     final bar = Container(
       height: 40,

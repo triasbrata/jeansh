@@ -32,6 +32,7 @@ class _Engine implements SqlEngine {
   @override
   Future<List<SqlResultSet>> run(String sql, {int maxRows = 1000}) async {
     runs.add(sql);
+    if (sql.contains('NOPE')) throw const DbException('permission denied');
     if (sql.contains('FORM')) {
       throw const DbException('ERROR: syntax error at or near "FORM"');
     }
@@ -738,5 +739,65 @@ void main() {
     await tester.tap(_btn('Copy'));
     await tester.pumpAndSettle();
     expect(copied.single, 'q: b\nn: NULL');
+  });
+
+  testWidgets("a query tab's card names the failure the server did not", (
+    tester,
+  ) async {
+    final engine = _Engine();
+    final texts = <String>[];
+    final key = GlobalKey<SqlEditorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => ToastLayer(child: child!),
+        home: Scaffold(
+          body: SqlEditor(
+            key: key,
+            engine: engine,
+            connectionId: 'db',
+            connectionName: 'db',
+            gate: FakeSafetyGate(connection: _conn),
+            page: true,
+            onText: texts.add,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'x FORM y');
+    await tester.pumpAndSettle();
+    expect(texts, ['x FORM y']);
+    expect(key.currentState!.text, 'x FORM y');
+    // Nothing has been sent, so there is nothing to send again.
+    await key.currentState!.rerun();
+    expect(engine.runs, isEmpty);
+
+    await tester.tap(find.text('RUN'));
+    await tester.pumpAndSettle();
+    expect(find.text('ERROR: syntax error at or near "FORM"'), findsOneWidget);
+    // The word the server named is found, and its line marked and quoted.
+    expect(find.byKey(const ValueKey('sql-error-line')), findsOneWidget);
+    expect(find.text('LINE 1: x FORM y'), findsOneWidget);
+
+    // A refusal that names no place marks none, and says it is one.
+    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'NOPE');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RUN'));
+    await tester.pumpAndSettle();
+    expect(find.text('ERROR: permission denied'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sql-error-line')), findsNothing);
+    expect(find.textContaining('LINE'), findsNothing);
+
+    await tester.enterText(find.byKey(const ValueKey('sql-box')), 'UPDATE t');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RUN'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('sql-note'))).data,
+      startsWith('UPDATE 3 · '),
+    );
+    await key.currentState!.export();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('No result to export'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
   });
 }

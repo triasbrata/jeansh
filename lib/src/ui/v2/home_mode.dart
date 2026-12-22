@@ -8,7 +8,6 @@ import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
-import '../../telemetry/tap_log.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
@@ -28,7 +27,12 @@ class HomeMode extends StatelessWidget {
     required this.noHosts,
     required this.onAddHost,
     required this.onOpenAgent,
+    this.listShells = false,
   });
+
+  /// Lists the shells under Open tabs too: a phone has no strip beside the
+  /// list to reach one from.
+  final bool listShells;
 
   final SessionManager sessions;
   final TabsShellController tabs;
@@ -48,7 +52,7 @@ class HomeMode extends StatelessWidget {
     final all = shellTabs(sessions);
     final others = [
       for (final tab in all)
-        if (!tab.terminal) tab,
+        if (listShells || !tab.terminal) tab,
     ];
     final host = noHosts ? null : store.host;
     return ListView(
@@ -96,7 +100,7 @@ class HomeMode extends StatelessWidget {
               logName: 'Open tab',
               selected: tab.active,
               onTap: tab.select,
-              trailing: _Small(
+              trailing: SidebarAction(
                 icon: Icons.close,
                 tooltip: 'Close ${tab.label}',
                 logName: 'Close tab',
@@ -136,7 +140,7 @@ class HomeMode extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _Section(
+            SidebarSection(
               'Projects',
               add: 'New project',
               onAdd: () => unawaited(store.addProject(context)),
@@ -145,7 +149,7 @@ class HomeMode extends StatelessWidget {
               _project(context, host, ws, project, project.id == open?.id),
             if (store.archived.isNotEmpty) _archived(context),
             if (open != null) ...[
-              _Section(
+              SidebarSection(
                 'Agents · ${open.name}',
                 add: 'New agent',
                 onAdd: () => onOpenAgent(
@@ -164,7 +168,7 @@ class HomeMode extends StatelessWidget {
               else
                 for (final tab in open.tabs)
                   _agent(context, host, ws, open, tab),
-              _Section(
+              SidebarSection(
                 'Terminals · ${open.name}',
                 add: 'New terminal',
                 onAdd: () => unawaited(_newTerminal(context, host, ws, open)),
@@ -350,12 +354,20 @@ class HomeMode extends StatelessWidget {
 /// The head of a mode that reads a host: the workspace and its host, the menu
 /// of others, and what the connection is doing.
 class HostHeader extends StatelessWidget {
-  const HostHeader({super.key, required this.store, this.dropped});
+  const HostHeader({
+    super.key,
+    required this.store,
+    this.dropped,
+    this.quiet = false,
+  });
 
   final HomeStore store;
 
   /// Set where a mode found the connection gone: a red dot on the row.
   final ValueListenable<bool>? dropped;
+
+  /// Set by a mode that says for itself that the host is disconnected.
+  final bool quiet;
 
   @override
   Widget build(BuildContext context) {
@@ -374,7 +386,7 @@ class HostHeader extends StatelessWidget {
               ),
         if (store.connecting)
           _Line('Connecting to ${host.displayName}…', color: p.dim)
-        else if (!store.connected && store.known)
+        else if (!store.connected && store.known && !quiet)
           _Line(
             '${host.displayName} is disconnected ·',
             color: p.red,
@@ -457,54 +469,15 @@ class HostHeader extends StatelessWidget {
   ];
 }
 
-/// A small control at a row's right end.
-class _Small extends StatelessWidget {
-  const _Small({
-    required this.icon,
-    required this.tooltip,
-    required this.logName,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final String logName;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    button: true,
-    label: tooltip,
-    child: Tooltip(
-      message: tooltip,
-      excludeFromSemantics: true,
-      child: InkResponse(
-        radius: 14,
-        onTap: () {
-          logTap(context, logName, 'button');
-          onPressed();
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Icon(
-            icon,
-            size: 14,
-            color: TermulThemeData.of(context).palette.dim,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// The caption over a group of rows, with its add button.
-class _Section extends StatelessWidget {
-  const _Section(this.title, {required this.add, required this.onAdd});
+/// The caption over a group of rows, with its add button where it has one.
+class SidebarSection extends StatelessWidget {
+  const SidebarSection(this.title, {super.key, this.add, this.onAdd});
 
   final String title;
-  final String add;
-  final VoidCallback onAdd;
+
+  /// What the add button says it does; null for no button.
+  final String? add;
+  final VoidCallback? onAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -525,7 +498,13 @@ class _Section extends StatelessWidget {
               ),
             ),
           ),
-          _Small(icon: Icons.add, tooltip: add, logName: add, onPressed: onAdd),
+          if (add != null)
+            SidebarAction(
+              icon: Icons.add,
+              tooltip: add!,
+              logName: add!,
+              onPressed: onAdd!,
+            ),
         ],
       ),
     );

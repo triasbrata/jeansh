@@ -18,11 +18,13 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
+import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -319,6 +321,31 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('a diff picked in the sidebar opens in a tab beside a shell of '
+      'its host', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    await _start(tester, _FilesShell());
+    tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .onOpenDiff(
+          theirs,
+          GitDiff(
+            key: '/srv/api:main.go',
+            title: 'main.go · diff',
+            subtitle: 'main.go · api',
+            read: () async => '',
+          ),
+        );
+    await _settle(tester);
+    expect(find.byType(GitDiffPage), findsOneWidget);
+    expect(
+      _sessions(tester).sessions.single.diffs.single.title,
+      'main.go · diff',
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   group("Files' menus", () {
     SidebarFileActions actions(WidgetTester tester) => tester
         .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
@@ -495,6 +522,33 @@ void main() {
       );
       await end(tester);
     }, variant: mac);
+    testWidgets("on a phone, back over a file closes it and uncovers its "
+        'screen; one behind a screen is left alone', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+      }
+
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await _settle(tester);
+      await pick(tester, '/home/me/notes.txt');
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      await back();
+      expect(open(tester), isEmpty);
+      expect(_files, findsOneWidget);
+
+      await pick(tester, '/home/me/notes.txt');
+      await tester.tap(find.bySemanticsLabel(RegExp('^Tabs, ')));
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsNothing);
+      await back();
+      expect(open(tester), ['/home/me/notes.txt']);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('show an HTML file outside, where there is no web view', (
       tester,
     ) async {
@@ -693,12 +747,12 @@ void main() {
     }, variant: desk);
   });
 
-  testWidgets('a narrow window leaves the chords alone', (tester) async {
+  testWidgets('a narrow window answers the palette chord too', (tester) async {
     await _start(tester, _Shell());
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
     await _chord(tester, LogicalKeyboardKey.keyP);
-    expect(_palette, findsNothing);
+    expect(_palette, findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Local shell stays with the profile it was opened in, after a '

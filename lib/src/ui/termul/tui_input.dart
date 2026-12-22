@@ -2,7 +2,9 @@
 // lib/components/tui_input.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh:
+// An empty prompt takes no room, a widget can stand in its place, and a
+// field can start taller than one line.
 
 import 'package:flutter/material.dart';
 
@@ -25,6 +27,8 @@ class TuiInput extends StatefulWidget {
     this.useCustomKeyboard = false,
     this.onTap,
     this.maxLines = 1,
+    this.minLines = 1,
+    this.leading,
   });
 
   final TextEditingController? controller;
@@ -41,6 +45,12 @@ class TuiInput extends StatefulWidget {
   /// 1 keeps the one line that scrolls sideways; more makes the field wrap,
   /// grow a line at a time up to this many, and scroll upwards inside past it.
   final int maxLines;
+
+  /// Jeansh: how many lines tall the box starts.
+  final int minLines;
+
+  /// Jeansh: drawn in the prompt's place, such as an icon.
+  final Widget? leading;
 
   @override
   State<TuiInput> createState() => _TuiInputState();
@@ -94,8 +104,13 @@ class _TuiInputState extends State<TuiInput> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TuiText(widget.prompt, tone: TuiTextTone.accent, bold: true),
-            const SizedBox(width: 8),
+            if (widget.leading != null) ...[
+              widget.leading!,
+              const SizedBox(width: 8),
+            ] else if (widget.prompt.isNotEmpty) ...[
+              TuiText(widget.prompt, tone: TuiTextTone.accent, bold: true),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: TextField(
                 controller: _controller,
@@ -108,7 +123,7 @@ class _TuiInputState extends State<TuiInput> {
                           (widget.maxLines > 1
                               ? TextInputType.multiline
                               : TextInputType.text)),
-                minLines: 1,
+                minLines: widget.minLines,
                 maxLines: widget.maxLines,
                 textInputAction: widget.textInputAction,
                 showCursor: true,

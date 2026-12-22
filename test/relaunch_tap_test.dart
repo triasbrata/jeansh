@@ -217,10 +217,10 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// Back to Home, a tap on the host's card, and the connect it starts, to
+/// Back to Hosts, a tap on the host's card, and the connect it starts, to
 /// its end.
 Future<void> _tapCard(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Home'));
+  await tester.tap(find.byTooltip('Hosts').first);
   await tester.pump();
   await tester.tap(find.text('e2e@127.0.0.1:1'));
   await _settle(tester);
