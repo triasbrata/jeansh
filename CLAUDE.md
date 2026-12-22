@@ -31,6 +31,13 @@ the user has tried it.
      collaborator-token rule on 2026-12-22, "di hapus sjaa tidak masalah").
    - Wait for its `check` to go green, then merge it.
    - A merge is a push to `main`, so what follows below about releases is unchanged.
+   - **Mac first; other platforms follow.** A test or feature that passes on macOS but fails or flakes
+     on another platform (Windows, Linux, Android) never holds up a merge or a release. Quarantine
+     it on that platform only (skip there, naming a tracking issue), open or update that issue
+     with the failing runs, and keep the feature going on macOS. The other platform catches up
+     when its fix is proven, and the quarantine is lifted in that fix. The user asked for this on
+     2026-12-22 ("kalau di mac sudah pass maka yang platform lain nyusul featurenya sampai fixinya
+     oke").
 
    Releases come in batches, as
    the user chose ("di tumpuk dulu sampai ada 10 build kecuali itu adalah
