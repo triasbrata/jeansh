@@ -1,0 +1,885 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../data/host_repository.dart';
+import '../../data/profile_store.dart';
+import '../../data/secret_store.dart';
+import '../../db/db_links.dart';
+import '../../db/db_session.dart';
+import '../../db/history/favorite_queries.dart';
+import '../../db/sql_engine.dart' show SqlRelation, SqlRelationKind;
+import '../../models/host_profile.dart';
+import '../../session/session_manager.dart';
+import '../db_browser_page.dart' show DbOpener;
+import '../db_editor_page.dart';
+import '../db_tab_pages.dart' show connectShared;
+import '../right_click.dart';
+import '../terminal_page.dart' show openUrl;
+import '../toast.dart';
+import '../tui.dart';
+import 'home_mode.dart';
+import 'home_store.dart';
+import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
+
+/// The sidebar's Database mode: the profile's connections, those of the host
+/// Home picks first, each opening into its tables, collections or keys, and
+/// the saved queries under them.
+class DatabaseModeBody extends SidebarModeBody {
+  DatabaseModeBody({
+    required this.store,
+    required this.sessions,
+    required this.repository,
+    required this.secrets,
+    required this.open,
+    required this.noHosts,
+    required this.onAddHost,
+    FavoriteQueries? favorites,
+  }) : favorites = favorites ?? PrefsFavoriteQueries();
+
+  static const bodyKey = ValueKey('database-body');
+
+  final HomeStore store;
+  final SessionManager sessions;
+  final HostRepository repository;
+  final SecretStore secrets;
+  final DbOpener open;
+
+  /// Whether the profile showing has no host saved.
+  final bool Function() noHosts;
+  final VoidCallback onAddHost;
+  final FavoriteQueries favorites;
+
+  late final _model = _Model(this);
+  var _read = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final model = _model;
+    _read = true;
+    return ListenableBuilder(
+      listenable: Listenable.merge([model, store, sessions, sessions.dbLinks]),
+      builder: (context, _) {
+        final host = noHosts() ? null : store.host;
+        return Column(
+          key: bodyKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            if (noHosts())
+              SidebarEmpty(
+                title: 'No connections',
+                detail: 'Add a host, then a database on it.',
+                action: 'Add host',
+                onPressed: onAddHost,
+              ),
+            if (host != null) HostHeader(store: store),
+            if (!noHosts() && model.databases != null)
+              Expanded(child: _list(context, model)),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    if (_read) _model.dispose();
+  }
+
+  Widget _list(BuildContext context, _Model model) {
+    final rows = [
+      SidebarSection(
+        'Connections',
+        add: 'Add connection',
+        onAdd: () => unawaited(model.add(context)),
+      ),
+      if (model.databases!.isEmpty)
+        _NoConnections(onAdd: () => unawaited(model.add(context)))
+      else ...[
+        for (final db in model.shown) ...model.connection(context, db),
+        if (model.sql.isNotEmpty) ...[
+          const SidebarSection('Saved queries'),
+          for (final (db, query) in model.queries)
+            model.savedQuery(context, db, query),
+          Builder(
+            builder: (row) => SidebarRow(
+              label: 'New query',
+              icon: Icons.add,
+              logName: 'New query',
+              onTap: () => unawaited(model.newQuery(row)),
+            ),
+          ),
+        ],
+      ],
+    ];
+    return ListView.builder(
+      itemCount: rows.length,
+      itemBuilder: (context, i) => rows[i],
+    );
+  }
+}
+
+/// What the server holds, as read over one connection.
+class _Tree {
+  /// The session it was read over; another one reads again.
+  DbSession? session;
+  var loading = false;
+  String? error;
+
+  /// A SQL connection's tables and views.
+  List<SqlRelation>? relations;
+
+  /// MongoDB's collections by database, or Redis's keys under one blank one.
+  Map<String, List<DbObject>>? objects;
+  var capped = false;
+}
+
+class _Model extends ChangeNotifier {
+  _Model(this.body) {
+    databasesChanged.addListener(load);
+    favoritesChanged.addListener(load);
+    profileStore.addListener(load);
+    body.repository.changes.addListener(load);
+    _links.addListener(_readOpen);
+    load();
+  }
+
+  final DatabaseModeBody body;
+  SessionManager get _sessions => body.sessions;
+  DbLinks get _links => body.sessions.dbLinks;
+
+  /// The profile's saved databases; null until read.
+  List<DbConnection>? databases;
+  List<HostProfile> _hosts = const [];
+  List<(DbConnection, FavoriteQuery)> queries = const [];
+
+  /// Connections opened, and the nodes turned from how they start out.
+  final _open = <String>{};
+  final _turned = <String>{};
+  final _trees = <String, _Tree>{};
+
+  /// The row whose menu is up.
+  String? _menuFor;
+
+  var _disposed = false;
+  var _attempt = 0;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    databasesChanged.removeListener(load);
+    favoritesChanged.removeListener(load);
+    profileStore.removeListener(load);
+    body.repository.changes.removeListener(load);
+    _links.removeListener(_readOpen);
+    super.dispose();
+  }
+
+  void _tell() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> load() async {
+    final attempt = ++_attempt;
+    // A save tells before it is done.
+    await null;
+    final all = [
+      for (final db in await loadDatabases())
+        if (profileStore.shows(db.profileId)) db,
+    ];
+    final hosts = await body.repository.load();
+    final saved = <(DbConnection, FavoriteQuery)>[
+      for (final db in all)
+        if (db.kind.isSql)
+          for (final query in await body.favorites.list(db.id)) (db, query),
+    ];
+    if (_disposed || attempt != _attempt) return;
+    databases = all;
+    _hosts = hosts;
+    queries = saved;
+    _tell();
+  }
+
+  /// Those of the host Home picks, then the rest, each as saved.
+  List<DbConnection> get shown {
+    final mine = body.store.host?.id;
+    return [
+      for (final db in databases!)
+        if (db.hostId == mine) db,
+      for (final db in databases!)
+        if (db.hostId != mine) db,
+    ];
+  }
+
+  List<DbConnection> get sql => [
+    for (final db in shown)
+      if (db.kind.isSql) db,
+  ];
+
+  String _hostName(DbConnection db) =>
+      _hosts.where((h) => h.id == db.hostId).firstOrNull?.displayName ??
+      'a deleted host';
+
+  static String _title(DbConnection db) => db.name.trim().isEmpty
+      ? db.kind.name
+      : '${db.name.trim()} · ${db.kind.name}';
+
+  Future<void> _connect(BuildContext context, DbConnection db) =>
+      connectShared(context, _links, db, body.open);
+
+  /// Reads the tree of every open connection that is up and has none.
+  void _readOpen() {
+    for (final db in databases ?? const <DbConnection>[]) {
+      final session = _links.of(db.id).session;
+      if (session != null &&
+          _open.contains(db.id) &&
+          _trees[db.id]?.session != session) {
+        unawaited(_readTree(db, session));
+      }
+    }
+  }
+
+  Future<void> _readTree(DbConnection db, DbSession session) async {
+    final tree = _trees[db.id] ??= _Tree();
+    tree
+      ..session = session
+      ..loading = true
+      ..error = null;
+    _tell();
+    try {
+      if (db.kind.isSql) {
+        final relations = await session.sql!.relations();
+        if (tree.session != session) return;
+        tree.relations = relations;
+      } else {
+        final objects = await session.objects('');
+        if (tree.session != session) return;
+        tree
+          ..objects = objects
+          ..capped = session.capped(objects);
+      }
+    } catch (error) {
+      if (tree.session != session) return;
+      tree.error = '$error';
+    }
+    tree.loading = false;
+    _tell();
+  }
+
+  void _tapConnection(BuildContext context, DbConnection db) {
+    final link = _links.of(db.id);
+    switch (link.state) {
+      case DbLinkState.connecting:
+        return;
+      case DbLinkState.off || DbLinkState.failed:
+        _open.add(db.id);
+        unawaited(_connect(context, db));
+      case DbLinkState.on:
+        if (!_open.remove(db.id)) {
+          _open.add(db.id);
+          // Opened again, it is read again.
+          unawaited(_readTree(db, link.session!));
+        }
+    }
+    _tell();
+  }
+
+  /// A connection's row, what it says of itself, and its tree.
+  List<Widget> connection(BuildContext context, DbConnection db) {
+    final link = _links.of(db.id);
+    final open = _open.contains(db.id) && link.state == DbLinkState.on;
+    final host = _hostName(db);
+    final signIn = link.signIn;
+    final failed = link.state == DbLinkState.failed;
+    final status = switch (link.state) {
+      DbLinkState.on => host,
+      DbLinkState.connecting =>
+        '$host · ${signIn == null ? 'Connecting…' : 'Sign in to go on'}',
+      DbLinkState.failed =>
+        '$host · ${_refused('${link.error}') ? 'Auth failed' : 'Connection failed'}',
+      DbLinkState.off => '$host · Not connected',
+    };
+    return [
+      Builder(
+        builder: (row) {
+          final p = TermulThemeData.of(row).palette;
+          final dot = switch (link.state) {
+            DbLinkState.on => p.green,
+            DbLinkState.failed => p.red,
+            _ => p.dim,
+          };
+          return _menu(
+            (at) => _connectionMenu(context, db, at),
+            SidebarRow(
+              label: _title(db),
+              bold: true,
+              chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+              icon: Icons.storage_outlined,
+              selected: _menuFor == db.id,
+              logName: 'Database connection',
+              onTap: () => _tapConnection(context, db),
+              subtitle: Text(
+                status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(row).textTheme.bodySmall!
+                    .copyWith(fontSize: 11, color: failed ? p.red : p.dim),
+              ),
+              trailing: link.state == DbLinkState.connecting
+                  ? const SidebarSpinner()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Container(
+                        key: ValueKey('db-dot-${db.id}'),
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: dot,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+            ),
+          );
+        },
+      ),
+      if (signIn != null)
+        _under(
+          TuiButton(
+            label: 'Open sign-in',
+            logName: 'Open sign-in',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => openUrl(context, signIn),
+          ),
+        ),
+      if (failed)
+        _under(
+          TuiButton(
+            label: 'Retry',
+            logName: 'Retry database',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () {
+              _open.add(db.id);
+              unawaited(_connect(context, db));
+            },
+          ),
+        ),
+      if (link.dropped)
+        _under(
+          TuiButton(
+            label: 'Reconnect',
+            logName: 'Reconnect database',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () {
+              _open.add(db.id);
+              unawaited(_connect(context, db));
+            },
+          ),
+        ),
+      if (open) ..._tree(context, db),
+    ];
+  }
+
+  static bool _refused(String error) =>
+      error.toLowerCase().contains('auth') ||
+      error.toLowerCase().contains('password');
+
+  Widget _under(Widget child) => Padding(
+    padding: const EdgeInsets.fromLTRB(40, 0, 8, 4),
+    child: Align(alignment: Alignment.centerLeft, child: child),
+  );
+
+  List<Widget> _tree(BuildContext context, DbConnection db) {
+    final tree = _trees[db.id];
+    if (tree == null) return const [];
+    final error = tree.error;
+    if (error != null) {
+      return [
+        _note(context, error),
+        _under(
+          TuiButton(
+            label: 'Retry',
+            logName: 'Retry list',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => unawaited(_readTree(db, tree.session!)),
+          ),
+        ),
+      ];
+    }
+    if (tree.relations == null && tree.objects == null) {
+      return const [
+        SidebarRow(
+          label: 'Loading…',
+          depth: 1,
+          chevron: SidebarChevron.loading,
+        ),
+      ];
+    }
+    return switch (db.kind) {
+      DbKind.mongo => _collections(context, db, tree),
+      DbKind.redis => _keys(context, db, tree),
+      _ => _tables(context, db, tree.relations!),
+    };
+  }
+
+  Widget _note(BuildContext context, String text) => Builder(
+    builder: (context) => Padding(
+      padding: const EdgeInsets.fromLTRB(26, 4, 8, 4),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+          fontSize: 11,
+          color: TermulThemeData.of(context).palette.dim,
+        ),
+      ),
+    ),
+  );
+
+  bool _isOpen(String node, bool byDefault) =>
+      _turned.contains(node) != byDefault;
+
+  Widget _node(
+    String node,
+    String label,
+    int depth, {
+    required bool byDefault,
+    IconData? icon,
+  }) => SidebarRow(
+    label: label,
+    depth: depth,
+    chevron: _isOpen(node, byDefault)
+        ? SidebarChevron.open
+        : SidebarChevron.closed,
+    icon: icon,
+    logName: 'Database node',
+    onTap: () {
+      if (!_turned.remove(node)) _turned.add(node);
+      _tell();
+    },
+  );
+
+  /// Tables under their database, with PostgreSQL's schemas between.
+  List<Widget> _tables(
+    BuildContext context,
+    DbConnection db,
+    List<SqlRelation> relations,
+  ) {
+    final groups = <String, List<SqlRelation>>{};
+    for (final relation in relations) {
+      (groups[relation.schema] ??= []).add(relation);
+    }
+    final database = (db.database.isEmpty ? db.kind.database : db.database)
+        .split('/')
+        .last;
+    final rows = <Widget>[];
+    if (relations.isEmpty) return [_note(context, 'No tables')];
+    void list(List<SqlRelation> tables, int depth) {
+      for (final table in tables) {
+        rows.add(_table(context, db, table, depth));
+      }
+    }
+
+    if (db.kind == DbKind.postgres) {
+      final node = '${db.id}/';
+      rows.add(_node(node, database, 1, byDefault: true));
+      if (!_isOpen(node, true)) return rows;
+      for (final MapEntry(key: schema, value: tables) in groups.entries) {
+        final node = '${db.id}/$schema';
+        final byDefault = schema == 'public' || groups.length == 1;
+        rows.add(
+          _node(
+            node,
+            schema,
+            2,
+            byDefault: byDefault,
+            icon: Icons.layers_outlined,
+          ),
+        );
+        if (_isOpen(node, byDefault)) list(tables, 3);
+      }
+      return rows;
+    }
+    // MySQL's databases are its schemas; SQLite has its one file.
+    for (final MapEntry(key: schema, value: tables) in groups.entries) {
+      final node = '${db.id}/$schema';
+      final byDefault = schema == database || groups.length == 1;
+      rows.add(
+        _node(
+          node,
+          db.kind == DbKind.sqlite ? database : schema,
+          1,
+          byDefault: byDefault,
+        ),
+      );
+      if (_isOpen(node, byDefault)) list(tables, 2);
+    }
+    return rows;
+  }
+
+  Widget _table(
+    BuildContext context,
+    DbConnection db,
+    SqlRelation table,
+    int depth,
+  ) {
+    final view = TableTabView(table.schema, table.name);
+    final row = '${db.id}/${view.key}';
+    final active = _sessions.activeDb;
+    void openTable() =>
+        _sessions.openDb(db, table.name, view: view, hostName: _hostName(db));
+    final estimate = table.rowEstimate;
+    return _menu(
+      (at) => _rowMenu(context, row, at, [
+        TuiMenuItem(
+          value: openTable,
+          label: 'Open',
+          leading: const Icon(Icons.table_chart_outlined, size: 14),
+          logName: 'Open table',
+        ),
+        TuiMenuItem(
+          value: () => unawaited(_copy(context, table.name)),
+          label: 'Copy name',
+          leading: const Icon(Icons.copy_outlined, size: 14),
+          logName: 'Copy table name',
+        ),
+      ]),
+      SidebarRow(
+        label: table.name,
+        depth: depth,
+        icon:
+            table.kind == SqlRelationKind.view ||
+                table.kind == SqlRelationKind.materializedView
+            ? Icons.table_view_outlined
+            : Icons.table_chart_outlined,
+        selected:
+            _menuFor == row ||
+            (active != null &&
+                active.db.id == db.id &&
+                active.view?.key == view.key),
+        trailing: estimate == null ? null : _Count(rowCount(estimate)),
+        logName: 'Database table',
+        onTap: openTable,
+      ),
+    );
+  }
+
+  Future<void> _copy(BuildContext context, String name) async {
+    await Clipboard.setData(ClipboardData(text: name));
+    if (context.mounted) showToast(context, 'Copied');
+  }
+
+  /// The database's own browser tab, asked to show [name].
+  void _browse(DbConnection db, String group, String name) {
+    final host = _hosts.where((h) => h.id == db.hostId).firstOrNull;
+    _sessions.openDb(db, db.displayName(host)).show.value = (
+      group: group,
+      name: name,
+    );
+  }
+
+  List<Widget> _collections(BuildContext context, DbConnection db, _Tree tree) {
+    final groups = tree.objects!;
+    final rows = <Widget>[];
+    for (final MapEntry(key: database, value: collections) in groups.entries) {
+      final node = '${db.id}/$database';
+      final byDefault = database == db.database || groups.length == 1;
+      rows.add(_node(node, database, 1, byDefault: byDefault));
+      if (!_isOpen(node, byDefault)) continue;
+      for (final collection in collections) {
+        rows.add(
+          SidebarRow(
+            label: collection.name,
+            depth: 2,
+            icon: Icons.table_chart_outlined,
+            logName: 'Database collection',
+            onTap: () => _browse(db, database, collection.name),
+          ),
+        );
+      }
+    }
+    return rows.isEmpty ? [_note(context, 'No collections')] : rows;
+  }
+
+  List<Widget> _keys(BuildContext context, DbConnection db, _Tree tree) {
+    final keys = [for (final list in tree.objects!.values) ...list];
+    if (keys.isEmpty) return [_note(context, 'No keys')];
+    return [
+      for (final key in keys)
+        SidebarRow(
+          label: key.name,
+          depth: 1,
+          icon: Icons.key_outlined,
+          logName: 'Database key',
+          onTap: () => _browse(db, '', key.name),
+        ),
+      if (tree.capped)
+        _note(context, 'The first ${keys.length} keys. Open one to search.'),
+    ];
+  }
+
+  Widget savedQuery(
+    BuildContext context,
+    DbConnection db,
+    FavoriteQuery query,
+  ) {
+    final active = _sessions.activeDb;
+    final view = active?.view;
+    final row = '${db.id}/favorite/${query.id}';
+    void openQuery() => _sessions.openDb(
+      db,
+      query.name,
+      view: QueryTabView(favorite: query.id),
+      hostName: _hostName(db),
+    );
+    return _menu(
+      (at) => _rowMenu(context, row, at, [
+        TuiMenuItem(
+          value: openQuery,
+          label: 'Open',
+          leading: const Icon(Icons.star_outline, size: 14),
+          logName: 'Open saved query',
+        ),
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          value: () => unawaited(_forget(context, db, query)),
+          label: 'Remove…',
+          destructive: true,
+          leading: const Icon(Icons.delete_outline, size: 14),
+          logName: 'Remove saved query',
+        ),
+      ]),
+      SidebarRow(
+        label: query.name,
+        icon: Icons.star_outline,
+        selected:
+            _menuFor == row ||
+            (active?.db.id == db.id &&
+                view is QueryTabView &&
+                view.favorite == query.id),
+        logName: 'Saved query',
+        onTap: openQuery,
+      ),
+    );
+  }
+
+  Future<void> _forget(
+    BuildContext context,
+    DbConnection db,
+    FavoriteQuery query,
+  ) async {
+    final go = await showTuiConfirmDialog(
+      context,
+      title: 'remove query',
+      message: 'Remove this saved query?',
+      detail: 'It is kept on this device only, so there is no way back.',
+      confirmLabel: 'Remove',
+      cancelLabel: 'Cancel',
+    );
+    if (go) await body.favorites.remove(db.id, query.id);
+  }
+
+  void _query(DbConnection db) => _sessions.openDb(
+    db,
+    'New query',
+    view: QueryTabView(),
+    hostName: _hostName(db),
+  );
+
+  /// An empty query on the connection in front, else the first one up, else
+  /// the only one; with several to choose from, the one picked.
+  Future<void> newQuery(BuildContext row) async {
+    final all = sql;
+    final front = _sessions.activeDb?.db.id;
+    final db =
+        all.where((db) => db.id == front).firstOrNull ??
+        all
+            .where((db) => _links.of(db.id).state == DbLinkState.on)
+            .firstOrNull ??
+        (all.length == 1 ? all.first : null);
+    if (db != null) return _query(db);
+    final box = row.findRenderObject()! as RenderBox;
+    await showActionsAt(row, box.localToGlobal(Offset(0, box.size.height)), [
+      for (final db in all) menuAction(_title(db), () => _query(db)),
+    ]);
+  }
+
+  /// A right-click or a long press opens [open] where it was.
+  Widget _menu(Future<void> Function(Offset at) open, Widget child) =>
+      GestureDetector(
+        onSecondaryTapUp: (d) => unawaited(open(d.globalPosition)),
+        onLongPressStart: (d) => unawaited(open(d.globalPosition)),
+        child: child,
+      );
+
+  Future<void> _rowMenu(
+    BuildContext context,
+    String row,
+    Offset at,
+    List<TuiMenuEntry<VoidCallback>> entries,
+  ) async {
+    _menuFor = row;
+    _tell();
+    await showActionsAt(context, at, entries);
+    _menuFor = null;
+    _tell();
+  }
+
+  Future<void> _connectionMenu(
+    BuildContext context,
+    DbConnection db,
+    Offset at,
+  ) {
+    final up =
+        _links.of(db.id).state == DbLinkState.on ||
+        _links.of(db.id).state == DbLinkState.connecting;
+    return _rowMenu(context, db.id, at, [
+      TuiMenuItem(
+        value: () => db.kind.isSql ? _query(db) : _browseAll(db),
+        label: db.kind.isSql ? 'New query' : 'Open',
+        leading: const Icon(Icons.add, size: 14),
+        logName: 'New query',
+      ),
+      TuiMenuItem(
+        value: up
+            ? () => _links.disconnect(db.id)
+            : () {
+                _open.add(db.id);
+                unawaited(_connect(context, db));
+              },
+        label: up ? 'Disconnect' : 'Connect',
+        leading: Icon(up ? Icons.close : Icons.power_outlined, size: 14),
+        logName: up ? 'Disconnect database' : 'Connect database',
+      ),
+      TuiMenuItem(
+        value: () => unawaited(_edit(context, db)),
+        label: 'Edit…',
+        leading: const Icon(Icons.edit_outlined, size: 14),
+        logName: 'Edit database',
+      ),
+      const TuiMenuDivider(),
+      TuiMenuItem(
+        value: () => unawaited(_remove(context, db)),
+        label: 'Remove…',
+        destructive: true,
+        leading: const Icon(Icons.delete_outline, size: 14),
+        logName: 'Remove database',
+      ),
+    ]);
+  }
+
+  void _browseAll(DbConnection db) => _sessions.openDb(
+    db,
+    db.displayName(_hosts.where((h) => h.id == db.hostId).firstOrNull),
+  );
+
+  Future<List<HostProfile>> _profileHosts() =>
+      body.repository.inProfile(profileStore.activeId);
+
+  Future<void> add(BuildContext context) async {
+    final hosts = await _profileHosts();
+    if (!context.mounted) return;
+    await editDatabase(context, hosts: hosts, secrets: body.secrets);
+  }
+
+  Future<void> _edit(BuildContext context, DbConnection db) async {
+    final hosts = await _profileHosts();
+    if (!context.mounted) return;
+    final saved = await editDatabase(
+      context,
+      hosts: hosts,
+      secrets: body.secrets,
+      existing: db,
+    );
+    // What it connects to may have changed.
+    if (saved) _links.disconnect(db.id);
+  }
+
+  Future<void> _remove(BuildContext context, DbConnection db) async {
+    if (!await deleteDatabase(context, db, body.secrets)) return;
+    _links.disconnect(db.id);
+    for (final tab in _sessions.dbTabs) {
+      if (tab.db.id == db.id) _sessions.closeDb(tab);
+    }
+  }
+}
+
+/// `812`, `12.4k`, `3.1M`: a row estimate in the room a sidebar row has.
+String rowCount(int rows) {
+  if (rows < 1000) return '$rows';
+  final (value, unit) = rows < 999950
+      ? (rows / 1000, 'k')
+      : rows < 999950000
+      ? (rows / 1000000, 'M')
+      : (rows / 1000000000, 'B');
+  return '${value.toStringAsFixed(1)}$unit';
+}
+
+class _Count extends StatelessWidget {
+  const _Count(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 11,
+      color: TermulThemeData.of(context).palette.dim,
+    ),
+  );
+}
+
+class _NoConnections extends StatelessWidget {
+  const _NoConnections({required this.onAdd});
+
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.surface.withValues(alpha: 0.5),
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.storage_outlined, size: 16, color: p.dim),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'No connections',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Add a database to browse its tables.',
+            style: text.bodySmall!.copyWith(color: p.dim),
+          ),
+          const SizedBox(height: 10),
+          TuiButton(
+            label: 'Add connection',
+            logName: 'Add connection',
+            onPressed: onAdd,
+          ),
+        ],
+      ),
+    );
+  }
+}

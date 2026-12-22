@@ -31,9 +31,17 @@ import 'structure_dialogs.dart';
 /// calls [SqlWorkspaceState.openTable] on a tap and
 /// [SqlWorkspaceState.mayDrop] before it closes or reconnects.
 class SqlWorkspace extends StatefulWidget {
-  const SqlWorkspace({super.key, required this.engine, this.gate});
+  const SqlWorkspace({
+    super.key,
+    required this.engine,
+    this.gate,
+    this.onTotal,
+  });
 
   final SqlEngine engine;
+
+  /// Told how many rows the open table has, as far as that is known.
+  final ValueChanged<SqlTotal>? onTotal;
 
   /// Asked before statements that change data are sent: each one is a
   /// planned command. Null lets them go.
@@ -74,6 +82,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   var _hasMore = false;
   var _total = const SqlTotal.unknown();
   int? _estimate;
+  SqlTotal? _told;
   var _ms = 0;
   String? _error;
   var _running = false;
@@ -229,6 +238,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     // The key first: with no sort the rows are read in key order.
     await _describe(schema, table, attempt);
     if (!mounted || _view?.table != table) return;
+    await _load();
+  }
+
+  /// Reads the open table's page again, once what is not saved may go.
+  Future<void> reload() async {
+    final view = _view;
+    if (view == null || !await mayDrop() || !mounted) return;
+    await _describe(view.schema, view.table, _attempt);
     await _load();
   }
 
@@ -652,6 +669,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
 
   @override
   Widget build(BuildContext context) {
+    final total = _total;
+    final onTotal = widget.onTotal;
+    if (onTotal != null && !identical(total, _told)) {
+      _told = total;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onTotal(total);
+      });
+    }
     final view = _view;
     final p = TermulThemeData.of(context).palette;
     if (view == null) {

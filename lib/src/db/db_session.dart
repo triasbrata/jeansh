@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/host_repository.dart';
@@ -247,6 +248,9 @@ DbUri _sqliteUri(String uri) {
 
 const _storageKey = 'sshbox.databases.v1';
 
+/// Counts the writes of the saved list, for what shows it.
+final databasesChanged = ValueNotifier(0);
+
 /// The saved databases, in the order they were added.
 Future<List<DbConnection>> loadDatabases() async {
   final raw = (await SharedPreferences.getInstance()).getString(_storageKey);
@@ -266,6 +270,7 @@ Future<void> saveDatabases(List<DbConnection> databases) async {
     _storageKey,
     jsonEncode([for (final db in databases) db.toJson()]),
   );
+  databasesChanged.value++;
 }
 
 /// What a run shows: a grid, a line about it, and for a row a cell cannot
@@ -541,6 +546,10 @@ typedef DbObject = ({String name, String type});
 /// database browser lists, and runs what the user types on.
 abstract class DbSession {
   TerminalSession? _ssh;
+
+  /// Whether the SSH connection under this session is still up; null for a
+  /// session that has none of its own, as a test's.
+  ValueListenable<SessionStatus>? get sshStatus => _ssh?.status;
 
   /// What the side list shows, by group: tables by schema, collections by
   /// database, and Redis's keys under one blank group, each group's in name

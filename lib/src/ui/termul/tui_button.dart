@@ -7,7 +7,8 @@
 // upper-cased one drawn, so a finder or a screen reader reads the word;
 // and the button is a node of its own, so that word is not run together
 // with the text beside it; a label wider than the room it is given, as at
-// a large UI text size, wraps rather than overflows.
+// a large UI text size, wraps rather than overflows. A button can carry a
+// widget before its label (leading), for the spinner of one that is running.
 
 import 'package:flutter/material.dart';
 
@@ -25,6 +26,7 @@ class TuiButton extends StatefulWidget {
     this.onPressed,
     this.variant = TuiButtonVariant.primary,
     this.prefix,
+    this.leading,
     this.logName,
   });
 
@@ -37,6 +39,10 @@ class TuiButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final String? prefix;
+
+  /// A mark before the label that is not a letter, such as a spinner. Added
+  /// for Jeansh.
+  final Widget? leading;
 
   @override
   State<TuiButton> createState() => _TuiButtonState();
@@ -126,6 +132,10 @@ class _TuiButtonState extends State<TuiButton> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (widget.leading != null) ...[
+                          widget.leading!,
+                          const SizedBox(width: 6),
+                        ],
                         if (widget.prefix != null && !lightPrimary) ...[
                           Text(
                             widget.prefix!,

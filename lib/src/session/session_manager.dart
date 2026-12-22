@@ -22,6 +22,7 @@ import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
+import '../db/db_links.dart';
 import '../db/db_session.dart';
 import '../files/file_browser.dart';
 import '../models/host_profile.dart';
@@ -2115,11 +2116,48 @@ class WebTab {
   }
 }
 
-/// A database open in a tab of its own — see `DbBrowserPage`. It keeps its
-/// own connection, so it hangs off no session, and its tab comes after every
+/// What a database's tab shows when it is not the whole browser.
+sealed class DbTabView {
+  const DbTabView();
+
+  /// Tells it from the database's other tabs, across restarts.
+  String get key;
+}
+
+/// One table's rows.
+class TableTabView extends DbTabView {
+  const TableTabView(this.schema, this.table);
+
+  final String schema;
+  final String table;
+
+  @override
+  String get key => 'table:$schema.$table';
+}
+
+/// The SQL editor, on a saved query or a new one.
+class QueryTabView extends DbTabView {
+  QueryTabView({String? uid, this.favorite})
+    : uid = uid ?? DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+
+  final String uid;
+
+  /// The saved query it holds; null until a new one is saved.
+  String? favorite;
+
+  @override
+  String get key => 'query:$uid';
+}
+
+/// A table, collection or key a database's browser is asked to show.
+typedef DbShow = ({String group, String name});
+
+/// A database open in a tab of its own: the whole browser (`DbBrowserPage`),
+/// which keeps its own connection, or one table or query over the window's
+/// shared one. It hangs off no session, and its tab comes after every
 /// session's.
 class DbTab {
-  DbTab._(this.db, this.title);
+  DbTab._(this.db, this.title, {this.view, this.hostName = ''});
 
   /// Names the tab for as long as it is open.
   final int id = _nextId++;
@@ -2127,8 +2165,54 @@ class DbTab {
 
   final DbConnection db;
 
-  /// What the tab is called: the database's name, or its kind and host.
-  final String title;
+  /// What the tab is called: the database's name, or its kind and host; a
+  /// table's or a saved query's name.
+  String title;
+
+  /// Null for the whole browser.
+  final DbTabView? view;
+
+  /// The host the database is reached through, as a table's or a query's
+  /// header names it.
+  final String hostName;
+
+  /// A query's text, kept with the tab while its page is not built.
+  String? draft;
+
+  /// Whether a query holds text that is not saved.
+  bool dirty = false;
+
+  /// What the whole browser is asked to show next; it clears it once done.
+  final show = ValueNotifier<DbShow?>(null);
+
+  /// What its order, tag and title are kept under.
+  String get stableKey =>
+      view == null ? 'db:${db.id}' : 'db:${db.id}/${view!.key}';
+
+  /// Whether [other] shows the same thing as this tab.
+  bool _shows(String dbId, DbTabView? other) =>
+      db.id == dbId &&
+      switch ((view, other)) {
+        (null, null) => true,
+        (final TableTabView a, final TableTabView b) => a.key == b.key,
+        (final QueryTabView a, final QueryTabView b) =>
+          a.uid == b.uid || (a.favorite != null && a.favorite == b.favorite),
+        _ => false,
+      };
+
+  Object _toJson() => switch (view) {
+    null => db.id,
+    final TableTabView v => {
+      'id': db.id,
+      'table': [v.schema, v.table],
+    },
+    final QueryTabView v => {
+      'id': db.id,
+      'query': v.uid,
+      'favorite': ?v.favorite,
+      'title': title,
+    },
+  };
 }
 
 /// A tab of the app's own, on no host and in every profile. After every other
@@ -2441,16 +2525,29 @@ class SessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The window's shared connections to saved databases.
+  final DbLinks dbLinks = DbLinks();
+
   /// Opens [db] in a tab of its own, named [title], after every session's,
-  /// and shows it. A database already open just goes back to its tab.
-  void openDb(DbConnection db, String title) {
-    var tab = _dbTabs.where((tab) => tab.db.id == db.id).firstOrNull;
+  /// and shows it: the whole browser, or with [view] one table or query. What
+  /// is already open just goes back to its tab.
+  DbTab openDb(
+    DbConnection db,
+    String title, {
+    DbTabView? view,
+    String hostName = '',
+  }) {
+    var tab = _dbTabs.where((tab) => tab._shows(db.id, view)).firstOrNull;
     if (tab == null) {
       appLog.add('tab: opened database tab');
-      _dbTabs.add(tab = DbTab._(db, title));
+      _dbTabs.add(tab = DbTab._(db, title, view: view, hostName: hostName));
     }
     select(null, db: tab);
+    return tab;
   }
+
+  /// A database tab's name or unsaved mark changed.
+  void dbTabChanged() => notifyListeners();
 
   /// Closes a database's tab, which lets its connection go. The one showing
   /// lands on its left-hand neighbour: the database before it, else the last
@@ -2841,7 +2938,7 @@ class SessionManager extends ChangeNotifier {
   /// Takes a database's tab in from another window, and shows it. A database
   /// already open here just goes back to its tab.
   void adoptDb(DbTab tab) {
-    final own = _dbTabs.where((t) => t.db.id == tab.db.id).firstOrNull;
+    final own = _dbTabs.where((t) => t._shows(tab.db.id, tab.view)).firstOrNull;
     if (own == null) _dbTabs.add(tab);
     select(null, db: own ?? tab);
   }
@@ -2863,10 +2960,22 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> closeAll() async {
+    dbLinks.closeAll();
     for (final id in _sessions.keys.toList()) {
       await close(id);
     }
   }
+
+  static DbTabView? _savedView(Map<dynamic, dynamic> entry) =>
+      entry['table'] is List
+      ? TableTabView(
+          (entry['table'] as List).first as String,
+          (entry['table'] as List).last as String,
+        )
+      : QueryTabView(
+          uid: entry['query'] as String,
+          favorite: entry['favorite'] as String?,
+        );
 
   /// Where the open tabs are saved as they change: see [restoreTabs].
   static const defaultSavedKey = 'sshbox.tabs.v1';
@@ -3075,7 +3184,7 @@ class SessionManager extends ChangeNotifier {
             ],
           },
       ],
-      'databases': [for (final tab in _dbTabs) tab.db.id],
+      'databases': [for (final tab in _dbTabs) tab._toJson()],
       if (_tabOrder.isNotEmpty) 'order': _tabOrder,
       if (_tags.isNotEmpty) ...{
         'tags': [for (final tag in _tags) tag.toJson()],
@@ -3201,11 +3310,25 @@ class SessionManager extends ChangeNotifier {
           }
         }
       }
-      for (final id in saved['databases'] as List? ?? const []) {
+      for (final entry in saved['databases'] as List? ?? const []) {
+        final id = entry is Map ? entry['id'] : entry;
         final db = databases.where((db) => db.id == id).firstOrNull;
-        if (db == null || _dbTabs.any((tab) => tab.db.id == id)) continue;
+        if (db == null) continue;
+        final view = entry is Map ? _savedView(entry) : null;
+        if (_dbTabs.any((tab) => tab._shows(db.id, view))) continue;
         final host = hosts.where((host) => host.id == db.hostId).firstOrNull;
-        _dbTabs.add(DbTab._(db, db.displayName(host)));
+        _dbTabs.add(
+          DbTab._(
+            db,
+            switch (view) {
+              null => db.displayName(host),
+              TableTabView(:final table) => table,
+              QueryTabView() => (entry as Map)['title'] as String,
+            },
+            view: view,
+            hostName: host?.displayName ?? 'a deleted host',
+          ),
+        );
       }
     } catch (_) {
       // A corrupt list costs its tabs, not the app's start.
@@ -3226,6 +3349,7 @@ class SessionManager extends ChangeNotifier {
 
   Future<void> shutdown() async {
     _saving = false;
+    dbLinks.closeAll();
     for (final session in _sessions.values.toList()) {
       await session.disconnect();
     }

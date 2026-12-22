@@ -136,7 +136,7 @@ class HomeMode extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _Section(
+            SidebarSection(
               'Projects',
               add: 'New project',
               onAdd: () => unawaited(store.addProject(context)),
@@ -145,7 +145,7 @@ class HomeMode extends StatelessWidget {
               _project(context, host, ws, project, project.id == open?.id),
             if (store.archived.isNotEmpty) _archived(context),
             if (open != null) ...[
-              _Section(
+              SidebarSection(
                 'Agents · ${open.name}',
                 add: 'New agent',
                 onAdd: () => onOpenAgent(
@@ -164,7 +164,7 @@ class HomeMode extends StatelessWidget {
               else
                 for (final tab in open.tabs)
                   _agent(context, host, ws, open, tab),
-              _Section(
+              SidebarSection(
                 'Terminals · ${open.name}',
                 add: 'New terminal',
                 onAdd: () => unawaited(_newTerminal(context, host, ws, open)),
@@ -498,13 +498,15 @@ class _Small extends StatelessWidget {
   );
 }
 
-/// The caption over a group of rows, with its add button.
-class _Section extends StatelessWidget {
-  const _Section(this.title, {required this.add, required this.onAdd});
+/// The caption over a group of rows, with its add button where it has one.
+class SidebarSection extends StatelessWidget {
+  const SidebarSection(this.title, {super.key, this.add, this.onAdd});
 
   final String title;
-  final String add;
-  final VoidCallback onAdd;
+
+  /// What the add button says it does; null for no button.
+  final String? add;
+  final VoidCallback? onAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -525,7 +527,13 @@ class _Section extends StatelessWidget {
               ),
             ),
           ),
-          _Small(icon: Icons.add, tooltip: add, logName: add, onPressed: onAdd),
+          if (add != null)
+            _Small(
+              icon: Icons.add,
+              tooltip: add!,
+              logName: add!,
+              onPressed: onAdd!,
+            ),
         ],
       ),
     );

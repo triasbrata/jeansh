@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
@@ -388,7 +389,7 @@ void main() {
       'tapped there opens the sidebar again', (tester) async {
     await _open(tester);
     await _tap(tester, _named('Database'));
-    expect(find.text('Database is not in the sidebar yet.'), findsOneWidget);
+    expect(find.byKey(DatabaseModeBody.bodyKey), findsOneWidget);
     expect(_inSidebar('Hosts'), findsNothing);
     await _tap(tester, _named('Git'));
     expect(find.text('Git is not in the sidebar yet.'), findsOneWidget);
