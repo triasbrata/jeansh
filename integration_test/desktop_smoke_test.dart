@@ -8030,17 +8030,12 @@ touch '${done.path}'
       await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
-      final row = await adePrinted(
-        tester,
-        view,
-        'echo menuwordqx',
-        'menuwordqx',
-      );
-      final word = adeCell(tester, 3, row);
+      var row = await adePrinted(tester, view, 'echo menuwordqx', 'menuwordqx');
+      final word0 = adeCell(tester, 3, row);
       shownToasts.clear();
 
       // Negative: a plain left click opens no menu.
-      await _osMouse(tester, ['move ${word.dx} ${word.dy}', 'down', 'up']);
+      await _osMouse(tester, ['move ${word0.dx} ${word0.dy}', 'down', 'up']);
       await tester.pump(const Duration(milliseconds: 600));
       expect(_label('Select all'), findsNothing, reason: 'a left click');
       expect(_label('Paste'), findsNothing, reason: 'a left click');
@@ -8050,9 +8045,21 @@ touch '${done.path}'
       // window (a slow runner) selects nothing, and one made on a word that
       // is already selected copies nothing, so a plain click elsewhere clears
       // the selection before each try.
-      final elsewhere = adeCell(tester, 60, row);
       var copied = false;
       for (var attempt = 0; attempt < 3 && !copied; attempt++) {
+        // The word's row is read again each try: the dock is six rows tall,
+        // and a redraw between tries can move it.
+        row = adeRow(view, 'menuwordqx');
+        expect(row, isNonNegative, reason: 'the word is still on screen');
+        // Each try moves along the word and changes the gap between the
+        // presses, so a click count that came out wrong once is not repeated.
+        final word = adeCell(tester, 3 + attempt * 2, row);
+        final gap = [70, 30, 130][attempt];
+        final elsewhere = adeCell(tester, 60, row);
+        debugPrint(
+          'ade menu: try ${attempt + 1} row $row word $word elsewhere '
+          '$elsewhere top ${view.terminal.buffer.lines.length}',
+        );
         await Clipboard.setData(const ClipboardData(text: 'SENTINEL'));
         shownToasts.clear();
         await _osMouse(tester, [
@@ -8065,7 +8072,7 @@ touch '${done.path}'
           'down',
           'sleep 40',
           'up',
-          'sleep 70',
+          'sleep $gap',
           'down',
           'sleep 40',
           'up',
@@ -8082,6 +8089,7 @@ touch '${done.path}'
         }
       }
       expect(copied, isTrue, reason: 'the double-click never said Copied');
+      final word = adeCell(tester, 3, adeRow(view, 'menuwordqx'));
       expect(
         (await Clipboard.getData(Clipboard.kTextPlain))?.text,
         'menuwordqx',
