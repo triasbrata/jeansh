@@ -1410,12 +1410,14 @@ func (s *server) statusLocked(force bool) {
 	if s.restartPend != nil {
 		pend = s.restartPend.perm
 	}
-	sig := fmt.Sprintf("%d %d %d %s", bg, cron, sleepAt, pend)
+	turn, asking := s.turnActive, len(s.pending)
+	sig := fmt.Sprintf("%d %d %d %s %t %d", bg, cron, sleepAt, pend, turn, asking)
 	if sig == s.statusSig && !force {
 		return
 	}
 	s.statusSig = sig
 	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
+	s.meta.Turn, s.meta.Asking = &turn, asking
 	writeMeta(s.dir, s.meta)
 }
 

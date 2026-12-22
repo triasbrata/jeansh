@@ -866,6 +866,42 @@ func TestListShowsAgents(t *testing.T) {
 	}
 }
 
+// `list` says what a running agent is doing: a turn, and asks that wait.
+func TestListSaysTurnAndAsks(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t")
+	now := func() (turn string, asking int) {
+		out, _ := r.run(nil, "list", "--ws", "w")
+		var l struct {
+			Agents []struct {
+				Turn   *bool
+				Asking int
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &l); err != nil || len(l.Agents) != 1 {
+			t.Fatalf("list: %s", out)
+		}
+		a := l.Agents[0]
+		if a.Turn == nil {
+			return "unknown", a.Asking
+		}
+		return fmt.Sprint(*a.Turn), a.Asking
+	}
+	says := func(turn string, asking int) {
+		waitFor(t, fmt.Sprintf("turn %s, asking %d", turn, asking), 10*time.Second, func() bool {
+			gotTurn, gotAsking := now()
+			return gotTurn == turn && gotAsking == asking
+		})
+	}
+	says("false", 0)
+	a := r.attach("A")
+	a.user("ASK")
+	rid := a.mustWait("ask", isAsk).Ev["request_id"].(string)
+	says("true", 1)
+	a.send(allowMsg(rid))
+	says("false", 0)
+}
+
 // ---- workspaces ------------------------------------------------------------
 
 func wsDocJSON(id string, tabs ...string) string {

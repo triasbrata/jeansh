@@ -219,6 +219,9 @@ unless the relay and the command run with `JEANSH_AGENT_TEST_SLEEP=1`.
 `list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
 a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it
 will sleep, absent while something holds it or it never does) and `restart_pending`.
+For a running one it also gives `turn` (true while a turn runs, false between turns)
+and `asking` (permission asks nobody has answered, absent when none). An agent
+started by an older jeansh-agent has no `turn`: it is not known whether it works.
 
 Scheduled jobs (CronCreate, `/loop`, ScheduleWakeup) are session-only in claude, so
 closing it to sleep would end them. Claude prints no event for them (measured on
