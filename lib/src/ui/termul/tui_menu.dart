@@ -9,6 +9,7 @@
 // TuiTextMenu: a text field's selection menu drawn with this file's own
 // rows, for a field's contextMenuBuilder.
 // A menu item can carry a leading widget, such as a colour's dot.
+// TuiMenuSwatches: a row of colours, each picked with one tap.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import '../../telemetry/tap_log.dart';
 
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_swatch.dart';
 
 /// An entry in a [showTuiMenu] panel — action or separator.
 sealed class TuiMenuEntry<T> {
@@ -55,6 +57,21 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
 
   /// When non-null, draws a leading check mark when true.
   final bool? checked;
+}
+
+/// Jeansh: a row of colours after its label, each picked with one tap.
+class TuiMenuSwatches<T> extends TuiMenuEntry<T> {
+  const TuiMenuSwatches({
+    required this.label,
+    required this.swatches,
+    this.leading,
+    this.logName,
+  });
+
+  final String label;
+  final List<({T value, Color color, String label, bool selected})> swatches;
+  final Widget? leading;
+  final String? logName;
 }
 
 /// Jeansh: a small caption over a group of rows; nothing to pick.
@@ -164,6 +181,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
 ) {
   return switch (entry) {
     TuiMenuDivider() => PopupMenuDivider(height: 9, color: p.border),
+    TuiMenuSwatches() => _TuiSwatchEntry<T>(entry, opener),
     TuiMenuHeader(:final label) => PopupMenuItem<T>(
       enabled: false,
       height: 28,
@@ -206,6 +224,64 @@ PopupMenuEntry<T> _toPopupEntry<T>(
         ),
       ),
   };
+}
+
+/// A [TuiMenuSwatches] as a popup entry. Not a [PopupMenuItem], which would
+/// fold its colours into one control.
+class _TuiSwatchEntry<T> extends PopupMenuEntry<T> {
+  const _TuiSwatchEntry(this.entry, this.opener);
+
+  final TuiMenuSwatches<T> entry;
+  final BuildContext opener;
+
+  @override
+  double get height => 36;
+
+  @override
+  bool represents(T? value) => false;
+
+  @override
+  State<_TuiSwatchEntry<T>> createState() => _TuiSwatchEntryState<T>();
+}
+
+class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final entry = widget.entry;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [
+          SizedBox(width: 16, child: Center(child: entry.leading)),
+          const SizedBox(width: 6),
+          Text(
+            entry.label,
+            style: TextStyle(
+              fontFamily: TermulFonts.mono,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: p.text,
+              height: 1.25,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const SizedBox(width: 16),
+          for (final swatch in entry.swatches)
+            TuiSwatch(
+              color: swatch.color,
+              label: swatch.label,
+              selected: swatch.selected,
+              size: 20,
+              onTap: () {
+                logTap(widget.opener, entry.logName, 'menu item');
+                Navigator.of(context).pop<T>(swatch.value);
+              },
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _TuiMenuRow extends StatelessWidget {

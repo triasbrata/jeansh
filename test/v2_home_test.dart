@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
@@ -23,6 +24,7 @@ import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -151,12 +153,15 @@ class _Box extends ChangeNotifier {
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
+  /// The files each project holds, as a search by name reads them.
+  var names = const ['main.go'];
+
   /// The commands Files mode reads line by line.
   Stream<String> lines(String command) {
     if (searchFails) return Stream.error(StateError('gone'));
     if (command.contains('status --porcelain')) return const Stream.empty();
     if (command.contains('find . ')) {
-      return Stream.fromIterable(const ['main.go', 'JEND']);
+      return Stream.fromIterable([...names, 'JEND']);
     }
     return Stream.fromIterable(
       command.contains("sh '/srv/api' ")
@@ -831,6 +836,140 @@ void main() {
       expect(_under('web', 'default'), findsNothing);
       await rig.end(tester);
       await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
+  group('the ⌘P palette over a workspace', () {
+    Finder inPalette(String text) =>
+        find.descendant(of: find.byKey(paletteKey), matching: find.text(text));
+    String crumbs(WidgetTester tester) =>
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^Search, '))).label;
+
+    Future<_Rig> open(WidgetTester tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Tree();
+        },
+      );
+      // Read from the host.
+      await _tap(tester, _in('Reconnect'));
+      return rig;
+    }
+
+    Future<void> palette(
+      WidgetTester tester,
+      _Rig rig, [
+      String typed = '',
+    ]) async {
+      expect(rig.controller.openPalette(), isTrue);
+      await _settle(tester);
+      if (typed.isNotEmpty) {
+        await tester.enterText(find.byType(TextField), typed);
+        await _settle(tester);
+      }
+    }
+
+    Future<void> go(WidgetTester tester) async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+    }
+
+    testWidgets('lists its agents, projects and a new agent, five of a kind '
+        'before anything is typed', (tester) async {
+      final rig = await open(tester);
+      await palette(tester, rig);
+      for (final title in ['AGENTS', 'PROJECTS', 'HOSTS', 'COMMANDS']) {
+        expect(inPalette(title), findsOneWidget, reason: title);
+      }
+      expect(inPalette('busy'), findsOneWidget);
+      expect(inPalette('asleep'), findsOneWidget);
+      expect(inPalette('gone'), findsNothing);
+      expect(inPalette('main.go'), findsNothing);
+      await _tap(tester, inPalette('New agent'));
+      expect(rig.opened.single.focus.newAgent, isTrue);
+      expect(rig.opened.single.focus.project, 'api');
+
+      await palette(tester, rig, 'gone');
+      expect(inPalette('HOSTS'), findsNothing);
+      await go(tester);
+      expect(rig.opened.last.focus.tab, 'api-gone');
+
+      await palette(tester, rig, 'web my box');
+      await go(tester);
+      expect(rig.home.project!.id, 'web');
+      await rig.end(tester);
+    });
+
+    testWidgets('finds a file of any project by name, opens it and picks its '
+        'project; an open one is listed once, as recent', (tester) async {
+      final rig = await open(tester);
+      rig.box.names = const ['main.go', 'cmd/run.go'];
+      await palette(tester, rig, 'run.go');
+      // A file in a folder says where.
+      expect(inPalette('api · cmd'), findsOneWidget);
+      await _tap(tester, _named('Close'));
+      await palette(tester, rig, 'main');
+      expect(inPalette('FILES'), findsOneWidget);
+      // Both projects' trees hold one.
+      expect(inPalette('main.go'), findsNWidgets(2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await go(tester);
+      expect(rig.files, ['mine /srv/web/main.go null null']);
+      expect(rig.home.project!.id, 'web');
+
+      final session = rig.sessions.open(
+        mine,
+        transport: (_, _) => _FileShell(),
+      );
+      await session.connect(secrets: rig.secrets);
+      rig.sessions.openFile(session.id, '/srv/api/main.go');
+      await _settle(tester);
+      // The field says where the file showing is.
+      expect(crumbs(tester), 'Search, Personal › shop › api');
+      await palette(tester, rig, 'main');
+      expect(inPalette('recent · api'), findsOneWidget);
+      expect(inPalette('main.go'), findsNWidgets(2));
+      await _tap(tester, _named('Close'));
+
+      rig.sessions.openFile(session.id, '/etc/hosts');
+      await _settle(tester);
+      expect(crumbs(tester), isNot(contains('shop')));
+      await palette(tester, rig);
+      expect(inPalette('recent'), findsOneWidget);
+      await _tap(tester, inPalette('hosts'));
+      expect(rig.sessions.activePath, '/etc/hosts');
+      await rig.end(tester);
+    });
+
+    testWidgets('a project under home is known by how its path ends', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) => rig.box.agent.files['shop'] = {
+          ..._workspace('shop'),
+          'projects': [
+            {
+              'id': 'dots',
+              'name': 'dots',
+              'path': '~/dots',
+              'tabs': <Object>[],
+            },
+          ],
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      expect(rig.home.placeOf('mine', '/home/me/dots/vimrc'), (
+        workspace: 'shop',
+        project: 'dots',
+      ));
+      expect(rig.home.placeOf('mine', '/home/me/other/vimrc'), isNull);
+      expect(rig.home.placeOf('nobody', '/home/me/dots/vimrc'), isNull);
+      await rig.end(tester);
     });
   });
 
