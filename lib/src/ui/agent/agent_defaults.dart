@@ -23,6 +23,12 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   /// device and every agent that has none of its own.
   final idle = ValueNotifier<String>(idleFallback);
 
+  /// Whether a person picked [idle] on this device. The fallback is not a
+  /// choice: handed to a host that has none, it would override the host's own
+  /// `JEANSH_AGENT_IDLE`.
+  bool get idleChosen => _idleChosen;
+  bool _idleChosen = false;
+
   static String _idle(String? v) =>
       idleChoices.any((c) => c.value == v) ? v! : idleFallback;
 
@@ -39,7 +45,9 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
       model: _model(prefs.getString(_modelKey)),
       permission: _permission(prefs.getString(_permissionKey)),
     );
-    idle.value = _idle(prefs.getString(_idleKey));
+    final saved = prefs.getString(_idleKey);
+    _idleChosen = idleChoices.any((c) => c.value == saved);
+    idle.value = _idle(saved);
   }
 
   Future<void> setModel(String alias) async {
@@ -57,6 +65,7 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   }
 
   Future<void> setIdle(String v) async {
+    _idleChosen = true;
     idle.value = _idle(v);
     appLog.add('setting agent sleep when idle ${idle.value}');
     final prefs = await SharedPreferences.getInstance();
