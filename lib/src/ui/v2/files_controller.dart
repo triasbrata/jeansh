@@ -503,7 +503,7 @@ class FilesModeController extends ChangeNotifier {
     final root = this.root;
     if (root == null) return;
     await _readMarks(_projectId, root);
-    if (nameText.text.isNotEmpty) await _readFiles();
+    if (nameText.text.isNotEmpty) await _readFiles(_projectId);
   }
 
   // --- uploads and downloads ------------------------------------------
