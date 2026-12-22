@@ -336,7 +336,9 @@ loop:
 	}
 
 	ln.Close()
-	os.Remove("sock")
+	if err := os.Remove("sock"); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, "jeansh-agent: the socket stays:", err)
+	}
 	os.Remove("ready")
 	os.Remove("pid")
 	s.closeClients()

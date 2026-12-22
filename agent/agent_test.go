@@ -701,7 +701,15 @@ func TestClaudeExitRecordedRelayLingersThenStops(t *testing.T) {
 	b.close()
 	waitFor(t, "relay to leave after the grace", 5*time.Second, func() bool { return !r.alive("w", "t") })
 	if _, err := os.Stat(filepath.Join(r.agentDir("w", "t"), "sock")); err == nil {
-		t.Error("socket left behind")
+		list, _ := r.run(nil, "list")
+		ents, _ := os.ReadDir(r.agentDir("w", "t"))
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		_, again := os.Stat(filepath.Join(r.agentDir("w", "t"), "sock"))
+		t.Errorf("socket left behind: running %v, files %v, sock now %v\nlist %s\nagent.err %s",
+			agentRunning(r.agentDir("w", "t")), names, again, list, mustRead(filepath.Join(r.agentDir("w", "t"), "agent.err")))
 	}
 }
 
