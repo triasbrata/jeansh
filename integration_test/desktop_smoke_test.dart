@@ -8109,7 +8109,10 @@ touch '${done.path}'
         // and a redraw between tries can move it.
         row = adeRow(view, 'menuwordqx');
         expect(row, isNonNegative, reason: 'the word is still on screen');
-        final word = adeCell(tester, 3, row);
+        // Each try moves along the word and changes the gap between the
+        // presses, so a click count that came out wrong once is not repeated.
+        final word = adeCell(tester, 3 + attempt * 2, row);
+        final gap = [70, 30, 130][attempt];
         final elsewhere = adeCell(tester, 60, row);
         debugPrint(
           'ade menu: try ${attempt + 1} row $row word $word elsewhere '
@@ -8127,7 +8130,7 @@ touch '${done.path}'
           'down',
           'sleep 40',
           'up',
-          'sleep 70',
+          'sleep $gap',
           'down',
           'sleep 40',
           'up',
