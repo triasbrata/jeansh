@@ -168,7 +168,7 @@ class _HarnessState extends State<_Harness> {
             child: TabStrip(
               tabs: widget.tabs,
               databases: widget.databases,
-              showTransfers: widget.showTransfers,
+              appPages: [if (widget.showTransfers) AppPage.transfers],
               activeIndex: 1,
               groups: widget.groups,
               order: order,

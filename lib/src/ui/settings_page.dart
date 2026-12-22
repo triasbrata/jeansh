@@ -730,11 +730,32 @@ final localOpenCommand = LocalOpenCommandSetting();
 /// The Settings route open on each navigator, for [openSettings] to find.
 final _openSettings = Expando<Route<void>>();
 
-/// Settings, pushed on [navigator] — unless it is open there already, when
-/// asking again does nothing rather than stack a second copy. Home's ⚙, the
-/// first run's toast and a Mac's ⌘, all come here, so each finds the others'.
+/// A window that has Settings as one of its tabs, beside its sidebar.
+abstract interface class SettingsTabHost {
+  /// Shows the tab. False where a page has to do.
+  bool openSettingsTab();
+
+  /// Closes the tab when it is the one showing, back to what it was opened
+  /// from. False when it is not.
+  bool closeSettingsTab();
+}
+
+/// Each navigator's [SettingsTabHost], put there by the window that is one.
+final settingsTabHosts = Expando<SettingsTabHost>();
+
+/// Settings on [navigator]: its window's tab where it has one, else a page
+/// pushed — unless it is open there already, when asking again does nothing
+/// rather than stack a second copy. Home's ⚙, the first run's toast and a
+/// Mac's ⌘, all come here, so each finds the others'.
+///
+/// With another page over the tabs it is a page too: a tab would show under
+/// it, and popping down to the tabs would lose what that page holds.
 void openSettings(NavigatorState navigator, {NotifyKeys? notifyKeys}) {
   if (_openSettings[navigator]?.isActive ?? false) return;
+  if (!navigator.canPop() &&
+      (settingsTabHosts[navigator]?.openSettingsTab() ?? false)) {
+    return;
+  }
   final route = MaterialPageRoute<void>(
     builder: (_) => SettingsPage(notifyKeys: notifyKeys),
   );
@@ -748,6 +769,11 @@ void openSettings(NavigatorState navigator, {NotifyKeys? notifyKeys}) {
 void toggleSettings(NavigatorState navigator, {NotifyKeys? notifyKeys}) {
   final route = _openSettings[navigator];
   if (route == null || !route.isActive) {
+    // The tab showing goes, and with it what it pushed or asked over itself.
+    if (settingsTabHosts[navigator]?.closeSettingsTab() ?? false) {
+      navigator.popUntil((r) => r.isFirst);
+      return;
+    }
     openSettings(navigator, notifyKeys: notifyKeys);
     return;
   }
@@ -836,7 +862,21 @@ final linkModifier = LinkModifierSetting();
 /// opens its section, scrolls to it and lights it for a moment. The one
 /// declared list of settings is in `settings_index.dart`.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.notifyKeys, this.initialSection});
+  const SettingsPage({
+    super.key,
+    this.notifyKeys,
+    this.initialSection,
+    this.onClose,
+    this.showing = false,
+  });
+
+  /// Given when this is a tab and not a page: what its Back does, there being
+  /// no route of its own to pop.
+  final VoidCallback? onClose;
+
+  /// Whether that tab is the one showing: only then does the system's Back
+  /// reach it.
+  final bool showing;
 
   /// The relay keys, one per host, for Notifications to reset. Left out,
   /// there are none.
@@ -966,7 +1006,14 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
           child: Row(
             children: [
-              TermulTextAction.back(context),
+              widget.onClose == null
+                  ? TermulTextAction.back(context)
+                  : TermulTextAction(
+                      label: 'Back',
+                      text: '← BACK',
+                      color: p.dim,
+                      onTap: widget.onClose,
+                    ),
               const Spacer(),
               Icon(Icons.settings_outlined, size: 18, color: p.accent),
             ],
@@ -1146,10 +1193,18 @@ class _SettingsPageState extends State<SettingsPage> {
           } else {
             body = _nav(context, sections);
           }
+          final tab = widget.onClose;
           return PopScope(
-            canPop: _wide || open == null,
+            // A tab is built while others show: it takes no Back of theirs.
+            canPop: tab == null ? _wide || open == null : !widget.showing,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) setState(() => _open = null);
+              if (didPop) return;
+              // A section's page first, then the tab itself.
+              if (open != null || tab == null) {
+                setState(() => _open = null);
+              } else {
+                tab();
+              }
             },
             child: Focus(
               autofocus: true,
