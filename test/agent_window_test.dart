@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -22,6 +24,7 @@ Widget _page({
   required AgentEnsure ensure,
   required VoidCallback onClose,
   Widget Function(BuildContext, LiveSession)? body,
+  ValueNotifier<AgentFocus?>? focus,
 }) {
   final sessions = SessionManager();
   return MaterialApp(
@@ -34,6 +37,7 @@ Widget _page({
       connect: connect,
       ensure: ensure,
       body: body,
+      focus: focus,
     ),
   );
 }
@@ -44,6 +48,32 @@ void main() {
   setUp(() {
     manager = SessionManager();
     session = manager.create(_host);
+  });
+
+  testWidgets('what the sidebar asks reaches the workspaces', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final focus = ValueNotifier<AgentFocus?>(null);
+    await tester.pumpWidget(
+      _page(
+        connect: (_, _, _) async => session,
+        ensure: (_, _) async => const AgentInstall.installed(
+          path: '/h/jeansh-agent',
+          version: '1.0.1',
+        ),
+        onClose: () {},
+        focus: focus,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.widget<AgentWorkspaceView>(find.byType(AgentWorkspaceView)).focus,
+      same(focus),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('declining the install explains, installs nothing, and the '

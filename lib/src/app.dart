@@ -1106,6 +1106,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await openHost(host.id, terminal: true, window: from);
   }
 
+  /// The Agent mode page of [host], on [from]'s sessions.
+  Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
+      AgentWindowPage(
+        host: host,
+        sessions: from.sessions,
+        secrets: _secrets,
+        transport: _agentTransport(host),
+        onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+        focus: _focusOf(host.id),
+        onClose: onClose,
+      );
+
   Future<void> _openAgentWindow(
     AppWindow from,
     HostProfile host, [
@@ -1128,15 +1140,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (context == null || !context.mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (page) => AgentWindowPage(
-          host: host,
-          sessions: from.sessions,
-          secrets: _secrets,
-          transport: _agentTransport(host),
-          onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
-          focus: _focusOf(host.id),
-          onClose: () => Navigator.of(page).maybePop(),
-        ),
+        builder: (page) =>
+            _agentPage(from, host, () => Navigator.of(page).maybePop()),
       ),
     );
   }
@@ -1397,15 +1402,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             builder: (context, done, _) => !done
                 ? OnboardingPage(onDone: onboardingDone.complete)
                 : window.agentHost != null
-                ? AgentWindowPage(
-                    host: window.agentHost!,
-                    sessions: window.sessions,
-                    secrets: _secrets,
-                    transport: _agentTransport(window.agentHost!),
-                    onOpenTerminal: () =>
-                        unawaited(_openTerminalOf(window, window.agentHost!)),
-                    focus: _focusOf(window.agentHost!.id),
-                    onClose: () => _windowSet.closeWindow(window),
+                ? _agentPage(
+                    window,
+                    window.agentHost!,
+                    () => _windowSet.closeWindow(window),
                   )
                 : _withSidebar(window, TabsShell(
                     controller: _sidebarOf(window).tabs,

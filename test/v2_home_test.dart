@@ -10,11 +10,12 @@ import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/tabs_shell.dart';
-import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -83,6 +84,18 @@ void _agents(FakeAgentHost host, String ws) {
   });
 }
 
+/// A host's folders, as far as the picker looks.
+class _Folders implements FileBrowser {
+  @override
+  Future<String> resolveHome() async => '/home/me';
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 /// A host's side of one connection: jeansh-agent, and a tmux with its
 /// sessions.
 class _Box extends ChangeNotifier {
@@ -125,12 +138,15 @@ class _Rig {
   final opened = <({String host, AgentFocus focus})>[];
   bool reachable = true;
   bool tmux = true;
+  FileBrowser? browser;
+  Completer<void>? gate;
 
   _Box get box => boxes['mine']!;
 
   HomeStore newStore() => HomeStore(
     connect: (context, host) async {
       connects.add(host.id);
+      await gate?.future;
       if (!reachable) return null;
       final box = boxes[host.id]!;
       box.closed = false;
@@ -142,6 +158,7 @@ class _Rig {
         close: () => box.closed = true,
         device: 'here',
         tmux: tmux,
+        browser: browser,
       );
     },
   );
@@ -502,7 +519,90 @@ void main() {
     await _tap(tester, find.text('New workspace…'));
     await _fill(tester, 'attic', '~', 'Create');
     expect(_row('attic · far box'), findsOneWidget);
+    final kept = await _kept();
     await rig.end(tester);
+
+    // The host picked is the one shown next time.
+    final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
+    expect(_row('attic · far box'), findsOneWidget);
+    await again.end(tester);
+  });
+
+  testWidgets('a folder for a new project is picked from the host', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.browser = _Folders();
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('shop · my box'));
+    await _tap(tester, find.text('New workspace…'));
+    await _tap(tester, find.bySemanticsLabel('Choose folder…'));
+    expect(find.byType(FolderPicker), findsOneWidget);
+    Navigator.of(tester.element(find.byType(FolderPicker))).pop();
+    await _settle(tester);
+    await _tap(tester, find.bySemanticsLabel('Cancel'));
+    await _tap(tester, _named('New project'));
+    await _tap(tester, find.bySemanticsLabel('Choose folder…'));
+    final picker = tester.widget<FolderPicker>(find.byType(FolderPicker));
+    expect(picker.home, '/home/me');
+    expect(picker.recent, ['/srv/api', '/srv/web']);
+    await rig.end(tester);
+  });
+
+  testWidgets('a long press on a project opens its menu, and the sidebar says '
+      'while it connects', (tester) async {
+    final gate = Completer<void>();
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.gate = gate;
+      },
+    );
+    await tester.longPress(_row('web'));
+    await _settle(tester);
+    expect(find.text('Archive project'), findsOneWidget);
+    await _tap(tester, find.text('Open'));
+
+    await tester.tap(_in('Reconnect'));
+    await tester.pump();
+    expect(_in('Connecting to my box…'), findsOneWidget);
+    gate.complete();
+    await _settle(tester);
+    expect(_in('Connecting to my box…'), findsNothing);
+    await rig.end(tester);
+  });
+
+  testWidgets('a connection that comes after the window is gone is closed', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.gate = gate;
+      },
+    );
+    await tester.tap(_in('Reconnect'));
+    await tester.pump();
+    final context = tester.element(find.byType(HomeMode));
+    final store = rig.home;
+    final connecting = store.ensureConnected(context);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+    gate.complete();
+    await _settle(tester);
+    expect(await connecting, isFalse);
+    expect(rig.box.closed, isTrue);
   });
 
   testWidgets('a change the host refuses is said, and so is a list that cannot '
@@ -580,6 +680,7 @@ void main() {
       WidgetTester tester,
       AgentInstall install, {
       bool cancel = false,
+      bool signIn = false,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final sessions = SessionManager();
@@ -598,7 +699,14 @@ void main() {
       final made = homeConnect(
         () => sessions,
         InMemorySecretStore(),
-        transport: (_, _) => _Shell(cancel ? Completer<void>() : null),
+        transport: (_, banner) =>
+            _Shell(cancel || signIn ? Completer<void>() : null, () {
+              if (signIn) {
+                banner(
+                  'To authenticate, visit: https://login.tailscale.com/a/abc',
+                );
+              }
+            }),
         ensure: (_, _) async => install,
       )(context, mine);
       await _settle(tester);
@@ -607,6 +715,8 @@ void main() {
         Navigator.of(context).pop();
         await _settle(tester);
       }
+      // Open link puts the sheet away with the sign-in still to do.
+      if (signIn) await _tap(tester, find.bySemanticsLabel('Open link'));
       final link = await made;
       await _settle(tester);
       expect(sessions.sessions, isEmpty, reason: 'never a tab');
@@ -638,6 +748,19 @@ void main() {
       );
     });
 
+    testWidgets('is nothing while a sign-in is still to be done', (
+      tester,
+    ) async {
+      expect(
+        await connect(
+          tester,
+          const AgentInstall.installed(path: '/a', version: '1'),
+          signIn: true,
+        ),
+        isNull,
+      );
+    });
+
     testWidgets('is nothing when jeansh-agent is declined', (tester) async {
       expect(await connect(tester, const AgentInstall.declined()), isNull);
     });
@@ -654,7 +777,10 @@ void main() {
 
 /// A connection with a shell and nothing else; [hold] keeps it connecting.
 class _Shell implements SessionTransport, TerminalSession {
-  _Shell(this.hold);
+  _Shell(this.hold, [this.asking]);
+
+  /// Says what the host says before it is signed in to.
+  final VoidCallback? asking;
 
   final Completer<void>? hold;
 
@@ -671,6 +797,7 @@ class _Shell implements SessionTransport, TerminalSession {
     Map<String, String> environment = const {},
     Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
   }) async {
+    asking?.call();
     await hold?.future;
     return this;
   }
