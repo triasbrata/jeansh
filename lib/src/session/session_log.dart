@@ -87,6 +87,12 @@ class SessionLog extends ChangeNotifier {
     _changed();
   }
 
+  /// Drops a deleted profile's sessions, saved ones too.
+  void forgetProfile(String profileId) {
+    entries.removeWhere((entry) => entry.host.profile == profileId);
+    _changed();
+  }
+
   void _changed() {
     final dropped = entries.where((e) => !e.saved).skip(keepUnsaved).toSet();
     entries.removeWhere(dropped.contains);

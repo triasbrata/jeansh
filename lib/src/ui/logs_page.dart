@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../models/host_profile.dart';
 import '../models/os_info.dart';
@@ -77,7 +78,10 @@ class _LogsPageState extends State<LogsPage> {
       body: ListenableBuilder(
         listenable: sessionLog,
         builder: (context, _) {
-          final entries = sessionLog.entries;
+          final entries = [
+            for (final entry in sessionLog.entries)
+              if (profileStore.shows(entry.host.profileId)) entry,
+          ];
           if (entries.isEmpty) {
             // TODO(termul): empty state, until termul has one.
             return Center(

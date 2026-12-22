@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'src/app.dart';
+import 'src/data/profile_store.dart';
 import 'src/security/app_lock.dart';
 import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
@@ -61,6 +62,8 @@ Future<void> main() async {
   // Before any session can connect, so its entry joins the saved log rather
   // than being wiped by it.
   await sessionLog.load();
+  // Before any list is drawn: which profile it is of.
+  await profileStore.load();
   // Before any host is saved: the first time, it takes the port forwards
   // hosts kept themselves, which a host's next save no longer writes.
   await portForwards.load();

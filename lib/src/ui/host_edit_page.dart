@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../data/profile_store.dart';
 import '../net/wol.dart' show normaliseMac;
 import 'dart:convert';
 
@@ -346,7 +347,7 @@ class _HostEditPageState extends State<HostEditPage> {
   /// Copies another saved host's key into this one's fields: each host keeps
   /// a copy of its own, as Duplicate makes one.
   Future<void> _useOtherKey() async {
-    final hosts = await widget.repository.load();
+    final hosts = await widget.repository.inProfile(_profile);
     final choices = <KeyHostChoice>[];
     for (final host in hosts) {
       if (host.id == widget.existing?.id) continue;
@@ -475,9 +476,12 @@ class _HostEditPageState extends State<HostEditPage> {
     }
   }
 
+  /// Whose keys and jump hosts this host can take.
+  String get _profile => widget.existing?.profile ?? profileStore.activeId;
+
   Future<void> _loadJumpHosts() async {
     final hosts = [
-      for (final host in await widget.repository.load())
+      for (final host in await widget.repository.inProfile(_profile))
         if (host.id != widget.existing?.id) host,
     ];
     if (!mounted) return;
