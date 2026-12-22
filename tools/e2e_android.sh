@@ -4949,6 +4949,33 @@ db_sql_p2_seed() {
 db_sql_p2_favorites_alone() { db_sql_p2_seed && flow db_sql_p2_favorites; }
 db_sql_p2_structure_alone() { db_sql_p2_seed && flow db_sql_p2_structure; }
 
+# The v2 shell on a phone (#617, .maestro/v2_phone_shell.yaml). Files mode
+# reads a workspace through jeansh-agent, so one built from agent/ goes on the
+# host first, numbered past any release so that the app leaves it as it is.
+# Both are removed again: this home is the throwaway user's.
+v2_phone_shell() {
+  local status=0 home=/home/$SSH_USER bin
+  local dir=$home/.local/share/jeansh marker=$home/0-phone-shell.txt
+  echo "::group::v2_phone_shell: the header, the modes and a shell tab"
+  flow v2_phone_shell -e STEP=modes || status=1
+  echo "::endgroup::"
+  echo "::group::v2_phone_shell: Files"
+  bin=$(mktemp -d)/jeansh-agent
+  if (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    sudo -u "$SSH_USER" mkdir -p "$dir"
+    sudo install -o "$SSH_USER" -m 0700 "$bin" "$dir/jeansh-agent"
+    echo 'the phone shell reads me' | sudo -u "$SSH_USER" tee "$marker" >/dev/null
+    app_fresh
+    flow v2_phone_shell -e STEP=files || status=1
+    sudo rm -rf "$dir" "$marker"
+  else
+    echo "::error::jeansh-agent did not build"
+    status=1
+  fi
+  echo "::endgroup::"
+  return "$status"
+}
 # A hand run may ask for one block alone after seed_host (e2e.yml's `block`),
 # which is minutes rather than the half hour of every flow. Here, after every
 # block is defined (#109): a block is one of the functions above, and any
@@ -5128,33 +5155,6 @@ done
 # land, on main or in the redesign. It wants its checks moved to this host.
 u_editor_save() { report editor_save editor_save; }
 
-# The v2 shell on a phone (#617, .maestro/v2_phone_shell.yaml). Files mode
-# reads a workspace through jeansh-agent, so one built from agent/ goes on the
-# host first, numbered past any release so that the app leaves it as it is.
-# Both are removed again: this home is the throwaway user's.
-v2_phone_shell() {
-  local status=0 home=/home/$SSH_USER bin
-  local dir=$home/.local/share/jeansh marker=$home/0-phone-shell.txt
-  echo "::group::v2_phone_shell: the header, the modes and a shell tab"
-  flow v2_phone_shell -e STEP=modes || status=1
-  echo "::endgroup::"
-  echo "::group::v2_phone_shell: Files"
-  bin=$(mktemp -d)/jeansh-agent
-  if (cd "$ROOT/agent" &&
-    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
-    sudo -u "$SSH_USER" mkdir -p "$dir"
-    sudo install -o "$SSH_USER" -m 0700 "$bin" "$dir/jeansh-agent"
-    echo 'the phone shell reads me' | sudo -u "$SSH_USER" tee "$marker" >/dev/null
-    app_fresh
-    flow v2_phone_shell -e STEP=files || status=1
-    sudo rm -rf "$dir" "$marker"
-  else
-    echo "::error::jeansh-agent did not build"
-    status=1
-  fi
-  echo "::endgroup::"
-  return "$status"
-}
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
