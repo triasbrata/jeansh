@@ -36,7 +36,6 @@ Future<T?> showFilesSheet<T>(
         children: [
           for (final entry in entries)
             switch (entry) {
-              TuiMenuDivider() => Divider(height: 9, color: p.border),
               TuiMenuHeader(:final label) => Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
                 child: Text(
@@ -62,6 +61,8 @@ Future<T?> showFilesSheet<T>(
                     Navigator.of(sheet).pop(value);
                   },
                 ),
+              // The divider, the one other entry these menus hold.
+              _ => Divider(height: 9, color: p.border),
             },
         ],
       ),
