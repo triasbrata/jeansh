@@ -97,6 +97,49 @@ class _Tmux {
   }
 }
 
+/// tmux's control mode for a terminal's view: answers each command with an
+/// empty reply and the layout to the question of where things stand, and
+/// keeps what it was asked.
+class _Control {
+  _Control(this.layout);
+
+  final String layout;
+  final _output = StreamController<Uint8List>();
+  final commands = <String>[];
+  var _number = 0;
+
+  late final CommandChannel channel = (
+    output: _output.stream,
+    write: (Uint8List data) {
+      for (final command in utf8.decode(data).trim().split('\n')) {
+        commands.add(command);
+        final number = ++_number;
+        final reply = ['%begin 1789000000 $number 1'];
+        if (command.startsWith('display -p "#{window_id}')) {
+          reply.add('@1\t$layout\t%1');
+        }
+        reply.add('%end 1789000000 $number 1');
+        for (final line in reply) {
+          _output.add(Uint8List.fromList(utf8.encode('$line\n')));
+        }
+      }
+    },
+    close: () {},
+  );
+
+  Future<CommandChannel> open(String command) async {
+    scheduleMicrotask(
+      () => _output.add(
+        Uint8List.fromList(utf8.encode('%session-changed \$1 x\n')),
+      ),
+    );
+    return channel;
+  }
+
+  Iterable<String> get splits =>
+      commands.where((c) => c.startsWith('split-window'));
+}
+
 class _Ptys {
   final opened = <String>[];
   final closed = <String>[];
@@ -157,7 +200,7 @@ class _Wire {
 }
 
 class _Harness {
-  _Harness({_Tmux? tmux, this.files}) : tmux = tmux ?? _Tmux() {
+  _Harness({_Tmux? tmux, this.files, this.control}) : tmux = tmux ?? _Tmux() {
     host.files['blur'] = _ws();
     ws = AgentWorkspaces(AgentCli(host.run));
     session = SessionManager().create(_host);
@@ -170,6 +213,9 @@ class _Harness {
   late final AgentWorkspaces ws;
   late final LiveSession session;
 
+  /// Opens a terminal's tmux in control mode instead of a pty, when set.
+  final _Control? control;
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
@@ -179,7 +225,8 @@ class _Harness {
       browser: files ?? _Files(),
       gitRun: (_) async => 'NOGIT\n',
       terminalRun: tmux.run,
-      openPty: ptys.open,
+      openPty: control == null ? ptys.open : null,
+      openCommand: control?.open,
       pollEvery: const Duration(days: 1),
       chatFor: (wsId, tab, sid) => AgentChat(
         open: (_) async => _Wire().channel,
@@ -627,6 +674,37 @@ void main() {
       expect(tmux.killed, ['ade_blur_svc_1']);
       await _end(tester);
     });
+
+    for (final folded in [false, true]) {
+      testWidgets('the dock bar\'s split buttons split the terminal on show '
+          '${folded ? 'and open a folded dock first' : ''}', (tester) async {
+        final control = _Control('b25d,80x24,0,0,1');
+        final h = _Harness(control: control);
+        await _pump(tester, h);
+        if (folded) {
+          await agentLayout.setTerminal(AgentTerminalSize.folded);
+          await _frames(tester);
+          addTearDown(() => agentLayout.setTerminal(AgentTerminalSize.normal));
+          expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
+        }
+        await tester.tap(_k('terminal-split-right'));
+        await _frames(tester);
+        expect(control.splits, hasLength(1));
+        expect(control.splits.single, startsWith('split-window -h -t %1 '));
+        await tester.tap(_k('terminal-split-down'));
+        await _frames(tester);
+        expect(control.splits, hasLength(2));
+        expect(control.splits.last, startsWith('split-window -v -t %1 '));
+        if (folded) {
+          expect(
+            tester.getSize(_k('terminal-dock-blur-svc')).height,
+            greaterThan(33),
+            reason: 'the folded dock did not open',
+          );
+        }
+        await _end(tester);
+      });
+    }
 
     testWidgets('a tab is renamed from its menu', (tester) async {
       final h = _Harness();
