@@ -37,9 +37,11 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          go test -count=25 -v -run 'SchedulesReachALate|ClaudeExitRecordedRelayLingers' . > "$RUNNER_TEMP/stress.log" 2>&1 || true
+          go test -count=150 -v -run 'ClaudeExitRecordedRelayLingers' . > "$RUNNER_TEMP/stress.log" 2>&1 || true
+          go test -count=30 -v -run 'SchedulesReachALate|SchedulesMatchEach' . >> "$RUNNER_TEMP/stress.log" 2>&1 || true
+          go test -count=3 -v -run 'MetaStaysReadable' . >> "$RUNNER_TEMP/stress.log" 2>&1 || true
           grep -c -- '--- PASS' "$RUNNER_TEMP/stress.log" || true
-          grep -E -A80 -- '_test.go:[0-9]+: (first never ran|socket left|timed out|relay left)' "$RUNNER_TEMP/stress.log" | head -n 250 || true
+          grep -E -A80 -- '_test.go:[0-9]+: (first never ran|socket left|timed out|relay left|write:|.*reads failed)' "$RUNNER_TEMP/stress.log" | head -n 250 || true
           grep -E -- '--- FAIL|^panic|_test.go:[0-9]+' "$RUNNER_TEMP/stress.log" | cut -c1-600 | head -n 40 || true
       - name: jeansh-agent tests on Windows
         working-directory: agent
