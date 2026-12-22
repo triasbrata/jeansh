@@ -1156,14 +1156,17 @@ class _TextFileTabState extends State<_TextFileTab> {
   @override
   Widget build(BuildContext context) {
     final canSave = _canSave;
+    // Back is for the page on screen: one behind another tab, or behind a
+    // phone's mode screen, is left as it is.
+    final hidden = _shown == false;
 
     return PopScope<bool>(
       // An unsaved edit on a phone is one stray back-swipe from being gone,
       // and there is no undo on the far end. Embedded, back always has work to
       // do here first: close the pane rather than leave the terminal behind it.
-      canPop: !_embedded && !_dirty,
+      canPop: (hidden || !_embedded) && !_dirty,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leaveIfConfirmed();
+        if (!didPop && !hidden) _leaveIfConfirmed();
       },
       child: Focus(
         focusNode: _pageFocus,

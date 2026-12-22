@@ -70,7 +70,7 @@ class ProfileDots extends StatelessWidget {
               profile: profile,
               selected: profile.id == profileStore.activeId,
               waiting: waiting?.call(profile.id) ?? false,
-              onMenu: (at) => _menu(context, profile, at),
+              onMenu: (at) => showProfileMenu(context, profile, at, onDelete),
             ),
           TuiIconButton(
             icon: '+',
@@ -84,67 +84,73 @@ class ProfileDots extends StatelessWidget {
       ),
     );
   }
+}
 
-  Future<void> _menu(BuildContext context, Profile profile, Offset at) async {
-    final p = TermulThemeData.of(context).palette;
-    final last = profileStore.profiles.length < 2;
-    Widget icon(IconData data, [Color? color]) =>
-        Icon(data, size: 14, color: color ?? p.text);
-    final picked = await showMenuAt<Object>(context, at, [
-      TuiMenuItem(
-        value: 'rename',
-        label: 'Rename',
-        logName: 'Rename',
-        leading: icon(Icons.edit_outlined),
-      ),
-      TuiMenuSwatches(
-        label: 'Colour',
-        logName: 'Profile colour',
-        leading: icon(Icons.palette_outlined),
-        swatches: [
-          for (final colour in ProfileColour.values)
-            (
-              value: colour,
-              color: colour.color,
-              label: colour.label,
-              selected: colour == profile.colour,
-            ),
-        ],
-      ),
-      TuiMenuItem(
-        value: 'delete',
-        label: 'Delete',
-        logName: 'Delete',
-        destructive: true,
-        enabled: !last,
-        shortcut: last ? 'Last profile' : null,
-        leading: icon(Icons.delete_outline, last ? p.dim : p.red),
-      ),
-    ]);
-    if (picked == null || !context.mounted) return;
-    switch (picked) {
-      case final ProfileColour colour:
-        await profileStore.setColour(profile.id, colour);
-      case 'rename':
-        final name = await showTuiPopover<String>(
-          context,
-          at: at - const Offset(24, 16),
-          builder: (_) => _Rename(profile),
-        );
-        if (name != null) await profileStore.rename(profile.id, name);
-      case 'delete':
-        final sure = await showTuiConfirmDialog(
-          context,
-          title: 'Delete profile',
-          message: 'Delete ${profile.name}?',
-          detail:
-              'Removes its hosts, SSH keys, known hosts and workspace list '
-              'from this device. This cannot be undone.',
-          confirmLabel: 'Delete',
-          cancelLabel: 'Cancel',
-        );
-        if (sure) await onDelete(profile.id);
-    }
+/// A profile's Rename, Colour and Delete, at [at].
+Future<void> showProfileMenu(
+  BuildContext context,
+  Profile profile,
+  Offset at,
+  Future<void> Function(String id) onDelete,
+) async {
+  final p = TermulThemeData.of(context).palette;
+  final last = profileStore.profiles.length < 2;
+  Widget icon(IconData data, [Color? color]) =>
+      Icon(data, size: 14, color: color ?? p.text);
+  final picked = await showMenuAt<Object>(context, at, [
+    TuiMenuItem(
+      value: 'rename',
+      label: 'Rename',
+      logName: 'Rename',
+      leading: icon(Icons.edit_outlined),
+    ),
+    TuiMenuSwatches(
+      label: 'Colour',
+      logName: 'Profile colour',
+      leading: icon(Icons.palette_outlined),
+      swatches: [
+        for (final colour in ProfileColour.values)
+          (
+            value: colour,
+            color: colour.color,
+            label: colour.label,
+            selected: colour == profile.colour,
+          ),
+      ],
+    ),
+    TuiMenuItem(
+      value: 'delete',
+      label: 'Delete',
+      logName: 'Delete',
+      destructive: true,
+      enabled: !last,
+      shortcut: last ? 'Last profile' : null,
+      leading: icon(Icons.delete_outline, last ? p.dim : p.red),
+    ),
+  ]);
+  if (picked == null || !context.mounted) return;
+  switch (picked) {
+    case final ProfileColour colour:
+      await profileStore.setColour(profile.id, colour);
+    case 'rename':
+      final name = await showTuiPopover<String>(
+        context,
+        at: at - const Offset(24, 16),
+        builder: (_) => _Rename(profile),
+      );
+      if (name != null) await profileStore.rename(profile.id, name);
+    case 'delete':
+      final sure = await showTuiConfirmDialog(
+        context,
+        title: 'Delete profile',
+        message: 'Delete ${profile.name}?',
+        detail:
+            'Removes its hosts, SSH keys, known hosts and workspace list '
+            'from this device. This cannot be undone.',
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+      );
+      if (sure) await onDelete(profile.id);
   }
 }
 

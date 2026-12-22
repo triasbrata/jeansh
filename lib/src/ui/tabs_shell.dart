@@ -2604,12 +2604,10 @@ class _TabStripState extends State<TabStrip> {
                     icon: Icons.home_outlined,
                     label: icons
                         ? null
-                        : ShellScope.besideSidebar(context)
+                        : ShellScope.inside(context)
                         ? 'Hosts'
                         : 'Home',
-                    tooltip: ShellScope.besideSidebar(context)
-                        ? 'Hosts'
-                        : 'Home',
+                    tooltip: ShellScope.inside(context) ? 'Hosts' : 'Home',
                     selected: widget.activeIndex == 0,
                     onTap: () => widget.onSelect(null),
                   ),
@@ -2890,7 +2888,7 @@ class _TabStripState extends State<TabStrip> {
     // Beside the sidebar the window's buttons are over that, not the strip.
     final beside = ShellScope.besideSidebar(context);
     final inset = drawsInTitleBar && !beside ? titleBar.value.inset : 0.0;
-    final homeName = beside ? 'Hosts' : 'Home';
+    final homeName = ShellScope.inside(context) ? 'Hosts' : 'Home';
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.
     final bar = Container(
       height: 40,
