@@ -342,12 +342,16 @@ class SidebarAction extends StatelessWidget {
     required this.tooltip,
     required this.logName,
     required this.onPressed,
+    this.touch = false,
   });
 
   final IconData icon;
   final String tooltip;
   final String logName;
   final VoidCallback? onPressed;
+
+  /// Sized for a finger, as on a phone.
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
@@ -362,19 +366,25 @@ class SidebarAction extends StatelessWidget {
         message: tooltip,
         excludeFromSemantics: true,
         child: InkResponse(
-          radius: 14,
+          radius: touch ? 22 : 14,
           onTap: onPressed == null
               ? null
               : () {
                   logTap(context, logName, 'button');
                   onPressed();
                 },
-          child: Padding(
-            padding: const EdgeInsets.all(5),
-            child: Icon(
-              icon,
-              size: 14,
-              color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: touch ? SidebarRow.touchHeight : 0,
+              minHeight: touch ? SidebarRow.touchHeight : 0,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: Icon(
+                icon,
+                size: touch ? 18 : 14,
+                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+              ),
             ),
           ),
         ),

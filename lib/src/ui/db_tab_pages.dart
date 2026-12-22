@@ -21,6 +21,15 @@ import 'sql/sql_workspace.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/home_mode.dart' show forFinger, showModeActions;
+import 'v2/shell_scope.dart';
+import 'v2/sidebar_row.dart' show SidebarRow;
+
+/// A phone's icon button.
+const _finger = BoxConstraints(
+  minWidth: SidebarRow.touchHeight,
+  minHeight: SidebarRow.touchHeight,
+);
 
 /// Connects [db] on the window's shared connections, asking about a host key
 /// over [context], and notes when it was last used.
@@ -208,7 +217,10 @@ class _Head extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 58),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 16, 8),
+          // A phone has no width to spare on margins.
+          padding: ShellScope.phone(context)
+              ? const EdgeInsets.fromLTRB(12, 4, 8, 4)
+              : const EdgeInsets.fromLTRB(24, 8, 16, 8),
           child: Row(
             children: [
               Expanded(
@@ -342,7 +354,11 @@ class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
           ),
           IconButton(
             tooltip: 'Refresh',
-            visualDensity: VisualDensity.compact,
+            // Compact would take its height off a finger's.
+            visualDensity: ShellScope.phone(context)
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: ShellScope.phone(context) ? _finger : null,
             iconSize: 16,
             icon: const Icon(Icons.refresh),
             onPressed: () => unawaited(_rows.currentState?.reload()),
@@ -510,14 +526,28 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   @override
   Future<bool> mayDrop() async {
     if (!widget.tab.dirty || !mounted) return true;
-    final go = await showTuiConfirmDialog(
-      context,
-      title: 'unsaved',
-      message: 'Discard the changes to this query?',
-      detail: 'They were never saved.',
-      confirmLabel: 'Discard',
-      cancelLabel: 'Keep editing',
-    );
+    const title = 'unsaved';
+    const message = 'Discard the changes to this query?';
+    const detail = 'They were never saved.';
+    final go = ShellScope.phone(context)
+        ? await showTuiConfirmSheet(
+                Navigator.of(context, rootNavigator: true).context,
+                title: title,
+                message: message,
+                detail: detail,
+                confirmLabel: 'Discard',
+                cancelLabel: 'Keep editing',
+                confirmVariant: TuiButtonVariant.danger,
+              ) ==
+              true
+        : await showTuiConfirmDialog(
+            context,
+            title: title,
+            message: message,
+            detail: detail,
+            confirmLabel: 'Discard',
+            cancelLabel: 'Keep editing',
+          );
     if (go) {
       widget.tab
         ..draft = null
@@ -531,6 +561,18 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
     final db = widget.tab.db;
     final database = db.database.isEmpty ? db.kind.database : db.database;
     final saved = _saved;
+    final phone = ShellScope.phone(context);
+    final more = <TuiMenuEntry<VoidCallback>>[
+      menuAction(
+        'Run all',
+        () => unawaited(_editor.currentState?.run(all: true)),
+      ),
+      menuAction('History', () => unawaited(_editor.currentState?.history())),
+      menuAction(
+        'Export result…',
+        () => unawaited(_editor.currentState?.export()),
+      ),
+    ];
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
@@ -550,31 +592,33 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
             unsaved: widget.tab.dirty,
             end: [
               if (widget.tab.dirty)
-                TuiButton(
-                  label: 'Save',
-                  logName: 'Save query',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: _save,
+                forFinger(
+                  TuiButton(
+                    label: 'Save',
+                    logName: 'Save query',
+                    variant: TuiButtonVariant.ghost,
+                    onPressed: _save,
+                  ),
+                  touch: phone,
                 ),
-              TuiMenuButton<VoidCallback>(
-                tooltip: 'More',
-                icon: '⋯',
-                entries: [
-                  menuAction(
-                    'Run all',
-                    () => unawaited(_editor.currentState?.run(all: true)),
+              if (phone)
+                Builder(
+                  builder: (button) => IconButton(
+                    tooltip: 'More',
+                    constraints: _finger,
+                    icon: const Icon(Icons.more_horiz),
+                    onPressed: () => unawaited(
+                      showModeActions(button, Offset.zero, more, sheet: true),
+                    ),
                   ),
-                  menuAction(
-                    'History',
-                    () => unawaited(_editor.currentState?.history()),
-                  ),
-                  menuAction(
-                    'Export result…',
-                    () => unawaited(_editor.currentState?.export()),
-                  ),
-                ],
-                onSelected: (act) => act(),
-              ),
+                )
+              else
+                TuiMenuButton<VoidCallback>(
+                  tooltip: 'More',
+                  icon: '⋯',
+                  entries: more,
+                  onSelected: (act) => act(),
+                ),
             ],
           ),
           Expanded(

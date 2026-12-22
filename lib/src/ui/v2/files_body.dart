@@ -94,7 +94,11 @@ class FilesModeBody extends SidebarModeBody {
               onPressed: onAddHost,
             ),
           if (host != null)
-            HostHeader(store: store, dropped: files?.controller.hostDropped),
+            HostHeader(
+              store: store,
+              dropped: files?.controller.hostDropped,
+              touch: ShellScope.phone(context),
+            ),
           if (host != null && files == null)
             SidebarEmpty(
               detail: 'A workspace holds projects, agents and terminals.',

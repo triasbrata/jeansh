@@ -15,18 +15,20 @@ import '../../session/session_manager.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
 import '../db_tab_pages.dart' show connectShared;
-import '../right_click.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar's Database mode: the profile's connections, those of the host
 /// Home picks first, each opening into its tables, collections or keys, and
-/// the saved queries under them.
+/// the saved queries under them. On a phone it is the body of a whole screen:
+/// rows and buttons sized for a finger, a sheet for each menu and question.
+/// The shell brings a tab opened from here over it.
 class DatabaseModeBody extends SidebarModeBody {
   DatabaseModeBody({
     required this.store,
@@ -57,8 +59,9 @@ class DatabaseModeBody extends SidebarModeBody {
 
   @override
   Widget build(BuildContext context) {
-    final model = _model;
+    final model = _model..touch = ShellScope.phone(context);
     _read = true;
+    final touch = model.touch;
     return ListenableBuilder(
       listenable: Listenable.merge([model, store, sessions, sessions.dbLinks]),
       builder: (context, _) {
@@ -74,8 +77,9 @@ class DatabaseModeBody extends SidebarModeBody {
                 detail: 'Add a host, then a database on it.',
                 action: 'Add host',
                 onPressed: onAddHost,
+                touch: touch,
               ),
-            if (host != null) HostHeader(store: store),
+            if (host != null) HostHeader(store: store, touch: touch),
             if (!noHosts() && model.databases != null)
               Expanded(child: _list(context, model)),
           ],
@@ -95,19 +99,24 @@ class DatabaseModeBody extends SidebarModeBody {
         'Connections',
         add: 'Add connection',
         onAdd: () => unawaited(model.add(context)),
+        touch: model.touch,
       ),
       if (model.databases!.isEmpty)
-        _NoConnections(onAdd: () => unawaited(model.add(context)))
+        _NoConnections(
+          onAdd: () => unawaited(model.add(context)),
+          touch: model.touch,
+        )
       else ...[
         for (final db in model.shown) ...model.connection(context, db),
         if (model.sql.isNotEmpty) ...[
-          const SidebarSection('Saved queries'),
+          SidebarSection('Saved queries', touch: model.touch),
           for (final (db, query) in model.queries)
             model.savedQuery(context, db, query),
           Builder(
             builder: (row) => SidebarRow(
               label: 'New query',
               icon: Icons.add,
+              touch: model.touch,
               logName: 'New query',
               onTap: () => unawaited(model.newQuery(row)),
             ),
@@ -116,6 +125,9 @@ class DatabaseModeBody extends SidebarModeBody {
       ],
     ];
     return ListView.builder(
+      // A tab covering a phone's screen disposes it: back comes to the same
+      // place.
+      key: const PageStorageKey('database-rows'),
       itemCount: rows.length,
       itemBuilder: (context, i) => rows[i],
     );
@@ -166,6 +178,9 @@ class _Model extends ChangeNotifier {
 
   var _disposed = false;
   var _attempt = 0;
+
+  /// On a phone, as last built.
+  var touch = false;
 
   @override
   void dispose() {
@@ -227,8 +242,14 @@ class _Model extends ChangeNotifier {
       ? db.kind.name
       : '${db.name.trim()} · ${db.kind.name}';
 
-  Future<void> _connect(BuildContext context, DbConnection db) =>
-      connectShared(context, _links, db, body.open);
+  /// Over the app's navigator: a host key is asked about even once this
+  /// screen is covered.
+  Future<void> _connect(BuildContext context, DbConnection db) => connectShared(
+    Navigator.of(context, rootNavigator: true).context,
+    _links,
+    db,
+    body.open,
+  );
 
   /// Reads the tree of every open connection that is up and has none.
   void _readOpen() {
@@ -316,6 +337,7 @@ class _Model extends ChangeNotifier {
             SidebarRow(
               label: _title(db),
               bold: true,
+              touch: touch,
               chevron: open ? SidebarChevron.open : SidebarChevron.closed,
               icon: Icons.storage_outlined,
               selected: _menuFor == db.id,
@@ -389,7 +411,10 @@ class _Model extends ChangeNotifier {
 
   Widget _under(Widget child) => Padding(
     padding: const EdgeInsets.fromLTRB(40, 0, 8, 4),
-    child: Align(alignment: Alignment.centerLeft, child: child),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: forFinger(child, touch: touch),
+    ),
   );
 
   List<Widget> _tree(BuildContext context, DbConnection db) {
@@ -410,9 +435,10 @@ class _Model extends ChangeNotifier {
       ];
     }
     if (tree.relations == null && tree.objects == null) {
-      return const [
+      return [
         SidebarRow(
           label: 'Loading…',
+          touch: touch,
           depth: 1,
           chevron: SidebarChevron.loading,
         ),
@@ -450,6 +476,7 @@ class _Model extends ChangeNotifier {
   }) => SidebarRow(
     label: label,
     depth: depth,
+    touch: touch,
     chevron: _isOpen(node, byDefault)
         ? SidebarChevron.open
         : SidebarChevron.closed,
@@ -549,6 +576,7 @@ class _Model extends ChangeNotifier {
       SidebarRow(
         label: table.name,
         depth: depth,
+        touch: touch,
         icon:
             table.kind == SqlRelationKind.view ||
                 table.kind == SqlRelationKind.materializedView
@@ -593,6 +621,7 @@ class _Model extends ChangeNotifier {
           SidebarRow(
             label: collection.name,
             depth: 2,
+            touch: touch,
             icon: Icons.table_chart_outlined,
             logName: 'Database collection',
             onTap: () => _browse(db, database, collection.name),
@@ -611,6 +640,7 @@ class _Model extends ChangeNotifier {
         SidebarRow(
           label: key.name,
           depth: 1,
+          touch: touch,
           icon: Icons.key_outlined,
           logName: 'Database key',
           onTap: () => _browse(db, '', key.name),
@@ -653,6 +683,7 @@ class _Model extends ChangeNotifier {
       ]),
       SidebarRow(
         label: query.name,
+        touch: touch,
         icon: Icons.star_outline,
         selected:
             _menuFor == row ||
@@ -670,15 +701,28 @@ class _Model extends ChangeNotifier {
     DbConnection db,
     FavoriteQuery query,
   ) async {
-    final go = await showTuiConfirmDialog(
-      context,
-      title: 'remove query',
-      message: 'Remove this saved query?',
-      detail: 'It is kept on this device only, so there is no way back.',
-      confirmLabel: 'Remove',
-      cancelLabel: 'Cancel',
-    );
-    if (go) await body.favorites.remove(db.id, query.id);
+    const title = 'remove query';
+    const message = 'Remove this saved query?';
+    const detail = 'It is kept on this device only, so there is no way back.';
+    final go = touch
+        ? await showTuiConfirmSheet(
+            Navigator.of(context, rootNavigator: true).context,
+            title: title,
+            message: message,
+            detail: detail,
+            confirmLabel: 'Remove',
+            cancelLabel: 'Cancel',
+            confirmVariant: TuiButtonVariant.danger,
+          )
+        : await showTuiConfirmDialog(
+            context,
+            title: title,
+            message: message,
+            detail: detail,
+            confirmLabel: 'Remove',
+            cancelLabel: 'Cancel',
+          );
+    if (go == true) await body.favorites.remove(db.id, query.id);
   }
 
   void _query(DbConnection db) => _sessions.openDb(
@@ -701,9 +745,9 @@ class _Model extends ChangeNotifier {
         (all.length == 1 ? all.first : null);
     if (db != null) return _query(db);
     final box = row.findRenderObject()! as RenderBox;
-    await showActionsAt(row, box.localToGlobal(Offset(0, box.size.height)), [
+    await showModeActions(row, box.localToGlobal(Offset(0, box.size.height)), [
       for (final db in all) menuAction(_title(db), () => _query(db)),
-    ]);
+    ], sheet: touch);
   }
 
   /// A right-click or a long press opens [open] where it was.
@@ -722,7 +766,7 @@ class _Model extends ChangeNotifier {
   ) async {
     _menuFor = row;
     _tell();
-    await showActionsAt(context, at, entries);
+    await showModeActions(context, at, entries, sheet: touch);
     _menuFor = null;
     _tell();
   }
@@ -798,7 +842,7 @@ class _Model extends ChangeNotifier {
   }
 
   Future<void> _remove(BuildContext context, DbConnection db) async {
-    if (!await deleteDatabase(context, db, body.secrets)) return;
+    if (!await deleteDatabase(context, db, body.secrets, sheet: touch)) return;
     _links.disconnect(db.id);
     for (final tab in _sessions.dbTabs) {
       if (tab.db.id == db.id) _sessions.closeDb(tab);
@@ -834,9 +878,10 @@ class _Count extends StatelessWidget {
 }
 
 class _NoConnections extends StatelessWidget {
-  const _NoConnections({required this.onAdd});
+  const _NoConnections({required this.onAdd, required this.touch});
 
   final VoidCallback onAdd;
+  final bool touch;
 
   @override
   Widget build(BuildContext context) {
@@ -873,10 +918,13 @@ class _NoConnections extends StatelessWidget {
             style: text.bodySmall!.copyWith(color: p.dim),
           ),
           const SizedBox(height: 10),
-          TuiButton(
-            label: 'Add connection',
-            logName: 'Add connection',
-            onPressed: onAdd,
+          forFinger(
+            TuiButton(
+              label: 'Add connection',
+              logName: 'Add connection',
+              onPressed: onAdd,
+            ),
+            touch: touch,
           ),
         ],
       ),
