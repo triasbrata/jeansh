@@ -4,10 +4,26 @@ import 'package:flutter/widgets.dart';
 /// are over the sidebar then, not over the strip, and the first tab is the
 /// hosts dashboard, named Hosts.
 class ShellScope extends InheritedWidget {
-  const ShellScope({super.key, required this.beside, required super.child});
+  const ShellScope({
+    super.key,
+    required this.beside,
+    this.showGit,
+    required super.child,
+  });
 
   /// False in a narrow window, which has no sidebar.
   final bool beside;
+
+  /// Shows the sidebar's Git mode, where the sidebar is on [hostId] with a
+  /// project; false leaves the caller to show Git itself.
+  final bool Function(String hostId)? showGit;
+
+  static bool showSidebarGit(BuildContext context, String hostId) =>
+      context
+          .getInheritedWidgetOfExactType<ShellScope>()
+          ?.showGit
+          ?.call(hostId) ??
+      false;
 
   static bool besideSidebar(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside ?? false;

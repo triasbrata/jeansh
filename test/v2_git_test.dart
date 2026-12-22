@@ -15,8 +15,11 @@ import 'package:sshbox/src/git/git_repo.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/git_page.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
@@ -147,6 +150,39 @@ class _Host extends ChangeNotifier {
   }
 }
 
+/// A terminal whose host runs commands, so its Git button is alive.
+class _Term implements SessionTransport, TerminalSession, CommandCapable {
+  _Term(this.host);
+
+  final _Host host;
+
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  Stream<String> run(String command, {bool pty = false}) => host.lines(command);
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 /// A shell that is up and says nothing, for a tab to sit beside.
 class _Up implements SessionTransport {
   @override
@@ -165,9 +201,13 @@ class _Rig {
   bool reachable = true;
   int connects = 0;
 
+  /// Keeps a connection from being made until it is completed.
+  Completer<void>? holdConnect;
+
   late final home = HomeStore(
     connect: (context, profile) async {
       connects++;
+      await holdConnect?.future;
       if (!reachable) return null;
       host.up = true;
       return HomeLink(
@@ -763,6 +803,134 @@ void main() {
     expect(_row('limiter.go'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  group('a terminal’s Git button', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    const other = HostProfile(
+      id: 'theirs',
+      label: 'work box',
+      host: '10.0.0.6',
+      username: 'me',
+    );
+
+    /// The window with a terminal of [on] showing and the sidebar on Home.
+    Future<_Rig> terminal(
+      WidgetTester tester, {
+      HostProfile on = mine,
+      bool project = true,
+      bool connect = true,
+    }) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.workspace(project: project);
+        },
+        connect: connect,
+      );
+      await _tap(tester, _named('Home').first);
+      final session = rig.sessions.open(
+        on,
+        transport: (_, _) => _Term(rig.host),
+      );
+      await tester.runAsync(() => session.connect(secrets: rig.secrets));
+      await _settle(tester);
+      return rig;
+    }
+
+    Future<void> press(WidgetTester tester) => _tap(
+      tester,
+      find.descendant(
+        of: find.byType(TerminalPage),
+        matching: find.byTooltip('Git'),
+      ),
+    );
+
+    testWidgets('shows the sidebar’s Git mode for the sidebar’s own host, a '
+        'railed sidebar opened, and opens no panel', (tester) async {
+      final rig = await terminal(tester);
+      expect(find.byKey(GitModeBody.bodyKey), findsNothing);
+      await _tap(tester, _named('Hide sidebar'));
+
+      await press(tester);
+
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      expect(_named('Branch main'), findsOneWidget);
+      expect(find.byType(GitPage), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('does so where Settings has the panel in a drawer too', (
+      tester,
+    ) async {
+      final rig = await terminal(tester);
+      gitInDrawer.value = true;
+      addTearDown(() => gitInDrawer.value = false);
+
+      await press(tester);
+
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      expect(find.byType(GitPage), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('connects the sidebar where it is not, saying so rather than '
+        'that Git could not be read', (tester) async {
+      final rig = await terminal(tester);
+      rig.host.drop();
+      await _settle(tester);
+      final held = rig.holdConnect = Completer<void>();
+
+      await press(tester);
+      expect(_in('Connecting to my box…'), findsOneWidget);
+      expect(_in('Could not read Git status'), findsNothing);
+
+      held.complete();
+      await _settle(tester);
+      expect(rig.connects, 2);
+      expect(_named('Branch main'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('opens the panel as before for another host, and does not '
+        'switch the sidebar to it', (tester) async {
+      final rig = await terminal(tester, on: other);
+
+      await press(tester);
+
+      expect(find.byType(GitPage), findsOneWidget);
+      expect(find.byKey(GitModeBody.bodyKey), findsNothing);
+      expect(rig.home.host!.id, mine.id);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('opens the panel as before with no project picked', (
+      tester,
+    ) async {
+      final rig = await terminal(tester, project: false);
+
+      await press(tester);
+
+      expect(find.byType(GitPage), findsOneWidget);
+      expect(find.byKey(GitModeBody.bodyKey), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets(
+      'opens the panel as before in a window with no sidebar beside',
+      (tester) async {
+        final rig = await terminal(tester);
+        tester.view.physicalSize = const Size(500, 900);
+        await _settle(tester);
+
+        await press(tester);
+
+        expect(find.byType(GitPage), findsOneWidget);
+        await _end(tester, rig);
+      },
+      variant: mac,
+    );
+  });
 
   testWidgets('with no host, no workspace or no project, says which', (
     tester,
