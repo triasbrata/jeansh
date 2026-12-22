@@ -8070,6 +8070,12 @@ touch '${done.path}'
     }
     debugPrint('ade dump: pointer events ${adeSeen.join(' | ')}');
     debugPrint(
+      'ade dump: rows ${find.byType(TerminalView).evaluate().isEmpty ? '' : _text(tester.widget<TerminalView>(find.byType(TerminalView).first)).join(' ⏎ ')}',
+    );
+    debugPrint(
+      'ade dump: host pane ${(await adeSh('env -u TMUX_TMPDIR tmux list-sessions -F "#{session_name}" | while read s; do echo "== \$s"; env -u TMUX_TMPDIR tmux capture-pane -p -J -t "\$s" | grep -v "^\$"; done')).replaceAll('\n', ' ⏎ ')}',
+    );
+    debugPrint(
       'ade dump: clipboard ${(await Clipboard.getData(Clipboard.kTextPlain))?.text}',
     );
     inputLog.flush();

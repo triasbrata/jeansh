@@ -1282,6 +1282,10 @@ class TmuxSession {
     final pane = _panes[id];
     if (pane == null) return;
     final held = pane._held;
+    final t = String.fromCharCodes(data);
+    if (t.contains('menuwordqx') || t.contains('.txt')) {
+      print('dbg out ${identityHashCode(this)} %$id held ${held != null} answered ${_client.answered}: ${t.replaceAll('\x1b', 'ESC').replaceAll('\r', 'CR').replaceAll('\n', 'LF')}');
+    }
     if (held != null) {
       held.add((_client.answered, data));
     } else {
@@ -1581,6 +1585,7 @@ class TmuxSession {
       }
       final x = int.tryParse(flags[0]) ?? 0;
       final y = int.tryParse(flags[1]) ?? 0;
+      print('dbg fill ${identityHashCode(this)} %${pane.id} sent $captured cursor $x,$y: ${lines.where((l) => l.trim().isNotEmpty).join(' | ').replaceAll('\x1b', 'ESC')}');
       pane._write(
         '\x1bc'
         '${flags[2] == '1' ? '\x1b[?1049h' : ''}'
