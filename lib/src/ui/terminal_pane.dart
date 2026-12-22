@@ -435,6 +435,17 @@ class TerminalPaneViewState extends State<TerminalPaneView>
   BufferRange? _selectionAtDown;
 
   void _mouseDown(PointerDownEvent event) {
+    debugPrint(
+      'dbg down: grabs ${widget.grabsFocus} has ${_focusNode.hasFocus} '
+      'focused ${widget.focused} kind ${event.kind} ${event.buttons} '
+      'where ${widget.where}',
+    );
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      debugPrint(
+        'dbg after: has ${_focusNode.hasFocus} '
+        'primary ${FocusManager.instance.primaryFocus}',
+      );
+    });
     // A press is a choice: the typing is this terminal's, even from a box
     // that had it. A pane that grabs focus has it from its own rescue.
     if (!widget.grabsFocus && !_focusNode.hasFocus && widget.focused) {
