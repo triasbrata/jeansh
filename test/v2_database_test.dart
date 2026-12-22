@@ -22,7 +22,6 @@ import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
-import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
@@ -61,6 +60,9 @@ class _Engine implements SqlEngine {
   ];
   Object? listFails;
 
+  /// Holds the next listing until completed.
+  Completer<void>? listing;
+
   @override
   SqlDialect get dialect => SqlDialect.postgres;
 
@@ -89,6 +91,7 @@ class _Engine implements SqlEngine {
 
   @override
   Future<List<SqlRelation>> relations({String? schema}) async {
+    await listing?.future;
     if (listFails case final error?) throw error;
     return [
       for (final t in tables)
@@ -220,8 +223,9 @@ Future<_Rig> _open(
   List<DbConnection> databases = const [orders],
   List<HostProfile> hosts = const [box],
   List<(String, String)> saved = const [],
+  Size size = const Size(1300, 900),
 }) async {
-  tester.view.physicalSize = const Size(1300, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
@@ -265,7 +269,12 @@ Future<_Rig> _open(
     ),
   );
   await _settle(tester);
-  await _tap(tester, find.bySemanticsLabel('Database'));
+  await _tap(
+    tester,
+    find.bySemanticsLabel(
+      size.width < V2Shell.narrowBelow ? 'Database mode' : 'Database',
+    ),
+  );
   return rig;
 }
 
@@ -303,6 +312,8 @@ Color _dot(WidgetTester tester) =>
                 .decoration!
             as BoxDecoration)
         .color!;
+
+Finder _shown(String text) => find.text(text).hitTestable();
 
 Future<void> _type(WidgetTester tester, String sql) async {
   await tester.enterText(find.byKey(const ValueKey('sql-box')), sql);
@@ -1093,5 +1104,233 @@ void main() {
     expect(rowsLabel(const SqlTotal(1, exact: true)), '1 row');
     expect(rowsLabel(const SqlTotal(1200000)), '≈ 1,200,000 rows');
     expect(rowsLabel(const SqlTotal.unknown()), '');
+  });
+
+  group('on a phone', () {
+    const phone = Size(390, 780);
+
+    Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
+
+    double height(WidgetTester tester, Finder finder) =>
+        tester.getSize(finder).height;
+
+    Future<void> hold(WidgetTester tester, Finder finder) async {
+      await tester.longPress(finder);
+      await _settle(tester);
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+    }
+
+    Finder button(String label) =>
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+
+    testWidgets('every row and button is tall enough for a finger', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        size: phone,
+        saved: [('slow orders', 'SELECT 9')],
+      );
+      double row(String label) => height(tester, _row(label));
+      expect(row('orders · postgres'), greaterThanOrEqualTo(44));
+      expect(
+        height(tester, find.bySemanticsLabel('Add connection')),
+        greaterThanOrEqualTo(44),
+      );
+      expect(row('slow orders'), greaterThanOrEqualTo(44));
+      expect(row('New query'), greaterThanOrEqualTo(44));
+      expect(row('my box'), greaterThanOrEqualTo(44), reason: 'the switcher');
+
+      rig.server.engine.listing = Completer<void>();
+      await _tap(tester, _row('orders · postgres'));
+      expect(row('Loading…'), greaterThanOrEqualTo(44));
+      rig.server.engine.listing!.complete();
+      await _settle(tester);
+      for (final label in ['shop', 'public', 'orders', 'recent']) {
+        expect(row(label), greaterThanOrEqualTo(44), reason: label);
+      }
+      rig.server.sessions.single.ssh.value = SessionStatus.closed;
+      await _settle(tester);
+      expect(height(tester, button('Reconnect')), greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('the empty cards have buttons for a finger', (tester) async {
+      await _open(tester, size: phone, databases: []);
+      expect(
+        height(tester, button('Add connection')),
+        greaterThanOrEqualTo(44),
+      );
+      await _tap(tester, _said('ADD CONNECTION'));
+      expect(find.text('Add\ndatabase'), findsOneWidget);
+    });
+
+    testWidgets('with no host, its button too', (tester) async {
+      await _open(tester, size: phone, hosts: [], databases: []);
+      expect(height(tester, button('Add host')), greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('the tree and the list under them are on a desktop as before', (
+      tester,
+    ) async {
+      await _open(tester);
+      expect(height(tester, _row('orders · postgres')), lessThan(50));
+      await _tap(tester, _row('orders · postgres'));
+      expect(height(tester, _row('shop')), lessThan(44));
+      await _rightClick(tester, _row('shop'));
+      expect(find.byType(TuiSheetOption), findsNothing);
+    });
+
+    testWidgets("a table's tab comes over the screen, and back finds the "
+        'tree where it was left', (tester) async {
+      final rig = await _open(tester, size: phone);
+      rig.server.engine.tables = [
+        for (var i = 0; i < 40; i++)
+          SqlRelation(schema: 'public', name: 't$i', rowEstimate: i),
+      ];
+      await _tap(tester, _row('orders · postgres'));
+      await tester.drag(_sidebar, const Offset(0, -600));
+      await _settle(tester);
+      expect(_row('orders · postgres'), findsNothing, reason: 'scrolled off');
+      final at = tester.getTopLeft(_row('t20'));
+
+      await _tap(tester, _row('t20'));
+      expect(_sidebar, findsNothing);
+      expect(find.byType(DbTablePage), findsOneWidget);
+      expect(find.text('postgres · my box'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(
+        height(tester, find.byTooltip('Refresh')),
+        greaterThanOrEqualTo(44),
+      );
+
+      await back(tester);
+      expect(find.byType(DbTablePage), findsNothing);
+      expect(tester.getTopLeft(_row('t20')), at);
+      // The tab already showing under it comes over again.
+      await _tap(tester, _row('t20'));
+      expect(find.byType(DbTablePage), findsOneWidget);
+      expect(rig.sessions.dbTabs, hasLength(1));
+    });
+
+    testWidgets('a long press opens a sheet, and removing asks in one', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        size: phone,
+        saved: [('slow orders', 'SELECT 9')],
+      );
+      await _tap(tester, _row('orders · postgres'));
+
+      await hold(tester, _row('orders'));
+      expect(option('Open'), findsOneWidget);
+      await _tap(tester, option('Copy name'));
+      await tester.pump(const Duration(seconds: 6));
+
+      await hold(tester, _row('slow orders'));
+      await _tap(tester, option('Remove…'));
+      expect(find.byType(TuiSheet), findsOneWidget);
+      expect(find.text('Remove this saved query?'), findsOneWidget);
+      await _tap(tester, button('Cancel'));
+      expect(_row('slow orders'), findsOneWidget);
+      await hold(tester, _row('slow orders'));
+      await _tap(tester, option('Remove…'));
+      await _tap(tester, button('Remove'));
+      expect(_row('slow orders'), findsNothing);
+
+      await hold(tester, _row('orders · postgres'));
+      for (final label in ['New query', 'Disconnect', 'Edit…']) {
+        expect(option(label), findsOneWidget, reason: label);
+      }
+      await _tap(tester, option('Remove…'));
+      expect(find.byType(TuiSheet), findsOneWidget);
+      await _tap(tester, button('Cancel'));
+      expect(await loadDatabases(), hasLength(1));
+      await hold(tester, _row('orders · postgres'));
+      await _tap(tester, option('Remove…'));
+      await _tap(tester, button('Delete'));
+      expect(await loadDatabases(), isEmpty);
+      expect(rig.server.sessions.single.closed, isTrue);
+    });
+
+    testWidgets('which connection a new query is on is picked in a sheet', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        size: phone,
+        databases: const [
+          orders,
+          DbConnection(
+            id: 'other',
+            kind: DbKind.postgres,
+            hostId: 'mine',
+            port: 5432,
+            name: 'other',
+          ),
+        ],
+      );
+      await _tap(tester, _row('New query'));
+      expect(option('orders · postgres'), findsOneWidget);
+      await _tap(tester, option('other · postgres'));
+      expect(rig.sessions.dbTabs.single.db.id, 'other');
+      expect(find.byType(DbQueryPage), findsOneWidget);
+    });
+
+    testWidgets('the workspace switcher opens a sheet', (tester) async {
+      await _open(tester, size: phone);
+      await _tap(tester, _row('my box'));
+      expect(option('New workspace…'), findsOneWidget);
+    });
+
+    testWidgets('a query runs, is saved and left behind, on a small phone', (
+      tester,
+    ) async {
+      final rig = await _open(tester, size: const Size(360, 640));
+      await _tap(tester, _row('New query'));
+      expect(find.byType(DbQueryPage), findsOneWidget);
+      await _type(tester, 'SELECT * FROM orders');
+      final run = button('Run');
+      expect(height(tester, run), greaterThanOrEqualTo(44));
+      rig.server.engine
+        ..hold = Completer<void>()
+        ..stoppable = true;
+      await _tap(tester, _shown('RUN'));
+      expect(height(tester, button('Cancel')), greaterThanOrEqualTo(44));
+      rig.server.engine.hold!.complete();
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('sql-note')), findsOneWidget);
+      expect(
+        height(tester, find.byTooltip('Run again')),
+        greaterThanOrEqualTo(44),
+      );
+      expect(height(tester, button('Save')), greaterThanOrEqualTo(44));
+
+      await _type(tester, 'SELECT created_at FROM orders');
+      await _tap(tester, _shown('RUN'));
+      expect(find.byKey(const ValueKey('sql-error')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await _tap(tester, find.byTooltip('More'));
+      expect(option('Run all'), findsOneWidget);
+      expect(option('Export result…'), findsOneWidget);
+      await _tap(tester, option('History'));
+      expect(find.byType(TuiSheetOption), findsNothing);
+      await back(tester);
+
+      // Closing the edited tab asks in a sheet.
+      final close = find.byTooltip('Close New query •');
+      await _tap(tester, close);
+      expect(find.byType(TuiSheet), findsOneWidget);
+      await _tap(tester, button('Keep editing'));
+      expect(rig.sessions.dbTabs, hasLength(1));
+      await _tap(tester, close);
+      await _tap(tester, button('Discard'));
+      expect(rig.sessions.dbTabs, isEmpty);
+    });
   });
 }

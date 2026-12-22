@@ -116,12 +116,14 @@ Future<bool> editDatabase(
 }
 
 /// Asks first, then deletes [db] and its saved password. True once deleted.
+/// On a phone the question is a [sheet] from the bottom.
 Future<bool> deleteDatabase(
   BuildContext context,
   DbConnection db,
-  SecretStore secrets,
-) async {
-  if (!await _confirmDelete(context)) return false;
+  SecretStore secrets, {
+  bool sheet = false,
+}) async {
+  if (!await _confirmDelete(context, sheet: sheet)) return false;
   await _forget(db, secrets);
   return true;
 }
@@ -135,14 +137,31 @@ Future<void> _forget(DbConnection db, SecretStore secrets) async {
   await const DbLastUsed().forget(db.id);
 }
 
-Future<bool> _confirmDelete(BuildContext context) => showTuiConfirmDialog(
-  context,
-  title: 'delete database',
-  message: 'Delete this database?',
-  detail: 'Its saved password goes too. Nothing changes on the server.',
-  confirmLabel: 'Delete',
-  cancelLabel: 'Cancel',
-);
+Future<bool> _confirmDelete(BuildContext context, {bool sheet = false}) async {
+  const title = 'delete database';
+  const message = 'Delete this database?';
+  const detail = 'Its saved password goes too. Nothing changes on the server.';
+  if (!sheet) {
+    return showTuiConfirmDialog(
+      context,
+      title: title,
+      message: message,
+      detail: detail,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+    );
+  }
+  return await showTuiConfirmSheet(
+        Navigator.of(context, rootNavigator: true).context,
+        title: title,
+        message: message,
+        detail: detail,
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+        confirmVariant: TuiButtonVariant.danger,
+      ) ==
+      true;
+}
 
 class _DbEditor extends StatefulWidget {
   const _DbEditor({
