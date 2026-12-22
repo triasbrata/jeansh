@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../session/session_manager.dart' show DbShow;
 import 'connect_sheet.dart';
 import 'mongo/mongo_workspace.dart';
 import '../db/history/last_used.dart';
@@ -18,6 +19,12 @@ import 'db_safety_dialogs.dart';
 import 'db_safety_ui.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'tui.dart';
+
+/// A database tab's page, asked before its tab closes whether the changes not
+/// saved in it may go.
+abstract interface class DbTabPageState {
+  Future<bool> mayDrop();
+}
 
 /// Opens [db], asking about a host key through [confirmHostKey] and
 /// telling of a sign-in to finish through [onSignIn]: [DbSession.open], or
@@ -115,11 +122,15 @@ class DbBrowserPage extends StatefulWidget {
     required this.db,
     required this.title,
     required this.open,
+    this.show,
   });
 
   final DbConnection db;
   final String title;
   final DbOpener open;
+
+  /// A collection or a key to show, as the sidebar asks; cleared once shown.
+  final ValueNotifier<DbShow?>? show;
 
   @override
   State<DbBrowserPage> createState() => DbBrowserPageState();
@@ -127,7 +138,8 @@ class DbBrowserPage extends StatefulWidget {
 
 /// Public so the tab strip can ask [DbBrowserPageState.mayDrop] before it
 /// closes the tab out from under changes not saved.
-class DbBrowserPageState extends State<DbBrowserPage> {
+class DbBrowserPageState extends State<DbBrowserPage>
+    implements DbTabPageState {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _filter = TextEditingController();
   Timer? _filtering;
@@ -170,6 +182,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
 
   final _sqlKey = GlobalKey<SqlWorkspaceState>();
   final _mongoKey = GlobalKey<MongoWorkspaceState>();
+  final _redisKey = GlobalKey<RedisWorkspaceState>();
 
   /// On a phone, a SQL connection is a flow of one panel at a time: the
   /// tables, then a table, then a row's detail over it. Whether the tables
@@ -214,12 +227,29 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   void initState() {
     super.initState();
     _gate.addListener(_syncReadOnly);
+    widget.show?.addListener(_showAsked);
     unawaited(_connect());
+  }
+
+  /// Shows what was asked for, once the workspace that holds it is built.
+  void _showAsked() {
+    final asked = widget.show?.value;
+    if (asked == null || _session == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final mongo = _mongoKey.currentState;
+      final redis = _redisKey.currentState;
+      if (mongo == null && redis == null) return;
+      widget.show?.value = null;
+      unawaited(mongo?.openCollection(asked.group, asked.name));
+      unawaited(redis?.selectKey(asked.name));
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   void dispose() {
     _attempt++;
+    widget.show?.removeListener(_showAsked);
     _gate.removeListener(_syncReadOnly);
     _gate.dispose();
     _filtering?.cancel();
@@ -257,6 +287,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
       setState(() => _session = session);
       unawaited(const DbLastUsed().stamp(widget.db.id));
       _syncReadOnly();
+      _showAsked();
       await _loadObjects();
     } catch (error) {
       if (mounted && attempt == _attempt) setState(() => _error = error);
@@ -306,6 +337,7 @@ class DbBrowserPageState extends State<DbBrowserPage> {
   /// Whether the changes not saved may go: there are none, or the user said
   /// so. Asked before another table, a reconnect and the tab's close, each
   /// of which reads the rows afresh and leaves nothing of them.
+  @override
   Future<bool> mayDrop() async {
     if (!await (_sqlKey.currentState?.mayDrop() ?? Future.value(true))) {
       return false;
@@ -418,11 +450,15 @@ class DbBrowserPageState extends State<DbBrowserPage> {
                   children: [
                     DbEnvBar(gate: _gate),
                     Expanded(
-                      child: RedisWorkspace(
+                      // A new connection starts the keys over.
+                      child: KeyedSubtree(
                         key: ValueKey(session),
-                        ops: session.redis!,
-                        gate: _gate,
-                        history: _history,
+                        child: RedisWorkspace(
+                          key: _redisKey,
+                          ops: session.redis!,
+                          gate: _gate,
+                          history: _history,
+                        ),
                       ),
                     ),
                   ],

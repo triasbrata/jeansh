@@ -150,6 +150,9 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
     return ok;
   }
 
+  /// Shows [key], as the sidebar asks, once what is not saved may go.
+  Future<void> selectKey(String key) => _select(key);
+
   Future<void> _select(String? key) async {
     if (key == _selected) return;
     if (!await _mayLeave() || !mounted) return;

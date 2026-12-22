@@ -499,4 +499,80 @@ void main() {
     await tester.pumpAndSettle();
     expect(opens, 1);
   });
+
+  test("a database's table and query tabs come back after a restart", () async {
+    final manager = SessionManager();
+    await manager.restoreTabs(hosts: [_box], databases: [_redis]);
+    final browser = manager.openDb(_redis, 'Redis on box');
+    final table = manager.openDb(
+      _redis,
+      'orders',
+      view: const TableTabView('public', 'orders'),
+    );
+    final saved = manager.openDb(
+      _redis,
+      'slow',
+      view: QueryTabView(uid: 'u1', favorite: 'f1'),
+    );
+    final blank = manager.openDb(
+      _redis,
+      'New query',
+      view: QueryTabView(uid: 'u2'),
+    );
+    expect(manager.dbTabs, [browser, table, saved, blank]);
+    // What is open already is gone back to.
+    expect(
+      manager.openDb(
+        _redis,
+        'orders',
+        view: const TableTabView('public', 'orders'),
+      ),
+      table,
+    );
+    expect(
+      manager.openDb(_redis, 'slow', view: QueryTabView(favorite: 'f1')),
+      saved,
+    );
+    expect(manager.openDb(_redis, 'Redis on box'), browser);
+    expect(manager.dbTabs, hasLength(4));
+    expect(
+      [for (final t in manager.dbTabs) t.stableKey],
+      [
+        'db:db1',
+        'db:db1/table:public.orders',
+        'db:db1/query:u1',
+        'db:db1/query:u2',
+      ],
+    );
+    manager.dbTabChanged();
+    await pumpEventQueue();
+    expect((await _saved() as Map)['databases'], [
+      'db1',
+      {
+        'id': 'db1',
+        'table': ['public', 'orders'],
+      },
+      {'id': 'db1', 'query': 'u1', 'favorite': 'f1', 'title': 'slow'},
+      {'id': 'db1', 'query': 'u2', 'title': 'New query'},
+    ]);
+
+    // Another window takes a tab in, and one it has already is only shown.
+    final other = SessionManager()..adoptDb(table);
+    other.adoptDb(table);
+    expect(other.dbTabs, [table]);
+    expect(other.activeDb, table);
+
+    final again = SessionManager();
+    await again.restoreTabs(hosts: [_box], databases: [_redis]);
+    expect(
+      [for (final t in again.dbTabs) (t.title, t.hostName, t.stableKey)],
+      [
+        ('Redis on box', 'box', 'db:db1'),
+        ('orders', 'box', 'db:db1/table:public.orders'),
+        ('slow', 'box', 'db:db1/query:u1'),
+        ('New query', 'box', 'db:db1/query:u2'),
+      ],
+    );
+    expect((again.dbTabs[2].view! as QueryTabView).favorite, 'f1');
+  });
 }

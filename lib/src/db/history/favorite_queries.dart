@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../wire.dart' show DbException;
@@ -33,6 +34,9 @@ class FavoriteQuery {
   );
 }
 
+/// Counts the writes of the device's favorites, for what lists them.
+final favoritesChanged = ValueNotifier(0);
+
 /// Named queries, kept on this device only and per connection. What is in
 /// them can name tables and values, so they are never written to the app
 /// log or sent to a crash report: only the device's own preferences hold
@@ -44,6 +48,9 @@ abstract class FavoriteQueries {
   /// Keeps [sql] as [name]. Throws a [DbException] for a blank name or
   /// query, or a name this connection already has.
   Future<FavoriteQuery> add(String connectionId, String name, String sql);
+
+  /// Keeps [sql] in place of what favorite [id] held, under the same rules.
+  Future<void> update(String connectionId, String id, String sql);
 
   /// Gives favorite [id] a new name, under the same rules.
   Future<void> rename(String connectionId, String id, String name);
@@ -108,6 +115,19 @@ class InMemoryFavoriteQueries implements FavoriteQueries {
   }
 
   @override
+  Future<void> update(String connectionId, String id, String sql) async {
+    final list = _all[connectionId] ?? [];
+    final i = list.indexWhere((f) => f.id == id);
+    if (i < 0) return;
+    list[i] = FavoriteQuery(
+      id: id,
+      name: list[i].name,
+      sql: _checkSql(sql),
+      at: DateTime.now(),
+    );
+  }
+
+  @override
   Future<void> rename(String connectionId, String id, String name) async {
     final list = _all[connectionId] ?? [];
     final i = list.indexWhere((f) => f.id == id);
@@ -159,6 +179,7 @@ class PrefsFavoriteQueries implements FavoriteQueries {
           if (value.isNotEmpty) key: [for (final f in value) f.toJson()],
       }),
     );
+    favoritesChanged.value++;
   }
 
   @override
@@ -182,6 +203,21 @@ class PrefsFavoriteQueries implements FavoriteQueries {
     list.add(f);
     await _write(all);
     return f;
+  }
+
+  @override
+  Future<void> update(String connectionId, String id, String sql) async {
+    final all = await _read();
+    final list = all[connectionId] ?? [];
+    final i = list.indexWhere((f) => f.id == id);
+    if (i < 0) return;
+    list[i] = FavoriteQuery(
+      id: id,
+      name: list[i].name,
+      sql: _checkSql(sql),
+      at: DateTime.now(),
+    );
+    await _write(all);
   }
 
   @override

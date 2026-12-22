@@ -34,6 +34,8 @@ class SidebarRow extends StatelessWidget {
     this.depth = 0,
     this.chevron,
     this.icon,
+    this.leading,
+    this.after,
     this.iconColor,
     this.detail,
     this.badge,
@@ -59,6 +61,13 @@ class SidebarRow extends StatelessWidget {
   /// Null leaves no room for one.
   final SidebarChevron? chevron;
   final IconData? icon;
+
+  /// Drawn in the icon's place, such as git's letter in its box.
+  final Widget? leading;
+
+  /// Drawn straight after the label, such as a file's added and removed
+  /// lines.
+  final Widget? after;
 
   /// The icon's colour when it is not the usual one.
   final Color? iconColor;
@@ -177,6 +186,7 @@ class SidebarRow extends StatelessWidget {
                 style: base,
               ),
             ),
+            if (after != null) ...[const SizedBox(width: 8), after!],
             if (detail != null) ...[
               const SizedBox(width: 6),
               Text(detail!, style: mono),
@@ -231,6 +241,7 @@ class SidebarRow extends StatelessWidget {
                     : CrossAxisAlignment.start,
                 children: [
                   if (lead != null) ...[lead, const SizedBox(width: 4)],
+                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
                   if (icon != null) ...[
                     Padding(
                       padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
@@ -271,9 +282,12 @@ class SidebarRow extends StatelessWidget {
 /// A turning arrow: something is being read from the host. It stands still
 /// where the platform has animations off.
 class SidebarSpinner extends StatefulWidget {
-  const SidebarSpinner({super.key, this.size = 14});
+  const SidebarSpinner({super.key, this.size = 14, this.color});
 
   final double size;
+
+  /// Null for the accent.
+  final Color? color;
 
   @override
   State<SidebarSpinner> createState() => _SidebarSpinnerState();
@@ -308,7 +322,56 @@ class _SidebarSpinnerState extends State<SidebarSpinner>
     child: Icon(
       Icons.refresh,
       size: widget.size,
-      color: TermulThemeData.of(context).palette.accent,
+      color: widget.color ?? TermulThemeData.of(context).palette.accent,
     ),
   );
+}
+
+/// A small control at a row's right end, dim and dead with no [onPressed].
+class SidebarAction extends StatelessWidget {
+  const SidebarAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.logName,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final String logName;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final onPressed = this.onPressed;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: onPressed != null,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: InkResponse(
+          radius: 14,
+          onTap: onPressed == null
+              ? null
+              : () {
+                  logTap(context, logName, 'button');
+                  onPressed();
+                },
+          child: Padding(
+            padding: const EdgeInsets.all(5),
+            child: Icon(
+              icon,
+              size: 14,
+              color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
