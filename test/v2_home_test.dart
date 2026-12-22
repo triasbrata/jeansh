@@ -1090,7 +1090,9 @@ void main() {
     ) async {
       final rig = await files(tester);
       bool phone() => tester.widget<FilesMode>(find.byType(FilesMode)).phone;
+      double workspace() => tester.getSize(_row('shop · my box')).height;
       expect(phone(), isFalse);
+      expect(workspace(), lessThan(44));
 
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
@@ -1098,6 +1100,7 @@ void main() {
       await _tap(tester, _named('Files mode'));
 
       expect(phone(), isTrue);
+      expect(workspace(), greaterThanOrEqualTo(44));
       await rig.end(tester);
     });
 

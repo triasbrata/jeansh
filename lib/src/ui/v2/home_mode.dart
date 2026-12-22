@@ -13,7 +13,7 @@ import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
-import 'files_actions.dart' show showFilesSheet;
+import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'sidebar_row.dart';
 
@@ -360,7 +360,7 @@ Future<void> showModeActions(
   required bool sheet,
 }) async {
   if (sheet) {
-    (await showFilesSheet<VoidCallback>(context, entries))?.call();
+    (await showMenuSheet<VoidCallback>(context, entries))?.call();
   } else {
     await showActionsAt(context, at, entries);
   }

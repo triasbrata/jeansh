@@ -18,6 +18,13 @@ class GitModeController extends ChangeNotifier {
   /// The project's folder, as the workspace names it: it may start with `~`.
   final String folder;
 
+  /// The sections shut, by title. Here, so that a tab over the screen and
+  /// back leaves them as they were.
+  final shut = <String>{};
+
+  /// Where the lists were scrolled to, kept for the same reason.
+  double scroll = 0;
+
   final message = TextEditingController();
   final branchName = TextEditingController();
 
