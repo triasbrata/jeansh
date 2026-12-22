@@ -78,7 +78,7 @@ func hostIdle() time.Duration {
 	var f struct {
 		Idle string `json:"idle"`
 	}
-	if b, err := os.ReadFile(hostConfigPath()); err == nil && json.Unmarshal(b, &f) == nil && f.Idle != "" {
+	if b, err := readFileRetry(hostConfigPath()); err == nil && json.Unmarshal(b, &f) == nil && f.Idle != "" {
 		if d, never, def, err := parseIdleSetting(f.Idle); err == nil && !def {
 			c.val = d
 			if never {
@@ -94,7 +94,7 @@ func hostIdleSet() bool {
 	var f struct {
 		Idle string `json:"idle"`
 	}
-	b, err := os.ReadFile(hostConfigPath())
+	b, err := readFileRetry(hostConfigPath())
 	return err == nil && json.Unmarshal(b, &f) == nil && f.Idle != ""
 }
 
@@ -126,7 +126,7 @@ func writeHostIdle(v string) error {
 		return err
 	}
 	f := map[string]string{}
-	if b, err := os.ReadFile(hostConfigPath()); err == nil {
+	if b, err := readFileRetry(hostConfigPath()); err == nil {
 		json.Unmarshal(b, &f)
 	}
 	if def {

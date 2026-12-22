@@ -54,7 +54,7 @@ func nextRunText(t time.Time) string {
 }
 
 func cronCall(name string, input map[string]any) string {
-	id := fmt.Sprintf("toolu_cr%d", time.Now().UnixNano())
+	id := uniqueID("toolu_cr")
 	useCall(id, name, input, nil)
 	return id
 }
@@ -208,7 +208,7 @@ func cronWatch(j *cronJob) {
 		if !alive {
 			return
 		}
-		uuid := fmt.Sprintf("fire-%d", time.Now().UnixNano())
+		uuid := uniqueID("fire-")
 		bgSystem("command_lifecycle", map[string]any{"command_uuid": uuid, "state": "started", "wakeup_source": "schedule_wakeup"})
 		bgSystem("init", map[string]any{"model": "fake"})
 		time.Sleep(200 * time.Millisecond)

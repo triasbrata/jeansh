@@ -251,7 +251,7 @@ func main() {
 		ch := make(chan string, 4)
 		responses[id] = ch
 		rmu.Unlock()
-		callID := fmt.Sprintf("toolu_%d", time.Now().UnixNano())
+		callID := uniqueID("toolu_")
 		emit(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
 			"subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": callID,
 			"permission_suggestions": []any{
@@ -365,7 +365,7 @@ func main() {
 
 // tool emits one tool call of the conversation and its result.
 func tool(name string, input map[string]any, failed bool, out string) {
-	toolWith(fmt.Sprintf("toolu_%d", time.Now().UnixNano()), name, input, failed, out)
+	toolWith(uniqueID("toolu_"), name, input, failed, out)
 }
 
 // toolWith is tool under a given tool_use_id.
