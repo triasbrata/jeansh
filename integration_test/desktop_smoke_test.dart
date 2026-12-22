@@ -8040,6 +8040,10 @@ touch '${done.path}'
           'size ${t.terminal.viewWidth}x${t.terminal.viewHeight}, '
           'lines ${t.terminal.buffer.lines.length}',
         );
+        debugPrint(
+          'ade dump: text ${_text(t).join(' ⏎ ')}; host pane '
+          '${(await adeSh('env -u TMUX_TMPDIR tmux list-sessions -F "#{session_name}" | head -3; env -u TMUX_TMPDIR tmux capture-pane -p -t ade_alpha_alpha_1 | grep -v "^\$"')).replaceAll('\n', ' ⏎ ')}',
+        );
       }
     } catch (e) {
       debugPrint('ade dump: no terminal state: $e');
