@@ -25,6 +25,7 @@ import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
 import 'files_controller.dart';
+import 'git_body.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'palette.dart';
@@ -58,6 +59,7 @@ class V2Shell extends StatefulWidget {
     required this.home,
     required this.onOpenAgent,
     required this.onOpenFile,
+    required this.onOpenDiff,
     this.fileActions,
     required this.child,
     this.controller,
@@ -83,6 +85,9 @@ class V2Shell extends StatefulWidget {
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
+
+  /// Opens a diff in a tab, from the sidebar's Git mode.
+  final OpenSidebarDiff onOpenDiff;
 
   /// What Files mode's menus ask of the window; null leaves them out.
   final SidebarFileActions? fileActions;
@@ -156,10 +161,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           SidebarMode.files => FilesModeBody(
             store: widget.home,
             sessions: widget.sessions,
-            noHosts: () => _hosts?.isEmpty ?? false,
+            noHosts: _noHosts,
             onAddHost: _addHost,
             onOpenFile: widget.onOpenFile,
             actions: widget.fileActions,
+          ),
+          SidebarMode.git => GitModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            noHosts: _noHosts,
+            onAddHost: _addHost,
+            onOpenDiff: widget.onOpenDiff,
           ),
           SidebarMode.database => DatabaseModeBody(
             store: widget.home,
@@ -175,12 +187,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       confirmHostKey: confirmHostKey,
                       onSignIn: onSignIn,
                     ),
-            noHosts: () => _hosts?.isEmpty ?? false,
+            noHosts: _noHosts,
             onAddHost: _addHost,
           ),
           _ => PlaceholderModeBody(mode),
         },
   };
+
+  bool _noHosts() => _hosts?.isEmpty ?? false;
 
   @override
   void initState() {

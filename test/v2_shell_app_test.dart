@@ -18,11 +18,13 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
+import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -315,6 +317,31 @@ void main() {
     expect(page().path, '/home/me/dev/main.dart');
     expect(page().highlight, isNull);
     expect(session(), same(first));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a diff picked in the sidebar opens in a tab beside a shell of '
+      'its host', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    await _start(tester, _FilesShell());
+    tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .onOpenDiff(
+          theirs,
+          GitDiff(
+            key: '/srv/api:main.go',
+            title: 'main.go · diff',
+            subtitle: 'main.go · api',
+            read: () async => '',
+          ),
+        );
+    await _settle(tester);
+    expect(find.byType(GitDiffPage), findsOneWidget);
+    expect(
+      _sessions(tester).sessions.single.diffs.single.title,
+      'main.go · diff',
+    );
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
