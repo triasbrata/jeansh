@@ -8489,7 +8489,7 @@ touch '${done.path}'
       await until([3, 2, 2], 'the bar splits side by side');
       for (var left = 2; left >= 1; left--) {
         await tester.pump(const Duration(milliseconds: 500));
-        await tester.tap(find.byTooltip('Close pane').first);
+        await tester.tap(find.byTooltip('Close pane').last);
         await tester.pumpAndSettle();
         await until(
           left == 2 ? [2, 1, 2] : [1, 1, 1],
