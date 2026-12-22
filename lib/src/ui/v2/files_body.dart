@@ -9,6 +9,7 @@ import '../../session/session_manager.dart';
 import 'files_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 
 /// Opens a file of [host] in a tab: at a line, with a word marked there, for a
@@ -107,6 +108,7 @@ class FilesModeBody extends SidebarModeBody {
               child: FilesMode(
                 key: ObjectKey(files.controller),
                 controller: files.controller,
+                phone: ShellScope.phone(context),
                 activePath: _shownPath(host!),
                 onOpenFile: (path, {line, highlight}) =>
                     onOpenFile(host, path, line: line, highlight: highlight),

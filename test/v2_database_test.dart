@@ -253,6 +253,7 @@ Future<_Rig> _open(
         onOpenHost: (_) async {},
         home: rig.home,
         onOpenFile: (_, _, {line, highlight}) {},
+        onOpenDiff: (_, _) {},
         onOpenAgent: (_, _) {},
         onDeleteProfile: (_) async {},
         openDatabase: rig.server.open,

@@ -247,6 +247,7 @@ class _Rig {
           controller: controller,
           onOpenFile: (host, path, {line, highlight}) =>
               files.add('${host.id} $path $line $highlight'),
+          onOpenDiff: (_, _) {},
           onOpenAgent: (host, focus) =>
               opened.add((host: host.id, focus: focus)),
           fileActions: actions,
@@ -1081,6 +1082,22 @@ void main() {
       expect(mode.onOpenHtml, isNull);
       expect(mode.onRemoved, isNull);
       expect(mode.onRenamed, isNull);
+      await rig.end(tester);
+    });
+
+    testWidgets('is laid out for a thumb in a narrow window alone', (
+      tester,
+    ) async {
+      final rig = await files(tester);
+      bool phone() => tester.widget<FilesMode>(find.byType(FilesMode)).phone;
+      expect(phone(), isFalse);
+
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      // The tabs stay over the mode screen until it is asked for.
+      await _tap(tester, _named('Files mode'));
+
+      expect(phone(), isTrue);
       await rig.end(tester);
     });
 

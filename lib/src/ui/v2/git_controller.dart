@@ -1,0 +1,446 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../files/file_browser.dart' show RemotePath;
+import '../../git/git_diff.dart';
+import '../../git/git_repo.dart';
+
+/// What the sidebar's Git mode knows of one project's repository, and what it
+/// does to it. It outlives the mode, so a message typed and not committed is
+/// still there when the mode shows again.
+class GitModeController extends ChangeNotifier {
+  GitModeController({required this.run, required this.folder});
+
+  /// How a command reaches the project's host.
+  final GitRunner run;
+
+  /// The project's folder, as the workspace names it: it may start with `~`.
+  final String folder;
+
+  final message = TextEditingController();
+  final branchName = TextEditingController();
+
+  GitRepos? _repos;
+
+  /// The search under way: [GitRepos.discover] called again meanwhile returns
+  /// at once, with nothing found yet.
+  Future<void>? _finding;
+
+  /// The folder as an absolute path, once [folder] is resolved.
+  String? _start;
+
+  List<GitRepo> get repos => _repos?.repos ?? const [];
+  GitRepo? get repo => _repos?.selected;
+
+  /// The repository what is below was read from.
+  String? _loaded;
+
+  List<GitStatusEntry> status = const [];
+  Map<String, GitCounts> stagedCounts = const {};
+  Map<String, GitCounts> unstagedCounts = const {};
+  String branch = '';
+
+  /// The local branches only: the menu switches between those.
+  List<GitBranch> branches = const [];
+  GitSync? sync;
+  List<GitCommitEntry> log = const [];
+  String? userName;
+
+  /// The host has answered at least once for [repo].
+  bool loaded = false;
+
+  /// The folder holds no repository, nor is in one.
+  bool notRepository = false;
+
+  /// Why the host could not be read; null when it was.
+  String? readError;
+
+  bool reading = false;
+
+  /// Something is being changed: the buttons wait for it.
+  bool acting = false;
+
+  /// `Pushing main…`, while a push or a pull runs.
+  String? progress;
+
+  /// The last push was refused because the remote has moved.
+  bool rejected = false;
+
+  /// What stopped the last push or pull.
+  String? syncError;
+  String? branchError;
+  String? commitError;
+
+  /// A new branch's name is being typed.
+  bool naming = false;
+  String? nameError;
+
+  /// The commit just made, marked in History.
+  String? committed;
+
+  List<GitStatusEntry> get staged => [
+    for (final entry in status)
+      if (entry.staged != null && entry.staged != GitChange.untracked) entry,
+  ];
+
+  List<GitStatusEntry> get unstaged => [
+    for (final entry in status)
+      if (entry.worktree != null) entry,
+  ];
+
+  bool _disposed = false;
+  bool _fetched = false;
+  int _generation = 0;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _repos?.dispose();
+    message.dispose();
+    branchName.dispose();
+    super.dispose();
+  }
+
+  void _tell() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Reads the repository again. The remote is asked what it has the first
+  /// time, and with [fetch].
+  Future<void> refresh({bool fetch = false}) async {
+    final generation = ++_generation;
+    reading = true;
+    _tell();
+    try {
+      final start = _start ??= await _resolve();
+      final found = _repos ??= GitRepos(run: run, start: start);
+      // A repository already found is looked for again only when asked.
+      if (fetch || found.selected == null) {
+        await (_finding ??= found.discover().whenComplete(
+          () => _finding = null,
+        ));
+      }
+      if (_disposed || generation != _generation) return;
+      if (found.failed) throw GitException(found.problem!);
+      notRepository = found.selected == null;
+      await _read(generation);
+      if (_disposed || generation != _generation) return;
+      readError = null;
+      loaded = true;
+      if (repo != null && (fetch || !_fetched)) {
+        _fetched = true;
+        await _fetch();
+        await _readSync(generation);
+      }
+    } catch (error) {
+      if (_disposed || generation != _generation) return;
+      readError = '$error';
+    } finally {
+      if (generation == _generation) {
+        reading = false;
+        _tell();
+      }
+    }
+  }
+
+  Future<String> _resolve() async {
+    if (folder != '~' && !folder.startsWith('~/')) return folder;
+    final home = await run(r'printf "%s\n" "$HOME"').first;
+    return RemotePath.resolve(folder, home.trim());
+  }
+
+  Future<void> _read(int generation) async {
+    final repo = this.repo;
+    if (repo == null) return;
+    if (repo.root != _loaded) _forget();
+    final status = await repo.status();
+    final stagedCounts = await repo.counts(staged: true);
+    final unstagedCounts = await repo.counts(staged: false);
+    final branch = await repo.branch();
+    final branches = await _localBranches(repo);
+    final sync = await repo.sync();
+    final log = await repo.log(limit: 30);
+    final userName = this.userName ?? await repo.userName();
+    if (_disposed || generation != _generation) return;
+    this.status = status;
+    this.stagedCounts = stagedCounts;
+    this.unstagedCounts = unstagedCounts;
+    this.branch = branch;
+    this.branches = branches;
+    this.sync = sync;
+    this.log = log;
+    this.userName = userName;
+    _loaded = repo.root;
+  }
+
+  Future<void> _readSync(int generation) async {
+    final repo = this.repo;
+    if (repo == null) return;
+    final sync = await repo.sync();
+    if (_disposed || generation != _generation) return;
+    this.sync = sync;
+  }
+
+  /// Another repository: nothing read from the last one is its.
+  void _forget() {
+    status = const [];
+    log = const [];
+    branch = '';
+    branches = const [];
+    sync = null;
+    committed = null;
+    userName = null;
+    loaded = false;
+    _clearErrors();
+  }
+
+  void _clearErrors() {
+    rejected = false;
+    syncError = null;
+    branchError = null;
+    commitError = null;
+    naming = false;
+    nameError = null;
+  }
+
+  static Future<List<GitBranch>> _localBranches(GitRepo repo) async {
+    try {
+      return [
+        for (final branch in await repo.branches())
+          if (branch.ref.startsWith('refs/heads/')) branch,
+      ];
+    } on GitException {
+      return const [];
+    }
+  }
+
+  /// A remote out of reach leaves what was last fetched.
+  Future<void> _fetch() async {
+    try {
+      await repo?.fetch();
+    } on Object {
+      // Nothing to say: the counts are only as old as the last fetch.
+    }
+  }
+
+  void pick(String root) {
+    final found = _repos;
+    final picked = repos.where((r) => r.root == root).firstOrNull;
+    if (found == null || picked == null || picked.root == repo?.root) return;
+    found.select(picked);
+    _fetched = false;
+    _forget();
+    unawaited(refresh());
+  }
+
+  /// Runs one change and reads the repository again; what git said when it
+  /// would not.
+  Future<String?> _act(Future<void> Function(GitRepo repo) change) async {
+    final repo = this.repo;
+    if (repo == null || acting) return null;
+    acting = true;
+    _tell();
+    String? why;
+    try {
+      await change(repo);
+    } on GitException catch (error) {
+      why = error.message;
+    } catch (error) {
+      why = '$error';
+    }
+    // A refresh under way is out of date now: this read takes its place.
+    final generation = ++_generation;
+    try {
+      await _read(generation);
+      if (generation == _generation) readError = null;
+    } catch (error) {
+      readError = '$error';
+    }
+    if (generation == _generation) reading = false;
+    acting = false;
+    progress = null;
+    _tell();
+    return why;
+  }
+
+  Future<String?> stage(String path) => _act((repo) => repo.stage(path));
+  Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
+
+  Future<String?> discard(GitStatusEntry entry) => _act(
+    (repo) => repo.discard(
+      entry.path,
+      untracked: entry.worktree == GitChange.untracked,
+    ),
+  );
+
+  /// The new commit's short sha, or null with [commitError] set.
+  Future<String?> commit() async {
+    String? sha;
+    commitError = null;
+    final why = await _act((repo) async {
+      await repo.commit(message.text);
+      message.clear();
+      sha = committed = await repo.head();
+    });
+    if (why != null) {
+      commitError = 'Commit failed: ${_reason(why)}';
+      _tell();
+    }
+    return sha;
+  }
+
+  Future<void> push() async {
+    rejected = false;
+    syncError = null;
+    progress = 'Pushing $branch…';
+    await _act((repo) async {
+      try {
+        await repo.push();
+      } on GitPushRejected {
+        rejected = true;
+        // So the count of what to pull is the remote's own.
+        await _fetch();
+      } on GitException catch (error) {
+        syncError = 'Push failed: ${_reason(error.message)}';
+      }
+    });
+  }
+
+  Future<void> pull() async {
+    rejected = false;
+    syncError = null;
+    progress = 'Pulling $branch…';
+    await _act((repo) async {
+      try {
+        await repo.pull();
+      } on GitConflicts catch (error) {
+        syncError = error.message;
+      } on GitException catch (error) {
+        syncError = 'Pull failed: ${_reason(error.message)}';
+      }
+    });
+  }
+
+  Future<void> switchTo(GitBranch target) async {
+    if (target.current) return;
+    branchError = null;
+    if (status.isNotEmpty) {
+      branchError = 'Cannot switch: you have uncommitted changes';
+      _tell();
+      return;
+    }
+    final why = await _act((repo) => repo.switchTo(target));
+    if (why != null) {
+      branchError = 'Cannot switch: ${_reason(why)}';
+    } else {
+      committed = null;
+      rejected = false;
+      syncError = null;
+    }
+    _tell();
+  }
+
+  void startBranch() {
+    naming = true;
+    nameError = null;
+    branchName.clear();
+    _tell();
+  }
+
+  void cancelBranch() {
+    naming = false;
+    nameError = null;
+    _tell();
+  }
+
+  Future<void> createBranch() async {
+    nameError = null;
+    final why = await _act((repo) => repo.createBranch(branchName.text));
+    if (why == null) {
+      naming = false;
+    } else {
+      nameError = _reason(why);
+    }
+    _tell();
+  }
+
+  Future<void> init() async {
+    final start = _start;
+    if (start == null || acting) return;
+    acting = true;
+    _tell();
+    try {
+      await GitRepo(root: start, run: run).init();
+      await refresh(fetch: true);
+    } on GitException catch (error) {
+      readError = error.message;
+    }
+    acting = false;
+    _tell();
+  }
+
+  /// What a failure is, in one line, out of all git printed.
+  static String _reason(String said) {
+    if (said.contains('Please tell me who you are') ||
+        said.contains('empty ident name')) {
+      return 'user.name is not set';
+    }
+    final lines = [
+      for (final line in said.split('\n'))
+        if (line.trim().isNotEmpty && !line.startsWith('hint:')) line.trim(),
+    ];
+    final telling = lines.where(
+      (line) => line.startsWith('fatal:') || line.startsWith('error:'),
+    );
+    return (telling.firstOrNull ?? lines.firstOrNull ?? said).replaceFirst(
+      RegExp(r'^(fatal|error): '),
+      '',
+    );
+  }
+
+  /// The key a file's diff tab goes by, the panel's own, so the two share a
+  /// tab.
+  static String fileKey(GitRepo repo, String path, {required bool staged}) =>
+      '${repo.root}:$path${staged ? ':staged' : ''}';
+
+  static String commitKey(GitRepo repo, String sha) => '${repo.root}:$sha';
+
+  GitDiff fileDiff(GitRepo repo, String path, {required bool staged}) =>
+      GitDiff(
+        key: fileKey(repo, path, staged: staged),
+        title:
+            '${RemotePath.basename(path)} · '
+            '${staged ? 'staged diff' : 'diff'}',
+        subtitle: '$path · ${RemotePath.basename(repo.root)}',
+        read: () => repo.diff(path, staged: staged),
+        blob: repo.blob,
+      );
+
+  /// A commit's diff, headed by what it did: `Fix it · 2 files · +48 −3`.
+  Future<GitDiff> commitDiff(GitRepo repo, GitCommitEntry commit) async {
+    var size = '';
+    try {
+      final counts = await repo.commitCounts(commit.sha);
+      var added = 0;
+      var removed = 0;
+      for (final file in counts.values) {
+        added += file.added ?? 0;
+        removed += file.removed ?? 0;
+      }
+      if (counts.isNotEmpty) {
+        final files = counts.length == 1 ? 'file' : 'files';
+        size = ' · ${counts.length} $files · +$added −$removed';
+      }
+    } on GitException {
+      // The diff itself will say what is wrong.
+    }
+    return GitDiff(
+      key: commitKey(repo, commit.sha),
+      title: '${commit.sha} · diff',
+      subtitle: '${commit.subject}$size',
+      read: () => repo.show(commit.sha),
+      blob: repo.blob,
+    );
+  }
+}

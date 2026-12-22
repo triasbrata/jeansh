@@ -1,0 +1,761 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../files/file_browser.dart' show RemotePath;
+import '../../git/git_diff.dart';
+import '../../git/git_repo.dart';
+import '../../telemetry/tap_log.dart';
+import '../right_click.dart';
+import '../termul/components.dart';
+import '../termul/termul_palette.dart';
+import '../termul/termul_theme.dart';
+import '../toast.dart';
+import 'git_controller.dart';
+import 'sidebar_row.dart';
+
+export 'git_controller.dart';
+
+/// The sidebar's Git mode, the one place to commit: the branch, what is ahead
+/// and behind, what is staged and changed, a box to commit from, and the
+/// history. A change or a commit tapped opens its diff in a tab.
+class GitMode extends StatefulWidget {
+  const GitMode({
+    super.key,
+    required this.controller,
+    required this.title,
+    required this.hostName,
+    required this.connected,
+    required this.onRetry,
+    required this.onOpenDiff,
+    this.activeKey,
+  });
+
+  final GitModeController controller;
+
+  /// The project's name.
+  final String title;
+  final String hostName;
+  final bool connected;
+
+  /// Connects the host again.
+  final Future<void> Function() onRetry;
+  final void Function(GitDiff diff) onOpenDiff;
+
+  /// The key of the diff tab showing, whose row is marked.
+  final String? activeKey;
+
+  @override
+  State<GitMode> createState() => _GitModeState();
+}
+
+class _GitModeState extends State<GitMode> {
+  GitModeController get _git => widget.controller;
+
+  final _shut = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(GitMode old) {
+    super.didUpdateWidget(old);
+    if (widget.connected && !old.connected) _read();
+  }
+
+  /// After the frame: a read tells its listeners at once, which a build
+  /// cannot take.
+  void _read() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && widget.connected) unawaited(_git.refresh());
+  });
+
+  Future<void> _say(Future<String?> change) async {
+    final why = await change;
+    if (why != null && mounted) {
+      showToast(context, why, type: TuiToastType.error);
+    }
+  }
+
+  TermulPalette get _p => TermulThemeData.of(context).palette;
+  TextStyle get _small => Theme.of(context).textTheme.bodySmall!;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _git,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _header(),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 8),
+            children: _body(),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _header() {
+    final several = _git.repos.length > 1;
+    final label = Text(
+      'Git · ${several ? _git.repo?.name ?? widget.title : widget.title}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _small.copyWith(color: _p.muted, fontWeight: FontWeight.w700),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: !several
+                ? label
+                : Builder(
+                    builder: (anchor) => Semantics(
+                      container: true,
+                      button: true,
+                      label: 'Repository',
+                      child: InkWell(
+                        onTap: () => unawaited(_pickRepo(anchor)),
+                        child: Row(
+                          children: [
+                            Flexible(child: label),
+                            Icon(
+                              Icons.keyboard_arrow_down,
+                              size: 14,
+                              color: _p.dim,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          if (_git.reading)
+            const Padding(
+              padding: EdgeInsets.all(5),
+              child: SidebarSpinner(size: 14),
+            )
+          else
+            SidebarAction(
+              icon: Icons.refresh,
+              tooltip: 'Refresh',
+              logName: 'Refresh git',
+              onPressed: widget.connected && !_git.acting
+                  ? () => unawaited(_git.refresh(fetch: true))
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickRepo(BuildContext anchor) async {
+    final picked = await showTuiMenu<String>(
+      context,
+      anchor: anchor,
+      entries: [
+        const TuiMenuHeader('Repositories'),
+        for (final repo in _git.repos)
+          TuiMenuItem(
+            value: repo.root,
+            // A worktree's folder name rarely says whose it is.
+            label: switch (repo.mainRoot) {
+              final main? =>
+                '${repo.name} (worktree of ${RemotePath.basename(main)})',
+              null => repo.name,
+            },
+            checked: repo.root == _git.repo?.root,
+          ),
+      ],
+    );
+    if (picked != null) _git.pick(picked);
+  }
+
+  List<Widget> _body() {
+    if (!widget.connected || _git.readError != null) {
+      return [
+        _Card(
+          icon: Icons.warning_amber_rounded,
+          title: 'Could not read Git status',
+          detail: widget.connected
+              ? _git.readError!
+              : '${widget.hostName} is not connected. Retry reconnects, then '
+                    'reads the status again.',
+          action: 'Retry',
+          alarm: true,
+          onPressed: () => unawaited(
+            widget.connected ? _git.refresh(fetch: true) : widget.onRetry(),
+          ),
+        ),
+      ];
+    }
+    if (_git.notRepository) {
+      return [
+        _Card(
+          icon: Icons.account_tree_outlined,
+          title: 'Not a Git repository',
+          detail: '${widget.title} is not under version control.',
+          action: 'Initialize',
+          onPressed: _git.acting ? null : () => unawaited(_git.init()),
+        ),
+      ];
+    }
+    final repo = _git.repo;
+    if (repo == null || !_git.loaded) return const [];
+    final staged = _git.staged;
+    final unstaged = _git.unstaged;
+    return [
+      _git.naming ? _newBranch() : _branchRow(),
+      if (_git.branchError case final why?) _error(why),
+      if (_git.sync case final sync?) _syncRow(sync),
+      if (_git.progress case final progress?) _progress(progress),
+      if (_git.rejected)
+        _Card(
+          icon: Icons.warning_amber_rounded,
+          title: const GitPushRejected().message,
+          action: 'Pull',
+          alarm: true,
+          onPressed: _git.acting ? null : () => unawaited(_git.pull()),
+        ),
+      if (_git.syncError case final why?) _error(why),
+      if (staged.isNotEmpty) ..._section('Staged', staged, repo, staged: true),
+      if (unstaged.isNotEmpty)
+        ..._section('Changes', unstaged, repo, staged: false),
+      if (_git.status.isEmpty) _note('No changes'),
+      _commitBox(staged.length),
+      if (_git.commitError case final why?) _error(why),
+      ..._history(repo),
+    ];
+  }
+
+  Widget _note(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+    child: Text(text, style: _small.copyWith(color: _p.dim)),
+  );
+
+  Widget _error(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+    child: Text(text, style: _small.copyWith(color: _p.red)),
+  );
+
+  Widget _branchRow() => Builder(
+    builder: (anchor) {
+      final pick = _git.acting ? null : () => unawaited(_pickBranch(anchor));
+      return Semantics(
+        container: true,
+        button: true,
+        label: 'Branch ${_git.branch}',
+        excludeSemantics: true,
+        onTap: pick,
+        child: Material(
+          color: _p.surface.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: pick,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(Icons.account_tree_outlined, size: 15, color: _p.dim),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _git.branch,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium!
+                          .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Icon(Icons.keyboard_arrow_down, size: 14, color: _p.dim),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Future<void> _pickBranch(BuildContext anchor) async {
+    logTap(context, 'Branch', 'row');
+    final icon = Icon(Icons.account_tree_outlined, size: 14, color: _p.dim);
+    final picked = await showTuiMenu<VoidCallback>(
+      context,
+      anchor: anchor,
+      entries: [
+        const TuiMenuHeader('Branches'),
+        for (final branch in _git.branches)
+          TuiMenuItem(
+            value: () => unawaited(_git.switchTo(branch)),
+            label: branch.name,
+            leading: icon,
+            shortcut: branch.current ? '✓' : null,
+            logName: 'Switch branch',
+          ),
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          value: _git.startBranch,
+          label: 'New branch…',
+          leading: Icon(Icons.add, size: 14, color: _p.dim),
+          logName: 'New branch',
+        ),
+      ],
+    );
+    picked?.call();
+  }
+
+  /// The branch row turned into a field, for a branch made from HEAD.
+  Widget _newBranch() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): _git.cancelBranch,
+        },
+        child: TuiInput(
+          controller: _git.branchName,
+          hint: 'Branch name',
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          leading: Icon(
+            Icons.account_tree_outlined,
+            size: 15,
+            color: _p.accent,
+          ),
+          onSubmitted: (_) => unawaited(_git.createBranch()),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 8,
+        children: [
+          TuiButton(
+            label: 'Cancel',
+            logName: 'Cancel',
+            variant: TuiButtonVariant.ghost,
+            onPressed: _git.cancelBranch,
+          ),
+          TuiButton(
+            label: 'Create',
+            logName: 'Create branch',
+            onPressed: _git.acting
+                ? null
+                : () => unawaited(_git.createBranch()),
+          ),
+        ],
+      ),
+      if (_git.nameError case final why?) _error(why),
+      const SizedBox(height: 4),
+    ],
+  );
+
+  Widget _syncRow(GitSync sync) {
+    final counts = sync.upstream
+        ? '↑${sync.ahead} ↓${sync.behind}'
+        : sync.publishTo == null
+        ? 'No remote'
+        : 'Not published';
+    final push = sync.upstream ? sync.ahead > 0 : sync.publishTo != null;
+    final pull = sync.upstream && sync.behind > 0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 0, 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              counts,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: TermulFonts.mono,
+                fontSize: 12,
+                color: _p.dim,
+              ),
+            ),
+          ),
+          TuiButton(
+            label: 'Push',
+            logName: 'Push',
+            variant: TuiButtonVariant.ghost,
+            onPressed: push && !_git.acting
+                ? () => unawaited(_git.push())
+                : null,
+          ),
+          const SizedBox(width: 6),
+          TuiButton(
+            label: 'Pull',
+            logName: 'Pull',
+            variant: TuiButtonVariant.ghost,
+            onPressed: pull && !_git.acting
+                ? () => unawaited(_git.pull())
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _progress(String words) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+    child: Row(
+      children: [
+        const SidebarSpinner(size: 14),
+        const SizedBox(width: 8),
+        Expanded(child: Text(words, style: _small)),
+      ],
+    ),
+  );
+
+  List<Widget> _section(
+    String title,
+    List<GitStatusEntry> entries,
+    GitRepo repo, {
+    required bool staged,
+  }) {
+    final open = !_shut.contains(title);
+    // Two files of one name are told apart by their folders.
+    final names = <String, int>{};
+    for (final entry in entries) {
+      final name = RemotePath.basename(entry.path);
+      names[name] = (names[name] ?? 0) + 1;
+    }
+    return [
+      SidebarRow(
+        label: '$title (${entries.length})',
+        chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+        bold: true,
+        tone: _p.muted,
+        logName: '$title section',
+        onTap: () => setState(() {
+          if (!_shut.remove(title)) _shut.add(title);
+        }),
+      ),
+      if (open)
+        for (final entry in entries)
+          _file(
+            entry,
+            repo,
+            staged: staged,
+            folder: names[RemotePath.basename(entry.path)]! > 1,
+          ),
+    ];
+  }
+
+  Widget _file(
+    GitStatusEntry entry,
+    GitRepo repo, {
+    required bool staged,
+    required bool folder,
+  }) {
+    final change = staged ? entry.staged! : entry.worktree!;
+    final key = GitModeController.fileKey(repo, entry.path, staged: staged);
+    final counts = (staged
+        ? _git.stagedCounts
+        : _git.unstagedCounts)[entry.path];
+    final cut = entry.path.lastIndexOf('/');
+    void open() =>
+        widget.onOpenDiff(_git.fileDiff(repo, entry.path, staged: staged));
+    void move() => unawaited(
+      _say(staged ? _git.unstage(entry.path) : _git.stage(entry.path)),
+    );
+    final menu = staged
+        ? null
+        : (Offset at) =>
+              unawaited(_fileMenu(at, entry, open: open, stage: move));
+    final row = SidebarRow(
+      key: ValueKey(key),
+      label: RemotePath.basename(entry.path),
+      leading: _Letter(change),
+      after: _Lines(counts),
+      detail: folder && cut > 0 ? entry.path.substring(0, cut) : null,
+      selected: widget.activeKey == key,
+      logName: 'Git change',
+      onTap: open,
+      trailing: SidebarAction(
+        icon: staged ? Icons.remove : Icons.add,
+        tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
+        logName: staged ? 'Unstage' : 'Stage',
+        onPressed: _git.acting ? null : move,
+      ),
+    );
+    if (menu == null) return row;
+    return GestureDetector(
+      onSecondaryTapUp: rightClick(menu),
+      onLongPressStart: (details) => menu(details.globalPosition),
+      child: row,
+    );
+  }
+
+  Future<void> _fileMenu(
+    Offset at,
+    GitStatusEntry entry, {
+    required VoidCallback open,
+    required VoidCallback stage,
+  }) => showActionsAt(context, at, [
+    TuiMenuItem(
+      value: open,
+      label: 'Open diff',
+      leading: Icon(Icons.description_outlined, size: 14, color: _p.dim),
+      logName: 'Open diff',
+    ),
+    TuiMenuItem(
+      value: stage,
+      label: 'Stage',
+      leading: Icon(Icons.add, size: 14, color: _p.dim),
+      logName: 'Stage',
+    ),
+    const TuiMenuDivider(),
+    TuiMenuItem(
+      value: () => unawaited(_discard(entry)),
+      label: 'Discard changes…',
+      leading: Icon(Icons.delete_outline, size: 14, color: _p.dim),
+      // A conflict is settled by hand: there is no one version to go back to.
+      enabled: entry.worktree != GitChange.conflicted,
+      logName: 'Discard',
+    ),
+  ]);
+
+  Future<void> _discard(GitStatusEntry entry) async {
+    final sure = await showTuiConfirmDialog(
+      context,
+      title: 'Discard changes to ${RemotePath.basename(entry.path)}?',
+      message: entry.worktree == GitChange.untracked
+          ? 'The file is deleted. This cannot be undone.'
+          : 'This cannot be undone.',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Cancel',
+    );
+    if (sure && mounted) await _say(_git.discard(entry));
+  }
+
+  Widget _commitBox(int staged) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: _p.surface.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TuiInput(
+            controller: _git.message,
+            prompt: '',
+            hint: 'Message',
+            minLines: 2,
+            maxLines: 5,
+            textInputAction: TextInputAction.newline,
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder(
+            valueListenable: _git.message,
+            builder: (context, message, _) => TuiButton(
+              label: staged == 0
+                  ? 'Commit'
+                  : 'Commit $staged ${staged == 1 ? 'file' : 'files'}',
+              logName: 'Commit',
+              centered: true,
+              onPressed:
+                  staged == 0 || message.text.trim().isEmpty || _git.acting
+                  ? null
+                  : () => unawaited(_commit()),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _commit() async {
+    final sha = await _git.commit();
+    if (sha != null && mounted) {
+      showToast(context, 'Committed $sha', type: TuiToastType.success);
+    }
+  }
+
+  List<Widget> _history(GitRepo repo) => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+      child: Text(
+        'HISTORY',
+        style: _small.copyWith(
+          color: _p.muted,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+    if (_git.log.isEmpty) _note('No commits yet'),
+    for (final commit in _git.log) _commitRow(repo, commit),
+  ];
+
+  Widget _commitRow(GitRepo repo, GitCommitEntry commit) {
+    final key = GitModeController.commitKey(repo, commit.sha);
+    final who = commit.author == _git.userName ? 'you' : commit.author;
+    return SidebarRow(
+      key: ValueKey(key),
+      label: commit.subject,
+      selected: widget.activeKey == key || _git.committed == commit.sha,
+      logName: 'Git commit',
+      subtitle: Text(
+        '${commit.sha} · $who · ${commit.when}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: _small.copyWith(fontSize: 11, color: _p.dim),
+      ),
+      onTap: () => unawaited(() async {
+        final diff = await _git.commitDiff(repo, commit);
+        if (mounted) widget.onOpenDiff(diff);
+      }()),
+    );
+  }
+}
+
+/// Git's letter for a change, in a box of its colour.
+class _Letter extends StatelessWidget {
+  const _Letter(this.change);
+
+  final GitChange change;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final colour = switch (change) {
+      GitChange.added || GitChange.untracked => p.green,
+      GitChange.deleted || GitChange.conflicted => p.red,
+      GitChange.modified => p.yellow,
+      GitChange.renamed || GitChange.copied => p.accent,
+    };
+    return Semantics(
+      label: change.label,
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 16),
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: colour.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          change.code,
+          style: TextStyle(
+            fontFamily: TermulFonts.mono,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: colour,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `+12 -3`: the lines a file gained and lost.
+class _Lines extends StatelessWidget {
+  const _Lines(this.counts);
+
+  final GitCounts? counts;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final added = counts?.added ?? 0;
+    final removed = counts?.removed ?? 0;
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (added > 0)
+            TextSpan(
+              text: '+$added',
+              style: TextStyle(color: p.green),
+            ),
+          if (added > 0 && removed > 0) const TextSpan(text: ' '),
+          if (removed > 0)
+            TextSpan(
+              text: '-$removed',
+              style: TextStyle(color: p.red),
+            ),
+        ],
+      ),
+      style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 11),
+    );
+  }
+}
+
+/// A state that stands where the lists would, and what can be done about it.
+class _Card extends StatelessWidget {
+  const _Card({
+    required this.icon,
+    required this.title,
+    this.detail,
+    required this.action,
+    required this.onPressed,
+    this.alarm = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final String action;
+  final VoidCallback? onPressed;
+
+  /// Something failed: its edge and icon are red.
+  final bool alarm;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.surface.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: alarm ? p.red : p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 16, color: alarm ? p.red : p.dim),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: text.bodyMedium!.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (detail != null) ...[
+            const SizedBox(height: 8),
+            Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
+          ],
+          const SizedBox(height: 10),
+          TuiButton(
+            label: action,
+            logName: action,
+            variant: TuiButtonVariant.ghost,
+            onPressed: onPressed,
+          ),
+        ],
+      ),
+    );
+  }
+}

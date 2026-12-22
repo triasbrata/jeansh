@@ -54,6 +54,30 @@ typedef GitStatusEntry = ({
   GitChange? worktree,
 });
 
+/// Lines added and removed in one file; null for a binary one.
+typedef GitCounts = ({int? added, int? removed});
+
+/// Where the branch checked out stands against the remote: [upstream] when it
+/// tracks a branch there, else [publishTo] names the remote a first push goes
+/// to (null with no remote, or no branch checked out).
+typedef GitSync = ({bool upstream, String? publishTo, int ahead, int behind});
+
+/// A push the remote refused because it has commits this checkout has not.
+class GitPushRejected extends GitException {
+  const GitPushRejected()
+    : super('Push rejected: the remote has new commits. Pull first.');
+}
+
+/// A pull that stopped on [files] conflicting, left for the user to settle.
+class GitConflicts extends GitException {
+  GitConflicts(this.files)
+    : super(
+        'Pull stopped: conflicts in $files ${files == 1 ? 'file' : 'files'}',
+      );
+
+  final int files;
+}
+
 /// One commit, as the History tab lists it.
 typedef GitCommitEntry = ({
   String sha,
@@ -107,12 +131,23 @@ class GitRepo {
   /// line, where it is never found, and every history with a commit in it
   /// read as a failure. The blank line this leaves after output that does
   /// end in a newline goes with the trimRight below.
-  Future<String> _git(List<String> arguments) async {
+  Future<String> _git(
+    List<String> arguments, {
+    bool remote = false,
+    Duration? idle,
+  }) async {
     final command =
-        'git --no-pager -C ${_quote(root)} '
+        '${remote ? _remoteEnv : ''}git --no-pager -C ${_quote(root)} '
         '${arguments.map(_quote).join(' ')} 2>&1; '
         'printf "\\n$_status%s\\n" "\$?"';
-    final lines = await run(command).toList();
+    var said = run(command);
+    if (idle != null) said = said.timeout(idle);
+    final List<String> lines;
+    try {
+      lines = await said.toList();
+    } on TimeoutException {
+      throw const GitException('The remote did not answer in time.');
+    }
     var status = -1;
     final output = <String>[];
     for (final line in lines) {
@@ -131,13 +166,29 @@ class GitRepo {
     return text;
   }
 
+  /// What git is told for a command that reaches a remote: never stop to ask
+  /// for a name or a password, there being no terminal to ask on, and answer
+  /// in English, since the answer is read.
+  static const _remoteEnv = 'GIT_TERMINAL_PROMPT=0 LC_ALL=C ';
+
+  /// ponytail: a push or pull silent this long is taken for stuck. git says
+  /// nothing without a terminal until it is done, so this is generous.
+  static const _remoteIdle = Duration(minutes: 5);
+  static const _fetchIdle = Duration(seconds: 30);
+
   /// Marks the exit status line. Long and unlikely enough that a file's own
   /// contents cannot be mistaken for it.
   static const _status = '__jeansh_git_status:';
 
   /// The branch checked out, or the short sha when the head is detached.
   Future<String> branch() async {
-    final name = await _git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    final String name;
+    try {
+      name = await _git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    } on GitException {
+      // A repository with no commit yet has a branch all the same.
+      return (await _git(['symbolic-ref', '--short', 'HEAD'])).trim();
+    }
     if (name.trim() != 'HEAD') return name.trim();
     return (await _git(['rev-parse', '--short', 'HEAD'])).trim();
   }
@@ -170,10 +221,13 @@ class GitRepo {
       if (!_record.hasMatch(record)) continue;
       final index = record.substring(0, 1);
       final worktree = record.substring(1, 2);
+      // Both sides of a merge touched it: one thing to settle, in the
+      // working tree, and nothing that is ready to commit.
+      final conflicted = _unmerged.contains('$index$worktree');
       entries.add((
         path: record.substring(3),
-        staged: GitChange.of(index),
-        worktree: GitChange.of(worktree),
+        staged: conflicted ? null : GitChange.of(index),
+        worktree: conflicted ? GitChange.conflicted : GitChange.of(worktree),
       ));
       // A rename or a copy is followed by the name it came from, which
       // nothing here shows or takes.
@@ -185,6 +239,206 @@ class GitRepo {
 
   /// The two status letters and the space a record of [status] starts with.
   static final _record = RegExp(r'^[ MTADRCU?!]{2} .');
+
+  /// The status pairs git writes for a path it could not merge.
+  static const _unmerged = {'DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'};
+
+  /// Lines added and removed by path: of what is staged, or of what is not. An
+  /// untracked file has no count.
+  Future<Map<String, GitCounts>> counts({required bool staged}) async =>
+      _numstat(
+        await _git([
+          'diff',
+          '--numstat',
+          '-z',
+          '--no-ext-diff',
+          '--no-textconv',
+          if (staged) '--staged',
+        ]),
+      );
+
+  /// What one commit added and removed, file by file.
+  Future<Map<String, GitCounts>> commitCounts(String sha) async => _numstat(
+    await _git([
+      'show',
+      '--numstat',
+      '-z',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--format=',
+      sha,
+      '--',
+    ]),
+  );
+
+  static Map<String, GitCounts> _numstat(String text) {
+    final result = <String, GitCounts>{};
+    final records = text.split('\u0000');
+    for (var i = 0; i < records.length; i++) {
+      // Lines ahead of a record are warnings, or the blank one `show` writes.
+      final match = _count.firstMatch(records[i]);
+      if (match == null) continue;
+      var path = match.group(3)!;
+      // A rename leaves the path out here and names both after, old then new.
+      if (path.isEmpty) {
+        if (i + 2 >= records.length) break;
+        path = records[i + 2];
+        i += 2;
+      }
+      result[path] = (
+        added: int.tryParse(match.group(1)!),
+        removed: int.tryParse(match.group(2)!),
+      );
+    }
+    return result;
+  }
+
+  static final _count = RegExp(r'^(\d+|-)\t(\d+|-)\t(.*)$', multiLine: true);
+
+  /// Where the branch checked out stands against what was last fetched.
+  Future<GitSync> sync() async {
+    try {
+      final counts = (await _git([
+        'rev-list',
+        '--left-right',
+        '--count',
+        '@{upstream}...HEAD',
+      ])).trim().split('\n').last.split(RegExp(r'\s+'));
+      return (
+        upstream: true,
+        publishTo: null,
+        ahead: int.tryParse(counts.last) ?? 0,
+        behind: int.tryParse(counts.first) ?? 0,
+      );
+    } on GitException {
+      String? remote;
+      try {
+        await _git(['symbolic-ref', '--quiet', 'HEAD']);
+        final remotes = (await _git(['remote']))
+            .split('\n')
+            .map((line) => line.trim())
+            .where((line) => line.isNotEmpty)
+            .toList();
+        remote = remotes.contains('origin') ? 'origin' : remotes.firstOrNull;
+      } on GitException {
+        // No branch checked out: nothing to push.
+      }
+      return (upstream: false, publishTo: remote, ahead: 0, behind: 0);
+    }
+  }
+
+  /// Asks the remote what it has, changing nothing in the checkout.
+  Future<void> fetch() =>
+      _git(['fetch', '--quiet'], remote: true, idle: _fetchIdle);
+
+  /// Pushes the branch checked out, publishing it first where it tracks
+  /// nothing. Never forced: a remote with newer commits is a
+  /// [GitPushRejected].
+  Future<void> push() async {
+    appLog.add('action git push');
+    final state = await sync();
+    if (!state.upstream && state.publishTo == null) {
+      throw const GitException('There is no remote to push this branch to.');
+    }
+    try {
+      await _git(
+        [
+          'push',
+          if (!state.upstream) ...[
+            '--set-upstream',
+            '--',
+            state.publishTo!,
+            'HEAD',
+          ],
+        ],
+        remote: true,
+        idle: _remoteIdle,
+      );
+    } on GitException catch (error) {
+      final said = error.message;
+      if (said.contains('[rejected]') &&
+          (said.contains('non-fast-forward') || said.contains('fetch first'))) {
+        throw const GitPushRejected();
+      }
+      rethrow;
+    }
+  }
+
+  /// Pulls, by the host's own `pull.rebase` or `pull.ff` where one is set and
+  /// by merging where neither is, so that two sides having moved is not left
+  /// as git's question about which. Conflicts are a [GitConflicts], left as
+  /// git left them.
+  Future<void> pull() async {
+    appLog.add('action git pull');
+    final chosen =
+        await _config('pull.rebase') != null ||
+        await _config('pull.ff') != null;
+    try {
+      await _git(
+        ['pull', '--no-edit', if (!chosen) '--no-rebase'],
+        remote: true,
+        idle: _remoteIdle,
+      );
+    } on GitException {
+      final conflicts = (await status())
+          .where((entry) => entry.worktree == GitChange.conflicted)
+          .length;
+      if (conflicts > 0) throw GitConflicts(conflicts);
+      rethrow;
+    }
+  }
+
+  Future<String?> _config(String name) async {
+    try {
+      final value = (await _git(['config', '--get', name])).trim();
+      return value.isEmpty ? null : value;
+    } on GitException {
+      return null;
+    }
+  }
+
+  /// The name the host's commits are made under, if one is set.
+  Future<String?> userName() => _config('user.name');
+
+  /// The short sha of the commit checked out.
+  Future<String> head() async =>
+      (await _git(['rev-parse', '--short', 'HEAD'])).trim();
+
+  /// Makes a branch from what is checked out and moves to it, uncommitted
+  /// changes coming along. `--create=` so a name is never read as an option.
+  Future<void> createBranch(String name) async {
+    appLog.add('action git branch create');
+    if (name.trim().isEmpty) {
+      throw const GitException('A branch needs a name.');
+    }
+    await _git(['switch', '--quiet', '--create=${name.trim()}']);
+  }
+
+  /// Puts [root], a folder under no version control, under it.
+  Future<void> init() {
+    appLog.add('action git init');
+    return _git(['init', '--quiet']);
+  }
+
+  /// Throws away what is not staged for one path: the file goes back to what
+  /// is staged or committed, and an untracked one is deleted. The path is
+  /// taken literally, so a name such as `[id].tsx` is that file alone.
+  Future<void> discard(String path, {required bool untracked}) {
+    appLog.add('action git discard');
+    return _git([
+      '--literal-pathspecs',
+      if (untracked) ...[
+        'clean',
+        '--force',
+        '--quiet',
+      ] else ...[
+        'restore',
+        '--worktree',
+      ],
+      '--',
+      path,
+    ]);
+  }
 
   /// The diff of one path: what is staged for it, or what is not.
   ///
@@ -207,7 +461,14 @@ class GitRepo {
         );
       }
     }
-    return _git(['diff', ..._patch, if (staged) '--staged', '--', path]);
+    return _git([
+      '--literal-pathspecs',
+      'diff',
+      ..._patch,
+      if (staged) '--staged',
+      '--',
+      path,
+    ]);
   }
 
   /// What every diff is asked for with, whatever the host's own config says,
@@ -250,7 +511,13 @@ class GitRepo {
 
   Future<bool> _tracked(String path) async {
     try {
-      await _git(['ls-files', '--error-unmatch', '--', path]);
+      await _git([
+        '--literal-pathspecs',
+        'ls-files',
+        '--error-unmatch',
+        '--',
+        path,
+      ]);
       return true;
     } on GitException {
       return false;
@@ -293,15 +560,22 @@ class GitRepo {
   /// The newest commits first, as the History tab lists them: the checkout's
   /// own, or those of [ref], a full ref from [branches].
   Future<List<GitCommitEntry>> log({int limit = 50, String? ref}) async {
-    final text = await _git([
-      'log',
-      '--max-count=$limit',
-      // Tabs, because a subject can hold anything else.
-      '--pretty=format:%h\t%an\t%ar\t%s',
-      ?ref,
-      // What comes before is a revision and never a path.
-      '--',
-    ]);
+    final String text;
+    try {
+      text = await _git([
+        'log',
+        '--max-count=$limit',
+        // Tabs, because a subject can hold anything else.
+        '--pretty=format:%h\t%an\t%ar\t%s',
+        ?ref,
+        // What comes before is a revision and never a path.
+        '--',
+      ]);
+    } on GitException catch (error) {
+      // A repository just made has no history, which is not a failure.
+      if (error.message.contains('does not have any commits')) return const [];
+      rethrow;
+    }
     final commits = <GitCommitEntry>[];
     for (final line in text.split('\n')) {
       final parts = line.split('\t');
@@ -334,13 +608,26 @@ class GitRepo {
 
   Future<void> stage(String path) {
     appLog.add('action git stage');
-    return _git(['add', '--', path]);
+    return _git(['--literal-pathspecs', 'add', '--', path]);
   }
 
   /// Takes a path back out of the index, leaving the working tree alone.
-  Future<void> unstage(String path) {
+  Future<void> unstage(String path) async {
     appLog.add('action git unstage');
-    return _git(['restore', '--staged', '--', path]);
+    try {
+      await _git(['--literal-pathspecs', 'restore', '--staged', '--', path]);
+    } on GitException catch (error) {
+      // With no commit yet there is no HEAD to restore the index from.
+      if (!error.message.contains('HEAD')) rethrow;
+      await _git([
+        '--literal-pathspecs',
+        'rm',
+        '--cached',
+        '--quiet',
+        '--',
+        path,
+      ]);
+    }
   }
 
   Future<void> stageAll() {
@@ -473,6 +760,10 @@ class GitRepos extends ChangeNotifier {
   bool _loading = false;
   bool get loading => _loading;
 
+  /// The last [discover] could not ask the host, as against finding nothing.
+  bool _failed = false;
+  bool get failed => _failed;
+
   /// Closing the git tab disposes this while the page that draws it is still
   /// listening: the session notifies as the tab goes, the page hears it and
   /// asks for another search, and a [ChangeNotifier] used after disposal
@@ -503,6 +794,7 @@ class GitRepos extends ChangeNotifier {
   Future<void> discover() async {
     if (_disposed || _loading) return;
     _loading = true;
+    _failed = false;
     _problem = null;
     notifyListeners();
     try {
@@ -518,10 +810,12 @@ class GitRepos extends ChangeNotifier {
             : 'No git repository under $start.';
       }
     } on GitException catch (error) {
+      _failed = true;
       _problem = error.message;
       _repos = const [];
       _selected = null;
     } catch (error) {
+      _failed = true;
       _problem = '$error';
       _repos = const [];
       _selected = null;

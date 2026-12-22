@@ -8,7 +8,6 @@ import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
-import '../../telemetry/tap_log.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
@@ -102,7 +101,7 @@ class HomeMode extends StatelessWidget {
               logName: 'Open tab',
               selected: tab.active,
               onTap: tab.select,
-              trailing: _Small(
+              trailing: SidebarAction(
                 icon: Icons.close,
                 tooltip: 'Close ${tab.label}',
                 logName: 'Close tab',
@@ -385,6 +384,7 @@ class HostHeader extends StatelessWidget {
     super.key,
     required this.store,
     this.dropped,
+    this.quiet = false,
     this.touch = false,
   });
 
@@ -395,6 +395,9 @@ class HostHeader extends StatelessWidget {
 
   /// Set where a mode found the connection gone: a red dot on the row.
   final ValueListenable<bool>? dropped;
+
+  /// Set by a mode that says for itself that the host is disconnected.
+  final bool quiet;
 
   @override
   Widget build(BuildContext context) {
@@ -413,7 +416,7 @@ class HostHeader extends StatelessWidget {
               ),
         if (store.connecting)
           _Line('Connecting to ${host.displayName}…', color: p.dim)
-        else if (!store.connected && store.known)
+        else if (!store.connected && store.known && !quiet)
           _Line(
             '${host.displayName} is disconnected ·',
             color: p.red,
@@ -499,53 +502,6 @@ class HostHeader extends StatelessWidget {
   ];
 }
 
-/// A small control at a row's right end.
-class _Small extends StatelessWidget {
-  const _Small({
-    required this.icon,
-    required this.tooltip,
-    required this.logName,
-    required this.onPressed,
-    this.touch = false,
-  });
-
-  final bool touch;
-
-  final IconData icon;
-  final String tooltip;
-  final String logName;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    button: true,
-    label: tooltip,
-    child: Tooltip(
-      message: tooltip,
-      excludeFromSemantics: true,
-      child: InkResponse(
-        radius: touch ? 22 : 14,
-        onTap: () {
-          logTap(context, logName, 'button');
-          onPressed();
-        },
-        child: forFinger(
-          Padding(
-            padding: const EdgeInsets.all(5),
-            child: Icon(
-              icon,
-              size: touch ? 18 : 14,
-              color: TermulThemeData.of(context).palette.dim,
-            ),
-          ),
-          touch: touch,
-        ),
-      ),
-    ),
-  );
-}
-
 /// The caption over a group of rows, with its add button where it has one.
 class SidebarSection extends StatelessWidget {
   const SidebarSection(
@@ -585,7 +541,7 @@ class SidebarSection extends StatelessWidget {
             ),
           ),
           if (add != null)
-            _Small(
+            SidebarAction(
               icon: Icons.add,
               tooltip: add!,
               logName: add!,
