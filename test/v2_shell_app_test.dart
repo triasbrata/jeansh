@@ -522,6 +522,33 @@ void main() {
       );
       await end(tester);
     }, variant: mac);
+    testWidgets("on a phone, back over a file closes it and uncovers its "
+        'screen; one behind a screen is left alone', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+      }
+
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await _settle(tester);
+      await pick(tester, '/home/me/notes.txt');
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      await back();
+      expect(open(tester), isEmpty);
+      expect(_files, findsOneWidget);
+
+      await pick(tester, '/home/me/notes.txt');
+      await tester.tap(find.bySemanticsLabel(RegExp('^Tabs, ')));
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsNothing);
+      await back();
+      expect(open(tester), ['/home/me/notes.txt']);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('show an HTML file outside, where there is no web view', (
       tester,
     ) async {
@@ -720,12 +747,12 @@ void main() {
     }, variant: desk);
   });
 
-  testWidgets('a narrow window leaves the chords alone', (tester) async {
+  testWidgets('a narrow window answers the palette chord too', (tester) async {
     await _start(tester, _Shell());
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
     await _chord(tester, LogicalKeyboardKey.keyP);
-    expect(_palette, findsNothing);
+    expect(_palette, findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Local shell stays with the profile it was opened in, after a '

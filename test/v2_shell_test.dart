@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -29,7 +30,10 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
+import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
+import 'package:sshbox/src/ui/v2/sidebar_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/update/updater.dart';
 
@@ -245,20 +249,231 @@ Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
 void main() {
-  testWidgets('a wide window has the sidebar beside the tabs, a narrow one the '
-      'tabs alone', (tester) async {
+  testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '
+      'header over them and the modes under', (tester) async {
     final rig = await _open(tester);
     expect(rig.field, findsOneWidget);
     expect(rig.crumbs(tester), 'Personal › Hosts');
     expect(_named('Hosts'), findsWidgets);
     expect(_named('Home'), findsOneWidget, reason: 'the mode, not a tab');
+    expect(find.byType(PhoneModeBar), findsNothing);
 
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
-    expect(rig.field, findsNothing);
-    expect(_named('Home'), findsOneWidget, reason: 'the strip as it was');
-    expect(rig.controller.openPalette(), isFalse);
-    expect(rig.controller.searchFiles(), isFalse);
+    // Still on Hosts, with the profile and the field over it.
+    expect(find.byType(PhoneHeader), findsOneWidget);
+    expect(rig.crumbs(tester), 'Personal › Hosts');
+    expect(find.byType(HostsPage), findsOneWidget);
+    expect(find.byType(HomeMode), findsNothing);
+    expect(tester.widget<PhoneModeBar>(find.byType(PhoneModeBar)).mode, isNull);
+    expect(_named('Tabs, 1 open'), findsOneWidget);
+    expect(rig.controller.openPalette(), isTrue);
+    await _settle(tester);
+    expect(find.byKey(paletteKey), findsOneWidget);
+  });
+
+  group('on a phone', () {
+    const phone = Size(400, 800);
+    Finder bar(String mode) => _named('$mode mode');
+    final avatar = find.byKey(PhoneHeader.avatarKey);
+    final home = find.byType(HomeMode);
+    bool tabsShown(WidgetTester tester) =>
+        find.byType(TabsShell).evaluate().isNotEmpty;
+    Finder tabRow(String label) =>
+        find.descendant(of: home, matching: find.text(label));
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+    }
+
+    testWidgets('the bar swaps the mode screens, the count goes to Home, and '
+        'back over Hosts is the system\'s', (tester) async {
+      final rig = await _open(tester, size: phone);
+      expect(tabsShown(tester), isTrue, reason: 'Hosts first');
+      bool leaves() => tester
+          .widget<PopScope<Object?>>(
+            find
+                .descendant(
+                  of: find.byType(V2Shell),
+                  matching: find.byWidgetPredicate((w) => w is PopScope),
+                )
+                .first,
+          )
+          .canPop;
+      expect(leaves(), isTrue);
+
+      await _tap(tester, bar('Git'));
+      expect(tabsShown(tester), isFalse);
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await _tap(tester, bar('Files'));
+      expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+      await _tap(tester, _named('Tabs, 1 open'));
+      expect(home, findsOneWidget);
+      expect(
+        tester.widget<PhoneModeBar>(find.byType(PhoneModeBar)).mode,
+        SidebarMode.home,
+      );
+      // ⌘⇧F's way in, from a phone with a keyboard.
+      expect(rig.controller.searchFiles(), isTrue);
+      await _settle(tester);
+      expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+
+      // Hosts, from Home's own row, though it never stopped being the tab.
+      await _tap(tester, bar('Home'));
+      await _tap(tester, _inSidebar('Hosts'));
+      expect(tabsShown(tester), isTrue);
+      expect(find.byType(HostsPage), findsOneWidget);
+    });
+
+    testWidgets('a tab comes over the screen it was picked from, with all of '
+        'it, and back uncovers that screen', (tester) async {
+      final rig = await _open(tester, size: phone);
+      await _tap(tester, bar('Database'));
+      final tab = rig.database('orders');
+      await _settle(tester);
+      expect(tabsShown(tester), isTrue);
+      expect(find.byType(PhoneModeBar), findsNothing);
+      expect(rig.crumbs(tester), 'Personal › orders');
+      expect(_named('Tabs, 2 open'), findsOneWidget);
+
+      await back(tester);
+      expect(tabsShown(tester), isFalse);
+      expect(find.byKey(DatabaseModeBody.bodyKey), findsOneWidget);
+      // The same tab asked for again, from Home.
+      await _tap(tester, bar('Home'));
+      await _tap(tester, tabRow('orders'));
+      expect(tabsShown(tester), isTrue);
+
+      // Closed, it leaves the screen it came over.
+      await rig.tabs.close('db-${tab.hashCode}');
+      rig.sessions.closeDb(tab);
+      await _settle(tester);
+      expect(tabsShown(tester), isFalse);
+      expect(home, findsOneWidget);
+    });
+
+    testWidgets('a tab closed that no screen showed leaves the tabs up', (
+      tester,
+    ) async {
+      final rig = await _open(tester, size: phone);
+      final first = rig.database('first');
+      final second = rig.database('second');
+      await _settle(tester);
+      // The second came while the tabs were up already.
+      rig.sessions.closeDb(second);
+      await _settle(tester);
+      expect(tabsShown(tester), isTrue);
+      expect(first, rig.sessions.dbTabs.single);
+    });
+
+    testWidgets('a mode body is told it is on a phone', (tester) async {
+      await _open(tester, size: phone);
+      await _tap(tester, bar('Home'));
+      expect(ShellScope.phone(tester.element(home)), isTrue);
+      tester.view.physicalSize = const Size(1200, 800);
+      await _settle(tester);
+      expect(ShellScope.phone(tester.element(home)), isFalse);
+    });
+
+    testWidgets('the sheet marks a profile whose agent waits', (tester) async {
+      await _open(tester, size: phone);
+      unawaited(
+        showProfileSheet(
+          tester.element(find.byType(PhoneHeader)),
+          waiting: (id) => id == work,
+          onDelete: (_) async {},
+          onUpdates: () {},
+          onSettings: () {},
+        ),
+      );
+      await _settle(tester);
+      expect(find.byIcon(Icons.circle), findsOneWidget);
+    });
+
+    testWidgets('lists shells under Open tabs, having no strip beside', (
+      tester,
+    ) async {
+      final rig = await _open(tester, size: phone);
+      await rig.shell(mine);
+      await _settle(tester);
+      await _tap(tester, _named('Tabs, 2 open'));
+      expect(home, findsOneWidget);
+      expect(tester.widget<HomeMode>(home).listShells, isTrue);
+      await _tap(tester, tabRow('my box').last);
+      expect(tabsShown(tester), isTrue);
+    });
+
+    testWidgets('the keyboard takes the bar away and keeps the field of a mode '
+        'above it', (tester) async {
+      await _open(tester, size: phone);
+      expect(find.byType(PhoneModeBar), findsOneWidget);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await _settle(tester);
+      expect(find.byType(PhoneModeBar), findsNothing);
+    });
+
+    testWidgets('a window made narrow keeps what was looked at', (
+      tester,
+    ) async {
+      final rig = await _open(tester);
+      rig.database('orders');
+      await _settle(tester);
+      tester.view.physicalSize = phone;
+      await _settle(tester);
+      expect(tabsShown(tester), isTrue);
+      expect(find.byType(PhoneHeader), findsOneWidget);
+    });
+
+    testWidgets('the avatar opens the profiles, which switch, rename and take '
+        'a new one', (tester) async {
+      final rig = await _open(tester, size: phone);
+      await _tap(tester, avatar);
+      expect(find.text('New profile'), findsOneWidget);
+      await _tap(tester, find.text('Work'));
+      expect(profileStore.activeId, work);
+
+      await _tap(tester, avatar);
+      await tester.longPress(find.text('Work'));
+      await _settle(tester);
+      await _tap(tester, find.text('Delete').last);
+      await _tap(tester, find.text('DELETE'));
+      expect(rig.deleted, [work]);
+      // The sheet is still up, with what is left.
+      expect(find.text('Work'), findsNothing);
+      await _tap(tester, find.text('New profile'));
+      expect(
+        find.text(
+          'Hosts, SSH keys, known hosts and workspaces stay inside this profile.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the sheet has Updates, with what is ready, and Settings', (
+      tester,
+    ) async {
+      await _open(tester, size: phone);
+      updateAvailable.value = const Update(
+        version: '9.9.8',
+        build: 1,
+        path: 'a',
+        size: 1,
+        sha256: 'b',
+      );
+      addTearDown(() => updateAvailable.value = null);
+      await _tap(tester, avatar);
+      expect(find.text('9.9.8'), findsOneWidget);
+      await _tap(tester, find.text('Updates'));
+      expect(find.text('Version 9.9.8 is available'), findsOneWidget);
+      await _tap(tester, find.text('LATER'));
+      expect(find.text('Version 9.9.8 is available'), findsNothing);
+
+      await _tap(tester, avatar);
+      await _tap(tester, find.text('Settings'));
+      expect(find.byType(SettingsPage), findsOneWidget);
+    });
   });
 
   testWidgets('with no host, Home says so and Add host opens the editor, and '
