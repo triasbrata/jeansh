@@ -16,7 +16,7 @@ import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
 import '../../platform.dart';
 import '../ctrl_click.dart' show LinkCandidate;
-import '../settings_page.dart' show terminalSettings;
+import '../settings_page.dart' show terminalSettings, terminalThemeOf;
 import '../terminal_page.dart' show openUrl;
 import '../terminal_pane_host.dart';
 import '../text_size.dart' show ContentText;
@@ -281,12 +281,12 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
                   valueListenable: terminalSettings,
                   builder: (context, style, _) => ContentText(
                     scale: false,
-                    child: _panes.paneView(
+                    child: TerminalView(
                       terminal,
-                      style,
-                      focused: widget.shown,
+                      textStyle: style,
+                      theme: terminalThemeOf(context),
                       padding: const EdgeInsets.all(6),
-                      where: 'agent terminal',
+                      autofocus: false,
                     ),
                   ),
                 ),
