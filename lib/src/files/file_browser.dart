@@ -148,6 +148,19 @@ String formatBytes(int bytes) {
   return '$rounded ${units[unit]}';
 }
 
+/// [name] as `name (1).ext`, counting up past every name in [taken]: the
+/// name "Keep both" gives an upload.
+String keepBothName(String name, Set<String> taken) {
+  // A leading dot starts a dotfile's name, not an extension.
+  final dot = name.lastIndexOf('.');
+  final stem = dot > 0 ? name.substring(0, dot) : name;
+  final extension = dot > 0 ? name.substring(dot) : '';
+  for (var n = 1; ; n++) {
+    final candidate = '$stem ($n)$extension';
+    if (!taken.contains(candidate)) return candidate;
+  }
+}
+
 /// Reading, writing and rearranging files on the remote host.
 ///
 /// Implementations are cheap to create and own a resource — call [close] when
@@ -321,8 +334,7 @@ abstract final class RemotePath {
 
   /// Whether [path] is [ancestor] itself or somewhere beneath it.
   static bool isWithin(String path, String ancestor) =>
-      path == ancestor ||
-      path.startsWith(ancestor == '/' ? '/' : '$ancestor/');
+      path == ancestor || path.startsWith(ancestor == '/' ? '/' : '$ancestor/');
 
   static String basename(String path) {
     final trimmed = _stripTrailingSlash(path);
@@ -335,9 +347,7 @@ abstract final class RemotePath {
   /// The directories leading to [path], root first, each with its full path —
   /// what a breadcrumb bar is made of.
   static List<({String name, String path})> crumbs(String path) {
-    final crumbs = <({String name, String path})>[
-      (name: '/', path: '/'),
-    ];
+    final crumbs = <({String name, String path})>[(name: '/', path: '/')];
     var walked = '';
     for (final segment in _stripTrailingSlash(path).split('/')) {
       if (segment.isEmpty) continue;

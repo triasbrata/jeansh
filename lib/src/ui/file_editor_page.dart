@@ -148,6 +148,48 @@ Future<void> copyAndSay(
   }
 }
 
+/// Copy content from a file tree: [entry]'s text, fetched and put on the
+/// clipboard without opening it.
+///
+/// The size the listing already knows is checked first, so a 90 MB log is
+/// refused where it stands rather than coming down the connection to be
+/// declined at the other end. Whether it is text at all stays the browser's
+/// call — the same [FileBrowser.readText] the editor leans on, binary rule
+/// and all — and every refusal it makes is already a sentence to show.
+Future<void> copyRemoteContent(
+  BuildContext context,
+  FileBrowser browser,
+  RemoteEntry entry,
+) async {
+  void say(String message, TuiToastType type) {
+    if (context.mounted) showToast(context, message, type: type);
+  }
+
+  final size = entry.size;
+  if (size != null && size > copyLimit) {
+    say(tooLargeToCopy(entry.name), TuiToastType.warning);
+    return;
+  }
+  try {
+    final file = await browser.readText(entry.path, maxBytes: copyLimit);
+    if (!context.mounted) return;
+    await copyAndSay(
+      context,
+      entry.name,
+      () => Clipboard.setData(ClipboardData(text: file.text)),
+    );
+  } on FileBrowserException catch (error) {
+    // A file with no size in the listing, or one that grew since it: say
+    // the same thing the ceiling above says, not the editor's "too large
+    // to open here".
+    final tooLarge = error.fault == FileBrowserFault.tooLarge;
+    say(
+      tooLarge ? tooLargeToCopy(entry.name) : error.message,
+      tooLarge ? TuiToastType.warning : TuiToastType.error,
+    );
+  }
+}
+
 /// Opens one remote file for reading and, if you want, changing.
 ///
 /// Pops `true` when something was actually saved, so the listing behind it

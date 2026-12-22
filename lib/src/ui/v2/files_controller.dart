@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../agent/workspace.dart';
 import '../../files/file_browser.dart';
 import '../../files/project_search.dart';
+import '../../files/transfers.dart';
 import '../../telemetry/app_log.dart';
 
 /// The host a [FilesModeController] reads, as the shell hands it over.
@@ -44,6 +45,69 @@ typedef FilesFailure = ({String title, String detail});
 /// folder above: that it is empty, or could not be read.
 typedef FilesRow = ({RemoteEntry? entry, int depth, bool unreadable});
 
+/// What is being named in the tree.
+enum FilesEditKind { newFile, newFolder, rename }
+
+/// The name field in the tree: a new file or folder in [folder], or [entry]'s
+/// new name.
+class FilesEdit {
+  FilesEdit(this.kind, this.folder, {this.entry})
+    : text = TextEditingController(text: entry?.name) {
+    // Typing replaces the name and keeps what says which kind of file it is.
+    final name = text.text;
+    final dot = name.lastIndexOf('.');
+    text.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: dot > 0 ? dot : name.length,
+    );
+  }
+
+  final FilesEditKind kind;
+  final String folder;
+  final RemoteEntry? entry;
+  final TextEditingController text;
+
+  /// Why the name was not taken, under the field.
+  String? error;
+  var saving = false;
+}
+
+/// An upload or download the tree shows a row for.
+class FilesJob {
+  FilesJob({
+    required this.upload,
+    required this.anchor,
+    required this.name,
+    this.zip,
+    this.localPath,
+    this.replace = false,
+  });
+
+  final bool upload;
+
+  /// The folder an upload goes into; what a download brings down.
+  final String anchor;
+  final String name;
+
+  /// For a folder's download: as an archive, or as its tree. Null for a file.
+  final bool? zip;
+
+  /// An upload's file on this device, and whether it may replace one.
+  final String? localPath;
+  final bool replace;
+
+  Transfer? transfer;
+
+  /// Set once it has failed: what the row says, and offers Retry under.
+  String? failure;
+
+  /// Cancel was asked for, from the Transfers tab or the row.
+  var cancelAsked = false;
+
+  /// The row's ✕ was tapped: the row is gone whatever the transfer does.
+  var dismissed = false;
+}
+
 /// A project's matching lines: those listed, and how many there were.
 typedef FilesGroup = ({AgentProject project, List<SearchHit> hits, int total});
 
@@ -56,6 +120,7 @@ class FilesModeController extends ChangeNotifier {
     required this._projects,
     required this._projectId,
     required this.workspaceName,
+    this.defaultProjectId,
   });
 
   final FilesHost host;
@@ -65,6 +130,9 @@ class FilesModeController extends ChangeNotifier {
 
   List<AgentProject> _projects;
   String _projectId;
+
+  /// The project the header's menu calls the default one.
+  String? defaultProjectId;
 
   List<AgentProject> get projects => _projects;
   String get projectId => _projectId;
@@ -135,6 +203,9 @@ class FilesModeController extends ChangeNotifier {
 
   /// The file last tapped.
   String? selected;
+
+  /// The row last tapped, a folder's too: what Type path types.
+  String? focused;
 
   String? get root => _roots[_projectId];
   bool get reading => _reading.contains(_projectId);
@@ -284,6 +355,234 @@ class FilesModeController extends ChangeNotifier {
     final root = this.root;
     if (root != null) walk(root, 0);
     return rows;
+  }
+
+  // --- naming, deleting -----------------------------------------------
+
+  /// The name field on show, if any.
+  FilesEdit? editing;
+
+  /// Opens the field for a new file or folder in [folder].
+  Future<void> startNew(FilesEditKind kind, String folder) async {
+    // A filtered tree could leave the field, or what it makes, out of sight.
+    nameText.clear();
+    editing = FilesEdit(kind, folder);
+    _changed();
+    if (folder != root && !_expanded.contains(folder)) await toggle(folder);
+  }
+
+  void startRename(RemoteEntry entry) {
+    editing = FilesEdit(
+      FilesEditKind.rename,
+      RemotePath.parent(entry.path),
+      entry: entry,
+    );
+    _changed();
+  }
+
+  void cancelEdit() {
+    editing = null;
+    _changed();
+  }
+
+  void editTyped() {
+    if (editing?.error == null) return;
+    editing!.error = null;
+    _changed();
+  }
+
+  /// Does what the field asks. Answers with the path made or renamed to, or
+  /// null when nothing was done; a refusal stays under the field.
+  Future<String?> commitEdit() async {
+    final edit = editing;
+    if (edit == null || edit.saving) return null;
+    final name = edit.text.text;
+    if (name.trim().isEmpty || name == edit.entry?.name) {
+      cancelEdit();
+      return null;
+    }
+    if (name == '.' || name == '..' || name.contains('/')) {
+      edit.error = 'A name cannot be "." or ".." or hold a /';
+      _changed();
+      return null;
+    }
+    edit.saving = true;
+    final target = RemotePath.join(edit.folder, name);
+    try {
+      final browser = host.browser();
+      // Asked of the host, not the tree: SFTP writes over a file, and a
+      // local rename lands on one.
+      final there = (await browser.list(edit.folder))
+          .where((e) => e.name == name)
+          .firstOrNull;
+      if (there != null) {
+        final what = there.kind == RemoteEntryKind.directory
+            ? 'folder'
+            : 'file';
+        edit.error = 'A $what named $name already exists';
+        return null;
+      }
+      switch (edit.kind) {
+        case FilesEditKind.newFile:
+          appLog.add('action files new file');
+          await browser.writeText(target, '');
+        case FilesEditKind.newFolder:
+          appLog.add('action files new folder');
+          await browser.makeDirectory(target);
+        case FilesEditKind.rename:
+          appLog.add('action files rename');
+          await browser.rename(edit.entry!.path, target);
+          _moveOpen(edit.entry!.path, target);
+      }
+      if (editing == edit) editing = null;
+      selected = focused = target;
+      await reload(edit.folder);
+      return target;
+    } on FileBrowserException catch (error) {
+      edit.error = error.message;
+      return null;
+    } finally {
+      edit.saving = false;
+      _changed();
+    }
+  }
+
+  /// Keeps the folders open under [from] open under its new name.
+  void _moveOpen(String from, String to) {
+    for (final folder in _expanded.toList()) {
+      if (!RemotePath.isWithin(folder, from)) continue;
+      _expanded.remove(folder);
+      final moved = '$to${folder.substring(from.length)}';
+      _expanded.add(moved);
+      final listing = _listings.remove(folder);
+      if (listing == null) continue;
+      _listings[moved] = [
+        for (final entry in listing)
+          RemoteEntry(
+            name: entry.name,
+            path: RemotePath.join(moved, entry.name),
+            kind: entry.kind,
+            size: entry.size,
+            modified: entry.modified,
+            targetIsDirectory: entry.targetIsDirectory,
+          ),
+      ];
+    }
+  }
+
+  /// Removes [entry] from the host, a folder with everything in it. Answers
+  /// with why not, or null once it is gone.
+  Future<String?> delete(RemoteEntry entry) async {
+    appLog.add('action files delete');
+    try {
+      await host.browser().delete(
+        entry.path,
+        recursive: entry.kind == RemoteEntryKind.directory,
+      );
+    } on FileBrowserException catch (error) {
+      return error.message;
+    }
+    _expanded.removeWhere((f) => RemotePath.isWithin(f, entry.path));
+    _listings.removeWhere((f, _) => RemotePath.isWithin(f, entry.path));
+    if (selected case final at? when RemotePath.isWithin(at, entry.path)) {
+      selected = null;
+    }
+    if (focused case final at? when RemotePath.isWithin(at, entry.path)) {
+      focused = null;
+    }
+    await reload(RemotePath.parent(entry.path));
+    return null;
+  }
+
+  /// Reads [folder] again after something in it changed, with the file names
+  /// and git's marks.
+  Future<void> reload(String folder) async {
+    if (_disposed) return;
+    _files.clear();
+    await _list(folder, project);
+    final root = this.root;
+    if (root == null) return;
+    await _readMarks(_projectId, root);
+    if (nameText.text.isNotEmpty) await _readFiles();
+  }
+
+  // --- uploads and downloads ------------------------------------------
+
+  final List<FilesJob> jobs = [];
+
+  /// [job]'s transfer has begun: its row shows and follows it.
+  void attach(FilesJob job, Transfer transfer) {
+    job.transfer = transfer;
+    unawaited(transfer.cancelled.then((_) => job.cancelAsked = true));
+    if (!job.dismissed && !jobs.contains(job)) jobs.add(job);
+    _changed();
+  }
+
+  /// [job]'s transfer is over. Its row goes, unless it failed or was stopped
+  /// from somewhere else: then it says so and offers Retry.
+  void settle(FilesJob job) {
+    final transfer = job.transfer;
+    final state = transfer?.state;
+    final stopped = state == TransferState.cancelled && job.cancelAsked;
+    if (job.dismissed || !(stopped || state == TransferState.failed)) {
+      // Done, or a save dialog shut without a choice.
+      jobs.remove(job);
+    } else {
+      final what = job.upload ? 'Upload' : 'Download';
+      if (!host.isConnected()) {
+        _drop(true);
+        job.failure = '$what failed · connection lost';
+      } else {
+        job.failure = stopped
+            ? '$what cancelled'
+            : '$what failed · ${transfer!.error}';
+      }
+    }
+    _changed();
+  }
+
+  /// The row's ✕: stops a transfer under way, and takes the row away.
+  void dismiss(FilesJob job) {
+    job.dismissed = true;
+    final transfer = job.transfer;
+    if (transfer != null) transfers.cancel(transfer);
+    jobs.remove(job);
+    _changed();
+  }
+
+  /// Sends [job]'s file up, its folder opened so the row is in sight.
+  Future<void> upload(FilesJob job) async {
+    // As for a new file: its row and what arrives are to be seen.
+    nameText.clear();
+    job
+      ..failure = null
+      ..cancelAsked = false;
+    final folder = job.anchor;
+    if (folder != root && !_expanded.contains(folder)) {
+      unawaited(toggle(folder));
+    }
+    try {
+      await transfers.run(
+        name: job.name,
+        host: host.name,
+        direction: TransferDirection.upload,
+        work: (transfer) {
+          attach(job, transfer);
+          return host.browser().upload(
+            job.localPath!,
+            RemotePath.join(folder, job.name),
+            replace: job.replace,
+            onProgress: transfer.report,
+            cancel: transfer.cancelled,
+          );
+        },
+      );
+    } on Object {
+      // The row and the Transfers tab say what happened.
+    }
+    final arrived = job.transfer?.state == TransferState.done;
+    settle(job);
+    if (arrived) await reload(folder);
   }
 
   // --- the name filter ------------------------------------------------
@@ -592,14 +891,20 @@ class FilesModeController extends ChangeNotifier {
     if (id == _projectId) return;
     _projectId = id;
     nameText.clear();
-    selected = null;
+    selected = focused = null;
+    editing = null;
     _changed();
     unawaited(open());
   }
 
   /// The workspace's projects as they are now.
-  void update(List<AgentProject> projects, String projectId) {
+  void update(
+    List<AgentProject> projects,
+    String projectId, {
+    String? defaultProjectId,
+  }) {
     _projects = projects;
+    this.defaultProjectId = defaultProjectId;
     _changed();
     selectProject(projectId);
     unawaited(open());
