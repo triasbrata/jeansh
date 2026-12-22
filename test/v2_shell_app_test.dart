@@ -15,6 +15,7 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
@@ -144,6 +145,30 @@ Future<void> _openTerminal(WidgetTester tester) async {
   await _settle(tester);
 }
 
+NavigatorState _navigator(WidgetTester tester) =>
+    tester.state<NavigatorState>(find.byType(Navigator).first);
+
+SessionManager _sessions(WidgetTester tester) =>
+    tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .sessions;
+
+/// What the sidebar lists under Open tabs.
+List<String> _listed(WidgetTester tester) => [
+  for (final tab in shellTabs(_sessions(tester)))
+    if (!tab.terminal) tab.label,
+];
+
+/// The sidebar's gear.
+Future<void> _gear(WidgetTester tester) async {
+  await tester.tap(
+    find.byWidgetPredicate(
+      (w) => w is TuiIconButton && w.tooltip == 'Settings',
+    ),
+  );
+  await _settle(tester);
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(_prefs()));
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -166,8 +191,19 @@ void main() {
       await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
       expect(_files, findsOneWidget);
 
+      // Settings is a tab, and keeps them too.
       await _chord(tester, LogicalKeyboardKey.comma);
       expect(find.byType(SettingsPage), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+      await _escape(tester);
+
+      unawaited(
+        _navigator(tester).push<void>(
+          MaterialPageRoute(builder: (_) => const Scaffold(body: Text('over'))),
+        ),
+      );
+      await _settle(tester);
       await _chord(tester, LogicalKeyboardKey.keyP);
       expect(_palette, findsNothing);
     },
@@ -236,6 +272,133 @@ void main() {
     expect(page.focus!.value, same(focus));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
+  });
+
+  group('Settings as a tab', () {
+    final desk = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('is one tab of the window however it is asked for, listed with '
+        'the open tabs, and its ✕ and Back take it off', (tester) async {
+      await _start(tester, _Shell());
+      await _gear(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      // A tab, not a page over the tabs.
+      expect(_navigator(tester).canPop(), isFalse);
+      expect(_listed(tester), ['Settings']);
+      await _gear(tester);
+      expect(_listed(tester), ['Settings']);
+
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await _settle(tester);
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(_listed(tester), isEmpty);
+
+      await _gear(tester);
+      await tester.tap(find.bySemanticsLabel('Close Settings').last);
+      await _settle(tester);
+      expect(find.byType(SettingsPage), findsNothing);
+
+      // The system's Back reaches it only while it is the tab showing.
+      await _gear(tester);
+      _sessions(tester).select(null);
+      await _settle(tester);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(_listed(tester), ['Settings']);
+      _sessions(tester).showPage(AppPage.settings, select: true);
+      await _settle(tester);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(_listed(tester), isEmpty);
+    }, variant: desk);
+
+    testWidgets('Ctrl+, goes to it and back to what was showing, Hosts '
+        'included, whatever was pushed over it', (tester) async {
+      await _start(tester, _Shell());
+      await _openTerminal(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(_sessions(tester).activeId, isNotNull);
+
+      // From Hosts, with a terminal open, back to Hosts.
+      _sessions(tester).select(null);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(_sessions(tester).activeId, isNull);
+      expect(_sessions(tester).activePage, isNull);
+
+      await _chord(tester, LogicalKeyboardKey.comma);
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(SettingsPage)),
+          builder: (_) => const Text('asked'),
+        ),
+      );
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.text('asked'), findsNothing);
+      expect(find.byType(SettingsPage), findsNothing);
+    }, variant: desk);
+
+    testWidgets('the close chord takes it off too, and it stays when the '
+        'profile changes', (tester) async {
+      await _start(tester, _Shell());
+      await _gear(tester);
+      await profileStore.select(work);
+      await _settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(_listed(tester), ['Settings']);
+
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
+      expect(find.byType(SettingsPage), findsNothing);
+      // The same chord with nothing open brings nothing back.
+      expect(_sessions(tester).appPages, isEmpty);
+    }, variant: desk);
+
+    testWidgets('with a page over the tabs, and in a narrow window, it is a '
+        'page as before', (tester) async {
+      await _start(tester, _Shell());
+      unawaited(
+        _navigator(tester).push<void>(
+          MaterialPageRoute(builder: (_) => const Scaffold(body: Text('over'))),
+        ),
+      );
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(_sessions(tester).appPages, isEmpty);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.text('over'), findsOneWidget);
+      _navigator(tester).pop();
+      await _settle(tester);
+
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(_navigator(tester).canPop(), isTrue);
+      expect(_sessions(tester).appPages, isEmpty);
+    }, variant: desk);
+
+    testWidgets('a window made narrow keeps the tab: Back leaves a section, '
+        'then the tab', (tester) async {
+      await _start(tester, _Shell());
+      await _gear(tester);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await tester.tap(find.text('Keyboard'));
+      await _settle(tester);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text('Search settings'), findsOneWidget);
+      expect(_sessions(tester).appPages, [AppPage.settings]);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(_sessions(tester).appPages, isEmpty);
+    }, variant: desk);
   });
 
   testWidgets('a narrow window leaves the chords alone', (tester) async {

@@ -9,7 +9,8 @@ import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import '../../update/updater.dart';
 import '../host_edit_page.dart';
-import '../settings_page.dart' show openSettings;
+import '../settings_page.dart'
+    show SettingsTabHost, openSettings, settingsTabHosts;
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
@@ -83,7 +84,32 @@ class V2Shell extends StatefulWidget {
   State<V2Shell> createState() => _V2ShellState();
 }
 
-class _V2ShellState extends State<V2Shell> {
+class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
+  /// The navigator this window's Settings tab is asked for on.
+  NavigatorState? _navigator;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _navigator = Navigator.of(context);
+    settingsTabHosts[_navigator!] = this;
+  }
+
+  @override
+  bool openSettingsTab() {
+    // A narrow window has no sidebar to list it: the page, as before.
+    if (!_beside) return false;
+    widget.sessions.showPage(AppPage.settings, select: true);
+    return true;
+  }
+
+  @override
+  bool closeSettingsTab() {
+    if (widget.sessions.activePage != AppPage.settings) return false;
+    widget.sessions.closePage(AppPage.settings);
+    return true;
+  }
+
   SidebarMode _mode = SidebarMode.home;
   bool _collapsed = false;
   bool _beside = false;
@@ -116,6 +142,10 @@ class _V2ShellState extends State<V2Shell> {
   @override
   void dispose() {
     if (widget.controller?._state == this) widget.controller?._state = null;
+    final navigator = _navigator;
+    if (navigator != null && settingsTabHosts[navigator] == this) {
+      settingsTabHosts[navigator] = null;
+    }
     profileStore.removeListener(_loadHosts);
     widget.repository.changes.removeListener(_loadHosts);
     for (final body in _bodies.values) {
