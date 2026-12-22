@@ -269,9 +269,7 @@ void main() {
       'plain host does not', (tester) async {
     SharedPreferences.setMockInitialValues({
       ..._saved(),
-      'sshbox.hosts.v1': jsonEncode([
-        _host.copyWith(agentMode: true).toJson(),
-      ]),
+      'sshbox.hosts.v1': jsonEncode([_host.copyWith(agentMode: true).toJson()]),
     });
     final shell = _Shell();
     final runner = await _start(tester, shell, initialLink: 'sshbox://host/h1');
@@ -294,13 +292,57 @@ void main() {
     );
   });
 
+  testWidgets(
+    'the Agent mode window draws its page, whose Open terminal opens the '
+    'host as a tab of the window it came from',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        ..._saved(),
+        'sshbox.hosts.v1': jsonEncode([
+          _host.copyWith(agentMode: true).toJson(),
+        ]),
+      });
+      _quiet(tester, initialLink: 'sshbox://host/h1');
+      final runner = _Runner();
+      final extra = _ExtraView(tester.view, viewId: 1);
+      final shell = _Shell();
+      await tester.pumpWidget(
+        SshboxApp(
+          windows: runner,
+          multiWindow: true,
+          transport: (_, banner) => shell..banner = banner,
+          viewOf: (id) => id == 0 ? tester.view : (id == 1 ? extra : null),
+        ),
+        wrapWithView: false,
+      );
+      await _settle(tester);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
+      );
+      await _settle(tester);
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+      expect(page.host.id, 'h1');
+      expect(page.focus!.value, isNull);
+
+      page.onOpenTerminal!();
+      await _settle(tester);
+      expect(runner.activated, contains(0));
+      page.onClose();
+      await _settle(tester);
+      expect(runner.closed, [1]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   testWidgets('where the runner has one window, an Agent mode host fills '
       'the screen with its page, which closes back to Home', (tester) async {
     SharedPreferences.setMockInitialValues({
       ..._saved(),
-      'sshbox.hosts.v1': jsonEncode([
-        _host.copyWith(agentMode: true).toJson(),
-      ]),
+      'sshbox.hosts.v1': jsonEncode([_host.copyWith(agentMode: true).toJson()]),
     });
     _quiet(tester, initialLink: 'sshbox://host/h1');
     final shell = _Shell();

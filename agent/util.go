@@ -209,8 +209,12 @@ type meta struct {
 	Cron           int    `json:"cron,omitempty"`            // scheduled jobs (CronCreate, /loop, ScheduleWakeup) alive
 	SleepAt        int64  `json:"sleep_at,omitempty"`        // unix ms it will sleep, 0 when something holds it or it never does
 	RestartPending string `json:"restart_pending,omitempty"` // a permission mode waiting for the tasks to finish
-	Exited         bool   `json:"exited,omitempty"`
-	ExitCode       *int   `json:"exit_code,omitempty"`
+	// What it is doing now, kept current by the relay for `list`. Turn is a
+	// pointer so that a relay from before it reads as unknown, not as idle.
+	Turn     *bool `json:"turn,omitempty"`   // a turn is running
+	Asking   int   `json:"asking,omitempty"` // permission asks nobody has answered
+	Exited   bool  `json:"exited,omitempty"`
+	ExitCode *int  `json:"exit_code,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read

@@ -232,11 +232,14 @@ func cmdList(args []string) int {
 		Cron           int    `json:"cron,omitempty"`
 		SleepAt        int64  `json:"sleep_at,omitempty"`
 		RestartPending string `json:"restart_pending,omitempty"`
-		Cwd            string `json:"cwd"`
-		Name           string `json:"name,omitempty"`
-		Started        string `json:"started"`
-		Exited         bool   `json:"exited"`
-		ExitCode       *int   `json:"exit_code,omitempty"`
+		// A turn running, and permission asks waiting: a running agent only.
+		Turn     *bool  `json:"turn,omitempty"`
+		Asking   int    `json:"asking,omitempty"`
+		Cwd      string `json:"cwd"`
+		Name     string `json:"name,omitempty"`
+		Started  string `json:"started"`
+		Exited   bool   `json:"exited"`
+		ExitCode *int   `json:"exit_code,omitempty"`
 	}
 	rows := []row{}
 	wss, _ := os.ReadDir(agentsRoot())
@@ -262,6 +265,7 @@ func cmdList(args []string) int {
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
+				r.Turn, r.Asking = m.Turn, m.Asking
 			} else if m.State != "sleeping" {
 				r.State = "exited" // the relay is gone, so claude is
 			}

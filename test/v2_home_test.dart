@@ -1,0 +1,814 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+
+import 'fake_agent_host.dart';
+
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my box',
+  host: '10.0.0.5',
+  username: 'me',
+  agentMode: true,
+);
+
+const other = HostProfile(
+  id: 'other',
+  label: 'far box',
+  host: '10.0.0.9',
+  username: 'me',
+);
+
+Map<String, dynamic> _workspace(String id, {List<String>? projects}) => {
+  'v': 2,
+  'id': id,
+  'name': id,
+  'projects': [
+    for (final p in projects ?? const ['api', 'web'])
+      {
+        'id': p,
+        'name': p,
+        'path': '/srv/$p',
+        'tabs': [
+          if (p == 'api')
+            for (final t in const [
+              'busy',
+              'asks',
+              'idle',
+              'old',
+              'asleep',
+              'gone',
+              'new',
+            ])
+              {'id': 'api-$t', 'name': t},
+        ],
+      },
+  ],
+  'updated': 'u0',
+  'by': 'x',
+};
+
+/// An agent of each kind the list can tell apart.
+void _agents(FakeAgentHost host, String ws) {
+  host.states.addAll({
+    '$ws/api-busy': 'running',
+    '$ws/api-asks': 'running',
+    '$ws/api-idle': 'running',
+    '$ws/api-old': 'running',
+    '$ws/api-asleep': 'sleeping',
+    '$ws/api-gone': 'exited',
+  });
+  host.holds.addAll({
+    '$ws/api-busy': {'turn': true},
+    '$ws/api-asks': {'turn': true, 'asking': 1},
+    '$ws/api-idle': {'turn': false},
+  });
+}
+
+/// A host's folders, as far as the picker looks.
+class _Folders implements FileBrowser {
+  @override
+  Future<String> resolveHome() async => '/home/me';
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// A host's side of one connection: jeansh-agent, and a tmux with its
+/// sessions.
+class _Box extends ChangeNotifier {
+  final agent = FakeAgentHost();
+  final tmux = <String>[];
+  bool up = true;
+  bool closed = false;
+  bool refuses = false;
+  bool noNewTerminal = false;
+
+  Future<String> run(String command) async {
+    if (command.contains('list-sessions')) return tmux.join('\n');
+    if (command.contains('new-session')) {
+      if (noNewTerminal) return 'no server here';
+      tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
+      return 'ok';
+    }
+    if (refuses) return 'nonsense';
+    return agent.run(command);
+  }
+
+  void drop() {
+    up = false;
+    notifyListeners();
+  }
+
+  void back() {
+    up = true;
+    notifyListeners();
+  }
+}
+
+class _Rig {
+  final secrets = InMemorySecretStore();
+  late final repository = HostRepository(secrets);
+  final sessions = SessionManager();
+  final tabs = TabsShellController();
+  final boxes = <String, _Box>{'mine': _Box(), 'other': _Box()};
+  final connects = <String>[];
+  final opened = <({String host, AgentFocus focus})>[];
+  bool reachable = true;
+  bool tmux = true;
+  FileBrowser? browser;
+  Completer<void>? gate;
+
+  _Box get box => boxes['mine']!;
+
+  HomeStore newStore() => HomeStore(
+    connect: (context, host) async {
+      connects.add(host.id);
+      await gate?.future;
+      if (!reachable) return null;
+      final box = boxes[host.id]!;
+      box.closed = false;
+      box.up = true;
+      return HomeLink(
+        run: box.run,
+        changes: box,
+        isConnected: () => box.up,
+        close: () => box.closed = true,
+        device: 'here',
+        tmux: tmux,
+        browser: browser,
+      );
+    },
+  );
+
+  late HomeStore home = newStore();
+
+  Future<void> show(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: V2Shell(
+          repository: repository,
+          secrets: secrets,
+          sessions: sessions,
+          tabs: tabs,
+          onOpenHost: (_) async {},
+          onDeleteProfile: (_) async {},
+          home: home,
+          onOpenAgent: (host, focus) =>
+              opened.add((host: host.id, focus: focus)),
+          child: TabsShell(
+            controller: tabs,
+            repository: repository,
+            secrets: secrets,
+            sessions: sessions,
+            onOpenHost: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await _settle(tester);
+  }
+
+  /// Takes the window down and lets go of the connections and their timer.
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    home.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  }
+}
+
+Future<_Rig> _open(
+  WidgetTester tester, {
+  List<HostProfile> hosts = const [mine, other],
+  Map<String, Object> prefs = const {},
+  void Function(_Rig rig)? before,
+}) async {
+  tester.view.physicalSize = const Size(1200, 1100);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    ...prefs,
+  });
+  profileStore.reset();
+  await profileStore.load();
+  addTearDown(profileStore.reset);
+  final rig = _Rig();
+  addTearDown(rig.sessions.closeAll);
+  for (final host in hosts) {
+    await rig.repository.upsert(host);
+  }
+  before?.call(rig);
+  await rig.show(tester);
+  return rig;
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+Finder _named(String label) => find.bySemanticsLabel(label);
+
+Finder _in(String text) =>
+    find.descendant(of: find.byType(HomeMode), matching: find.text(text));
+
+Finder _row(String label) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.label == label,
+  description: 'row $label',
+);
+
+/// The words under the label of the row [label].
+Finder _under(String label, String words) =>
+    find.descendant(of: _row(label), matching: find.text(words));
+
+Future<void> _menu(WidgetTester tester, String row, String item) async {
+  await tester.tapAt(
+    tester.getCenter(_row(row)),
+    buttons: kSecondaryButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await _settle(tester);
+  await _tap(tester, find.text(item));
+}
+
+/// Fills the name-and-folder dialog and confirms it.
+Future<void> _fill(
+  WidgetTester tester,
+  String name,
+  String path,
+  String confirm,
+) async {
+  await tester.enterText(find.byType(TextField).first, name);
+  await tester.enterText(find.byType(TextField).last, path);
+  await _tap(tester, find.bySemanticsLabel(confirm));
+}
+
+Future<Map<String, dynamic>> _kept() async => jsonDecode(
+  (await SharedPreferences.getInstance()).getString(HomeStore.key)!,
+) as Map<String, dynamic>;
+
+/// What an earlier run read of my box: one workspace.
+Map<String, Object> _cached() => {
+  HomeStore.key: jsonEncode({
+    'picked': <String, String>{},
+    'hosts': {
+      'mine': {
+        'ws': 'shop',
+        'open': <String, String>{},
+        'default': <String, String>{},
+        'archived': <String, Object>{},
+        'cache': [_workspace('shop')],
+      },
+    },
+  }),
+};
+
+void _shop(_Rig rig) {
+  rig.box.agent.files['shop'] = _workspace('shop');
+  _agents(rig.box.agent, 'shop');
+}
+
+void main() {
+  testWidgets('a host never read asks to create a workspace: the button '
+      'connects, asks, and what was made shows', (tester) async {
+    final rig = await _open(tester);
+    expect(_row('my box'), findsOneWidget);
+    expect(_in('PROJECTS'), findsNothing);
+    expect(find.textContaining('is disconnected'), findsNothing);
+    expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
+
+    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    expect(rig.connects, ['mine']);
+    expect(find.text('NEW WORKSPACE'), findsOneWidget);
+    await _fill(tester, 'Shop', '/srv/shop', 'Create');
+
+    expect(rig.box.agent.files['shop']!['by'], 'here');
+    expect(_row('Shop · my box'), findsOneWidget);
+    expect(_in('PROJECTS'), findsOneWidget);
+    expect(_row('shop'), findsOneWidget);
+    expect(_in('AGENTS · SHOP'), findsOneWidget);
+    expect(_row('main'), findsOneWidget);
+    expect(_in('TERMINALS · SHOP'), findsOneWidget);
+    expect(_in('No terminals yet'), findsOneWidget);
+    await rig.end(tester);
+    expect(rig.box.closed, isTrue);
+  });
+
+  testWidgets('when the host already has a workspace, the button only shows '
+      'it', (tester) async {
+    final rig = await _open(tester, before: _shop);
+    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    expect(find.text('NEW WORKSPACE'), findsNothing);
+    expect(_row('shop · my box'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('a host not connected shows what was read before, dimmed, and '
+      'Reconnect brings the agents with their states', (tester) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    expect(_in('my box is disconnected ·'), findsOneWidget);
+    expect(_row('api'), findsOneWidget);
+    expect(_in('Not available while my box is disconnected'), findsNWidgets(2));
+    expect(_row('busy'), findsNothing);
+    expect(rig.connects, isEmpty);
+
+    rig.reachable = false;
+    await _tap(tester, _in('Reconnect'));
+    expect(_in('my box is disconnected ·'), findsOneWidget);
+
+    rig.reachable = true;
+    await _tap(tester, _in('Reconnect'));
+    expect(_in('my box is disconnected ·'), findsNothing);
+    for (final (agent, words) in const [
+      ('busy', 'Working'),
+      ('asks', 'Needs you'),
+      ('idle', 'Done'),
+      ('old', 'Running'),
+      ('asleep', 'Sleeping'),
+      ('gone', 'Stopped'),
+      ('new', 'Not started'),
+    ]) {
+      expect(_under(agent, words), findsOneWidget, reason: agent);
+    }
+    expect(find.byKey(const ValueKey('waiting-personal')), findsOneWidget);
+    expect(_named('Profile Personal, an agent is waiting'), findsOneWidget);
+
+    // The agent is answered; the next look shows it.
+    rig.box.agent.holds['shop/api-asks'] = {'turn': false};
+    await tester.pump(const Duration(seconds: 5));
+    await _settle(tester);
+    expect(_under('asks', 'Done'), findsOneWidget);
+    expect(find.byKey(const ValueKey('waiting-personal')), findsNothing);
+
+    // The connection drops, and comes back by itself.
+    rig.box.drop();
+    await _settle(tester);
+    expect(_in('my box is disconnected ·'), findsOneWidget);
+    rig.box.back();
+    await _settle(tester);
+    expect(_in('my box is disconnected ·'), findsNothing);
+    await rig.end(tester);
+  });
+
+  testWidgets('an agent, a new agent and the terminals open in the Agent mode '
+      'window', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.add('ade_shop_api_1 server');
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+
+    await _tap(tester, _row('busy'));
+    expect(rig.opened.single.host, 'mine');
+    expect(rig.opened.single.focus.workspace, 'shop');
+    expect(rig.opened.single.focus.project, 'api');
+    expect(rig.opened.single.focus.tab, 'api-busy');
+
+    await _tap(tester, _named('New agent'));
+    expect(rig.opened.last.focus.newAgent, isTrue);
+
+    expect(_under('server', '/srv/api'), findsOneWidget);
+    await _tap(tester, _row('server'));
+    expect(rig.opened.last.focus.terminal, 1);
+
+    await _tap(tester, _named('New terminal'));
+    expect(rig.box.tmux.last, 'ade_shop_api_2');
+    expect(rig.opened.last.focus.terminal, 2);
+    expect(_row('Terminal 2'), findsOneWidget);
+
+    rig.box.noNewTerminal = true;
+    final before = rig.opened.length;
+    await _tap(tester, _named('New terminal'));
+    expect(rig.opened, hasLength(before));
+    expect(find.text('no server here'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await rig.end(tester);
+  });
+
+  testWidgets("a project's menu opens it, renames it, makes it the default, "
+      'archives it and brings it back; the picks outlive the app', (
+    tester,
+  ) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+    expect(_in('AGENTS · API'), findsOneWidget);
+
+    await _tap(tester, _row('web'));
+    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_in('No agents yet'), findsOneWidget);
+    expect(_row('busy'), findsNothing);
+
+    await _menu(tester, 'api', 'Open');
+    expect(_in('AGENTS · API'), findsOneWidget);
+    await _menu(tester, 'web', 'New agent here');
+    expect(rig.opened.last.focus.project, 'web');
+    expect(rig.opened.last.focus.newAgent, isTrue);
+    await _menu(tester, 'api', 'New terminal here');
+    expect(rig.box.tmux, ['ade_shop_api_1']);
+    expect(rig.opened.last.focus.terminal, 1);
+
+    await _menu(tester, 'web', 'Set as default');
+    expect(_under('web', 'default'), findsOneWidget);
+
+    await _menu(tester, 'web', 'Rename…');
+    await tester.enterText(find.byType(TextField), 'Site');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(
+      (rig.box.agent.files['shop']!['projects'] as List).last['name'],
+      'Site',
+    );
+    expect(_row('Site'), findsOneWidget);
+
+    await _menu(tester, 'Site', 'Archive project');
+    expect(_row('Site'), findsNothing);
+    expect(_row('Archived (1)'), findsOneWidget);
+    expect(
+      (rig.box.agent.files['shop']!['projects'] as List),
+      hasLength(2),
+      reason: 'the host keeps it',
+    );
+    await _tap(tester, _row('Archived (1)'));
+    await _tap(tester, find.text('Restore Site'));
+    expect(_row('Site'), findsOneWidget);
+    expect(_row('Archived (1)'), findsNothing);
+
+    // Started again: the default project is the one open, unless another
+    // was.
+    final kept = await _kept();
+    expect(kept['hosts']['mine']['default'], {'shop': 'web'});
+    await rig.end(tester);
+    final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
+    expect(_under('Site', 'default'), findsOneWidget);
+    expect(_in('AGENTS · API'), findsOneWidget, reason: 'the one opened last');
+    await again.end(tester);
+  });
+
+  testWidgets('the switcher picks a workspace or another host, and makes a new '
+      'workspace; + adds a project', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.agent.files['billing'] = _workspace(
+          'billing',
+          projects: ['inv'],
+        );
+        rig.boxes['other']!.agent.files['lab'] = _workspace(
+          'lab',
+          projects: ['bench'],
+        );
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+
+    await _tap(tester, _row('shop · my box'));
+    expect(find.text('WORKSPACES ON MY BOX'), findsOneWidget);
+    expect(find.text('OTHER HOSTS'), findsOneWidget);
+    await _tap(tester, find.text('billing').last);
+    expect(_row('billing · my box'), findsOneWidget);
+    expect(_row('inv'), findsOneWidget);
+
+    await _tap(tester, _named('New project'));
+    expect(find.text('NEW PROJECT'), findsOneWidget);
+    await _fill(tester, 'tax', '/srv/tax', 'Add project');
+    expect(_row('tax'), findsOneWidget);
+    expect(_in('AGENTS · TAX'), findsOneWidget);
+
+    await _tap(tester, _row('billing · my box'));
+    await _tap(tester, find.text('far box').last);
+    expect(rig.connects.last, 'other');
+    expect(_row('lab · far box'), findsOneWidget);
+    expect(_row('bench'), findsOneWidget);
+    expect(rig.box.closed, isFalse, reason: 'my box stays connected');
+
+    await _tap(tester, _row('lab · far box'));
+    await _tap(tester, find.text('New workspace…'));
+    await _fill(tester, 'attic', '~', 'Create');
+    expect(_row('attic · far box'), findsOneWidget);
+    final kept = await _kept();
+    await rig.end(tester);
+
+    // The host picked is the one shown next time.
+    final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
+    expect(_row('attic · far box'), findsOneWidget);
+    await again.end(tester);
+  });
+
+  testWidgets('a folder for a new project is picked from the host', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.browser = _Folders();
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('shop · my box'));
+    await _tap(tester, find.text('New workspace…'));
+    await _tap(tester, find.bySemanticsLabel('Choose folder…'));
+    expect(find.byType(FolderPicker), findsOneWidget);
+    Navigator.of(tester.element(find.byType(FolderPicker))).pop();
+    await _settle(tester);
+    await _tap(tester, find.bySemanticsLabel('Cancel'));
+    await _tap(tester, _named('New project'));
+    await _tap(tester, find.bySemanticsLabel('Choose folder…'));
+    final picker = tester.widget<FolderPicker>(find.byType(FolderPicker));
+    expect(picker.home, '/home/me');
+    expect(picker.recent, ['/srv/api', '/srv/web']);
+    await rig.end(tester);
+  });
+
+  testWidgets('a long press on a project opens its menu, and the sidebar says '
+      'while it connects', (tester) async {
+    final gate = Completer<void>();
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.gate = gate;
+      },
+    );
+    await tester.longPress(_row('web'));
+    await _settle(tester);
+    expect(find.text('Archive project'), findsOneWidget);
+    await _tap(tester, find.text('Open'));
+
+    await tester.tap(_in('Reconnect'));
+    await tester.pump();
+    expect(_in('Connecting to my box…'), findsOneWidget);
+    gate.complete();
+    await _settle(tester);
+    expect(_in('Connecting to my box…'), findsNothing);
+    await rig.end(tester);
+  });
+
+  testWidgets('a connection that comes after the window is gone is closed', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.gate = gate;
+      },
+    );
+    await tester.tap(_in('Reconnect'));
+    await tester.pump();
+    final context = tester.element(find.byType(HomeMode));
+    final store = rig.home;
+    final connecting = store.ensureConnected(context);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+    gate.complete();
+    await _settle(tester);
+    expect(await connecting, isFalse);
+    expect(rig.box.closed, isTrue);
+  });
+
+  testWidgets('a change the host refuses is said, and so is a list that cannot '
+      'be read', (tester) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+
+    // Another device writes first.
+    rig.box.agent.beforePut = () =>
+        rig.box.agent.files['shop']!['updated'] = 'elsewhere';
+    await _tap(tester, _named('New project'));
+    await _fill(tester, 'late', '/srv/late', 'Add project');
+    expect(
+      find.text('This workspace was changed from another device. Reloaded.'),
+      findsOneWidget,
+    );
+    expect(_row('late'), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+
+    rig.box.refuses = true;
+    await _tap(tester, _named('New project'));
+    await _fill(tester, 'late', '/srv/late', 'Add project');
+    expect(find.textContaining('something unexpected'), findsWidgets);
+    await tester.pump(const Duration(seconds: 6));
+    await _settle(tester);
+    expect(
+      _in('jeansh-agent answered something unexpected: nonsense'),
+      findsOneWidget,
+    );
+    expect(_row('api'), findsOneWidget, reason: 'what was read stays');
+    await rig.end(tester);
+  });
+
+  testWidgets('a Windows host keeps its terminals to the agent window', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.tmux = false;
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    expect(_in('Terminals are in the agent window'), findsOneWidget);
+    await _tap(tester, _named('New terminal'));
+    expect(rig.opened.single.focus.terminal, 1);
+    await rig.end(tester);
+  });
+
+  testWidgets('a host deleted is forgotten, its connection closed', (
+    tester,
+  ) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+    await rig.repository.delete('mine');
+    await _settle(tester);
+    expect(rig.box.closed, isTrue);
+    expect((await _kept())['hosts'], isNot(contains('mine')));
+    expect(_row('far box'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('a kept file that cannot be read is started over', (
+    tester,
+  ) async {
+    final rig = await _open(tester, prefs: {HomeStore.key: 'not json'});
+    expect(_row('my box'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  group('the connection the app makes', () {
+    Future<HomeLink?> connect(
+      WidgetTester tester,
+      AgentInstall install, {
+      bool cancel = false,
+      bool signIn = false,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final sessions = SessionManager();
+      addTearDown(sessions.closeAll);
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const Scaffold();
+            },
+          ),
+        ),
+      );
+      final made = homeConnect(
+        () => sessions,
+        InMemorySecretStore(),
+        transport: (_, banner) =>
+            _Shell(cancel || signIn ? Completer<void>() : null, () {
+              if (signIn) {
+                banner(
+                  'To authenticate, visit: https://login.tailscale.com/a/abc',
+                );
+              }
+            }),
+        ensure: (_, _) async => install,
+      )(context, mine);
+      await _settle(tester);
+      // The sheet put away while it is still connecting.
+      if (cancel) {
+        Navigator.of(context).pop();
+        await _settle(tester);
+      }
+      // Open link puts the sheet away with the sign-in still to do.
+      if (signIn) await _tap(tester, find.bySemanticsLabel('Open link'));
+      final link = await made;
+      await _settle(tester);
+      expect(sessions.sessions, isEmpty, reason: 'never a tab');
+      return link;
+    }
+
+    testWidgets('is a session of its own with jeansh-agent on the host', (
+      tester,
+    ) async {
+      final link = await connect(
+        tester,
+        const AgentInstall.installed(path: '/a', version: '1'),
+      );
+      expect(link!.isConnected(), isTrue);
+      expect(link.tmux, isTrue);
+      expect(link.browser, isNull);
+      link.close();
+      await _settle(tester);
+    });
+
+    testWidgets('is nothing when the sheet is closed first', (tester) async {
+      expect(
+        await connect(
+          tester,
+          const AgentInstall.installed(path: '/a', version: '1'),
+          cancel: true,
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets('is nothing while a sign-in is still to be done', (
+      tester,
+    ) async {
+      expect(
+        await connect(
+          tester,
+          const AgentInstall.installed(path: '/a', version: '1'),
+          signIn: true,
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets('is nothing when jeansh-agent is declined', (tester) async {
+      expect(await connect(tester, const AgentInstall.declined()), isNull);
+    });
+
+    testWidgets('is nothing when jeansh-agent fails, and says why', (
+      tester,
+    ) async {
+      expect(await connect(tester, const AgentInstall.failed('no room')), null);
+      expect(find.text('no room'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
+  });
+}
+
+/// A connection with a shell and nothing else; [hold] keeps it connecting.
+class _Shell implements SessionTransport, TerminalSession {
+  _Shell(this.hold, [this.asking]);
+
+  /// Says what the host says before it is signed in to.
+  final VoidCallback? asking;
+
+  final Completer<void>? hold;
+
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async {
+    asking?.call();
+    await hold?.future;
+    return this;
+  }
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+
+  /// send, resize and failure: nothing to do, nothing to say.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}

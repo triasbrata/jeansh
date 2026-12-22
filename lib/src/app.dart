@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
 import 'chat/outbox.dart';
+import 'agent/agent_focus.dart';
 import 'data/draft_store.dart';
 import 'data/host_repository.dart';
 import 'data/profile_delete.dart';
@@ -40,6 +41,7 @@ import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/agent_window.dart';
 import 'ui/tabs_shell.dart';
+import 'ui/v2/home_store.dart';
 import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
@@ -489,8 +491,26 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onDeleteProfile: _deleteProfile,
     onOpenHost: (hostId) =>
         openHost(hostId, restoredFirst: true, window: window),
+    home: _home,
+    onOpenAgent: (host, focus) =>
+        unawaited(_openAgentWindow(window, host, focus)),
     child: tabs,
   );
+
+  /// What the sidebar's Home shows, one for every window.
+  late final _home = HomeStore(
+    connect: homeConnect(
+      () => _window.sessions,
+      _secrets,
+      transport: widget.transport,
+    ),
+  );
+
+  /// What the sidebar asked each host's Agent mode window to show last.
+  final _agentFocus = <String, ValueNotifier<AgentFocus?>>{};
+
+  ValueNotifier<AgentFocus?> _focusOf(String hostId) =>
+      _agentFocus.putIfAbsent(hostId, () => ValueNotifier(null));
 
   /// Each window's sidebar, as the keys and the strip reach it.
   final _sidebars =
@@ -1086,7 +1106,26 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await openHost(host.id, terminal: true, window: from);
   }
 
-  Future<void> _openAgentWindow(AppWindow from, HostProfile host) async {
+  /// The Agent mode page of [host], on [from]'s sessions.
+  Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
+      AgentWindowPage(
+        host: host,
+        sessions: from.sessions,
+        secrets: _secrets,
+        transport: _agentTransport(host),
+        onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+        focus: _focusOf(host.id),
+        onClose: onClose,
+      );
+
+  Future<void> _openAgentWindow(
+    AppWindow from,
+    HostProfile host, [
+    AgentFocus? focus,
+  ]) async {
+    // Set before the window shows, and seen by one already open. None clears
+    // what an earlier visit asked.
+    _focusOf(host.id).value = focus;
     for (final open in _windowSet.windows) {
       if (open.agentHost?.id == host.id) {
         await _windowSet.backend.activate(open.id);
@@ -1101,14 +1140,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (context == null || !context.mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (page) => AgentWindowPage(
-          host: host,
-          sessions: from.sessions,
-          secrets: _secrets,
-          transport: _agentTransport(host),
-          onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
-          onClose: () => Navigator.of(page).maybePop(),
-        ),
+        builder: (page) =>
+            _agentPage(from, host, () => Navigator.of(page).maybePop()),
       ),
     );
   }
@@ -1254,6 +1287,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       unawaited(window.sessions.shutdown());
     }
     _windowSet.dispose();
+    _home.dispose();
+    for (final focus in _agentFocus.values) {
+      focus.dispose();
+    }
     super.dispose();
   }
 
@@ -1365,14 +1402,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             builder: (context, done, _) => !done
                 ? OnboardingPage(onDone: onboardingDone.complete)
                 : window.agentHost != null
-                ? AgentWindowPage(
-                    host: window.agentHost!,
-                    sessions: window.sessions,
-                    secrets: _secrets,
-                    transport: _agentTransport(window.agentHost!),
-                    onOpenTerminal: () =>
-                        unawaited(_openTerminalOf(window, window.agentHost!)),
-                    onClose: () => _windowSet.closeWindow(window),
+                ? _agentPage(
+                    window,
+                    window.agentHost!,
+                    () => _windowSet.closeWindow(window),
                   )
                 : _withSidebar(window, TabsShell(
                     controller: _sidebarOf(window).tabs,
