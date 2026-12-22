@@ -1,0 +1,440 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_permission_rules.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+
+class _Attach {
+  final out = StreamController<Uint8List>();
+  final written = <Map<String, dynamic>>[];
+
+  CommandChannel get channel => (
+    output: out.stream,
+    write: (data) {
+      for (final line in utf8.decode(data).split('\n')) {
+        if (line.trim().isNotEmpty) {
+          written.add(jsonDecode(line) as Map<String, dynamic>);
+        }
+      }
+    },
+    close: () {},
+  );
+
+  int _seq = 0;
+  void ev(Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': ++_seq, 'ev': ev})}\n'));
+  void relay(String kind) => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': 0,
+        'ev': {'relay': kind, 'protocol': 1, 'upto': 0},
+      })}\n',
+    ),
+  );
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+  /// The control_responses written, as their inner response.
+  List<Map<String, dynamic>> get answers => [
+    for (final w in written)
+      if (w['type'] == 'control_response')
+        (w['response'] as Map<String, dynamic>)['response']
+            as Map<String, dynamic>,
+  ];
+}
+
+Map<String, dynamic> _ask(
+  String id,
+  String tool,
+  Map<String, dynamic> input, {
+  String? call,
+  List<Object?>? suggestions,
+}) => {
+  'type': 'control_request',
+  'request_id': id,
+  'request': {
+    'subtype': 'can_use_tool',
+    'tool_name': tool,
+    'input': input,
+    'tool_use_id': ?call,
+    'permission_suggestions': ?suggestions,
+  },
+};
+
+Map<String, dynamic> _use(String id, String name, Map<String, dynamic> input) =>
+    {
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+        ],
+      },
+    };
+
+Map<String, dynamic> _result(String id, String text, {bool error = true}) => {
+  'type': 'user',
+  'message': {
+    'content': [
+      {
+        'type': 'tool_result',
+        'tool_use_id': id,
+        'content': text,
+        'is_error': error,
+      },
+    ],
+  },
+};
+
+Future<(AgentChat, _Attach)> _open() async {
+  final attach = _Attach();
+  final chat = AgentChat(
+    open: (_) async => attach.channel,
+    ws: 'w',
+    tab: 't',
+    device: 'mac',
+    reconnectDelay: const Duration(days: 1),
+  );
+  await chat.connect();
+  attach.relay('attached');
+  attach.relay('live');
+  await attach.flush();
+  return (chat, attach);
+}
+
+const _bash = {'command': 'go test ./...', 'description': 'run the tests'};
+
+final _suggestions = <Object?>[
+  {
+    'type': 'addRules',
+    'rules': [
+      {'toolName': 'Bash', 'ruleContent': 'go test ./...'},
+    ],
+    'behavior': 'allow',
+    'destination': 'localSettings',
+  },
+  {
+    'type': 'addDirectories',
+    'directories': ['/'],
+    'destination': 'session',
+  },
+  {'type': 'setMode', 'mode': 'acceptEdits', 'destination': 'session'},
+];
+
+void main() {
+  group('the rule a call gets', () {
+    test('Bash is the exact command, a long or multi-line one its first words '
+        'with a prefix match', () {
+      expect(narrowestRule('Bash', _bash).text, 'Bash(go test ./...)');
+      expect(
+        narrowestRule('Bash', {'command': 'go test ./...\nrm -rf x'}).text,
+        'Bash(go test:*)',
+      );
+      expect(narrowestRule('Bash', {}).text, 'Bash');
+    });
+
+    test('the edit tools are one Edit rule on the file, from the root with '
+        'two slashes, as Claude reads it', () {
+      for (final tool in ['Edit', 'Write', 'MultiEdit']) {
+        expect(
+          narrowestRule(tool, {'file_path': '/tmp/a b.txt'}).text,
+          'Edit(//tmp/a b.txt)',
+        );
+      }
+      expect(
+        narrowestRule('NotebookEdit', {'notebook_path': '/n.ipynb'}).text,
+        'Edit(//n.ipynb)',
+      );
+      expect(narrowestRule('Read', {'file_path': '/x'}).text, 'Read(//x)');
+    });
+
+    test('WebFetch is the site, any other tool its name alone', () {
+      expect(
+        narrowestRule('WebFetch', {'url': 'https://example.com/a?b=1'}).text,
+        'WebFetch(domain:example.com)',
+      );
+      expect(narrowestRule('WebSearch', {'query': 'x'}).text, 'WebSearch');
+      expect(narrowestRule('mcp__s__t', {'a': 1}).text, 'mcp__s__t');
+    });
+
+    test('only Claude\'s allow rules are taken from its suggestions: no mode, '
+        'no folder, no deny', () {
+      final kept = allowSuggestions([
+        ..._suggestions,
+        {
+          'type': 'addRules',
+          'behavior': 'deny',
+          'rules': [
+            {'toolName': 'Bash'},
+          ],
+        },
+        {
+          'type': 'addRules',
+          'behavior': 'allow',
+          'rules': [
+            {'toolName': 'Bash', 'ruleContent': 'a\nb'},
+          ],
+        },
+      ]);
+      expect(kept, [
+        {
+          'rules': [
+            {'toolName': 'Bash', 'ruleContent': 'go test ./...'},
+          ],
+        },
+      ]);
+      expect(allowSuggestions(null), isEmpty);
+      expect(allowSuggestions('x'), isEmpty);
+    });
+
+    test('three scopes: once adds nothing, the others a rule to their own '
+        'destination', () {
+      const rule = PermissionRule('Bash', 'ls');
+      expect(updatesFor([rule], AllowScope.once), isNull);
+      expect(updatesFor([rule], AllowScope.session), [
+        {
+          'type': 'addRules',
+          'rules': [
+            {'toolName': 'Bash', 'ruleContent': 'ls'},
+          ],
+          'behavior': 'allow',
+          'destination': 'session',
+        },
+      ]);
+      expect(
+        updatesFor([rule], AllowScope.project)!.single['destination'],
+        'localSettings',
+      );
+    });
+
+    test('a call is the same call whatever description Claude gives it', () {
+      expect(
+        callKey('Bash', {'command': 'ls', 'description': 'one'}),
+        callKey('Bash', {'description': 'two', 'command': 'ls'}),
+      );
+      expect(
+        callKey('Bash', {'command': 'ls'}),
+        isNot(callKey('Bash', {'command': 'ls -a'})),
+      );
+      expect(
+        callKey('Grep', {'b': 1, 'a': 2, 'description': 'x'}),
+        callKey('Grep', {'a': 2, 'b': 1}),
+      );
+    });
+
+    test('a refusal is told from a tool\'s own error', () {
+      for (final yes in [
+        'The user denied this.',
+        "The user doesn't want to proceed with this tool use.",
+        'Permission to use Bash with command ls has been denied.',
+        'Permission for this action was denied by a rule.',
+        'Denied by Auto mode: this looks unsafe.',
+      ]) {
+        expect(looksDenied(yes), isTrue, reason: yes);
+      }
+      for (final no in [
+        'cat: x: Permission denied',
+        'exit code 1',
+        'No such file or directory',
+      ]) {
+        expect(looksDenied(no), isFalse, reason: no);
+      }
+    });
+  });
+
+  group('Allow with a scope', () {
+    test('this agent sends Claude\'s own rule to the session, and only that '
+        'one', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Bash', _bash, call: 'c1', suggestions: _suggestions));
+      await a.flush();
+      final card = chat.entries.single as ChatPermissionRequest;
+      expect(chat.rulesForRequest(card).single.text, 'Bash(go test ./...)');
+      expect(chat.allow(card, scope: AllowScope.session), isTrue);
+      expect(a.answers.single, {
+        'behavior': 'allow',
+        'updatedInput': _bash,
+        'updatedPermissions': [
+          {
+            'type': 'addRules',
+            'rules': [
+              {'toolName': 'Bash', 'ruleContent': 'go test ./...'},
+            ],
+            'behavior': 'allow',
+            'destination': 'session',
+          },
+        ],
+      });
+      expect(card.state, PermissionState.allowed);
+      expect(card.scopeNote, 'This agent');
+      chat.dispose();
+    });
+
+    test('always in this project goes to the local settings', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Bash', _bash, suggestions: _suggestions));
+      await a.flush();
+      final card = chat.entries.single as ChatPermissionRequest;
+      chat.allow(card, scope: AllowScope.project);
+      final ups = a.answers.single['updatedPermissions'] as List;
+      expect((ups.single as Map)['destination'], 'localSettings');
+      chat.dispose();
+    });
+
+    test('plain Allow is once: no updatedPermissions', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Bash', _bash, suggestions: _suggestions));
+      await a.flush();
+      chat.allow(chat.entries.single as ChatPermissionRequest);
+      expect(a.answers.single.containsKey('updatedPermissions'), isFalse);
+      chat.dispose();
+    });
+
+    test('with no suggestion the narrowest rule is used, and the card knows '
+        'it to show', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Write', {'file_path': '/p/x.txt', 'content': 'hi'}));
+      await a.flush();
+      final card = chat.entries.single as ChatPermissionRequest;
+      expect(chat.rulesForRequest(card).single.text, 'Edit(//p/x.txt)');
+      chat.allow(card, scope: AllowScope.session);
+      final ups = a.answers.single['updatedPermissions'] as List;
+      expect(((ups.single as Map)['rules'] as List).single, {
+        'toolName': 'Edit',
+        'ruleContent': '//p/x.txt',
+      });
+      chat.dispose();
+    });
+
+    test('a card is answered once, with or without a scope', () async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Bash', _bash));
+      await a.flush();
+      final card = chat.entries.single as ChatPermissionRequest;
+      expect(chat.allow(card, scope: AllowScope.session), isTrue);
+      expect(chat.allow(card, scope: AllowScope.project), isFalse);
+      expect(a.answers, hasLength(1));
+      chat.dispose();
+    });
+  });
+
+  group('Allow and retry', () {
+    /// A Bash call that the user denied on its card.
+    Future<(AgentChat, _Attach, ChatToolRun)> denied() async {
+      final (chat, a) = await _open();
+      a.ev(_ask('r1', 'Bash', _bash, call: 'c1', suggestions: _suggestions));
+      a.ev(_use('c1', 'Bash', _bash));
+      await a.flush();
+      chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+      a.ev(_result('c1', 'The user denied this.'));
+      await a.flush();
+      return (chat, a, chat.entries.whereType<ChatToolRun>().single);
+    }
+
+    test('a call the user denied, one a rule refused and one Auto mode '
+        'refused are denied; one that failed is not', () async {
+      final (chat, a, run) = await denied();
+      expect(run.denied, isTrue);
+      a.ev(_use('c2', 'Bash', {'command': 'x'}));
+      a.ev(
+        _result('c2', 'Permission to use Bash with command x has been denied.'),
+      );
+      a.ev(_use('c3', 'Bash', {'command': 'y'}));
+      a.ev(_result('c3', 'cat: y: Permission denied'));
+      a.ev(_use('c4', 'Bash', {'command': 'z'}));
+      a.ev(_result('c4', 'fine', error: false));
+      await a.flush();
+      final runs = chat.entries.whereType<ChatToolRun>().toList();
+      expect(runs.map((r) => r.denied), [true, true, false, false]);
+      expect(chat.retryDenied(runs[2], AllowScope.once), isFalse);
+      chat.dispose();
+    });
+
+    test('once tells the agent to retry that call, adds no rule and lets '
+        'that one request through', () async {
+      final (chat, a, run) = await denied();
+      expect(chat.retryDenied(run, AllowScope.once), isTrue);
+      final sent = a.written.last;
+      expect(sent['type'], 'user');
+      expect(
+        (sent['message'] as Map)['content'],
+        'The user now allows `Bash(go test ./...)` once — please retry it.',
+      );
+      expect(a.answers, hasLength(1), reason: 'only the first denial so far');
+      // The retry: Claude asks again, with a new description.
+      a.ev(
+        _ask('r2', 'Bash', {
+          'command': 'go test ./...',
+          'description': 'run the tests again',
+        }, suggestions: _suggestions),
+      );
+      await a.flush();
+      expect(a.answers, hasLength(2));
+      expect(a.answers.last['behavior'], 'allow');
+      expect(a.answers.last.containsKey('updatedPermissions'), isFalse);
+      // The same call again is asked about, not let through.
+      a.ev(_ask('r3', 'Bash', _bash));
+      await a.flush();
+      expect(a.answers, hasLength(2));
+      final third = chat.entries.whereType<ChatPermissionRequest>().last;
+      expect(third.pending, isTrue);
+      chat.dispose();
+    });
+
+    test('this agent adds the rule for the session when the retry comes, '
+        'with Claude\'s own text', () async {
+      final (chat, a, run) = await denied();
+      expect(chat.rulesForRun(run).single.text, 'Bash(go test ./...)');
+      chat.retryDenied(run, AllowScope.session);
+      expect(
+        ((a.written.last['message'] as Map)['content'] as String),
+        contains('for this agent'),
+      );
+      a.ev(_ask('r2', 'Bash', _bash, suggestions: _suggestions));
+      await a.flush();
+      final ups = a.answers.last['updatedPermissions'] as List;
+      expect((ups.single as Map)['destination'], 'session');
+      chat.dispose();
+    });
+
+    test('always in this project adds it to the local settings', () async {
+      final (chat, a, run) = await denied();
+      chat.retryDenied(run, AllowScope.project);
+      a.ev(_ask('r2', 'Bash', _bash));
+      await a.flush();
+      final ups = a.answers.last['updatedPermissions'] as List;
+      expect((ups.single as Map)['destination'], 'localSettings');
+      // No suggestion came with the retry: Claude's earlier one is used.
+      expect(
+        (((ups.single as Map)['rules'] as List).single as Map)['ruleContent'],
+        'go test ./...',
+      );
+      chat.dispose();
+    });
+
+    test('another call is never let through by it', () async {
+      final (chat, a, run) = await denied();
+      chat.retryDenied(run, AllowScope.session);
+      a.ev(_ask('r2', 'Bash', {'command': 'rm -rf /'}));
+      a.ev(_ask('r3', 'Write', {'file_path': '/x', 'content': ''}));
+      await a.flush();
+      expect(a.answers, hasLength(1));
+      expect(
+        chat.entries.whereType<ChatPermissionRequest>().where((c) => c.pending),
+        hasLength(2),
+      );
+      chat.dispose();
+    });
+
+    test('nothing is sent and nothing waits when there is no live attach', () async {
+      final (chat, a, run) = await denied();
+      a.out.close();
+      await a.flush();
+      await a.flush();
+      expect(chat.retryDenied(run, AllowScope.session), isFalse);
+      chat.dispose();
+    });
+  });
+}

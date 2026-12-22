@@ -14,11 +14,13 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
+import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
 import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
@@ -188,6 +190,138 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  group('sleep when idle', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await agentDefaults.load();
+    });
+    tearDown(() => agentDefaults.setIdle('15m'));
+
+    testWidgets('a running agent\'s row says when it sleeps, what holds it, '
+        'or that it never does', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.holds['blur/svc-auth-backend'] = {
+        'sleep_at': DateTime.now()
+            .add(const Duration(minutes: 11, seconds: 30))
+            .millisecondsSinceEpoch,
+      };
+      h.host.idleSet['blur/media-tests'] = 'never';
+      await _pump(tester, h);
+      expect(find.text('Idle · sleeps in 12 min'), findsWidgets);
+      expect(find.text('Never sleeps'), findsWidgets);
+      // A sleeping agent has its own word and no countdown.
+      expect(find.text('sleeping'), findsWidgets);
+      await _end(tester);
+    });
+
+    testWidgets('a restart that waits for tasks says so on the row', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.holds['blur/svc-auth-backend'] = {
+        'bg': 1,
+        'cron': 1,
+        'restart_pending': 'plan',
+      };
+      await _pump(tester, h);
+      expect(
+        find.text('Idle · 2 running · applies after 2 tasks finish'),
+        findsWidgets,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('Sleep when idle… in the agent\'s menu sets its own time on the '
+        'host, and Same as the host takes it back', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      expect(find.text('SAME AS THE HOST'), findsOneWidget);
+      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NEVER').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, {'blur/media-tests': 'never'});
+      expect(
+        h.host.commands,
+        contains(
+          "${AgentCommands.program} idle --ws 'blur' --tab 'media-tests' --set 'never'",
+        ),
+      );
+      expect(find.text('Never sleeps'), findsWidgets);
+
+      // Open again: it shows what is set, and the host's follows on request.
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      expect(find.text('NEVER'), findsWidgets);
+      await tester.tap(find.text('NEVER').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAME AS THE HOST').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('Cancel in that dialog changes nothing', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('5 MIN').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CANCEL'));
+      await tester.pumpAndSettle();
+      expect(h.host.idleSet, isEmpty);
+      expect(h.host.commands.where((c) => c.contains(' idle --ws')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a host with no idle time is given this device\'s; one that '
+        'has one keeps it', (tester) async {
+      await agentDefaults.setIdle('30m');
+      final fresh = _Harness();
+      await _pump(tester, fresh);
+      expect(fresh.host.idleDefault, '30m');
+      await _end(tester);
+
+      final set = _Harness();
+      set.host.idleDefault = '1h';
+      await _pump(tester, set);
+      expect(set.host.idleDefault, '1h');
+      await _end(tester);
+    });
+
+    testWidgets('a change in Settings reaches the open host at once', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await agentDefaults.setIdle('5m');
+      await tester.pumpAndSettle();
+      expect(h.host.idleDefault, '5m');
+      await agentDefaults.setIdle('never');
+      await tester.pumpAndSettle();
+      expect(h.host.idleDefault, 'never');
+      await _end(tester);
+    });
+  });
+
   testWidgets('on This machine the rail and the top bar say so, and one agent '
       'is "1 agent"', (tester) async {
     final h = _Harness(
@@ -307,7 +441,7 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('Ctrl+T opens the New agent dialog, once, and not with Shift', (
+  testWidgets('Ctrl+T opens the launcher, once, and not with Shift', (
     tester,
   ) async {
     final h = _Harness();
@@ -317,12 +451,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
-    expect(find.byType(TuiDialog), findsNothing);
+    expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(find.byType(TuiDialog), findsOneWidget);
-    expect(find.text('Project'), findsOneWidget);
+    expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await _end(tester);
@@ -469,14 +603,17 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('agent-new')));
     await tester.pumpAndSettle();
-    expect(find.text('Project'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'docs');
-    await tester.tap(find.bySemanticsLabel('Add agent'));
+    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('launcher-field')),
+      'docs',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     // The first project of the list is the preselected one.
     final start = h.host.commands.lastWhere((c) => c.contains(' start '));
     expect(start, contains("--cwd '/srv/svc-auth'"));
-    expect(start, contains("--tab 'svc-auth-docs'"));
+    expect(start, contains("--tab 'svc-auth-agent-1'"));
     await _end(tester);
   });
 
@@ -639,6 +776,240 @@ void main() {
     await _end(tester);
   });
 
+  group('the wake hooks (#569)', () {
+    Future<void> opens(WidgetTester tester, _Harness h) async {
+      SharedPreferences.setMockInitialValues({});
+      await _pump(tester, h);
+      await tester.pumpAndSettle();
+    }
+
+    Future<String?> answer() => AgentWakeHooks.answer('box');
+
+    testWidgets('the first time Agent mode opens on a host it asks, and '
+        'Install adds the hooks and is remembered', (tester) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      expect(
+        find.textContaining('Add a hook to ~/.claude/settings.json'),
+        findsOneWidget,
+      );
+      expect(
+        h.host.commands.where((c) => c.endsWith('hook install')),
+        isEmpty,
+        reason: 'nothing is written before the answer',
+      );
+      await tester.tap(find.text('INSTALL'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isTrue);
+      expect(await answer(), 'installed');
+      // Opened again: not asked again.
+      await _end(tester);
+      final again = _Harness();
+      again.host.hooksInstalled = false;
+      await _pump(tester, again);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(again.host.hooksInstalled, isFalse);
+      await _end(tester);
+    });
+
+    testWidgets('Not now writes nothing and is not asked again', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      await tester.tap(find.text('NOT NOW'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isFalse);
+      expect(
+        h.host.commands.where((c) => c.contains(' hook install')),
+        isEmpty,
+      );
+      expect(await answer(), 'declined');
+      await _end(tester);
+    });
+
+    testWidgets('a host whose jeansh-agent has no hooks, or that has them '
+        'already, is not asked', (tester) async {
+      final none = _Harness(); // hooksInstalled stays null: unknown command
+      await opens(tester, none);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(await answer(), isNull);
+      await _end(tester);
+      final have = _Harness();
+      have.host.hooksInstalled = true;
+      await opens(tester, have);
+      expect(find.textContaining('Add a hook'), findsNothing);
+      expect(await answer(), 'installed');
+      await _end(tester);
+    });
+
+    testWidgets('the alarm button installs after Not now, and removes later', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      await opens(tester, h);
+      await tester.tap(find.text('NOT NOW'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add a hook'), findsOneWidget);
+      await tester.tap(find.text('INSTALL'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isTrue);
+      expect(await answer(), 'installed');
+      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Remove it?'), findsOneWidget);
+      await tester.tap(find.text('REMOVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.hooksInstalled, isFalse);
+      expect(await answer(), 'declined');
+      await _end(tester);
+    });
+
+    testWidgets('a settings.json that is not JSON is said, not forced', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.hooksInstalled = false;
+      h.host.hookInstallError =
+          'hook install: settings.json is not valid JSON: it was not touched';
+      await opens(tester, h);
+      await tester.tap(find.text('INSTALL'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('not valid JSON'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      expect(h.host.hooksInstalled, isFalse);
+      expect(await answer(), isNull, reason: 'asked again next time');
+      await _end(tester);
+    });
+  });
+
+  group('renaming an agent (#565)', () {
+    Future<void> doubleTap(WidgetTester tester, Finder f) async {
+      await tester.tap(f);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    String stored(_Harness h, String tab) {
+      final w = h.host.files['blur'] as Map<String, dynamic>;
+      for (final p in w['projects'] as List) {
+        for (final t in (p as Map)['tabs'] as List) {
+          if ((t as Map)['id'] == tab) return t['name'] as String;
+        }
+      }
+      return '';
+    }
+
+    testWidgets('Rename… in the tab\'s menu asks for a name and keeps it on '
+        'the host', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Flaky suite');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(find.text('media · Flaky suite'), findsOneWidget);
+      expect(stored(h, 'media-tests'), 'Flaky suite');
+      await _end(tester);
+    });
+
+    testWidgets('a double-click edits the name in place; Enter saves', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await doubleTap(tester, _tab('media-tests'));
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      expect(field, findsOneWidget);
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'tests',
+        reason: 'it starts from the name, not the project · name label',
+      );
+      await tester.enterText(field, 'Flaky suite');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(find.text('media · Flaky suite'), findsOneWidget);
+      expect(stored(h, 'media-tests'), 'Flaky suite');
+      await _end(tester);
+    });
+
+    testWidgets('Escape cancels the in-place edit and an empty name does too', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      await doubleTap(tester, _tab('media-tests'));
+      await tester.enterText(field, 'Something else');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(stored(h, 'media-tests'), 'tests');
+      expect(find.text('media · tests'), findsOneWidget);
+
+      await doubleTap(tester, _tab('media-tests'));
+      await tester.enterText(field, '   ');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(stored(h, 'media-tests'), 'tests');
+      expect(find.text('media · tests'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the side list renames too: a double-click on the row', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      unawaited(tabPosition.choose(TabPosition.left));
+      await tester.pumpAndSettle();
+      await doubleTap(tester, _tab('media-tests'));
+      final field = find.byKey(const ValueKey('agent-rename-field'));
+      expect(field, findsOneWidget);
+      await tester.enterText(field, 'Side name');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Side name');
+      unawaited(tabPosition.choose(TabPosition.top));
+      await tester.pumpAndSettle();
+      await _end(tester);
+    });
+
+    testWidgets('Reset to automatic name takes a renamed agent back to '
+        'Agent N, to be titled by its first prompt', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Mine');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Mine');
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset to automatic name'));
+      await tester.pumpAndSettle();
+      expect(stored(h, 'media-tests'), 'Agent 1');
+      expect(find.text('media · Agent 1'), findsOneWidget);
+      await _end(tester);
+    });
+  });
+
   testWidgets('the window follows the app\'s Tab position live: left puts the '
       'agents in the rail under the workspaces with + last, right too, top '
       'puts them back', (tester) async {
@@ -763,50 +1134,57 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the palette offers Import Claude sessions… once "import" is typed, '
-        'and it opens the import dialog (#538)', (tester) async {
-      final h = _Harness();
-      h.host.importGroups = [
-        {
-          'cwd': '/srv/x',
-          'sessions': [
-            {
-              'id': '',
-              'sessionId': 'dddddddd-0000-4000-8000-000000000004',
-              'name': 'old work',
-              'startedAt': 1700000000000,
-              'state': 'done',
-              'live': false,
-              'busy': false,
-            },
-          ],
-        },
-      ];
-      await _pump(tester, h);
-      await palette(tester);
-      // Nothing typed: the agents only, so Enter still opens the first.
-      expect(find.byKey(const ValueKey('palette-import')), findsNothing);
-      await tester.enterText(
-        find.byKey(const ValueKey('palette-field')),
-        'import',
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('palette-import')));
-      await tester.pumpAndSettle();
-      expect(find.text('old work'), findsOneWidget);
-      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
-      await _end(tester);
-    });
+    testWidgets(
+      'the palette offers Import Claude sessions… once "import" is typed, '
+      'and it opens the launcher on the sessions (#538)',
+      (tester) async {
+        final h = _Harness();
+        h.host.importGroups = [
+          {
+            'cwd': '/srv/x',
+            'sessions': [
+              {
+                'id': '',
+                'sessionId': 'dddddddd-0000-4000-8000-000000000004',
+                'name': 'old work',
+                'startedAt': 1700000000000,
+                'state': 'done',
+                'live': false,
+                'busy': false,
+              },
+            ],
+          },
+        ];
+        await _pump(tester, h);
+        await palette(tester);
+        // Nothing typed: the agents only, so Enter still opens the first.
+        expect(find.byKey(const ValueKey('palette-import')), findsNothing);
+        await tester.enterText(
+          find.byKey(const ValueKey('palette-field')),
+          'import',
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const ValueKey('palette-import')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('palette-import')));
+        await tester.pumpAndSettle();
+        expect(find.text('old work'), findsOneWidget);
+        expect(find.text('Import & resume'), findsOneWidget);
+        await _end(tester);
+      },
+    );
 
     testWidgets('the rail has an Import Claude sessions… button that opens '
-        'the same dialog (#538)', (tester) async {
+        'the launcher on the sessions (#538)', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
       await tester.tap(find.byKey(const ValueKey('import-sessions')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('import-filter')), findsNothing);
-      expect(find.textContaining('no sessions'), findsOneWidget);
+      expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
+      // No sessions, but the way to the several-at-once import stays.
+      expect(find.text('Import several sessions…'), findsOneWidget);
+      await tester.tap(find.text('Import several sessions…'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
       await _end(tester);
     });
 
@@ -951,8 +1329,11 @@ void main() {
     Future<void> add(WidgetTester tester, String name) async {
       await tester.tap(find.byKey(const ValueKey('agent-new')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, name);
-      await tester.tap(find.bySemanticsLabel('Add agent'));
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        name,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     }
 
     testWidgets('is started and attached once, though the add and the '
@@ -968,14 +1349,14 @@ void main() {
       }
       await tester.pumpAndSettle();
       final starts = h.host.commands.where(
-        (c) => c.contains(' start ') && c.contains("--tab 'media-second'"),
+        (c) => c.contains(' start ') && c.contains("--tab 'media-agent-1'"),
       );
       expect(starts, hasLength(1));
       expect(
-        h.chats.keys.where((k) => k.endsWith('media-second')),
+        h.chats.keys.where((k) => k.endsWith('media-agent-1')),
         hasLength(1),
       );
-      expect(find.text('VIEW media/second'), findsOneWidget);
+      expect(find.text('VIEW media/Agent 1'), findsOneWidget);
       // The agent's session was saved once.
       expect(h.host.files['blur'].toString(), contains('sess-'));
       await _end(tester);

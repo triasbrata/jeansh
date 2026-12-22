@@ -135,19 +135,38 @@ Subsystem sftp ${_sftpServer()}
       s.dispose();
     }
     sessions.clear();
-    // The agents this test started, by the pids they wrote down.
+    // The agents this test started, by the pids they wrote down: asked to
+    // end, waited for, and ended for good when they do not, so that nothing is
+    // still writing into the folder when it is deleted.
+    final pids = <int>{};
     final agents = Directory('$home/.local/state/jeansh/agents');
     if (agents.existsSync()) {
       for (final f in agents.listSync(recursive: true)) {
         if (f is File && f.path.endsWith('/pid')) {
           for (final pid in f.readAsStringSync().split(RegExp(r'\s+'))) {
-            if (int.tryParse(pid) != null) {
-              Process.killPid(int.parse(pid));
-            }
+            final n = int.tryParse(pid);
+            if (n != null && n > 1) pids.add(n);
           }
         }
       }
     }
+    bool alive(int pid) =>
+        Process.runSync('kill', ['-0', '$pid']).exitCode == 0;
+    for (final pid in pids) {
+      Process.killPid(pid);
+    }
+    Future<void> untilGone(Duration within) async {
+      final end = DateTime.now().add(within);
+      while (pids.any(alive) && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+
+    await untilGone(const Duration(seconds: 5));
+    for (final pid in pids.where(alive)) {
+      Process.killPid(pid, ProcessSignal.sigkill);
+    }
+    await untilGone(const Duration(seconds: 5));
     // The tmux server this test's terminals made, on its own socket.
     Process.runSync(
       'tmux',
@@ -159,7 +178,17 @@ Subsystem sftp ${_sftpServer()}
     );
     server.kill();
     await server.exitCode;
-    dir.deleteSync(recursive: true);
+    // Whatever was still being written when the folder was listed: tried
+    // again a few times.
+    for (var i = 0; ; i++) {
+      try {
+        dir.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        if (i >= 10) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
   });
 
   /// One more device: its own connection to the host.

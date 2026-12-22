@@ -20,7 +20,11 @@ import '../system_fonts.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
+import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
+import '../agent/agent_idle.dart' show idleChoices;
+import 'agent/agent_defaults.dart';
 import 'bug_report.dart';
+import 'composer_chips.dart' show composerModes, confirmBypass;
 import 'key_bar.dart';
 import 'settings_index.dart';
 import 'termul/tui_side_list.dart';
@@ -939,6 +943,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'git' => const _GitSection(),
     'database' => const _DatabaseSection(),
     'chat' => const _ChatSection(),
+    'agents' => const _NewAgentsSection(),
     'local' => const _LocalShellSection(),
     'notifications' => _NotificationsSection(widget.notifyKeys),
     'security' => const _SecuritySection(),
@@ -2958,6 +2963,88 @@ class _ChatSection extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+/// Settings › Agents: what the launcher's new agent starts with.
+class _NewAgentsSection extends StatelessWidget {
+  const _NewAgentsSection();
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: agentDefaults,
+    builder: (context, d, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingAnchor(
+          id: 'agents.model',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Default model'),
+              TuiSelect<String>(
+                options: [
+                  for (final m in ChatModel.choices) (m.alias, m.label),
+                ],
+                value: d.model,
+                onChanged: agentDefaults.setModel,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SettingAnchor(
+          id: 'agents.permission',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Default permission mode'),
+              TuiSelect<String>(
+                options: [for (final m in composerModes) (m.flag, m.label)],
+                value: d.permission,
+                onChanged: (v) async {
+                  if (v == ChatPermission.bypass.flag &&
+                      !await confirmBypass(context, restarts: false)) {
+                    return;
+                  }
+                  await agentDefaults.setPermission(v);
+                },
+              ),
+              const _Note(
+                'The launcher starts a new agent with these. Its chips change '
+                'them for one agent only.',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SettingAnchor(
+          id: 'agents.idle',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Sleep when idle for'),
+              ValueListenableBuilder<String>(
+                valueListenable: agentDefaults.idle,
+                builder: (context, idle, _) => TuiSelect<String>(
+                  options: [for (final c in idleChoices) (c.value, c.label)],
+                  value: idle,
+                  onChanged: agentDefaults.setIdle,
+                ),
+              ),
+              const _Note(
+                'An agent that has done nothing for this long is put away to '
+                'free the host, and wakes on the next message. Never keeps it '
+                'running. It never sleeps in the middle of a turn, with a '
+                'permission question waiting, with background tasks running '
+                'or with a scheduled job. Each agent can have its own, from '
+                'its menu.',
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
   );
 }
 

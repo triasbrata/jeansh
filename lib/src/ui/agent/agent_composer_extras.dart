@@ -34,6 +34,10 @@ class ComposerAttachment {
   String? localPath;
   String? remotePath;
 
+  /// A picture's number in the message being written, as its `[image1]`
+  /// says; the pictures go to Claude in this order.
+  int number = 0;
+
   /// The `@path` the file is named by in the text; null while it goes up.
   String? mention;
   bool uploading;

@@ -9,8 +9,12 @@ import '../chat/claude_chat.dart';
 import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
+import 'agent_background.dart';
+import 'agent_peers.dart';
+import 'agent_schedules.dart';
 import 'agent_cli.dart';
 import 'agent_login.dart';
+import 'agent_permission_rules.dart';
 import 'message_time.dart';
 
 /// Where an Agent mode tab's attach stands.
@@ -35,7 +39,11 @@ typedef AgentOpen = Future<CommandChannel> Function(String command);
 /// not resume it here, so the tab shows its conversation, read only, and says
 /// so, until it finishes or the person chooses what to do.
 class BackgroundHold {
-  const BackgroundHold({required this.session, this.id = '', this.busy = false});
+  const BackgroundHold({
+    required this.session,
+    this.id = '',
+    this.busy = false,
+  });
   final String session;
 
   /// What `claude stop` takes; empty for a session in a terminal.
@@ -46,6 +54,25 @@ class BackgroundHold {
 /// What `claude agents`' transcript holds of a session, read when the relay no
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
+
+/// The last lines of a background task's output, by session and task id.
+typedef AgentTaskTail = Future<String> Function(String session, String task);
+
+/// The lines of a session's sub-agent listing (the shape [SubAgent.allIn]
+/// reads), and of one sub-agent's transcript by its file name.
+typedef AgentSubAgents = Future<List<String>> Function(String session);
+typedef AgentSubAgentLines = Future<List<String>> Function(
+  String session,
+  String file,
+);
+
+class _Grant {
+  _Grant(this.scope, this.at, this.rules);
+
+  final AllowScope scope;
+  final DateTime at;
+  final List<PermissionRule> rules;
+}
 
 /// One agent tab's conversation: the events `jeansh-agent attach` prints,
 /// made into the same entries Chat mode draws.
@@ -61,6 +88,9 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.taskTail,
+    this.subAgents,
+    this.subAgentLines,
     this.sessionId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
@@ -89,6 +119,13 @@ class AgentChat extends ChangeNotifier {
   /// "answered on …".
   final String device;
   final AgentHistory? history;
+
+  /// What reads, from the host, what the event stream does not carry: a
+  /// background task's last output lines, and a sub-agent's transcript after
+  /// a gap in the relay's log.
+  final AgentTaskTail? taskTail;
+  final AgentSubAgents? subAgents;
+  final AgentSubAgentLines? subAgentLines;
 
   /// The Claude session, for [history].
   String? sessionId;
@@ -139,6 +176,245 @@ class AgentChat extends ChangeNotifier {
   Timer? _retry;
 
   final Map<String, ChatToolRun> _tools = {};
+
+  // ---- who this agent talks with ---------------------------------------------
+
+  List<AgentPeer> _peers = const [];
+
+  /// The sessions that messaged this agent or that it messaged, newest first,
+  /// as its relay last said them (an event, and a banner to a device that
+  /// attaches late).
+  List<AgentPeer> get peers => _peers;
+
+  // ---- scheduled jobs ---------------------------------------------------------
+
+  AgentSchedules _schedules = AgentSchedules.empty;
+
+  /// The agent's scheduled jobs, their runs and their history, as its relay
+  /// last said them (an event, and a banner to a device that attaches late).
+  AgentSchedules get schedules => _schedules;
+
+  final Set<String> _cancelling = {};
+
+  /// Whether a cancel of job [id] was asked for and has not been seen yet.
+  bool isCancelling(String id) => _cancelling.contains(id);
+
+  /// Asks the agent to cancel a scheduled job. Only claude can (CronDelete,
+  /// no control request does it), so this is a message: it wakes a sleeping
+  /// agent and uses one turn. The job shows as cancelling until the relay
+  /// reports it gone. False when it cannot be sent, or the job is not live.
+  bool cancelSchedule(String id) {
+    final j = _schedules.byId(id);
+    if (j == null || !j.active || _cancelling.contains(id)) return false;
+    if (!send(cancelScheduleMessage(id))) return false;
+    _cancelling.add(id);
+    notifyListeners();
+    return true;
+  }
+
+  /// The first thing said at or after the relay event [seq]: the turn a run
+  /// of a scheduled job began, which a conversation jumps to. Null when the
+  /// events are not on show (older than this device has read).
+  ChatEntry? turnOfSeq(int seq) {
+    for (final e in _entries) {
+      final id = _ids[e];
+      if (id == null || !id.startsWith('s:')) continue;
+      final at = int.tryParse(id.split(':')[1]);
+      if (at != null && at >= seq) return e;
+    }
+    return null;
+  }
+
+  // ---- background work ------------------------------------------------------
+
+  final BackgroundTasks _bg = BackgroundTasks();
+  final Map<String, SubAgentRun> _subRuns = {};
+
+  /// The task each "finished" row of the conversation stands for, and the
+  /// tasks that already have one.
+  final Map<ChatEntry, BackgroundTask> _noteTasks = {};
+  final Set<String> _noticed = {};
+  final Map<String, String> _stopAsks = {};
+
+  /// Every background task this conversation started, oldest first: shells,
+  /// monitors and sub-agents, running or ended.
+  List<BackgroundTask> get backgroundTasks => _bg.all;
+  List<BackgroundTask> get runningBackground => _bg.running;
+
+  /// How many of its own tasks run: what "Idle · N running" counts.
+  int get backgroundRunning => _bg.runningCount;
+
+  /// How many sub-agents run, however deep: the sidebar's count.
+  int get subAgentsRunning => _bg.runningSubAgents;
+
+  /// "Working", "Idle · 2 running" or "Idle": an agent whose turn is over
+  /// but whose tasks go on is neither done nor stuck.
+  String get activityLabel {
+    final n = _bg.runningCount;
+    if (_working) return n > 0 ? 'Working · $n running' : 'Working';
+    return n > 0 ? 'Idle · $n running' : 'Idle';
+  }
+
+  /// The task a "finished" row of the conversation stands for.
+  BackgroundTask? taskOfNote(ChatEntry entry) => _noteTasks[entry];
+
+  /// The sub-agent started by the Agent or Task call [toolUseId], with its own
+  /// conversation, or null for any other call.
+  SubAgentRun? subAgentRun(String toolUseId) => _subRuns[toolUseId];
+
+  /// The sub-agents the call [toolUseId] started, in order: the nested ones
+  /// of a sub-agent. Null asks for the conversation's own.
+  List<SubAgentRun> subAgentsOf(String? toolUseId) => [
+    for (final r in _subRuns.values)
+      if (r.parentToolUseId == toolUseId && (r.call != null || r.task != null))
+        r,
+  ];
+
+  SubAgentRun _subRun(String toolUseId) => _subRuns.putIfAbsent(
+    toolUseId,
+    () => SubAgentRun(
+      toolUseId,
+      taskOf: () => _bg.byToolUse(toolUseId),
+      onAgentCall: (call) => _registerCall(call, parent: toolUseId),
+    ),
+  );
+
+  void _registerCall(ChatToolRun call, {String? parent}) {
+    final run = _subRun(call.id)
+      ..call = call
+      ..parentToolUseId = parent;
+    if (parent != null) {
+      final up = _subRun(parent);
+      if (!up.children.contains(call.id)) up.children.add(run.toolUseId);
+    }
+  }
+
+  /// A background task's output as it is written: the last [lines] lines,
+  /// then each new one, ending when the task does (the helper asks this
+  /// agent's relay). Cancel the subscription to stop reading. Null when the
+  /// session or the task id is not one the helper takes.
+  Stream<String>? followTask(String taskId, {int lines = 20}) {
+    final session = sessionId;
+    if (session == null ||
+        !RegExp(r'^[0-9A-Za-z_-]{1,64}$').hasMatch(taskId) ||
+        !RegExp(r'^[0-9A-Za-z-]{8,64}$').hasMatch(session)) {
+      return null;
+    }
+    return followCommand(
+      open,
+      AgentCommands.taskFollow(ws, tab, session, taskId, lines: lines),
+    );
+  }
+
+  /// Reads the last lines of a task's output from the host into
+  /// [BackgroundTask.tail]: for a Background panel that is open, now and then.
+  /// False when it cannot be read (no helper, no session, no such task).
+  Future<bool> refreshTaskOutput(String taskId) async {
+    final session = sessionId;
+    final read = taskTail;
+    final task = _bg.byId(taskId);
+    if (read == null ||
+        session == null ||
+        task == null ||
+        !RegExp(r'^[0-9A-Za-z_-]{1,64}$').hasMatch(taskId)) {
+      return false;
+    }
+    final String out;
+    try {
+      out = await read(session, taskId);
+    } catch (_) {
+      return false;
+    }
+    if (_disposed) return false;
+    task.tail = [for (final l in const LineSplitter().convert(out)) _clean(l)];
+    task.tailAt = DateTime.now();
+    notifyListeners();
+    return true;
+  }
+
+  final Set<String> _loadingSubs = {};
+
+  /// Reads a sub-agent's own transcript from the host and makes it the run's
+  /// conversation, for what the relay's log no longer holds (after a gap, or
+  /// on a device that came late): the files are found by the Agent call's id,
+  /// as Chat mode finds them. Never replaces more with less: what the live
+  /// events already gave stays when it is the longer. True when the
+  /// transcript was taken.
+  Future<bool> loadSubAgentHistory(String toolUseId) async {
+    final session = sessionId;
+    final list = subAgents;
+    final lines = subAgentLines;
+    if (list == null ||
+        lines == null ||
+        session == null ||
+        !SubAgent.shape.hasMatch(toolUseId) ||
+        !_loadingSubs.add(toolUseId)) {
+      return false;
+    }
+    try {
+      final found = SubAgent.allIn((await list(session)).join('\n'))
+          .where((a) => a.toolUseId == toolUseId)
+          .firstOrNull;
+      if (found == null) return false;
+      final read = await lines(session, found.file);
+      if (_disposed) return false;
+      final fresh = SubAgentRun(
+        toolUseId,
+        onAgentCall: (call) => _registerCall(call, parent: toolUseId),
+      );
+      for (final line in read) {
+        final t = line.trim();
+        if (!t.startsWith('{')) continue;
+        try {
+          final v = jsonDecode(t);
+          if (v is Map<String, dynamic> &&
+              (v['type'] == 'user' || v['type'] == 'assistant')) {
+            fresh.apply(v);
+          }
+        } on FormatException {
+          // A piece of a line.
+        }
+      }
+      final run = _subRun(toolUseId);
+      if (fresh.entries.length < run.entries.length) return false;
+      run.entries
+        ..clear()
+        ..addAll(fresh.entries);
+      run.tools
+        ..clear()
+        ..addAll(fresh.tools);
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _loadingSubs.remove(toolUseId);
+    }
+  }
+
+  /// Stops a running background task through the control channel Claude Code
+  /// answers (`stop_task`). A task that has ended, or none by that id, is
+  /// left alone: false, and nothing is sent. Claude says when it is stopped
+  /// (the task's `stopped` status and its notification), on every device.
+  bool stopBackground(String taskId) {
+    final t = _bg.byId(taskId);
+    if (t == null || !t.running) return false;
+    final id = 'jeansh-$device-stop-${++_changeCount}';
+    _stopAsks[id] = taskId;
+    final sent = _write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {'subtype': 'stop_task', 'task_id': taskId},
+    });
+    if (!sent) {
+      _stopAsks.remove(id);
+      return false;
+    }
+    t.stopping = true;
+    notifyListeners();
+    return true;
+  }
+
   final Map<String, ChatPermissionRequest> _permissions = {};
   final Map<String, ChatAsk> _asks = {};
   final Map<ChatAsk, String> _askHints = {};
@@ -148,6 +424,23 @@ class AgentChat extends ChangeNotifier {
   final Map<ChatEntry, String> _uuids = {};
 
   /// The entry made from the message [uuid], if it is on show.
+  /// A name for each entry that stays the same when the conversation is read
+  /// again: its transcript uuid where it has one, else the relay's sequence
+  /// number of the event that made it and its place among that event's.
+  final Map<ChatEntry, String> _ids = {};
+
+  String? idOf(ChatEntry e) {
+    final u = _uuids[e];
+    return u != null ? 'u:$u' : _ids[e];
+  }
+
+  ChatEntry? entryOfId(String id) {
+    for (final e in _entries) {
+      if (idOf(e) == id) return e;
+    }
+    return null;
+  }
+
   ChatEntry? entryOfUuid(String uuid) {
     for (final e in _entries) {
       if (_uuids[e] == uuid) return e;
@@ -332,6 +625,20 @@ class AgentChat extends ChangeNotifier {
   /// The model alias and the effort a device last changed, as the relay
   /// announced them (`settings_changed`), for every device. The mode is
   /// [permission]; Claude's own `system`/`status` carries it too.
+  /// Set while a restart for a new mode waits for tasks to finish: "applies
+  /// after 2 tasks finish".
+  String? get restartWaiting => _restartWaiting;
+  String? _restartWaiting;
+
+  static String _modeWord(Object? mode) => switch (mode) {
+    'bypassPermissions' => 'Bypass',
+    'acceptEdits' => 'Accept edits',
+    'plan' => 'Plan',
+    'auto' => 'Auto',
+    'default' => 'Manual',
+    _ => 'the new mode',
+  };
+
   String? get modelAlias => _modelAlias;
   String? _modelAlias;
   String? get effort => _effort;
@@ -415,31 +722,110 @@ class AgentChat extends ChangeNotifier {
     },
   });
 
-  /// Allow: exactly once, with the call's own input.
-  bool allow(ChatPermissionRequest request) {
+  /// The rules an Allow with [AllowScope.session] or [AllowScope.project]
+  /// would add for [request]: Claude's own suggestions when it made any, else
+  /// the narrowest rule for the call. What the card shows before it is added.
+  List<PermissionRule> rulesForRequest(ChatPermissionRequest request) =>
+      rulesOf(request.suggestions, narrowestRule(request.tool, request.input));
+
+  /// Allow: this call, with its own input. With a [scope] other than
+  /// [AllowScope.once] the answer also carries `updatedPermissions`, which has
+  /// Claude add the allow rules for this agent or for the project.
+  bool allow(
+    ChatPermissionRequest request, {
+    AllowScope scope = AllowScope.once,
+    List<PermissionRule>? rules,
+  }) {
     if (!request.pending) return false;
+    final updates = updatesFor(rules ?? rulesForRequest(request), scope);
     final sent = _respond(request.requestId, {
       'behavior': 'allow',
       'updatedInput': request.input,
+      'updatedPermissions': ?updates,
     });
     if (!sent) return false;
     request.state = PermissionState.allowed;
+    request.scopeNote = scope == AllowScope.once ? null : scope.label;
     notifyListeners();
     return true;
+  }
+
+  // ---- allow and retry -------------------------------------------------------
+
+  /// Allows given to a refused call, each waiting for the call to be asked
+  /// about again, by [callKey]: the retry's request is answered when it comes,
+  /// once, and the entry goes with it.
+  final Map<String, _Grant> _grants = {};
+  static const _grantLife = Duration(minutes: 10);
+
+  /// The card that asked for [run]'s call in this tab, whose suggestions
+  /// Claude made, if it still is in memory.
+  ChatPermissionRequest? _cardOf(ChatToolRun run) {
+    for (final p in _permissions.values) {
+      if (p.toolUseId == run.id) return p;
+    }
+    return null;
+  }
+
+  /// The rules "This agent" and "Always in this project" would add for a
+  /// refused call, shown before they are.
+  List<PermissionRule> rulesForRun(ChatToolRun run) => rulesOf(
+    _cardOf(run)?.suggestions ?? const [],
+    narrowestRule(run.name, run.input),
+  );
+
+  /// "Allow and retry": tells the agent the user now allows [run]'s call and
+  /// to try it again, and answers that retry's permission request with Allow
+  /// when it arrives, with the rule added for [scope]. False when the call
+  /// was not refused or there is no live attach.
+  bool retryDenied(ChatToolRun run, AllowScope scope) {
+    if (!run.denied) return false;
+    final key = callKey(run.name, run.input);
+    final before = _grants[key];
+    _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
+    final what = _shown(run);
+    final tail = switch (scope) {
+      AllowScope.once => 'once',
+      AllowScope.session => 'for this agent',
+      AllowScope.project => 'always in this project',
+    };
+    if (!send('The user now allows `$what` $tail — please retry it.')) {
+      if (before == null) {
+        _grants.remove(key);
+      } else {
+        _grants[key] = before;
+      }
+      return false;
+    }
+    appLog.add('agent chat $tab: allow and retry, ${scope.name}');
+    return true;
+  }
+
+  /// `Bash(go test)` for a call: the tool and the one line it is about.
+  String _shown(ChatToolRun run) {
+    var summary = run.summary.replaceAll('`', "'");
+    if (summary.length > 200) summary = '${summary.substring(0, 200)}…';
+    return summary.isEmpty ? run.name : '${run.name}($summary)';
   }
 
   /// Deny: exactly once, with a message Claude reads.
   bool deny(ChatPermissionRequest request, {String? message}) {
     if (!request.pending) return false;
+    final callId = request.toolUseId;
     final sent = _respond(request.requestId, {
       'behavior': 'deny',
       'message': message ?? 'The user denied this.',
     });
     if (!sent) return false;
     request.state = PermissionState.denied;
+    if (callId != null) _deniedCalls.add(callId);
     notifyListeners();
     return true;
   }
+
+  /// Calls this device denied on their cards: their failed result is a
+  /// refusal whatever words Claude gives it.
+  final Set<String> _deniedCalls = {};
 
   /// Answers an AskUserQuestion with [answers] by question text. False when it
   /// cannot be answered now.
@@ -514,6 +900,9 @@ class AgentChat extends ChangeNotifier {
       _content(ev);
     }
     _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
+    for (var i = before; i < _entries.length; i++) {
+      _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
+    }
     notifyListeners();
   }
 
@@ -552,7 +941,19 @@ class AgentChat extends ChangeNotifier {
           fromRelay: true,
         );
         _working = true;
+      case 'peers':
+        _peers = AgentPeer.parseList(ev['peers']);
+      case 'schedules':
+        _schedules = AgentSchedules.parse(ev);
+        // A job that is no longer live is no longer being cancelled.
+        _cancelling.removeWhere((id) => _schedules.byId(id)?.active != true);
+      case 'background':
+        // What runs now, said to a device whose replay began after the task
+        // did: it wins over whatever the replay made of it.
+        _bg.replaceRunning(ev['tasks']);
       case 'started':
+        // A new process: none of the old one's tasks run.
+        _bg.endAll();
         // The log begins with a session that was resumed: it was made
         // elsewhere (imported), so what was said before is in the transcript
         // and not here.
@@ -599,6 +1000,8 @@ class AgentChat extends ChangeNotifier {
       case 'exited':
         _working = false;
         _sleep = null;
+        _restartWaiting = null;
+        _bg.endAll();
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
@@ -621,8 +1024,24 @@ class AgentChat extends ChangeNotifier {
         if (model is String) _modelAlias = model;
         final level = ev['effort'];
         if (level is String) _effort = level;
+      case 'restart_deferred':
+        // A restart for a new mode waits for background tasks or scheduled
+        // jobs to finish, and applies by itself.
+        final n =
+            (ev['tasks'] is int ? ev['tasks'] as int : 0) +
+            (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
+        final text = 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
+        if (_restartWaiting != text) {
+          _entries.add(
+            ChatNotice(
+              'The restart to ${_modeWord(ev['permission_mode'])} '
+              '$text.',
+            ),
+          );
+        }
+        _restartWaiting = text;
       case 'restarted':
-        break;
+        _restartWaiting = null;
     }
   }
 
@@ -723,6 +1142,7 @@ class AgentChat extends ChangeNotifier {
     final savedTools = Map.of(_tools);
     _entries.clear();
     _tools.clear();
+    _noticed.clear();
     String? model;
     for (final line in lines) {
       final t = line.trim();
@@ -769,6 +1189,20 @@ class AgentChat extends ChangeNotifier {
     bool direct = false,
     bool transcript = false,
   }) {
+    // Seen once, as it arrives, whatever the replay after a gap keeps: a
+    // sub-agent's own events, which no transcript of the conversation holds,
+    // and the state of the background tasks.
+    if (!direct && !transcript && !fromRelay) {
+      final parent = ev['parent_tool_use_id'];
+      final type = ev['type'];
+      if (parent is String &&
+          parent.isNotEmpty &&
+          (type == 'assistant' || type == 'user')) {
+        _subRun(parent).apply(ev);
+        return;
+      }
+      if (type == 'system') _bg.apply(ev);
+    }
     // After a gap: the replay's content is not kept, the transcript has it;
     // what comes after `live` waits for the transcript to arrive.
     if (_gapped && !direct && !fromRelay) {
@@ -842,6 +1276,26 @@ class AgentChat extends ChangeNotifier {
         // Claude refusing a change a device asked for; a success is told by
         // the relay's settings_changed.
         final response = ev['response'];
+        final stopped = response is Map
+            ? _stopAsks.remove(response['request_id'])
+            : null;
+        if (stopped != null &&
+            response is Map &&
+            response['subtype'] != 'success') {
+          // Claude has no such task running: a stop that came too late.
+          // Said only when the task is, as far as is known, still running.
+          final t = _bg.byId(stopped);
+          if (t != null) t.stopping = false;
+          if (t != null && t.running) {
+            _entries.add(
+              ChatNotice(
+                'The task was not stopped: '
+                '${_clean('${response['error'] ?? 'refused'}')}',
+                failed: true,
+              ),
+            );
+          }
+        }
         final asked = response is Map
             ? _changeAsks.remove(response['request_id'])
             : null;
@@ -918,8 +1372,29 @@ class AgentChat extends ChangeNotifier {
         _assistant(ev);
       case 'user':
         _user(ev, fromRelay: fromRelay, transcript: transcript);
+      case 'system':
+        // Every turn opens with init, also one Claude starts by itself when a
+        // background task ends.
+        if (!transcript && ev['subtype'] == 'init') _working = true;
+        if (ev['subtype'] == 'task_notification') {
+          final id = ev['task_id'];
+          if (id is String) _note(_bg.byId(id));
+        }
       case 'result':
         _working = false;
+        // A turn another Claude session started by messaging this agent.
+        final origin = ev['origin'];
+        if (origin is Map && origin['kind'] == 'peer') {
+          final from = origin['name'];
+          _entries.add(
+            ChatNotice(
+              from is String && from.trim().isNotEmpty
+                  ? 'Answered a message from ${from.trim()}, another Claude '
+                        'session.'
+                  : 'Answered a message from another Claude session.',
+            ),
+          );
+        }
         if (ev['is_error'] == true && ev['subtype'] != 'success') {
           final r = ev['result'];
           if (r is String && r.isNotEmpty) {
@@ -970,8 +1445,47 @@ class AgentChat extends ChangeNotifier {
           final run = ChatToolRun(id: id, name: name, input: input);
           _tools[id] = run;
           _entries.add(run);
+          if (run.isSubAgentCall) _registerCall(run);
       }
     }
+  }
+
+  /// A small row for a background task that ended, once: Claude's own words
+  /// about it, with the task behind it for a card to draw.
+  void _note(BackgroundTask? task) {
+    if (task == null || task.running || task.ownedBySubagent) return;
+    if (!_noticed.add(task.taskId)) return;
+    final said = task.summary;
+    final what = task.description.isEmpty
+        ? 'A background task'
+        : task.description;
+    final text = switch (task.status) {
+      BgStatus.stopped => 'Stopped: $what',
+      BgStatus.failed =>
+        said != null && said.isNotEmpty ? _cut(said) : 'Failed: $what',
+      _ => said != null && said.isNotEmpty ? _cut(said) : 'Finished: $what',
+    };
+    final entry = ChatNotice(text, failed: task.status == BgStatus.failed);
+    _noteTasks[entry] = task;
+    _entries.add(entry);
+  }
+
+  static String _cut(String s) {
+    final one = s.replaceAll(RegExp(r'\s*\n\s*'), ' ');
+    return one.length > 300 ? '${one.substring(0, 300)}…' : one;
+  }
+
+  /// A `<task-notification>` a transcript keeps as a user line: the row
+  /// [_note] makes of the event, for the history a gap is read from.
+  bool _transcriptNotice(String text) {
+    final n = TaskNotificationText.parse(text);
+    if (n == null) return false;
+    final known = _bg.byId(n.taskId);
+    final task = known != null && !known.running
+        ? known
+        : _bg.apply(n.asEvent());
+    _note(task);
+    return true;
   }
 
   void _user(
@@ -984,6 +1498,7 @@ class AgentChat extends ChangeNotifier {
     final content = message['content'];
     if (content is String) {
       if (fromRelay || transcript) {
+        if (transcript && _transcriptNotice(content)) return;
         if (_localCommand(content)) return;
         if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
@@ -1022,6 +1537,7 @@ class AgentChat extends ChangeNotifier {
       switch (block['type']) {
         case 'text':
           final t = block['text'];
+          if (t is String && transcript && _transcriptNotice(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
           if (t is String && t.trim().isNotEmpty && mine) {
             _entries.add(
@@ -1042,6 +1558,9 @@ class AgentChat extends ChangeNotifier {
           if (run != null) {
             run.result = result;
             run.failed = block['is_error'] == true;
+            run.denied =
+                run.failed &&
+                (_deniedCalls.contains(id) || looksDenied(result));
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {
@@ -1096,19 +1615,7 @@ class AgentChat extends ChangeNotifier {
   static String _omittedNote(int n) =>
       '[${n == 1 ? 'a picture' : '$n pictures'} sent, not shown here]';
 
-  static String _resultText(Object? content) {
-    final text = switch (content) {
-      String s => s,
-      List l => [
-        for (final b in l)
-          if (b is Map && b['type'] == 'text' && b['text'] is String)
-            b['text'] as String,
-      ].join('\n'),
-      _ => '',
-    };
-    final clean = _clean(text);
-    return clean.length > 4000 ? '${clean.substring(0, 4000)}…' : clean;
-  }
+  static String _resultText(Object? content) => toolResultText(content);
 
   void _controlRequest(Map<String, dynamic> ev) {
     final id = ev['request_id'];
@@ -1144,9 +1651,21 @@ class AgentChat extends ChangeNotifier {
       tool: name.length > 64 ? name.substring(0, 64) : name,
       input: input,
       toolUseId: callId,
+      suggestions: allowSuggestions(request['permission_suggestions']),
     );
     _permissions[id] = card;
     _entries.add(card);
+    // The retry of a call the user allowed after it was refused: answered at
+    // once, as they chose, and only the one time.
+    _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);
+    final grant = _grants.remove(callKey(card.tool, card.input));
+    if (grant != null) {
+      allow(
+        card,
+        scope: grant.scope,
+        rules: card.suggestions.isEmpty ? grant.rules : null,
+      );
+    }
   }
 
   void _controlCancel(Object? id) {

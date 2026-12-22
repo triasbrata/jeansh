@@ -775,6 +775,44 @@ void main() {
       },
     );
 
+    test('an Agent mode window never says it', () async {
+      LiveSession.tmuxSessionLimit = () => 2;
+      final session = manager.create(
+        tmuxBox,
+        transport: (_, _) => sessions(15),
+        agentWindow: true,
+      );
+      await session.connect(secrets: _NoSecrets());
+      await Future<void>.delayed(Duration.zero);
+      expect(told, isEmpty);
+    });
+
+    test('the Agent mode window\'s own sessions (ade_*, jeansh-relay-*) do '
+        'not count, the user\'s do', () async {
+      LiveSession.tmuxSessionLimit = () => 2;
+      final host = _TmuxHost([
+        '0 1 1789000000 1789000100 ade_dev_dev_1',
+        '0 1 1789000000 1789000100 ade_dev_dev_2',
+        '0 1 1789000000 1789000100 jeansh-relay-dev-main',
+        '0 1 1789000000 1789000100 jeansh-relay-dev-two',
+        '0 1 1789000000 1789000100 work',
+        '0 1 1789000000 1789000100 logs',
+      ]);
+      await connect(host);
+      expect(told, isEmpty, reason: 'two of the user\'s are not over 2');
+      LiveSession.resetReminders();
+      await connect(
+        _TmuxHost([
+          '0 1 1789000000 1789000100 ade_dev_dev_1',
+          '0 1 1789000000 1789000100 jeansh-relay-dev-main',
+          '0 1 1789000000 1789000100 a',
+          '0 1 1789000000 1789000100 b',
+          '0 1 1789000000 1789000100 c',
+        ]),
+      );
+      expect(told, [('host-1', 3)]);
+    });
+
     test('at the limit, or under it, or with 0, says nothing', () async {
       LiveSession.tmuxSessionLimit = () => 3;
       await connect(sessions(3));

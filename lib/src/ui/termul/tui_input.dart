@@ -24,6 +24,7 @@ class TuiInput extends StatefulWidget {
     /// When true, blocks the OS soft keyboard (use with [TuiTerminalKeyboard]).
     this.useCustomKeyboard = false,
     this.onTap,
+    this.maxLines = 1,
   });
 
   final TextEditingController? controller;
@@ -36,6 +37,10 @@ class TuiInput extends StatefulWidget {
   final TextInputAction textInputAction;
   final bool useCustomKeyboard;
   final VoidCallback? onTap;
+
+  /// 1 keeps the one line that scrolls sideways; more makes the field wrap,
+  /// grow a line at a time up to this many, and scroll upwards inside past it.
+  final int maxLines;
 
   @override
   State<TuiInput> createState() => _TuiInputState();
@@ -87,6 +92,7 @@ class _TuiInputState extends State<TuiInput> {
           border: Border.all(color: focused ? p.accent : p.border),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TuiText(widget.prompt, tone: TuiTextTone.accent, bold: true),
             const SizedBox(width: 8),
@@ -98,7 +104,12 @@ class _TuiInputState extends State<TuiInput> {
                 // Hide OS keyboard when driving a custom terminal keyboard.
                 keyboardType: widget.useCustomKeyboard
                     ? TextInputType.none
-                    : (widget.keyboardType ?? TextInputType.text),
+                    : (widget.keyboardType ??
+                          (widget.maxLines > 1
+                              ? TextInputType.multiline
+                              : TextInputType.text)),
+                minLines: 1,
+                maxLines: widget.maxLines,
                 textInputAction: widget.textInputAction,
                 showCursor: true,
                 enableInteractiveSelection: true,

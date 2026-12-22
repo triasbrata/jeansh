@@ -865,6 +865,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     bool newSession = false,
     bool restoredFirst = false,
     AppWindow? window,
+    bool terminal = false,
   }) async {
     // The window it was asked in, or the one the user is in.
     window ??= _window;
@@ -907,7 +908,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
 
     // Agent mode hosts open in a window of their own, not as a tab.
-    if (host.agentMode) {
+    if (host.agentMode && !terminal) {
       await _openAgentWindow(window, host);
       return;
     }
@@ -943,6 +944,27 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// runner can open one. Where it cannot (a phone), the same page fills
   /// the screen, and its back goes to the host list. A window already open
   /// for the host is brought forward instead of opening a second.
+  /// The SSH terminal of an Agent mode host, from its window's top bar: a
+  /// tab of the tabs window, which is brought forward, where there are windows;
+  /// on a phone the agent page is left and the tab opens under it.
+  Future<void> _openTerminalOf(AppWindow from, HostProfile host) async {
+    if (_windowSet.multi) {
+      final target = _windowSet.windows
+          .where((w) => w.agentHost == null)
+          .firstOrNull;
+      if (target != null) {
+        await _windowSet.backend.activate(target.id);
+        await openHost(host.id, terminal: true, window: target);
+        return;
+      }
+    }
+    final context = from.navigator.currentContext;
+    if (context != null && context.mounted) {
+      await Navigator.of(context).maybePop();
+    }
+    await openHost(host.id, terminal: true, window: from);
+  }
+
   Future<void> _openAgentWindow(AppWindow from, HostProfile host) async {
     for (final open in _windowSet.windows) {
       if (open.agentHost?.id == host.id) {
@@ -963,6 +985,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           sessions: from.sessions,
           secrets: _secrets,
           transport: _agentTransport(host),
+          onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
           onClose: () => Navigator.of(page).maybePop(),
         ),
       ),
@@ -1225,6 +1248,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     sessions: window.sessions,
                     secrets: _secrets,
                     transport: _agentTransport(window.agentHost!),
+                    onOpenTerminal: () =>
+                        unawaited(_openTerminalOf(window, window.agentHost!)),
                     onClose: () => _windowSet.closeWindow(window),
                   )
                 : TabsShell(
@@ -1247,6 +1272,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     onOpenHost: (hostId) => openHost(
                       hostId,
                       newSession: true,
+                      restoredFirst: true,
+                      window: window,
+                    ),
+                    onOpenHostTerminal: (hostId) => openHost(
+                      hostId,
+                      terminal: true,
                       restoredFirst: true,
                       window: window,
                     ),

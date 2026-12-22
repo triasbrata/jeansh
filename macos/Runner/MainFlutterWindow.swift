@@ -295,6 +295,10 @@ final class TitleBar {
     case "drag":
       drag()
       result(nil)
+    case "titleDoubleClick":
+      doubleClick()
+      releaseInFlutter()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -318,8 +322,9 @@ final class TitleBar {
   }
 
   /// A press on the strip's empty space: the window follows the mouse, as it
-  /// does from a title bar, or for the second press of a double-click it does
-  /// what System Settings says a double-click on a title bar does.
+  /// does from a title bar. A double-click is told by the app, which sees the
+  /// two presses (`titleDoubleClick`): by the time this call arrives the press
+  /// is usually over, so AppKit's own click count was never to be had here.
   private func drag() {
     // The press the strip heard is AppKit's current event only while the
     // button is still held. A click already over has nothing to drag, and
@@ -329,11 +334,7 @@ final class TitleBar {
       event.type == .leftMouseDown || event.type == .leftMouseDragged,
       NSEvent.pressedMouseButtons & 1 != 0
     else { return }
-    if event.type == .leftMouseDown && event.clickCount == 2 {
-      doubleClick()
-    } else {
-      window.performDrag(with: event)
-    }
+    window.performDrag(with: event)
     releaseInFlutter()
   }
 
@@ -341,9 +342,14 @@ final class TitleBar {
   /// title bar to" is set: zoom when it was never set, as macOS does, and for
   /// Fill, which has no public call of its own.
   private func doubleClick() {
-    switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+    let defaults = UserDefaults.standard
+    // Read each time, so a change in System Settings applies at once. Older
+    // macOS had only a switch for minimising.
+    switch defaults.string(forKey: "AppleActionOnDoubleClick") {
     case "Minimize": window.miniaturize(nil)
     case "None": break
+    case nil where defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick"):
+      window.miniaturize(nil)
     default: window.zoom(nil)
     }
   }

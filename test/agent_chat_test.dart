@@ -391,6 +391,44 @@ void main() {
     });
   });
 
+  test(
+    'a turn another Claude session started says so, once, after it',
+    () async {
+      final (chat, a, _) = await _open();
+      a.ev(_text('peer: ping'));
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'peer: ping',
+        'origin': {'kind': 'peer', 'name': 'ann'},
+      });
+      await a.flush();
+      final notices = chat.entries.whereType<ChatNotice>().toList();
+      expect(notices, hasLength(1));
+      expect(notices.single.text, contains('message from ann'));
+      expect(notices.single.failed, isFalse);
+      expect(chat.entries.last, same(notices.single));
+      // A turn of the user's own, and one with no name, say what they are.
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'x',
+        'origin': {'kind': 'user'},
+      });
+      a.ev({
+        'type': 'result',
+        'subtype': 'success',
+        'result': 'y',
+        'origin': {'kind': 'peer'},
+      });
+      await a.flush();
+      final all = chat.entries.whereType<ChatNotice>().map((n) => n.text);
+      expect(all, hasLength(2));
+      expect(all.last, 'Answered a message from another Claude session.');
+      chat.dispose();
+    },
+  );
+
   test('sleeping, waking and started set the state a tab shows', () async {
     final (chat, a, _) = await _open();
     a.logged('sleeping');
@@ -649,6 +687,35 @@ void main() {
       reconnectDelay: const Duration(days: 1),
     );
     expect(chat.canChange, isFalse);
+    chat.dispose();
+  });
+  test('a restart that waits for tasks says so once, and is done when the '
+      'agent restarts', () async {
+    final (chat, attach, _) = await _open();
+    attach.logged('restart_deferred', {
+      'permission_mode': 'plan',
+      'tasks': 1,
+      'scheduled': 1,
+      'waiting_for': 'background tasks are running',
+    });
+    await attach.flush();
+    expect(chat.restartWaiting, 'applies after 2 tasks finish');
+    final notes = chat.entries.whereType<ChatNotice>().toList();
+    expect(
+      notes.single.text,
+      'The restart to Plan applies after 2 tasks finish.',
+    );
+    // The same again, as a device that attaches later is told: not twice.
+    attach.relay('restart_deferred', {
+      'permission_mode': 'plan',
+      'tasks': 1,
+      'scheduled': 1,
+    });
+    await attach.flush();
+    expect(chat.entries.whereType<ChatNotice>().length, 1);
+    attach.logged('restarted', {'permission_mode': 'plan'});
+    await attach.flush();
+    expect(chat.restartWaiting, isNull);
     chat.dispose();
   });
 }
