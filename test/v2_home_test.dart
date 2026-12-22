@@ -5,8 +5,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -347,8 +349,6 @@ Map<String, Object> _cached() => {
       'mine': {
         'ws': 'shop',
         'open': <String, String>{},
-        'default': <String, String>{},
-        'archived': <String, Object>{},
         'cache': [_workspace('shop')],
       },
     },
@@ -505,6 +505,8 @@ void main() {
 
     await _menu(tester, 'web', 'Set as default');
     expect(_under('web', 'default'), findsOneWidget);
+    expect(rig.box.agent.prefs['default_workspace'], 'shop');
+    expect(rig.box.agent.prefs['default'], {'shop': 'web'});
 
     await _menu(tester, 'web', 'Rename…');
     await tester.enterText(find.byType(TextField), 'Site');
@@ -531,7 +533,7 @@ void main() {
     // Started again: the default project is the one open, unless another
     // was.
     final kept = await _kept();
-    expect(kept['hosts']['mine']['default'], {'shop': 'web'});
+    expect(kept['hosts']['mine']['prefs']['default'], {'shop': 'web'});
     await rig.end(tester);
     final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
     expect(_under('Site', 'default'), findsOneWidget);
@@ -736,6 +738,100 @@ void main() {
     final rig = await _open(tester, prefs: {HomeStore.key: 'not json'});
     expect(_row('my box'), findsOneWidget);
     await rig.end(tester);
+  });
+
+  test('prefs of any odd shape read as far as they make sense', () {
+    final none = WorkspacePrefs.fromJson('no');
+    expect(none.defaultWorkspace, isNull);
+    expect(none.defaultProject, isEmpty);
+    final odd = WorkspacePrefs.fromJson({
+      'default_workspace': 3,
+      'default': {'a': 1, 'b': 'p'},
+      'archived': {
+        'a': 'x',
+        'b': ['q', 2],
+      },
+    });
+    expect(odd.defaultWorkspace, isNull);
+    expect(odd.toJson(), {
+      'default': {'b': 'p'},
+      'archived': {
+        'b': ['q'],
+      },
+    });
+    expect(
+      AgentCommands.wsPref('shop', WorkspaceChange.restore, "a'b"),
+      endsWith(r"""ws pref 'shop' restore 'a'\''b'"""),
+    );
+  });
+
+  group('what the host keeps for every device', () {
+    /// My box with two workspaces, `shop` first.
+    void two(_Rig rig) {
+      _shop(rig);
+      rig.box.agent.files['zoo'] = _workspace('zoo', projects: ['cage', 'pen']);
+    }
+
+    testWidgets("another device's default and archived projects show here", (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (rig) {
+          two(rig);
+          rig.box.agent.prefs.addAll({
+            'default_workspace': 'zoo',
+            'default': {'zoo': 'pen'},
+            'archived': {
+              'zoo': ['cage'],
+            },
+          });
+        },
+      );
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      expect(_row('zoo · my box'), findsOneWidget);
+      expect(_under('pen', 'default'), findsOneWidget);
+      expect(_row('cage'), findsNothing);
+      expect(_row('Archived (1)'), findsOneWidget);
+
+      // Read again with the rest: the other device changes its mind.
+      rig.box.agent.prefs['archived'] = <String, dynamic>{};
+      await rig.home.refresh();
+      await _settle(tester);
+      expect(_row('cage'), findsOneWidget);
+
+      // A workspace picked here stays, whatever the default.
+      rig.home.pickWorkspace('shop');
+      await _settle(tester);
+      expect(_row('shop · my box'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('an archive made while disconnected connects first', (
+      tester,
+    ) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      await _menu(tester, 'web', 'Archive project');
+      expect(rig.connects, ['mine']);
+      expect(rig.box.agent.prefs['archived'], {
+        'shop': ['web'],
+      });
+      expect(_row('web'), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host that cannot keep it says so, and nothing changes', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: _shop);
+      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      rig.box.refuses = true;
+      await _menu(tester, 'web', 'Set as default');
+      expect(find.textContaining('something unexpected'), findsOneWidget);
+      expect(_under('web', 'default'), findsNothing);
+      await rig.end(tester);
+      await tester.pump(const Duration(seconds: 6));
+    });
   });
 
   group('Files mode', () {
