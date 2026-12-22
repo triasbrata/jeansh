@@ -21,6 +21,7 @@ import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -158,6 +159,7 @@ Future<_Rig> _open(
         controller: rig.controller,
         onOpenHost: (id) async => rig.opened.add(id),
         home: rig.home,
+        onOpenFile: (_, _, {line, highlight}) {},
         onOpenAgent: (_, _) {},
         onDeleteProfile: (id) async {
           rig.deleted.add(id);
@@ -355,7 +357,7 @@ void main() {
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
 
     await _tap(tester, _named('Files'));
-    expect(find.text('Files is not in the sidebar yet.'), findsOneWidget);
+    expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
     expect(prefs.getBool(V2Shell.collapsedKey), isFalse);
   });
 
@@ -374,7 +376,7 @@ void main() {
     final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
     expect(rig.controller.searchFiles(), isTrue);
     await _settle(tester);
-    expect(find.text('Files is not in the sidebar yet.'), findsOneWidget);
+    expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
   });
 
   testWidgets('the palette narrows by every word, moves with the arrows and '
@@ -411,7 +413,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await _settle(tester);
-    expect(find.text('Files is not in the sidebar yet.'), findsOneWidget);
+    expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
   });
 
   testWidgets('the palette shows a tab, switches profile, adds a host and '

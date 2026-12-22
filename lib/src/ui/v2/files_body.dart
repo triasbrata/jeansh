@@ -1,0 +1,203 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../agent/workspace.dart';
+import '../../files/file_browser.dart';
+import '../../models/host_profile.dart';
+import '../../session/session_manager.dart';
+import 'files_mode.dart';
+import 'home_mode.dart';
+import 'home_store.dart';
+import 'sidebar_mode.dart';
+
+/// Opens a file of [host] in a tab: at a line, with a word marked there, for a
+/// search result.
+typedef OpenSidebarFile = void Function(
+  HostProfile host,
+  String path, {
+  int? line,
+  String? highlight,
+});
+
+/// The sidebar's Files mode on the host and workspace Home picks: the header,
+/// then [FilesMode] with a controller for each workspace, kept while the
+/// window is.
+class FilesModeBody extends SidebarModeBody {
+  FilesModeBody({
+    required this.store,
+    required this.sessions,
+    required this.noHosts,
+    required this.onAddHost,
+    required this.onOpenFile,
+  });
+
+  static const bodyKey = ValueKey('files-body');
+
+  final HomeStore store;
+  final SessionManager sessions;
+
+  /// Whether the profile showing has no host saved.
+  final bool Function() noHosts;
+  final VoidCallback onAddHost;
+  final OpenSidebarFile onOpenFile;
+
+  /// By `host/workspace`.
+  final Map<String, _Files> _files = {};
+
+  /// The last one built in, to connect from.
+  BuildContext? _context;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([store, sessions]),
+    builder: (context, _) {
+      _context = context;
+      final host = noHosts() ? null : store.host;
+      final workspace = store.workspace;
+      final files = host == null || workspace == null
+          ? null
+          : _of(host, workspace);
+      return Column(
+        key: bodyKey,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 8),
+          if (noHosts())
+            SidebarEmpty(
+              title: 'No workspace yet',
+              detail: 'Add a host, then create a workspace on it.',
+              action: 'Add host',
+              onPressed: onAddHost,
+            ),
+          if (host != null)
+            HostHeader(store: store, dropped: files?.controller.hostDropped),
+          if (host != null && files == null)
+            SidebarEmpty(
+              detail: 'A workspace holds projects, agents and terminals.',
+              action: 'Create a workspace',
+              onPressed: () =>
+                  unawaited(store.newWorkspace(context, onlyIfNone: true)),
+            ),
+          if (files != null) ...[
+            const SizedBox(height: 8),
+            Expanded(
+              child: FilesMode(
+                key: ObjectKey(files.controller),
+                controller: files.controller,
+                activePath: _shownPath(host!),
+                onOpenFile: (path, {line, highlight}) =>
+                    onOpenFile(host, path, line: line, highlight: highlight),
+                onSelectProject: (id) {
+                  files.controller.selectProject(id);
+                  store.openProject(id);
+                },
+              ),
+            ),
+          ],
+        ],
+      );
+    },
+  );
+
+  /// The file the tab showing holds, where it is one of [host]'s.
+  String? _shownPath(HostProfile host) {
+    final id = sessions.activeId;
+    if (id == null || sessions.activeKind != TabKind.file) return null;
+    return sessions.sessions.any((s) => s.id == id && s.host.id == host.id)
+        ? sessions.activePath
+        : null;
+  }
+
+  /// The controller of [workspace] on [host], brought up to what the store
+  /// now says of its projects and of the connection.
+  _Files _of(HostProfile host, Workspace workspace) {
+    final projects = store.projects;
+    final projectId = store.project?.id ?? '';
+    final said = [
+      for (final p in projects) '${p.id} ${p.name} ${p.path}',
+      projectId,
+    ].join('\n');
+    final files = _files.putIfAbsent(
+      '${host.id}/${workspace.id}',
+      () => _Files(
+        FilesModeController(
+          host: _hostOf(host),
+          projects: projects,
+          projectId: projectId,
+          workspaceName: workspace.name,
+        ),
+        said,
+      ),
+    );
+    files.controller.workspaceName = workspace.name;
+    final connected = store.connected;
+    final back = connected && !files.connected;
+    final changed = files.said != said;
+    files
+      ..connected = connected
+      ..said = said;
+    if (changed || back) {
+      // It tells its listeners at once, which a build cannot take.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (files.gone) return;
+        if (changed) files.controller.update(projects, projectId);
+        // What could not be read while away is read now.
+        if (back &&
+            (files.controller.failure != null ||
+                files.controller.hostDropped.value)) {
+          unawaited(files.controller.refresh());
+        }
+      });
+    }
+    return files;
+  }
+
+  FilesHost _hostOf(HostProfile host) => FilesHost(
+    name: host.displayName,
+    browser: () =>
+        store.linkTo(host.id)?.browser ??
+        (throw const FileBrowserException('Not connected.')),
+    run: (command) {
+      final run = store.linkTo(host.id)?.commands;
+      if (run == null) throw const FileBrowserException('Not connected.');
+      return run(command);
+    },
+    isConnected: () => store.linkTo(host.id)?.isConnected() ?? false,
+    // Only the host showing has a controller on screen to ask.
+    reconnect: () async {
+      final context = _context;
+      if (context != null && context.mounted) {
+        await store.ensureConnected(context);
+      }
+    },
+  );
+
+  @override
+  bool search() {
+    final host = noHosts() ? null : store.host;
+    final workspace = store.workspace;
+    if (host == null || workspace == null) return false;
+    _of(host, workspace).controller.searchContent();
+    return true;
+  }
+
+  @override
+  void dispose() {
+    for (final files in _files.values) {
+      files.gone = true;
+      files.controller.dispose();
+    }
+    _files.clear();
+  }
+}
+
+/// A workspace's controller, and what it was last told.
+class _Files {
+  _Files(this.controller, this.said);
+
+  final FilesModeController controller;
+  String said;
+  bool connected = false;
+  bool gone = false;
+}

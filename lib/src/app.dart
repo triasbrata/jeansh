@@ -494,6 +494,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     home: _home,
     onOpenAgent: (host, focus) =>
         unawaited(_openAgentWindow(window, host, focus)),
+    onOpenFile: (host, path, {line, highlight}) => unawaited(
+      _openSidebarFile(window, host, path, line: line, highlight: highlight),
+    ),
     child: tabs,
   );
 
@@ -1166,6 +1169,41 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// Shows [restored], a tab brought back from an earlier run, and connects
   /// it in its sheet. False when the sheet was closed before it connected.
+  /// A file picked in the sidebar's Files mode: a tab beside [host]'s shell,
+  /// one of which is connected first where there is none.
+  Future<void> _openSidebarFile(
+    AppWindow window,
+    HostProfile host,
+    String path, {
+    int? line,
+    String? highlight,
+  }) async {
+    final sessions = window.sessions;
+    var session = sessions
+        .sessionsFor(host.id)
+        .where((s) => s.isConnected)
+        .lastOrNull;
+    if (session == null) {
+      final restored = sessions.restoredTab(host.id);
+      if (restored != null) {
+        if (!await _connectRestored(window, restored)) return;
+        session = restored;
+      } else {
+        final context = window.navigator.currentContext;
+        if (context == null || !context.mounted) return;
+        session = await openInSheet(
+          context,
+          sessions,
+          host,
+          secrets: _secrets,
+          transport: widget.transport,
+        );
+      }
+      if (session == null) return;
+    }
+    sessions.openFile(session.id, path, line: line, highlight: highlight);
+  }
+
   Future<bool> _connectRestored(AppWindow window, LiveSession restored) async {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return false;

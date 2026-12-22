@@ -791,6 +791,15 @@ class LiveSession extends ChangeNotifier {
     }
   }
 
+  /// Runs a command beside the shell, its output by lines; null where the
+  /// transport carries only a terminal.
+  Stream<String> Function(String command)? get commands {
+    final session = _session;
+    return session is CommandCapable
+        ? (session as CommandCapable).run
+        : null;
+  }
+
   /// Whether git can be run beside the shell at all. A transport that carries
   /// only a terminal cannot, and the key bar's button is dead there.
   bool get canGit => _session is CommandCapable;
@@ -2348,6 +2357,11 @@ class SessionManager extends ChangeNotifier {
   /// when another tab is shown, so coming back does not move the cursor.
   int? get activeLine => _activeLine;
 
+  String? _activeHighlight;
+
+  /// The word to mark on [activeLine], for a search result.
+  String? get activeHighlight => _activeHighlight;
+
   /// Databases open in tabs of their own, after every session's: see
   /// [openDb].
   final List<DbTab> _dbTabs = [];
@@ -2407,6 +2421,7 @@ class SessionManager extends ChangeNotifier {
     _activePage = showPage;
     if (showPage != null) _pages.add(showPage);
     _activeLine = null;
+    _activeHighlight = null;
     // Going back to the host list leaves the last session standing as the
     // active one: a file shared from another app still has somewhere to go.
     if (id != null) _active = _sessions[id];
@@ -2477,8 +2492,9 @@ class SessionManager extends ChangeNotifier {
 
   /// Opens a file picked in the drawer as a tab of its own, and shows it.
   /// Picking a file that already has a tab just goes back to it. [line] is
-  /// where a search result found what was asked for.
-  void openFile(int id, String path, {int? line}) {
+  /// where a search result found what was asked for, and [highlight] the word
+  /// to mark there.
+  void openFile(int id, String path, {int? line, String? highlight}) {
     final session = _sessions[id];
     if (session == null) return;
     appLog.add('tab: opened file tab on session $id');
@@ -2486,6 +2502,7 @@ class SessionManager extends ChangeNotifier {
     select(id, kind: TabKind.file, path: path);
     if (line != null) {
       _activeLine = line;
+      _activeHighlight = highlight;
       notifyListeners();
     }
   }

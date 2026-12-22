@@ -14,15 +14,20 @@ import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:xterm2/xterm.dart';
+
+import 'fake_file_browser.dart';
 
 /// A shell that is up at once and keeps every byte the terminal sends it.
 class _Shell implements SessionTransport, TerminalSession {
@@ -54,6 +59,12 @@ class _Shell implements SessionTransport, TerminalSession {
   /// resize and failure: nothing to do, nothing to say.
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// [_Shell] with files to read.
+class _FilesShell extends _Shell implements FileBrowseCapable {
+  @override
+  FileBrowser openFileBrowser() => FakeFileBrowser();
 }
 
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
@@ -131,7 +142,7 @@ Future<void> _chord(
 }
 
 final _palette = find.byType(TuiDialog);
-final _files = find.text('Files is not in the sidebar yet.');
+final _files = find.byKey(FilesModeBody.bodyKey);
 
 Future<void> _escape(WidgetTester tester) async {
   await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -271,6 +282,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   });
+
+  testWidgets('a file picked in the sidebar opens beside a shell of its host, '
+      'which is connected first where there is none', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    final shell = _FilesShell();
+    await _start(tester, shell);
+    FileEditorPage page() =>
+        tester.widget<FileEditorPage>(find.byType(FileEditorPage));
+    LiveSession session() => _sessions(tester).sessions.single;
+    void pick(String path, {int? line, String? highlight}) => tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .onOpenFile(theirs, path, line: line, highlight: highlight);
+
+    pick('/home/me/notes.txt', line: 2, highlight: 'second');
+    await _settle(tester);
+    expect(page().path, '/home/me/notes.txt');
+    expect(page().line, 2);
+    expect(page().highlight, 'second');
+    final first = session();
+
+    // The next goes beside the shell that is up.
+    pick('/home/me/dev/main.dart');
+    await _settle(tester);
+    expect(page().path, '/home/me/dev/main.dart');
+    expect(page().highlight, isNull);
+    expect(session(), same(first));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a file picked in the sidebar connects the tab brought back from '
+      'an earlier run', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    await _start(tester, _FilesShell());
+    void pick() => tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .onOpenFile(theirs, '/home/me/notes.txt');
+    pick();
+    await _settle(tester);
+
+    await _start(tester, _FilesShell());
+    expect(_sessions(tester).sessions.single.restored, isTrue);
+    pick();
+    await _settle(tester);
+    expect(_sessions(tester).sessions.single.isConnected, isTrue);
+    expect(find.byType(FileEditorPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   group('Settings as a tab', () {
     final desk = TargetPlatformVariant.only(TargetPlatform.linux);
