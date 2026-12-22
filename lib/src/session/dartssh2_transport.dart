@@ -506,7 +506,7 @@ class _Dartssh2Session
       return true;
     }
     _hostKeyRefused =
-        await _knownHosts.pinnedKey(address, host.port, keyType: keyType) ==
+        await _knownHosts.pinnedFor(host, address, keyType: keyType) ==
             null
         ? 'The host key was not trusted, so nothing was sent to the host.'
         : 'Host key changed since the last connection. This can mean the '

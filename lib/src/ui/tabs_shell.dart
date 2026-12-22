@@ -493,7 +493,7 @@ class _TabsShellState extends State<TabsShell> {
   /// already open.
   Future<List<(String, VoidCallback)>> _newTabTargets() async {
     final open = widget.onDuplicate ?? widget.onOpenHost;
-    final hosts = await widget.repository.load();
+    final hosts = await widget.repository.inProfile();
     final distros = widget.onOpenWsl == null
         ? const <String>[]
         : await wslDistros();

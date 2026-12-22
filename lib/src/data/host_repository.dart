@@ -6,6 +6,7 @@ import '../chat/outbox.dart';
 import '../models/host_profile.dart';
 import '../models/os_info.dart';
 import 'draft_store.dart';
+import 'profile_store.dart';
 import 'secret_store.dart';
 
 /// Persists the non-secret half of a host profile. The matching secrets live
@@ -36,6 +37,13 @@ class HostRepository {
     }
   }
 
+  /// The hosts of the profile showing: what a list draws. A lookup by id
+  /// uses [load], a tab or a link being able to name any profile's host.
+  Future<List<HostProfile>> inProfile([String? profileId]) async => [
+    for (final host in await load())
+      if (host.profile == (profileId ?? profileStore.activeId)) host,
+  ];
+
   Future<void> _persist(List<HostProfile> hosts) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -45,13 +53,16 @@ class HostRepository {
   }
 
   /// Inserts, or replaces in place so the list order stays stable while editing.
+  /// A new host joins the profile showing; a saved one stays in its own.
   Future<List<HostProfile>> upsert(HostProfile host) async {
     final hosts = await load();
     final index = hosts.indexWhere((existing) => existing.id == host.id);
     if (index >= 0) {
-      hosts[index] = host;
+      hosts[index] = host.copyWith(
+        profileId: host.profileId ?? hosts[index].profileId,
+      );
     } else {
-      hosts.add(host);
+      hosts.add(host.copyWith(profileId: host.profileId ?? profileStore.stamp));
     }
     await _persist(hosts);
     return hosts;

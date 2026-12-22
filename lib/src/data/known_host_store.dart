@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/host_profile.dart';
+import '../models/profile.dart';
 
 /// A host key the user has to rule on.
 ///
@@ -61,7 +62,22 @@ typedef KnownHostsImport = ({
 /// exactly what a man-in-the-middle needs. As OpenSSH does, a key is pinned
 /// only once the user has accepted it, and a different key afterwards is
 /// refused unless the user replaces the pin — see [trust].
+///
+/// Each profile has pins of its own. A call that names a host uses that
+/// host's profile; one that does not uses [profile].
 class KnownHostStore {
+  KnownHostStore([this.profile = defaultProfileId]);
+
+  final String profile;
+
+  /// The store [host]'s pins are in: this one, when it is this profile's.
+  KnownHostStore of(HostProfile host) =>
+      host.profile == profile ? this : KnownHostStore(host.profile);
+
+  /// Personal's pins stay where they were before profiles.
+  String get _key =>
+      profile == defaultProfileId ? _storageKey : '$_storageKey.$profile';
+
   static const _storageKey = 'sshbox.knownhosts.v2';
 
   /// The first version kept one fingerprint a `host:port`, with no key type.
@@ -99,7 +115,7 @@ class KnownHostStore {
   /// written in the new shape with the next change.
   Future<Map<String, Map<String, String>>> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
+    final raw = prefs.getString(_key);
     try {
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -112,7 +128,9 @@ class KnownHostStore {
             },
         };
       }
-      final old = prefs.getString(_legacyStorageKey);
+      final old = profile == defaultProfileId
+          ? prefs.getString(_legacyStorageKey)
+          : null;
       if (old != null && old.isNotEmpty) {
         final decoded = jsonDecode(old) as Map<String, dynamic>;
         return {
@@ -135,10 +153,12 @@ class KnownHostStore {
       final known = await _load();
       change(known);
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, jsonEncode(known));
+      await prefs.setString(_key, jsonEncode(known));
       // Written in the new shape: the old one is not read again, and no
       // longer holds what was forgotten.
-      await prefs.remove(_legacyStorageKey);
+      if (profile == defaultProfileId) {
+        await prefs.remove(_legacyStorageKey);
+      }
     });
     _writes = write.catchError((Object _) {});
     return write;
@@ -182,6 +202,10 @@ class KnownHostStore {
     Future<bool> Function(HostKeyCheck check)? confirm, {
     String keyType = legacyType,
   }) async {
+    final store = of(host);
+    if (store != this) {
+      return store.trust(host, address, fingerprint, confirm, keyType: keyType);
+    }
     final type = normalizeType(keyType);
     final pinned = await pinnedKey(address, host.port, keyType: type);
     if (pinned == fingerprint) {
@@ -214,6 +238,13 @@ class KnownHostStore {
     await _pin(address, host.port, fingerprint, type);
     return true;
   }
+
+  /// [pinnedKey] among [host]'s own profile's pins.
+  Future<String?> pinnedFor(
+    HostProfile host,
+    String address, {
+    String? keyType,
+  }) => of(host).pinnedKey(address, host.port, keyType: keyType);
 
   /// The first of [host]'s other addresses that has a key pinned, if any:
   /// the same machine under another name, or somebody sitting on the address
@@ -289,9 +320,12 @@ class KnownHostStore {
 
   /// The pins that stand for [host]: any of its addresses on its port.
   Future<List<KnownHost>> pinsFor(HostProfile host) async => [
-    for (final pin in await pins())
+    for (final pin in await of(host).pins())
       if (host.port == pin.port && host.addresses.contains(pin.host)) pin,
   ];
+
+  /// Forgets every pin of this profile: what goes with the profile.
+  Future<void> clear() => _update((known) => known.clear());
 
   /// Pins every key in [text], a `~/.ssh/known_hosts` file, that names its
   /// host in the clear. A key is pinned only as the file says it is, so this

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:flutter/material.dart';
 
+import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../models/host_profile.dart';
@@ -31,7 +32,7 @@ class KnownHostsPage extends StatefulWidget {
 }
 
 class _KnownHostsPageState extends State<KnownHostsPage> {
-  final _store = KnownHostStore();
+  late final _store = KnownHostStore(profileStore.activeId);
   List<KnownHost>? _pins;
   List<HostProfile> _hosts = const [];
 
@@ -43,7 +44,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
 
   Future<void> _reload() async {
     final pins = await _store.pins();
-    final hosts = await widget.repository.load();
+    final hosts = await widget.repository.inProfile(_store.profile);
     if (!mounted) return;
     setState(() {
       _pins = pins;

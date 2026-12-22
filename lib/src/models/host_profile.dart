@@ -1,4 +1,5 @@
 import 'os_info.dart';
+import 'profile.dart';
 
 /// How we authenticate to a host. The secret itself never lives here — only
 /// the choice of method. See [SecretStore] for where the secret goes.
@@ -39,7 +40,14 @@ class HostProfile {
     this.wolMac = '',
     this.wolFound = '',
     this.os,
+    this.profileId,
   });
+
+  /// The profile this host belongs to, and its keys and pins with it. Null
+  /// for Personal's, which is what every host saved before profiles is.
+  final String? profileId;
+
+  String get profile => profileId ?? defaultProfileId;
 
   /// Wake-on-LAN (issue #521): whether the connect sheet offers "Wake and
   /// retry" and the host's menu "Wake". Only on once [wolMac] is known.
@@ -149,6 +157,7 @@ class HostProfile {
     String? wolMac,
     String? wolFound,
     OsInfo? os,
+    String? profileId,
   }) {
     return HostProfile(
       id: id ?? this.id,
@@ -170,6 +179,7 @@ class HostProfile {
       wolMac: wolMac ?? this.wolMac,
       wolFound: wolFound ?? this.wolFound,
       os: os ?? this.os,
+      profileId: profileId ?? this.profileId,
     );
   }
 
@@ -193,6 +203,7 @@ class HostProfile {
         if (wolMac.isNotEmpty) 'wolMac': wolMac,
         if (wolFound.isNotEmpty) 'wolFound': wolFound,
         'os': ?os?.toJson(),
+        'profileId': ?profileId,
       };
 
   /// A host saved with `localForwards`, from before the Port forwarding page,
@@ -224,6 +235,7 @@ class HostProfile {
       wolAuto: json['wolAuto'] as bool? ?? true,
       wolMac: json['wolMac'] as String? ?? '',
       wolFound: json['wolFound'] as String? ?? '',
+      profileId: json['profileId'] as String?,
       os: switch (json['os']) {
         final Map<String, dynamic> os => OsInfo.fromJson(os),
         _ => null,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
 import '../models/forward_setting.dart';
@@ -51,7 +52,7 @@ class _PortForwardingPageState extends State<PortForwardingPage> {
   }
 
   Future<void> _reload() async {
-    final hosts = await widget.repository.load();
+    final hosts = await widget.repository.inProfile();
     if (mounted) setState(() => _hosts = hosts);
   }
 
@@ -94,7 +95,11 @@ class _PortForwardingPageState extends State<PortForwardingPage> {
           : ListenableBuilder(
               listenable: widget.forwards,
               builder: (context, _) {
-                final runs = widget.forwards.runs;
+                // Another profile's keep running, unlisted here.
+                final runs = [
+                  for (final run in widget.forwards.runs)
+                    if (profileStore.shows(run.setting.profileId)) run,
+                ];
                 if (runs.isEmpty) return const _EmptyState();
                 return LayoutBuilder(
                   builder: (context, constraints) => ListView(
@@ -452,6 +457,9 @@ class _ForwardEditorState extends State<_ForwardEditor> {
     final name = _name.text.trim();
     await widget.forwards.save(
       ForwardSetting(
+        profileId: widget.existing == null
+            ? profileStore.stamp
+            : widget.existing!.profileId,
         id:
             widget.existing?.id ??
             DateTime.now().microsecondsSinceEpoch.toString(),

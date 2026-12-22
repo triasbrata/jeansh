@@ -631,6 +631,14 @@ class _WireKnownHosts extends KnownHostStore {
   @override
   Future<String?> pinnedKey(String host, int port, {String? keyType}) async =>
       await _wire.call('pinned', [host, port, keyType]) as String?;
+
+  @override
+  Future<String?> pinnedFor(
+    HostProfile host,
+    String address, {
+    String? keyType,
+  }) async =>
+      await _wire.call('pinnedFor', [host, address, keyType]) as String?;
 }
 
 // ---------------------------------------------------------------------------
@@ -763,6 +771,12 @@ class _ProxySession
         return _knownHosts.pinnedKey(
           args[0]! as String,
           args[1]! as int,
+          keyType: args[2] as String?,
+        );
+      case 'pinnedFor':
+        return _knownHosts.pinnedFor(
+          args[0]! as HostProfile,
+          args[1]! as String,
           keyType: args[2] as String?,
         );
       case 'trust':
