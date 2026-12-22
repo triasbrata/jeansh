@@ -153,12 +153,15 @@ class _Box extends ChangeNotifier {
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
+  /// The files each project holds, as a search by name reads them.
+  var names = const ['main.go'];
+
   /// The commands Files mode reads line by line.
   Stream<String> lines(String command) {
     if (searchFails) return Stream.error(StateError('gone'));
     if (command.contains('status --porcelain')) return const Stream.empty();
     if (command.contains('find . ')) {
-      return Stream.fromIterable(const ['main.go', 'JEND']);
+      return Stream.fromIterable([...names, 'JEND']);
     }
     return Stream.fromIterable(
       command.contains("sh '/srv/api' ")
@@ -903,6 +906,11 @@ void main() {
     testWidgets('finds a file of any project by name, opens it and picks its '
         'project; an open one is listed once, as recent', (tester) async {
       final rig = await open(tester);
+      rig.box.names = const ['main.go', 'cmd/run.go'];
+      await palette(tester, rig, 'run.go');
+      // A file in a folder says where.
+      expect(inPalette('api · cmd'), findsOneWidget);
+      await _tap(tester, _named('Close'));
       await palette(tester, rig, 'main');
       expect(inPalette('FILES'), findsOneWidget);
       // Both projects' trees hold one.

@@ -816,6 +816,17 @@ void main() {
     TuiSwatch swatch(String name) => tester.widget<TuiSwatch>(
       find.byWidgetPredicate((w) => w is TuiSwatch && w.label == name),
     );
+    // Its own entry of the menu, holding no one value.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is PopupMenuEntry &&
+            w is! PopupMenuItem &&
+            w.height == 36 &&
+            !w.represents(null),
+      ),
+      findsOneWidget,
+    );
     expect(swatch('Orange').selected, isTrue);
     expect(swatch('Purple').selected, isFalse);
     await _tap(tester, _named('Purple'));
