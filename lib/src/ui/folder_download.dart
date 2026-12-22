@@ -41,6 +41,7 @@ Future<void> downloadFolderAsArchive(
   required String host,
   required void Function(Transfer? transfer) onTransfer,
   VoidCallback? onPlain,
+  bool sheet = false,
 }) async {
   final app = Navigator.of(context, rootNavigator: true).context;
   final archiver = browser as FolderArchiveCapable;
@@ -54,7 +55,7 @@ Future<void> downloadFolderAsArchive(
   }
   if (!app.mounted) return;
   if (tool == null) {
-    await _noTool(app, host, onPlain);
+    await _noTool(app, host, onPlain, sheet: sheet);
     return;
   }
   String? made;
@@ -83,35 +84,56 @@ Future<void> downloadFolderAsArchive(
   );
 }
 
-Future<void> _noTool(BuildContext app, String host, VoidCallback? onPlain) =>
-    showDialog<void>(
-      context: app,
-      builder: (context) => TuiDialog(
-        title: 'download as zip',
-        message: 'No zip tool on $host',
-        detail:
-            'Looked for zip, 7z, bsdtar and tar with gzip, and found '
-            'none. Install one on the host to compress a folder there'
-            '${onPlain == null ? '.' : ', or download the folder as it is.'}',
-        actions: [
-          TuiButton(
-            label: onPlain == null ? 'OK' : 'Cancel',
-            logName: 'Close',
-            variant: TuiButtonVariant.ghost,
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          if (onPlain != null)
-            TuiButton(
-              label: 'Plain download',
-              logName: 'Plain download',
-              onPressed: () {
-                Navigator.of(context).pop();
-                onPlain();
-              },
-            ),
-        ],
+/// A dialog, or on a phone a [sheet] from the bottom.
+Future<void> _noTool(
+  BuildContext app,
+  String host,
+  VoidCallback? onPlain, {
+  required bool sheet,
+}) {
+  const title = 'download as zip';
+  final message = 'No zip tool on $host';
+  final detail =
+      'Looked for zip, 7z, bsdtar and tar with gzip, and found none. Install '
+      'one on the host to compress a folder there'
+      '${onPlain == null ? '.' : ', or download the folder as it is.'}';
+  List<Widget> actions(BuildContext context) => [
+    TuiButton(
+      label: onPlain == null ? 'OK' : 'Cancel',
+      logName: 'Close',
+      variant: TuiButtonVariant.ghost,
+      onPressed: () => Navigator.of(context).pop(),
+    ),
+    if (onPlain != null)
+      TuiButton(
+        label: 'Plain download',
+        logName: 'Plain download',
+        onPressed: () {
+          Navigator.of(context).pop();
+          onPlain();
+        },
       ),
-    );
+  ];
+  return sheet
+      ? showTuiSheet<void>(
+          app,
+          builder: (context) => TuiSheet(
+            title: title,
+            message: message,
+            detail: detail,
+            actions: actions(context),
+          ),
+        )
+      : showDialog<void>(
+          context: app,
+          builder: (context) => TuiDialog(
+            title: title,
+            message: message,
+            detail: detail,
+            actions: actions(context),
+          ),
+        );
+}
 
 /// Downloads [folder] as its tree: every regular file under it, one transfer
 /// row with the bytes of all of them, into a folder picked on this computer.

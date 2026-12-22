@@ -10,6 +10,8 @@ import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/folder_archive.dart';
 import 'package:sshbox/src/files/transfers.dart';
+import 'package:sshbox/src/ui/termul/tui_dialog.dart';
+import 'package:sshbox/src/ui/termul/tui_sheet.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -80,18 +82,27 @@ Future<_Fixture> _pump(
   _Browser? browser,
   bool hooks = true,
   String? defaultProjectId,
+  Size? phone,
 }) async {
+  if (phone != null) {
+    tester.view.physicalSize = phone;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
   final fake = browser ?? _Browser();
   late final _Fixture fixture;
   final controller = FilesModeController(
     host: FilesHost(
       name: 'dev-box',
       browser: () => fake,
-      // git has nothing to say; the filter's walk finds two files.
+      // git has nothing to say, the filter's walk finds two files and a
+      // content search one line.
       run: (command) => Stream.fromIterable(
-        command.contains('find . ')
+        command.contains('status --porcelain')
+            ? []
+            : command.contains('find . ')
             ? ['notes.txt', 'dev/main.dart', 'JEND']
-            : [],
+            : ['./notes.txt:1:first line', 'JEND 1'],
       ),
       isConnected: () => fixture.connected,
       reconnect: () async {},
@@ -110,9 +121,10 @@ Future<_Fixture> _pump(
         body: Align(
           alignment: Alignment.topLeft,
           child: SizedBox(
-            width: 236,
+            width: phone?.width ?? 236,
             child: FilesMode(
               controller: controller,
+              phone: phone != null,
               onOpenFile: (path, {line, highlight}) => fixture.opened.add(path),
               onOpenTerminal: hooks ? fixture.terminals.add : null,
               onTypePath: hooks ? fixture.typed.add : null,
@@ -851,6 +863,254 @@ void main() {
       expect(find.text('Permission denied.'), findsOneWidget);
       expect(browser.uploads, isEmpty);
       await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
+  group('on a phone', () {
+    const screen = Size(390, 844);
+
+    double height(WidgetTester tester, Finder finder) =>
+        tester.getSize(finder).height;
+
+    Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
+
+    testWidgets('rows and buttons are sized for a finger', (tester) async {
+      await _pump(tester, phone: screen);
+
+      expect(height(tester, _rowNamed('notes.txt')), 44);
+      for (final button in ['Type path in terminal', 'Refresh']) {
+        expect(tester.getSize(find.byTooltip(button)), const Size(44, 44));
+      }
+      expect(
+        height(
+          tester,
+          find.ancestor(
+            of: find.text('svc-auth'),
+            matching: find.byType(InkWell),
+          ),
+        ),
+        greaterThanOrEqualTo(44),
+      );
+    });
+
+    testWidgets('a long press opens a sheet of the desktop\'s menu', (
+      tester,
+    ) async {
+      await _pump(tester, phone: screen);
+
+      await _menu(tester, 'notes.txt');
+
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNothing);
+      expect(
+        tester
+            .widgetList<TuiSheetOption>(find.byType(TuiSheetOption))
+            .map((o) => o.label),
+        ['Open', 'Copy path', 'Rename…', 'Download', 'Delete…', 'Copy content'],
+      );
+      // Full width, from the bottom, as tall as its rows.
+      expect(tester.getSize(option('Open')), const Size(390, 48));
+      expect(
+        tester.getBottomLeft(option('Copy content')).dy,
+        closeTo(844 - 8, 1),
+      );
+      await _tap(tester, option('Copy path'));
+      expect(copied, ['$_root/notes.txt']);
+      expect(find.byType(TuiSheetOption), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('its rows stay clear of the system bar', (tester) async {
+      tester.view.padding = const FakeViewPadding(bottom: 40);
+      await _pump(tester, phone: screen);
+
+      await _menu(tester, 'notes.txt');
+
+      expect(
+        tester.getBottomLeft(option('Copy content')).dy,
+        lessThanOrEqualTo(844 - 40),
+      );
+    });
+
+    testWidgets('a long menu on a short screen scrolls', (tester) async {
+      await _pump(tester, phone: const Size(700, 320));
+
+      await _menu(tester, 'dev');
+
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(
+        option('Download as zip'),
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(option('Download as zip'), findsOneWidget);
+    });
+
+    testWidgets('empty space opens the project folder\'s sheet', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await tester.longPressAt(_emptySpot(tester));
+      await _frames(tester);
+      await _tap(tester, option('Open in terminal'));
+
+      expect(fixture.terminals, [_root]);
+    });
+
+    testWidgets('the name field keeps through a scroll, and ✕ cancels it', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+      await _menu(tester, 'dev');
+      await _tap(tester, option('New file…'));
+      expect(_naming, isTrue);
+      expect(tester.widget<TextField>(_field).focusNode!.hasFocus, isTrue);
+
+      await tester.dragFrom(_emptySpot(tester), const Offset(0, -80));
+      await _frames(tester);
+      expect(_naming, isTrue);
+
+      await _tap(tester, find.byTooltip('Cancel'));
+      expect(_naming, isFalse);
+      expect(fixture.opened, isEmpty);
+    });
+
+    testWidgets('a row renamed at the bottom stays above the keyboard', (
+      tester,
+    ) async {
+      final browser = _Browser();
+      for (var i = 0; i < 20; i++) {
+        browser.putBinary('$_root/file$i.txt', [1]);
+      }
+      await _pump(tester, browser: browser, phone: screen);
+      // The lowest row the screen has whole.
+      final name = [
+        for (var i = 19; i >= 0; i--)
+          if (_rowNamed('file$i.txt').evaluate().isNotEmpty &&
+              tester.getBottomLeft(_rowNamed('file$i.txt')).dy <= 844)
+            'file$i.txt',
+      ].first;
+      await _menu(tester, name);
+      await _tap(tester, option('Rename…'));
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+      await _frames(tester);
+
+      expect(tester.getBottomLeft(_field).dy, lessThanOrEqualTo(844 - 340));
+    });
+
+    testWidgets('delete asks in a sheet', (tester) async {
+      final fixture = await _pump(tester, phone: screen);
+      Future<void> ask() async {
+        await _menu(tester, 'notes.txt');
+        await _tap(tester, option('Delete…'));
+        expect(find.byType(TuiSheet), findsOneWidget);
+        expect(find.byType(TuiDialog), findsNothing);
+        expect(find.text('Delete notes.txt?'), findsOneWidget);
+      }
+
+      await ask();
+      await _tap(tester, findTuiButton('Cancel'));
+      await ask();
+      await tester.tapAt(const Offset(10, 10));
+      await _frames(tester);
+      expect(fixture.browser.deleted, isEmpty);
+
+      await ask();
+      await _tap(tester, findTuiButton('Delete'));
+      expect(fixture.browser.deleted, ['$_root/notes.txt']);
+      expect(fixture.removed, ['$_root/notes.txt']);
+    });
+
+    testWidgets('a taken name asks in a sheet', (tester) async {
+      useFakePicker().next = [PhoneFile('notes.txt')];
+      final browser = _Browser();
+      await _pump(tester, browser: browser, phone: screen);
+
+      for (final button in ['Cancel', 'Keep both', 'Replace']) {
+        await tester.longPressAt(_emptySpot(tester));
+        await _frames(tester);
+        await _tap(tester, option('Upload here…'));
+        expect(find.byType(TuiSheet), findsOneWidget);
+        expect(find.byType(TuiDialog), findsNothing);
+        await _tap(tester, findTuiButton(button));
+      }
+
+      expect(browser.uploads.map((u) => (u.to, u.replace)), [
+        ('$_root/notes (1).txt', false),
+        ('$_root/notes.txt', true),
+      ]);
+    });
+
+    testWidgets('no zip tool is said in a sheet', (tester) async {
+      final browser = _Browser()..tool = null;
+      await _pump(tester, browser: browser, phone: screen);
+
+      await _menu(tester, 'dev');
+      await _tap(tester, option('Download as zip'));
+
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(find.text('No zip tool on dev-box'), findsOneWidget);
+      await _tap(tester, findTuiButton('OK'));
+      expect(find.byType(TuiSheet), findsNothing);
+    });
+
+    testWidgets('the project switcher is a sheet', (tester) async {
+      await _pump(tester, phone: screen, defaultProjectId: 'p');
+
+      await _tap(tester, find.text('svc-auth'));
+
+      expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
+      expect(
+        tester.widget<TuiSheetOption>(option('svc-auth · default')).selected,
+        isTrue,
+      );
+      await _tap(tester, option('svc-auth · default'));
+      expect(find.byType(TuiSheetOption), findsNothing);
+    });
+
+    testWidgets('a transfer\'s ✕ and Retry are sized for a finger', (
+      tester,
+    ) async {
+      final picker = useFakePicker();
+      final browser = _Browser()..hold = Completer();
+      await _pump(tester, browser: browser, phone: screen);
+      await _menu(tester, 'notes.txt');
+      await _tap(tester, option('Download'));
+      expect(
+        tester.getSize(find.byTooltip('Cancel transfer')),
+        const Size(44, 44),
+      );
+
+      transfers.cancel(transfers.items.first);
+      await _frames(tester);
+      expect(height(tester, findTuiButton('Retry')), greaterThanOrEqualTo(44));
+
+      browser.hold = null;
+      await _tap(tester, findTuiButton('Retry'));
+      expect(picker.saved?.name, 'notes.txt');
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('the failure card\'s Retry is too', (tester) async {
+      final browser = _Browser()..refused.add(_root);
+      await _pump(tester, browser: browser, phone: screen);
+
+      expect(height(tester, findTuiButton('Retry')), greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('content search names no keys, its rows tall', (tester) async {
+      await _pump(tester, phone: screen);
+
+      await _tap(tester, find.text('Content'));
+      expect(find.textContaining('focuses this field'), findsNothing);
+      expect(find.textContaining('Search runs across'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'first');
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+      expect(height(tester, _rowNamed('svc-auth')), 44);
+      expect(height(tester, _rowNamed('notes.txt')), greaterThanOrEqualTo(44));
     });
   });
 }
