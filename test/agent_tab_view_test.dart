@@ -4,10 +4,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
 import 'package:sshbox/src/agent/message_time.dart';
@@ -20,6 +23,9 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
+import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
+import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/tui.dart';
 
 const _host = HostProfile(
@@ -48,6 +54,17 @@ class _Wire {
   void evAt(DateTime local, Map<String, dynamic> ev) => out.add(
     utf8.encode(
       '${jsonEncode({'seq': ++seq, 'ev': ev, 'ts': local.toUtc().toIso8601String()})}\n',
+    ),
+  );
+
+  /// A relay event the log numbers, as the user's message is: it has a seq of
+  /// its own, which what is saved of where a reader was is named by.
+  void logged(String kind, [Map<String, dynamic> more = const {}]) => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': ++seq,
+        'ev': {'relay': kind, ...more},
+      })}\n',
     ),
   );
 
@@ -86,6 +103,7 @@ Widget _view(
   Future<String> Function(String command)? run,
   Future<List<({String path, String name})>> Function()? pickFiles,
   Future<({String path, String name})?> Function()? clipboardPicture,
+  Widget Function(BuildContext, AgentTabContext)? terminal,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -113,6 +131,7 @@ Widget _view(
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
         ),
+        terminal: terminal,
       ),
     ),
   );
@@ -136,66 +155,134 @@ Map<String, dynamic> _ask(String id) => {
 };
 
 void main() {
-  testWidgets('a tool call Claude did not run is a grey note, never a red '
-      'error with tags; a real error loses only its tags', (tester) async {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('an agent that starts after its tab is open still follows the '
+      'end', (tester) async {
     _big(tester);
+    final session = SessionManager().create(_host);
+    const tab = AgentTab(id: 'p-main', name: 'main');
+    const project = AgentProject(
+      id: 'p',
+      name: 'svc',
+      path: '/srv/svc',
+      tabs: [tab],
+    );
+    Widget view(AgentChat? chat) => MaterialApp(
+      theme: jeanshTheme(TermulPalette.paper),
+      home: Scaffold(
+        body: AgentTabView(
+          tabContext: AgentTabContext(
+            session: session,
+            workspace: const Workspace(id: 'w', name: 'w', projects: [project]),
+            project: project,
+            tab: tab,
+            chat: chat,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(view(null));
     final (chat, wire) = await _chat();
-    await tester.pumpWidget(_view(chat));
-    void tool(String id, String result) {
+    await tester.pumpWidget(view(chat));
+    for (var i = 0; i < 400; i++) {
       wire.ev({
         'type': 'assistant',
         'message': {
           'content': [
-            {
-              'type': 'tool_use',
-              'id': id,
-              'name': 'Bash',
-              'input': {'command': 'ls $id'},
-            },
-          ],
-        },
-      });
-      wire.ev({
-        'type': 'user',
-        'message': {
-          'content': [
-            {
-              'type': 'tool_result',
-              'tool_use_id': id,
-              'is_error': true,
-              'content': result,
-            },
+            {'type': 'text', 'text': 'msg $i\n\nline\n\nline'},
           ],
         },
       });
     }
-
-    tool(
-      't1',
-      '<tool_use_error>This call has not run, because a message for you came '
-          'first.</tool_use_error>',
-    );
-    tool('t2', '<tool_use_error>No such file.</tool_use_error>');
-    await tester.pump(const Duration(milliseconds: 300));
-    final runs = chat.entries.whereType<ChatToolRun>().toList();
-    expect(runs[0].skipped, isTrue);
-    expect(runs[0].failed, isFalse);
-    expect(runs[1].skipped, isFalse);
-    expect(runs[1].failed, isTrue);
-    expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
-    expect(find.text('Skipped — a new message came first'), findsOneWidget);
-    expect(find.textContaining('<tool_use_error>'), findsNothing);
-    // Open the real error: its text, red, with no tags.
-    await tester.tap(find.textContaining('ls t2'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('No such file.'), findsOneWidget);
-    expect(
-      find.textContaining('<tool_use_error>', findRichText: true),
-      findsNothing,
-    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final pos = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    expect(pos.maxScrollExtent - pos.pixels, lessThan(bottomSlack));
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'inline code in an agent answer is selected from inside it and copied '
+    'with the chord',
+    (tester) async {
+      _big(tester);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Run `git status` first, then push.'},
+          ],
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find
+            .byWidgetPredicate(
+              (w) => w is RichText && w.text.toPlainText().contains('git'),
+            )
+            .first,
+      );
+      final at = paragraph.text.toPlainText().indexOf('git status');
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 10),
+          )
+          .first
+          .toRect();
+      final from = paragraph.localToGlobal(Offset(box.left + 1, box.center.dy));
+      final to = paragraph.localToGlobal(Offset(box.right - 1, box.center.dy));
+      final gesture = await tester.startGesture(
+        from,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 1; i <= 5; i++) {
+        await gesture.moveTo(Offset.lerp(from, to, i / 5)!);
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(copied, 'git status');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('an answer with a heading, a table and code is drawn as them; '
       'the markers are gone', (tester) async {
@@ -762,6 +849,71 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('every command in the list has an icon of the Mode menu\'s '
+        'set, and the key hints are icons, not glyphs a font may lack', (
+      tester,
+    ) async {
+      final (chat, _) = await withInit(tester);
+      await tester.enterText(find.byType(EditableText), '/');
+      await tester.pump(const Duration(milliseconds: 100));
+      final rows = ['compact', 'deploy-check', 'release-notes'];
+      for (final name in rows) {
+        expect(find.text('/$name'), findsOneWidget);
+        final icon = find.byKey(ValueKey('slash-icon-$name'));
+        expect(icon, findsOneWidget, reason: '/$name has an icon');
+        expect(tester.widget<Icon>(icon).size, 16, reason: 'the Mode menu\'s');
+      }
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const ValueKey('slash-icon-compact')))
+            .icon,
+        Icons.compress,
+      );
+      // A skill has the generic one.
+      expect(
+        tester
+            .widget<Icon>(find.byKey(const ValueKey('slash-icon-deploy-check')))
+            .icon,
+        Icons.extension_outlined,
+      );
+      // The hints draw their keys from the icon font; no arrow or Return
+      // character is left to a terminal font's luck.
+      expect(find.text('↑↓'), findsNothing);
+      expect(find.text('⏎'), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('each kind of command has its icon', () {
+      SlashCommand c(String name, SlashGroup g) =>
+          SlashCommand(name: name, description: '', group: g);
+      expect(slashIcon(c('compact', SlashGroup.builtIn)), Icons.compress);
+      expect(
+        slashIcon(c('clear', SlashGroup.builtIn)),
+        Icons.cleaning_services_outlined,
+      );
+      expect(slashIcon(c('code-review', SlashGroup.builtIn)), Icons.search);
+      expect(slashIcon(c('context', SlashGroup.builtIn)), Icons.speed);
+      expect(
+        slashIcon(c('verify', SlashGroup.builtIn)),
+        Icons.check_circle_outline,
+      );
+      expect(slashIcon(c('model', SlashGroup.builtIn)), Icons.memory);
+      expect(slashIcon(c('help', SlashGroup.builtIn)), Icons.help_outline);
+      expect(slashIcon(c('somethingnew', SlashGroup.builtIn)), Icons.terminal);
+      expect(slashIcon(c('mine', SlashGroup.yours)), Icons.code);
+      expect(slashIcon(c('s', SlashGroup.skills)), Icons.extension_outlined);
+      expect(slashIcon(c('p', SlashGroup.plugins)), Icons.power_outlined);
+      expect(
+        slashIcon(c('mcp__srv__prompt', SlashGroup.yours)),
+        Icons.power_outlined,
+      );
+    });
+
     testWidgets('a command that opens a dialog is said, never sent', (
       tester,
     ) async {
@@ -812,7 +964,7 @@ void main() {
       },
     });
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.byKey(const ValueKey('attach-picture 1')), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('attach-image1')), findsNWidgets(2));
     expect(find.text('and this one?'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
@@ -1055,6 +1207,1060 @@ void main() {
     });
   });
 
+  group('a long conversation keeps the reader\'s place', () {
+    // Mixed heights: a short line, a few lines, a long one, a user's message.
+    void fill(_Wire w, int from, int to) {
+      for (var i = from; i < to; i++) {
+        if (i % 5 == 0) {
+          w.logged('user', {
+            'by': 'mac',
+            'message': {
+              'type': 'user',
+              'message': {'role': 'user', 'content': 'msg $i from me'},
+            },
+          });
+        } else {
+          final lines = switch (i % 4) {
+            0 => 1,
+            1 => 3,
+            2 => 7,
+            _ => 2,
+          };
+          w.ev({
+            'type': 'assistant',
+            'message': {
+              'content': [
+                {
+                  'type': 'text',
+                  'text': [
+                    'msg $i',
+                    for (var k = 1; k < lines; k++) 'line $k of message $i',
+                  ].join('\n\n'),
+                },
+              ],
+            },
+          });
+        }
+      }
+    }
+
+    ScrollPosition list(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    // The first message whose top is on show: its text and where it is.
+    ({String text, double dy}) first(WidgetTester tester) {
+      final top = tester.getTopLeft(find.byType(ListView)).dy;
+      ({String text, double dy})? best;
+      for (final r in tester.widgetList<RichText>(
+        find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
+      )) {
+        final text = r.text.toPlainText();
+        if (!RegExp(r'^msg \d+').hasMatch(text)) continue;
+        final dy = tester.getTopLeft(find.byWidget(r)).dy;
+        if (dy >= top && (best == null || dy < best.dy)) {
+          best = (text: text.split('\n').first, dy: dy);
+        }
+      }
+      return best!;
+    }
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester, int n) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      fill(wire, 0, n);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return (chat, wire);
+    }
+
+    Future<void> end(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('a conversation of 2,000 messages opens at its end, and new '
+        'ones keep a reader at the end there', (tester) async {
+      final (chat, wire) = await open(tester, 2100);
+      var p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.text('↓ Jump to latest'), findsNothing);
+      fill(wire, 2100, 2103);
+      await settle(tester);
+      p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.textContaining('msg 2102', findRichText: true), findsWidgets);
+      await end(tester, chat);
+    });
+
+    testWidgets('scrolled up, nothing moves the view: new messages only count '
+        'in a pill, and what the reader reads stays where it is', (
+      tester,
+    ) async {
+      final (chat, wire) = await open(tester, 2100);
+      list(tester).jumpTo(list(tester).pixels - 30000);
+      await settle(tester);
+      expect(find.text('↓ Jump to latest'), findsOneWidget);
+      final before = first(tester);
+      final offset = list(tester).pixels;
+
+      fill(wire, 2100, 2103);
+      await settle(tester);
+      expect(list(tester).pixels, offset);
+      final after = first(tester);
+      expect(after.text, before.text);
+      expect(after.dy, closeTo(before.dy, 2));
+      expect(find.text('↓ 3 new messages'), findsOneWidget);
+      expect(find.text('↓ Jump to latest'), findsNothing);
+
+      // One more, and the word is singular at one.
+      fill(wire, 2103, 2104);
+      await settle(tester);
+      expect(find.text('↓ 4 new messages'), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('a tool answering, or a message that grows, is no new '
+        'message', (tester) async {
+      final (chat, wire) = await open(tester, 400);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'tool1',
+              'name': 'Bash',
+              'input': {'command': 'ls'},
+            },
+          ],
+        },
+      });
+      await settle(tester);
+      list(tester).jumpTo(list(tester).pixels - 5000);
+      await settle(tester);
+      final offset = list(tester).pixels;
+      fill(wire, 400, 401);
+      await settle(tester);
+      expect(find.text('↓ 1 new message'), findsOneWidget);
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'tool1', 'content': 'a\nb'},
+          ],
+        },
+      });
+      await settle(tester);
+      expect(find.text('↓ 1 new message'), findsOneWidget);
+      expect(list(tester).pixels, offset);
+      await end(tester, chat);
+    });
+
+    testWidgets('the pill takes the reader to the newest message and goes; '
+        'so does scrolling down by hand', (tester) async {
+      final (chat, wire) = await open(tester, 600);
+      list(tester).jumpTo(list(tester).pixels - 8000);
+      await settle(tester);
+      fill(wire, 600, 602);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('new-messages')));
+      await settle(tester);
+      var p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.textContaining('new message'), findsNothing);
+      expect(find.text('↓ Jump to latest'), findsNothing);
+
+      // By hand.
+      list(tester).jumpTo(list(tester).pixels - 8000);
+      await settle(tester);
+      fill(wire, 602, 604);
+      await settle(tester);
+      expect(find.text('↓ 2 new messages'), findsOneWidget);
+      list(tester).jumpTo(list(tester).maxScrollExtent);
+      await settle(tester);
+      p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.textContaining('new message'), findsNothing);
+      await end(tester, chat);
+    });
+
+    testWidgets('what the reader sends always scrolls down', (tester) async {
+      final (chat, wire) = await open(tester, 600);
+      list(tester).jumpTo(list(tester).pixels - 8000);
+      await settle(tester);
+      expect(find.text('↓ Jump to latest'), findsOneWidget);
+      await tester.enterText(find.byType(EditableText), 'my words');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await settle(tester);
+      wire.relay('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'my words'},
+        },
+      });
+      await settle(tester);
+      final p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.text('my words'), findsWidgets);
+      expect(find.text('↓ Jump to latest'), findsNothing);
+      await end(tester, chat);
+    });
+
+    testWidgets('a card above the reader changing height leaves what they '
+        'read where it was (±2 px)', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      fill(wire, 0, 2040);
+      wire.ev(_ask('r1'));
+      fill(wire, 2040, 2100);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final card = chat.entries.whereType<ChatPermissionRequest>().single;
+      // Up to the card, then until it is just above the top of the list.
+      final lt = tester.getTopLeft(find.byType(ListView)).dy;
+      for (
+        var k = 0;
+        k < 80 && find.byType(PermissionCard).evaluate().isEmpty;
+        k++
+      ) {
+        list(tester).jumpTo(list(tester).pixels - 700);
+        await settle(tester);
+      }
+      expect(find.byType(PermissionCard), findsOneWidget);
+      final cardTop = tester.getTopLeft(find.byType(PermissionCard)).dy;
+      final cardH = tester.getSize(find.byType(PermissionCard)).height;
+      list(tester).jumpTo(list(tester).pixels + (cardTop - lt) + cardH * 0.5);
+      await settle(tester);
+      expect(
+        find.byType(PermissionCard),
+        findsOneWidget,
+        reason: 'still built, just above the top',
+      );
+      final before = first(tester);
+      expect(chat.allow(card), isTrue);
+      await tester.pump();
+      await settle(tester);
+      expect(
+        tester.getSize(find.byType(PermissionCard)).height,
+        lessThan(cardH),
+        reason: 'the card shrank, which is the change under test',
+      );
+      final after = first(tester);
+      expect(after.text, before.text);
+      expect(after.dy, closeTo(before.dy, 2));
+      await end(tester, chat);
+    });
+  });
+
+  group('an agent opens where it was left', () {
+    void fill(_Wire w, int from, int to) {
+      for (var i = from; i < to; i++) {
+        final lines = 1 + (i * 7) % 6;
+        if (i % 4 == 0) {
+          w.logged('user', {
+            'by': 'mac',
+            'message': {
+              'type': 'user',
+              'message': {'role': 'user', 'content': 'msg $i from me'},
+            },
+          });
+        } else {
+          w.ev({
+            'type': 'assistant',
+            'message': {
+              'content': [
+                {
+                  'type': 'text',
+                  'text': [
+                    'msg $i',
+                    for (var k = 1; k < lines; k++) 'line $k of message $i',
+                  ].join('\n\n'),
+                },
+              ],
+            },
+          });
+        }
+      }
+    }
+
+    ScrollPosition list(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    ({String text, double dy}) first(WidgetTester tester) {
+      final top = tester.getTopLeft(find.byType(ListView)).dy;
+      ({String text, double dy})? best;
+      for (final r in tester.widgetList<RichText>(
+        find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
+      )) {
+        final text = r.text.toPlainText();
+        if (!RegExp(r'^msg \d+').hasMatch(text)) continue;
+        final dy = tester.getTopLeft(find.byWidget(r)).dy;
+        if (dy >= top && (best == null || dy < best.dy)) {
+          best = (text: text.split('\n').first, dy: dy);
+        }
+      }
+      return best!;
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    /// An agent that has said [n] things, opened.
+    Future<(AgentChat, _Wire)> open(WidgetTester tester, int n) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      fill(wire, 0, n);
+      await tester.pumpWidget(_view(chat));
+      await settle(tester);
+      return (chat, wire);
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester);
+    }
+
+    testWidgets('scrolled up in an agent, away and back: the same message at '
+        'the same place', (tester) async {
+      final (chat, wire) = await open(tester, 800);
+      var p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      p.jumpTo(p.pixels - 20000);
+      await settle(tester);
+      final before = first(tester);
+      await close(tester);
+
+      await tester.pumpWidget(_view(chat));
+      await settle(tester);
+      final after = first(tester);
+      expect(after.text, before.text);
+      expect(after.dy, closeTo(before.dy, 2));
+      expect(find.text('↓ Jump to latest'), findsOneWidget);
+      chat.dispose();
+      wire.out.close();
+      await close(tester);
+    });
+
+    testWidgets('across an app restart: the conversation read again from the '
+        'relay, the place from the device', (tester) async {
+      final (chat, _) = await open(tester, 800);
+      list(tester).jumpTo(list(tester).pixels - 15000);
+      await settle(tester);
+      final before = first(tester);
+      await close(tester);
+      chat.dispose();
+
+      // The app starts again: a new chat, the same log replayed.
+      _big(tester);
+      final (chat2, wire2) = await _chat();
+      fill(wire2, 0, 800);
+      await tester.pumpWidget(_view(chat2));
+      await settle(tester);
+      final after = first(tester);
+      expect(after.text, before.text);
+      expect(after.dy, closeTo(before.dy, 2));
+      chat2.dispose();
+      await close(tester);
+    });
+
+    testWidgets('left at the bottom it opens at the bottom, and what came '
+        'meanwhile is simply there', (tester) async {
+      final (chat, wire) = await open(tester, 300);
+      await close(tester);
+      fill(wire, 300, 303);
+      await tester.pumpWidget(_view(chat));
+      await settle(tester);
+      final p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      expect(find.textContaining('new message'), findsNothing);
+      expect(find.text('↓ Jump to latest'), findsNothing);
+      expect(find.textContaining('msg 302', findRichText: true), findsWidgets);
+      chat.dispose();
+      await close(tester);
+    });
+
+    testWidgets('left up, with news since: the place, and the pill says how '
+        'many', (tester) async {
+      final (chat, wire) = await open(tester, 500);
+      list(tester).jumpTo(list(tester).pixels - 12000);
+      await settle(tester);
+      final before = first(tester);
+      await close(tester);
+      fill(wire, 500, 503);
+      await tester.pumpWidget(_view(chat));
+      await settle(tester);
+      final after = first(tester);
+      expect(after.text, before.text);
+      expect(after.dy, closeTo(before.dy, 2));
+      expect(find.text('↓ 3 new messages'), findsOneWidget);
+      chat.dispose();
+      await close(tester);
+    });
+
+    testWidgets('a place whose message is gone is the bottom', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.box.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 's:99999:0',
+          'offset': 40.0,
+          'said': 10,
+        }),
+      });
+      final (chat, _) = await open(tester, 300);
+      final p = list(tester);
+      expect(p.maxScrollExtent - p.pixels, lessThan(bottomSlack));
+      chat.dispose();
+      await close(tester);
+    });
+  });
+
+  group('a picture is named in the text', () {
+    Future<void> realIo(WidgetTester tester) async {
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    // PNGs of different sizes, so which is which can be told by their bytes.
+    Future<List<File>> pngs(WidgetTester tester, List<int> widths) async {
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('tokens'),
+      );
+      addTearDown(() => dir!.delete(recursive: true));
+      final out = <File>[];
+      for (final w in widths) {
+        final bytes = await tester.runAsync(() async {
+          final rec = ui.PictureRecorder();
+          ui.Canvas(rec).drawRect(
+            ui.Rect.fromLTWH(0, 0, w.toDouble(), 30),
+            ui.Paint()..color = const ui.Color(0xFF3366AA),
+          );
+          final image = await rec.endRecording().toImage(w, 30);
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          return data!.buffer.asUint8List();
+        });
+        final f = File('${dir!.path}/p$w.png');
+        await tester.runAsync(() => f.writeAsBytes(bytes!));
+        out.add(f);
+      }
+      return out;
+    }
+
+    String text(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+
+    Future<(AgentChat, _Wire, List<File>)> open(
+      WidgetTester tester, {
+      List<int> widths = const [40, 80, 120],
+    }) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final files = await pngs(tester, widths);
+      final queue = [...files];
+      await tester.pumpWidget(
+        _view(
+          chat,
+          clipboardPicture: () async {
+            if (queue.isEmpty) return null;
+            final f = queue.removeAt(0);
+            return (path: f.path, name: f.uri.pathSegments.last);
+          },
+        ),
+      );
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      return (chat, wire, files);
+    }
+
+    Future<void> paste(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await realIo(tester);
+    }
+
+    testWidgets('two pasted pictures are [image1] and [image2] in the text and '
+        'on their chips', (tester) async {
+      final (chat, _, _) = await open(tester);
+      await paste(tester);
+      await paste(tester);
+      expect(text(tester), '[image1] [image2] ');
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image2')), findsOneWidget);
+      expect(find.text('image1'), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('deleting a token takes its chip, the rest are numbered '
+        'again; taking a chip out takes its token', (tester) async {
+      final (chat, _, _) = await open(tester);
+      await paste(tester);
+      await paste(tester);
+      await paste(tester);
+      expect(text(tester), '[image1] [image2] [image3] ');
+      // The user deletes the middle token by hand.
+      await tester.enterText(
+        find.byType(EditableText),
+        '[image1] [image3] and more',
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('attach-image3')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image2')), findsOneWidget);
+      expect(text(tester), '[image1] [image2] and more');
+      // A chip's ✕ takes its token out of the text.
+      await tester.tap(find.byTooltip('Remove image1'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(text(tester), '[image1] and more');
+      expect(find.byKey(const ValueKey('attach-image2')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the pictures go in the order of their tokens, and the '
+        'numbering starts again with the next message', (tester) async {
+      final (chat, wire, files) = await open(tester);
+      await paste(tester); // the 40 wide, at the end: [image1]
+      // The caret to the start, and the next one pasted there.
+      await tester.enterText(find.byType(EditableText), '[image1] ');
+      await tester.pump();
+      tester
+          .widget<EditableText>(find.byType(EditableText))
+          .controller
+          .selection = const TextSelection.collapsed(
+        offset: 0,
+      );
+      await paste(tester); // the 80 wide, first
+      expect(text(tester), '[image1] [image2] ');
+      await tester.enterText(
+        find.byType(EditableText),
+        '${text(tester)}compare them',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 200));
+      final blocks =
+          ((wire.written.single['message'] as Map)['content'] as List)
+              .whereType<Map>()
+              .where((b) => b['type'] == 'image')
+              .toList();
+      expect(blocks.length, 2);
+      int size(Map b) =>
+          base64Decode((b['source'] as Map)['data'] as String).length;
+      final big = files[1].lengthSync();
+      final small = files[0].lengthSync();
+      expect(
+        [size(blocks[0]), size(blocks[1])],
+        [big, small],
+        reason: 'the one pasted first in the text goes first',
+      );
+      expect(
+        ((wire.written.single['message'] as Map)['content'] as List).last,
+        {'type': 'text', 'text': '[image1] [image2] compare them'},
+      );
+
+      // The next message starts at 1 again.
+      await paste(tester);
+      expect(text(tester), '[image1] ');
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('typing goes into the composer', () {
+    String text(WidgetTester tester) => tester
+        .widget<EditableText>(find.byType(EditableText).first)
+        .controller
+        .text;
+
+    Future<AgentChat> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      // Nothing has the focus.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      return chat;
+    }
+
+    Future<void> type(WidgetTester tester, String ch) async {
+      final key = LogicalKeyboardKey(ch.codeUnitAt(0));
+      await tester.sendKeyDownEvent(key, character: ch);
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+    }
+
+    testWidgets('"hi" typed with the focus nowhere is in the composer, which '
+        'has the focus, nothing lost', (tester) async {
+      final chat = await open(tester);
+      await type(tester, 'h');
+      expect(text(tester), 'h', reason: 'the first character is not lost');
+      // The first character is in; the focus is the composer's, so what comes
+      // next reaches it as the platform's text input does.
+      tester.testTextInput.enterText('hi');
+      await tester.pump();
+      expect(text(tester), 'hi');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('shortcuts, Enter, Esc, Tab and arrows are not taken', (
+      tester,
+    ) async {
+      final chat = await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await type(tester, 'k');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await type(tester, 'x');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a key in another text field, or in a dialog, stays there', (
+      tester,
+    ) async {
+      final chat = await open(tester);
+      final ctx = tester.element(find.byType(Scaffold));
+      unawaited(
+        showDialog<void>(
+          context: ctx,
+          builder: (_) =>
+              const AlertDialog(content: TextField(autofocus: true)),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await type(tester, 'z');
+      expect(text(tester), '', reason: 'the composer is under the dialog');
+      // And with the dialog's field not focused, a dialog still holds it.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await type(tester, 'q');
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with the terminal focused, "ls" reaches the terminal and the '
+        'composer stays empty and unfocused', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final typed = <String>[];
+      final out = StreamController<Uint8List>();
+      addTearDown(out.close);
+      await tester.pumpWidget(
+        _view(
+          chat,
+          terminal: (context, t) => SizedBox(
+            height: 250,
+            child: AgentTerminalView(
+              name: 'ade_w_svc_1',
+              folder: '/srv/svc',
+              open: (command, cols, rows) async => (
+                output: out.stream,
+                write: (Uint8List d) => typed.add(utf8.decode(d)),
+                close: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byType(AgentTerminalView));
+      await tester.pump(const Duration(milliseconds: 200));
+      for (final ch in ['l', 's']) {
+        final key = LogicalKeyboardKey(ch.codeUnitAt(0));
+        await tester.sendKeyDownEvent(key, character: ch);
+        await tester.sendKeyUpEvent(key);
+        await tester.pump();
+      }
+      tester.testTextInput.enterText('ls');
+      await tester.pump();
+      expect(typed.join(), contains('ls'), reason: 'it reached the pty');
+      expect(text(tester), '', reason: 'the composer took nothing');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with no composer a key is not taken: the sign-in card, a '
+        'held session', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(find.byType(EditableText).first, '/login');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      final before = tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text;
+      await type(tester, 'x');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text,
+        before,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+
+      final wire = _Wire();
+      final held = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        reconnectDelay: const Duration(days: 1),
+        hold: const BackgroundHold(session: 's1'),
+      );
+      await held.connect();
+      await tester.pumpWidget(_view(held));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(EditableText), findsNothing);
+      await type(tester, 'y');
+      expect(find.byType(EditableText), findsNothing);
+      held.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a character is added at the end of what is written, and a '
+        'focused composer is left to itself', (tester) async {
+      final chat = await open(tester);
+      await type(tester, 'a');
+      await tester.enterText(find.byType(EditableText), 'abc');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await type(tester, 'd');
+      expect(text(tester), 'abcd');
+      // Focused now: the platform types, the handler stays out of it.
+      tester.testTextInput.enterText('abcde');
+      await tester.pump();
+      expect(text(tester), 'abcde');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('↑ brings back what was sent', () {
+    void said(_Wire w, String text) => w.logged('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': text},
+      },
+    });
+
+    EditableText box(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText).first);
+    String text(WidgetTester tester) => box(tester).controller.text;
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, '<task-notification>done</task-notification>');
+      said(wire, 'second prompt');
+      said(wire, 'second prompt');
+      said(wire, '/compact');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await tester.pump();
+      return (chat, wire);
+    }
+
+    Future<void> key(WidgetTester tester, LogicalKeyboardKey k) async {
+      await tester.sendKeyEvent(k);
+      await tester.pump();
+    }
+
+    testWidgets('↑ on an empty box goes back through the prompts, ↓ forward, '
+        'and past the newest the draft returns exactly', (tester) async {
+      final (chat, _) = await open(tester);
+      await tester.enterText(find.byType(EditableText).first, 'my draft');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'my draft',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '/compact');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(
+        text(tester),
+        'second prompt',
+        reason:
+            'the duplicate once, the '
+            'notification not at all',
+      );
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt', reason: 'the oldest is the end');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), '/compact');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'my draft', reason: 'the draft, as it was');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Esc restores the draft; an edit ends the browsing; Enter '
+        'sends a recalled prompt as a new message', (tester) async {
+      final (chat, wire) = await open(tester);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), '');
+      // Edit a recalled prompt, then send it.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first prompt, edited',
+          selection: TextSelection.collapsed(offset: 20),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        (wire.written.last['message'] as Map)['content'],
+        'first prompt, edited',
+      );
+      expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('↑ in the middle of a multi-line text only moves the caret', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'one\ntwo\nthree',
+          selection: TextSelection.collapsed(offset: 10),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'one\ntwo\nthree');
+      // On the first line it is history.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'one\ntwo\nthree',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '/compact');
+      // ↓ with nothing recalled is not history.
+      await key(tester, LogicalKeyboardKey.escape);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'one\ntwo\nthree');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone a button lists the prompts, newest first, and a '
+        'tap puts one in the box', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, 'second prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('PROMPT HISTORY'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('history-0'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('history-1'))).dy),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('history-0')),
+          matching: find.text('second prompt'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('history-1')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(text(tester), 'first prompt');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('the message box wraps and grows', () {
+    EditableTextState field(WidgetTester tester) =>
+        tester.state<EditableTextState>(find.byType(EditableText));
+
+    ScrollableState inner(WidgetTester tester) => tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(TextField),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+
+    double height(WidgetTester tester) =>
+        tester.getSize(find.byType(EditableText)).height;
+
+    testWidgets('a long line wraps and never scrolls sideways; the box grows a '
+        'line at a time to ten, then scrolls up and down inside', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      final one = height(tester);
+      await tester.enterText(find.byType(EditableText), 'word ' * 120);
+      await tester.pump(const Duration(milliseconds: 200));
+      final sc = inner(tester);
+      expect(field(tester).widget.maxLines, composerMaxLines);
+      expect(height(tester), greaterThan(one), reason: 'wrapped, so taller');
+      expect(
+        tester
+            .state<ScrollableState>(
+              find
+                  .descendant(
+                    of: find.byType(TextField),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .axisDirection,
+        AxisDirection.down,
+        reason: 'never sideways',
+      );
+      expect(sc.position.axis, Axis.vertical);
+
+      final heights = <int, double>{};
+      for (final n in [1, 2, 3, 9, 10, 11, 14]) {
+        await tester.enterText(
+          find.byType(EditableText),
+          List.generate(n, (i) => 'line $i').join('\n'),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        heights[n] = height(tester);
+      }
+      expect(heights[1], one);
+      expect(heights[2]!, greaterThan(heights[1]!));
+      expect(heights[3]!, greaterThan(heights[2]!));
+      expect(heights[10]!, greaterThan(heights[9]!));
+      expect(heights[11], heights[10], reason: 'stops at ten lines');
+      expect(heights[14], heights[10]);
+      // Past ten, the text scrolls inside.
+      expect(inner(tester).position.maxScrollExtent, greaterThan(0));
+      expect(inner(tester).position.axis, Axis.vertical);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Enter sends, Shift+Enter is a new line, a pasted block keeps '
+        'its newlines', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText), 'first');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(wire.written, isEmpty, reason: 'Shift+Enter sends nothing');
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'first\n',
+      );
+      await tester.enterText(find.byType(EditableText), 'one\n\n  two\nthree');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(wire.written.single['message']['content'], 'one\n\n  two\nthree');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('attachments: left, previewed, and three at most', () {
     Future<void> realIo(WidgetTester tester) async {
       for (var i = 0; i < 40; i++) {
@@ -1175,7 +2381,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
-      await tester.tap(find.byKey(const ValueKey('attach-s.png')));
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1316,16 +2522,16 @@ void main() {
         },
       });
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const ValueKey('attach-picture 1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('attach-picture 3')), findsOneWidget);
-      expect(find.byKey(const ValueKey('attach-picture 4')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image4')), findsNothing);
       expect(find.text('+2 more'), findsOneWidget);
       expect(
-        find.byTooltip('Remove picture 1'),
+        find.byTooltip('Remove image1'),
         findsNothing,
         reason: 'a sent message cannot be taken back',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-picture 2')));
+      await tester.tap(find.byKey(const ValueKey('attach-image2')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1334,10 +2540,7 @@ void main() {
       // The file is in the list; its row opens the text read from the host.
       await tester.tap(find.byKey(const ValueKey('attach-more')));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        find.byKey(const ValueKey('attach-row-picture 4')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('attach-row-image4')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('attach-row-aa-notes.txt')));
       await realIo(tester);
       expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
@@ -1476,25 +2679,28 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
-      expect(find.byKey(const ValueKey('attach-shot.png')), findsOneWidget);
-      expect(find.text('shot.png'), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(find.textContaining('shot.png'), findsOneWidget);
 
       // Removed, it is gone and Send has nothing.
-      await tester.tap(find.byTooltip('Remove shot.png'));
+      await tester.tap(find.byTooltip('Remove image1'));
       await tester.pump();
-      expect(find.byKey(const ValueKey('attach-shot.png')), findsNothing);
+      expect(find.byKey(const ValueKey('attach-image1')), findsNothing);
       await tester.tap(find.byTooltip('Attach a file or picture'));
       await realIo(tester);
-      await tester.enterText(find.byType(EditableText), 'what is this?');
+      await tester.enterText(
+        find.byType(EditableText),
+        '[image1] what is this?',
+      );
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump(const Duration(milliseconds: 100));
       final line = wire.written.single;
       final content = (line['message'] as Map)['content'] as List;
       expect((content[0] as Map)['type'], 'image');
       expect(((content[0] as Map)['source'] as Map)['media_type'], 'image/png');
-      expect((content[1] as Map)['text'], 'what is this?');
+      expect((content[1] as Map)['text'], '[image1] what is this?');
       expect(
-        find.byKey(const ValueKey('attach-shot.png')),
+        find.byKey(const ValueKey('attach-image1')),
         findsNothing,
         reason: 'sent, so the strip is empty',
       );
@@ -1525,7 +2731,7 @@ void main() {
       }
 
       await paste();
-      expect(find.byKey(const ValueKey('attach-clip.png')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
       has = false;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -1542,7 +2748,7 @@ void main() {
       await paste();
       expect(
         tester.widget<EditableText>(find.byType(EditableText)).controller.text,
-        'pasted words',
+        '[image1] pasted words',
       );
       expect(wire.written, isEmpty);
       chat.dispose();
@@ -1660,6 +2866,67 @@ void main() {
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
+  });
+
+  testWidgets('a tool call Claude did not run is a grey note, never a red '
+      'error with tags; a real error loses only its tags', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    void tool(String id, String result) {
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': id,
+              'name': 'Bash',
+              'input': {'command': 'ls $id'},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': id,
+              'is_error': true,
+              'content': result,
+            },
+          ],
+        },
+      });
+    }
+
+    tool(
+      't1',
+      '<tool_use_error>This call has not run, because a message for you came '
+          'first.</tool_use_error>',
+    );
+    tool('t2', '<tool_use_error>No such file.</tool_use_error>');
+    await tester.pump(const Duration(milliseconds: 300));
+    final runs = chat.entries.whereType<ChatToolRun>().toList();
+    expect(runs[0].skipped, isTrue);
+    expect(runs[0].failed, isFalse);
+    expect(runs[1].skipped, isFalse);
+    expect(runs[1].failed, isTrue);
+    expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
+    expect(find.text('Skipped — a new message came first'), findsOneWidget);
+    expect(find.textContaining('<tool_use_error>'), findsNothing);
+    // Open the real error: its text, red, with no tags.
+    await tester.tap(find.textContaining('ls t2'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('No such file.'), findsOneWidget);
+    expect(
+      find.textContaining('<tool_use_error>', findRichText: true),
+      findsNothing,
+    );
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
   });
 }
 

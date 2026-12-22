@@ -19,6 +19,11 @@ class AgentWorkspaces extends ChangeNotifier {
   List<Workspace> get workspaces => _workspaces;
 
   Map<String, String> _states = const {};
+  Map<String, AgentInfo> _infos = const {};
+
+  /// What the host last said of a tab's agent: its idle time, what holds it
+  /// and when it will sleep. Null when it has not been started.
+  AgentInfo? infoOf(String ws, String tab) => _infos['$ws/$tab'];
 
   /// `running`, `sleeping` or `exited` of a tab's agent, or null when it has
   /// not been started.
@@ -138,10 +143,18 @@ class AgentWorkspaces extends ChangeNotifier {
     try {
       final agents = await cli.agents();
       _states = {for (final a in agents) '${a.ws}/${a.tab}': a.state};
+      _infos = {for (final a in agents) '${a.ws}/${a.tab}': a};
       if (notify) _changed();
     } catch (_) {
       // States are a nicety; the lists stand without them.
     }
+  }
+
+  /// Sets how long one agent may idle before it sleeps ([value] `5m`, `never`,
+  /// or `default` for the host's), then reads the host's answer back.
+  Future<void> setIdle(String ws, String tab, String value) async {
+    await cli.setIdle(ws, tab, value);
+    await refreshStates();
   }
 
   /// A relay told a tab's agent went to sleep, woke or exited.
@@ -387,7 +400,9 @@ class AgentWorkspaces extends ChangeNotifier {
         failures.add(ImportFailure(s.title, '$e'));
       }
     }
-    final ok = {for (final s in [...started, ...kept]) s.tab};
+    final ok = {
+      for (final s in [...started, ...kept]) s.tab,
+    };
     // The draft minus the tabs that did not come in, and the new projects
     // left empty by that.
     var draft = plan.draft;
@@ -435,13 +450,14 @@ class AgentWorkspaces extends ChangeNotifier {
       }
       await _conflicted();
       return const ImportOutcome(
-        error:
-            'The workspace was changed from another device. Nothing was imported; try again.',
+        error: 'The workspace was changed from another device. Nothing was imported; try again.',
       );
     }
     return ImportOutcome(
       imported: ok.length,
-      projects: {for (final s in [...started, ...kept]) s.project}.length,
+      projects: {
+        for (final s in [...started, ...kept]) s.project,
+      }.length,
       failures: failures,
       keptRunning: kept.length,
       workspaceName: base.name,
@@ -450,14 +466,58 @@ class AgentWorkspaces extends ChangeNotifier {
 
   /// Points a project at another folder of the host, for every device. Its
   /// agents start there from now on.
-  Future<bool> setProjectPath(String wsId, String projectId, String path) async {
+  Future<bool> setProjectPath(
+    String wsId,
+    String projectId,
+    String path,
+  ) async {
+    final stored = await _mutate(wsId, (w) {
+      final project = w.project(projectId);
+      return project == null ? w : w.withProject(project.copyWith(path: path));
+    });
+    return stored != null;
+  }
+
+  /// Renames an agent to [name] (trimmed; a blank one changes nothing). The
+  /// name is a person's, so the title from the first prompt never replaces
+  /// it. Kept in the workspace file, so every device sees it.
+  Future<bool> renameTab(String wsId, String tabId, String name) async {
+    final typed = name.trim();
+    if (typed.isEmpty) return false;
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    if (ws == null || !ws.allTabs.any((t) => t.id == tabId)) return false;
     final stored = await _mutate(
       wsId,
-      (w) {
-        final project = w.project(projectId);
-        return project == null ? w : w.withProject(project.copyWith(path: path));
-      },
+      (w) => w.mapTabs(
+        (t) => t.id == tabId ? t.copyWith(name: typed, autoName: false) : t,
+      ),
     );
+    return stored != null;
+  }
+
+  /// Gives an agent the automatic name back: the title from [firstPrompt]
+  /// when there is one, else "Agent N", which the first prompt then replaces.
+  Future<bool> resetTabName(
+    String wsId,
+    String tabId, {
+    String? firstPrompt,
+  }) async {
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    if (ws == null || !ws.allTabs.any((t) => t.id == tabId)) return false;
+    final title = agentTitleFrom(firstPrompt ?? '');
+    final stored = await _mutate(wsId, (w) {
+      final label = title.isNotEmpty
+          ? title
+          : nextAgentName([
+              for (final t in w.allTabs)
+                if (t.id != tabId) t.name,
+            ]);
+      return w.mapTabs(
+        (t) => t.id == tabId
+            ? t.copyWith(name: label, autoName: title.isEmpty)
+            : t,
+      );
+    });
     return stored != null;
   }
 

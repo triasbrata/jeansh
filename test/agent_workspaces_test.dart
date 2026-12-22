@@ -355,6 +355,73 @@ void main() {
       expect(nextAgentName(['Agent 2']), 'Agent 1');
     });
   });
+  group('renaming an agent', () {
+    test(
+      'writes the name into the workspace file, as a person\'s own',
+      () async {
+        await ws.create(name: 'w', path: '/a/svc');
+        final tab = (await ws.addTab('w', 'svc'))!;
+        expect(host.files['w'].toString(), contains('auto_name: true'));
+        expect(await ws.renameTab('w', tab.id, '  Billing work '), isTrue);
+        final stored = host.files['w'].toString();
+        expect(stored, contains('name: Billing work'));
+        expect(stored, isNot(contains('auto_name')));
+        // What another device reads from the host has the name.
+        final other = AgentWorkspaces(AgentCli(host.run));
+        await other.load();
+        expect(
+          other.selected!.allTabs.firstWhere((t) => t.id == tab.id).name,
+          'Billing work',
+        );
+      },
+    );
+
+    test('a blank name, an unknown agent and an unknown workspace change '
+        'nothing', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      final tab = (await ws.addTab('w', 'svc'))!;
+      final before = host.files['w'].toString();
+      expect(await ws.renameTab('w', tab.id, '   '), isFalse);
+      expect(await ws.renameTab('w', 'nope', 'x'), isFalse);
+      expect(await ws.renameTab('nope', tab.id, 'x'), isFalse);
+      expect(host.files['w'].toString(), before);
+    });
+
+    test(
+      'a name set by a person is never replaced by the first prompt',
+      () async {
+        await ws.create(name: 'w', path: '/a/svc');
+        final tab = (await ws.addTab('w', 'svc'))!;
+        await ws.renameTab('w', tab.id, 'Mine');
+        expect(await ws.nameFromPrompt('w', tab.id, 'Fix the build'), isFalse);
+        expect(
+          ws.selected!.allTabs.firstWhere((t) => t.id == tab.id).name,
+          'Mine',
+        );
+      },
+    );
+
+    test('Reset to automatic gives the title from the first prompt, or '
+        'Agent N to be titled by it later', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      final tab = (await ws.addTab('w', 'svc'))!;
+      await ws.renameTab('w', tab.id, 'Mine');
+      expect(
+        await ws.resetTabName('w', tab.id, firstPrompt: 'Fix the build'),
+        isTrue,
+      );
+      var now = ws.selected!.allTabs.firstWhere((t) => t.id == tab.id);
+      expect([now.name, now.autoName], ['Fix the build', false]);
+      await ws.renameTab('w', tab.id, 'Mine');
+      expect(await ws.resetTabName('w', tab.id), isTrue);
+      now = ws.selected!.allTabs.firstWhere((t) => t.id == tab.id);
+      expect([now.name, now.autoName], ['Agent 1', true]);
+      expect(host.files['w'].toString(), contains('auto_name: true'));
+      // The first prompt now names it, as for a new agent.
+      expect(await ws.nameFromPrompt('w', tab.id, 'Fix the build'), isTrue);
+    });
+  });
+
   test(
     'a host path is absolute, home-relative or a Windows drive or share',
     () {

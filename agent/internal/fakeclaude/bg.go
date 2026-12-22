@@ -1,0 +1,268 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Background work, as Claude Code 2.1.353 reports it in stream-json (measured
+// against the real CLI): `system` events task_started, task_progress,
+// task_updated, task_notification and background_tasks_changed (the whole list
+// of what still runs), and, when a task ends, a turn Claude starts itself —
+// `system`/init, an answer, and a result whose origin is task-notification —
+// with no user message before it. A sub-agent's own events carry
+// parent_tool_use_id, the Agent call that started it.
+//
+//	BG secs name   a Bash call with run_in_background: a task that ends by
+//	               itself after secs seconds (or on stop_task)
+//	SUB secs desc  an Agent call that starts a sub-agent, which does a tool
+//	               call of its own and ends after secs seconds
+//	SUBSUB secs d  like SUB, and the sub-agent starts a sub-agent of its own
+//
+// A shell task also has an output file, where Claude Code keeps it:
+// <CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output,
+// with 30 lines `<name> line N` when it starts and `<name> finished` (or
+// `<name> stopped`) when it ends, so the tail of a running task and of a
+// finished one differ.
+//
+// A control request stop_task ends a task as killed, as Claude Code does, and
+// answers an error for a task that is not running.
+
+type bgTask struct {
+	id, runID, tool, desc, kind, subtype string
+	start                                time.Time
+	stop                                 chan struct{}
+	out                                  string // its output file, shells only
+}
+
+func bgOutPath(id string) string {
+	root := os.Getenv("CLAUDE_CODE_TMPDIR")
+	if root == "" {
+		root = "/tmp"
+	}
+	return filepath.Join(root, fmt.Sprintf("claude-%d", os.Getuid()), "-fake-project", sid, "tasks", id+".output")
+}
+
+func bgWrite(t *bgTask, text string, appendTo bool) {
+	if t.out == "" {
+		return
+	}
+	flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if appendTo {
+		flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	}
+	os.MkdirAll(filepath.Dir(t.out), 0o700)
+	if f, err := os.OpenFile(t.out, flag, 0o600); err == nil {
+		f.WriteString(text)
+		f.Close()
+	}
+}
+
+var (
+	bgMu    sync.Mutex
+	bgTasks []*bgTask
+	bgCount int
+)
+
+func bgList() []any {
+	out := []any{}
+	for _, t := range bgTasks {
+		m := map[string]any{"task_id": t.id, "run_id": t.runID, "task_type": t.kind,
+			"description": t.desc, "start_time": t.start.UnixMilli()}
+		if t.subtype != "" {
+			m["subagent_type"] = t.subtype
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func bgSystem(sub string, f map[string]any) {
+	f["type"], f["subtype"], f["session_id"] = "system", sub, sid
+	emit(f)
+}
+
+func bgChanged() { bgSystem("background_tasks_changed", map[string]any{"tasks": bgList()}) }
+
+// bgBegin registers a running task and announces it.
+func bgBegin(kind, desc, subtype, tool string) *bgTask {
+	bgMu.Lock()
+	bgCount++
+	t := &bgTask{id: fmt.Sprintf("t%d", bgCount), runID: fmt.Sprintf("run-%d", bgCount), tool: tool,
+		desc: desc, kind: kind, subtype: subtype, start: time.Now(), stop: make(chan struct{})}
+	if kind == "local_bash" {
+		t.out = bgOutPath(t.id)
+		var b string
+		for i := 1; i <= 30; i++ {
+			b += fmt.Sprintf("%s line %d\n", desc, i)
+		}
+		bgWrite(t, b, false)
+	}
+	bgTasks = append(bgTasks, t)
+	bgChanged()
+	bgMu.Unlock()
+	started := map[string]any{"task_id": t.id, "run_id": t.runID, "tool_use_id": tool,
+		"description": desc, "is_backgrounded": true, "task_type": kind}
+	if subtype != "" {
+		started["subagent_type"] = subtype
+		started["spawn_depth"] = 1
+	}
+	bgSystem("task_started", started)
+	return t
+}
+
+// bgEnd ends a running task: status is completed or killed. False when it is
+// not running (already ended).
+func bgEnd(t *bgTask, status, summary string) bool {
+	bgMu.Lock()
+	found := false
+	for i, x := range bgTasks {
+		if x == t {
+			bgTasks = append(bgTasks[:i], bgTasks[i+1:]...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		bgMu.Unlock()
+		return false
+	}
+	close(t.stop)
+	note := "completed"
+	if status == "killed" {
+		note = "stopped"
+	}
+	bgWrite(t, t.desc+" "+map[bool]string{true: "stopped", false: "finished"}[status == "killed"]+"\n", true)
+	ms := time.Since(t.start).Milliseconds()
+	bgSystem("task_updated", map[string]any{"task_id": t.id, "run_id": t.runID,
+		"patch": map[string]any{"status": status, "end_time": time.Now().UnixMilli()}})
+	n := map[string]any{"task_id": t.id, "run_id": t.runID, "tool_use_id": t.tool, "status": note,
+		"output_file": bgOutFile(t), "summary": summary, "duration_ms": ms}
+	if t.kind == "local_agent" {
+		n["usage"] = map[string]any{"total_tokens": 1234, "tool_uses": 1, "duration_ms": ms}
+	}
+	bgSystem("task_notification", n)
+	bgChanged()
+	bgMu.Unlock()
+	if status != "killed" {
+		// The turn Claude starts when a notification arrives.
+		bgSystem("init", map[string]any{"model": "fake"})
+		time.Sleep(300 * time.Millisecond)
+		text := "task done: " + t.desc
+		emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
+		emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid, "result": text,
+			"origin": map[string]any{"kind": "task-notification", "producer": "session-task", "runId": t.runID}})
+	}
+	return true
+}
+
+func bgStop(id string) bool {
+	bgMu.Lock()
+	var hit *bgTask
+	for _, t := range bgTasks {
+		if t.id == id {
+			hit = t
+		}
+	}
+	bgMu.Unlock()
+	if hit == nil {
+		return false
+	}
+	return bgEnd(hit, "killed", hit.desc)
+}
+
+func secs(f []string) (time.Duration, string) {
+	if len(f) < 3 {
+		return time.Second, "task"
+	}
+	n, _ := strconv.Atoi(f[1])
+	d := ""
+	for i, w := range f[2:] {
+		if i > 0 {
+			d += " "
+		}
+		d += w
+	}
+	return time.Duration(n) * time.Second, d
+}
+
+func useCall(id, name string, input map[string]any, parent any) {
+	emit(map[string]any{"type": "assistant", "session_id": sid, "parent_tool_use_id": parent, "message": map[string]any{
+		"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+}
+
+func useResult(id, out string, parent any) {
+	emit(map[string]any{"type": "user", "session_id": sid, "parent_tool_use_id": parent, "message": map[string]any{
+		"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": out, "is_error": false}}}})
+}
+
+// handleBG serves BG, SUB and SUBSUB; false for any other message.
+func handleBG(f []string, result func(string)) bool {
+	if len(f) < 1 {
+		return false
+	}
+	switch f[0] {
+	case "BG":
+		d, name := secs(f)
+		call := fmt.Sprintf("toolu_bg%d", time.Now().UnixNano())
+		useCall(call, "Bash", map[string]any{"command": "sleep; echo " + name, "description": name, "run_in_background": true}, nil)
+		t := bgBegin("local_bash", name, "", call)
+		useResult(call, "Command running in background with ID: "+t.id, nil)
+		result("started " + name)
+		go func() {
+			select {
+			case <-time.After(d):
+				bgEnd(t, "completed", "Background command \""+name+"\" completed (exit code 0)")
+			case <-t.stop:
+			}
+		}()
+		return true
+	case "SUB", "SUBSUB":
+		d, desc := secs(f)
+		call := fmt.Sprintf("toolu_sub%d", time.Now().UnixNano())
+		useCall(call, "Agent", map[string]any{"description": desc, "subagent_type": "general-purpose", "prompt": "do " + desc}, nil)
+		t := bgBegin("local_agent", desc, "general-purpose", call)
+		useResult(call, "Async agent launched successfully.\nagentId: "+t.id, nil)
+		result("launched " + desc)
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			inner := call + "-bash"
+			useCall(inner, "Bash", map[string]any{"command": "echo inner", "description": "inner"}, call)
+			bgSystem("task_progress", map[string]any{"task_id": t.id, "run_id": t.runID, "tool_use_id": call,
+				"description": "Running inner", "subagent_type": "general-purpose", "last_tool_name": "Bash",
+				"usage": map[string]any{"total_tokens": 500, "tool_uses": 1, "duration_ms": 150}})
+			useResult(inner, "inner out", call)
+			if f[0] == "SUBSUB" {
+				nested := call + "-agent"
+				useCall(nested, "Agent", map[string]any{"description": "nested " + desc, "subagent_type": "general-purpose", "prompt": "nested"}, call)
+				nt := bgBegin("local_agent", "nested "+desc, "general-purpose", nested)
+				_ = nt
+				emit(map[string]any{"type": "assistant", "session_id": sid, "parent_tool_use_id": nested, "message": map[string]any{
+					"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "nested says hi"}}}})
+			}
+			emit(map[string]any{"type": "assistant", "session_id": sid, "parent_tool_use_id": call, "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "inner says hi"}}}})
+			select {
+			case <-time.After(d):
+				bgEnd(t, "completed", "sub-agent report: "+desc)
+			case <-t.stop:
+			}
+		}()
+		return true
+	}
+	return false
+}
+
+// bgOutFile is the path a notification names: the real file for a shell, a
+// made-up one for a sub-agent, which keeps its record elsewhere.
+func bgOutFile(t *bgTask) string {
+	if t.out != "" {
+		return t.out
+	}
+	return "/tmp/fake/" + t.id + ".output"
+}

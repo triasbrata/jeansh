@@ -7,7 +7,9 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_chat.dart';
@@ -19,6 +21,8 @@ import '../../chat/claude_chat.dart';
 import '../../files/file_browser.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
+import '../../windows/windows.dart' show WindowKey;
+import 'agent_terminal.dart' show AgentTerminalView;
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
@@ -33,6 +37,12 @@ import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
+
+/// The most lines the message box grows to; past it the text scrolls inside.
+const composerMaxLines = 10;
+
+/// How near the bottom (in logical pixels) the reader counts as being at it.
+const bottomSlack = 40.0;
 
 /// What the attach button opens when a test has no system picker to drive; the
 /// system's own where null.
@@ -142,8 +152,29 @@ class _AgentTabViewState extends State<AgentTabView> {
   final _scroll = ScrollController();
   final _text = TextEditingController();
   final _focus = FocusNode();
-  bool _follow = true;
+
+  /// The reader is at the bottom (within [bottomSlack]): new things scroll
+  /// into view. Away from it, nothing ever moves the view.
+  bool _pinned = true;
+
+  /// Set while the view is being brought to the bottom, so that the settling
+  /// of a list measured as it goes is not taken for the reader scrolling.
+  bool _sticking = false;
+  bool _stickNext = false;
+
+  /// What the reader has not seen: messages (the user's and Claude's) that
+  /// arrived while they were away from the bottom.
+  int _unseen = 0;
+  int _baseSaid = 0;
   int _seen = 0;
+
+  /// Where this agent was left, read from the device before the conversation
+  /// is shown; applied once it has something to show.
+  bool _savedReady = false;
+  bool _restoreDone = false;
+  bool _restoring = false;
+  ({bool bottom, String? id, double offset, int said, String? sid})? _saved;
+  Timer? _saveTimer;
   ChatEntry? _target;
   final _targetKey = GlobalKey();
   ChatEntry? _flash;
@@ -171,12 +202,159 @@ class _AgentTabViewState extends State<AgentTabView> {
     super.initState();
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
+    HardwareKeyboard.instance.addHandler(_onTypeKey);
     _maybeReveal();
-    _scroll.addListener(() {
-      if (!_scroll.hasClients) return;
-      final p = _scroll.position;
-      _follow = p.maxScrollExtent - p.pixels < 80;
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
+    unawaited(_loadSaved());
+  }
+
+  int _saidCount() {
+    var n = 0;
+    for (final e in _chat?.entries ?? const <ChatEntry>[]) {
+      if (e is ChatSaid) n++;
+    }
+    return n;
+  }
+
+  /// The reader scrolled (or the list did): pinned to the bottom or not.
+  void _onScroll() {
+    if (!_scroll.hasClients || _sticking || _restoring) return;
+    final p = _scroll.position;
+    final near = p.maxScrollExtent - p.pixels <= bottomSlack;
+    if (near == _pinned) return;
+    setState(() {
+      _pinned = near;
+      if (near) {
+        _unseen = 0;
+        _baseSaid = _saidCount();
+      }
     });
+  }
+
+  /// Brings the view to the bottom and keeps it there while the list, which
+  /// measures what it builds as it goes, settles: the bottom is looked for
+  /// again each frame until it stops moving.
+  void _stick() {
+    if (!_savedReady || !_restoreDone) return;
+    _sticking = true;
+    var tries = 0;
+    double? last;
+    void step() {
+      if (!mounted || !_scroll.hasClients || _target != null || !_pinned) {
+        _sticking = false;
+        return;
+      }
+      final max = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo(max);
+      if ((last != null && (last! - max).abs() < 1) || ++tries > 14) {
+        _sticking = false;
+        final said = _saidCount();
+        if (!_pinned || _unseen != 0 || _baseSaid != said) {
+          setState(() {
+            _pinned = true;
+            _unseen = 0;
+            _baseSaid = said;
+          });
+        }
+        return;
+      }
+      last = max;
+      WidgetsBinding.instance.addPostFrameCallback((_) => step());
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => step());
+  }
+
+  /// The boxes of the messages built now, by message.
+  final Map<ChatEntry, RenderBox> _boxes = {};
+
+  /// What the reader is looking at: the first message still on show, how far
+  /// below the top of the list it starts, and the scroll offset the list was
+  /// last laid out at (not the view's own, which may already be a step on).
+  ({ChatEntry entry, double top, double pixels})? _anchor;
+
+  /// The scroll offset [box]'s list was last laid out at.
+  static double? _laidOutAt(RenderBox box) {
+    RenderObject? r = box.parent;
+    while (r != null && r is! RenderSliver) {
+      r = r.parent;
+    }
+    return r is RenderSliver ? r.constraints.scrollOffset : null;
+  }
+
+  double? _listTop() {
+    final box = _scroll.hasClients
+        ? _scroll.position.context.notificationContext?.findRenderObject()
+        : null;
+    return box is RenderBox && box.attached
+        ? box.localToGlobal(Offset.zero).dy
+        : null;
+  }
+
+  /// After each frame: first holds what the reader was looking at where it
+  /// was, then notes it afresh for the next. Registered again from itself, so
+  /// it follows every frame there is and asks for none.
+  void _frameTick() {
+    if (!mounted) return;
+    final a = _anchor;
+    if (a != null) _holdAnchor(a);
+    _noteAnchor();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
+  }
+
+  /// Notes the message at the top of the view, from the layout just done.
+  void _noteAnchor() {
+    _anchor = null;
+    if (_pinned ||
+        _sticking ||
+        _restoring ||
+        _target != null ||
+        !_scroll.hasClients) {
+      return;
+    }
+    final top = _listTop();
+    if (top == null) return;
+    ({ChatEntry entry, double top, double pixels})? best;
+    for (final e in _boxes.entries) {
+      final box = e.value;
+      if (!box.attached || !box.hasSize) continue;
+      final y = box.localToGlobal(Offset.zero).dy - top;
+      if (y + box.size.height <= 0) continue;
+      final at = _laidOutAt(box);
+      if (at == null) continue;
+      // The first message that starts on show; one that began above the top
+      // is not what is being read, and its own top does not move when its
+      // bottom does. Only when none starts on show (a message as tall as the
+      // view) is the one crossing the top taken.
+      final starts = y >= -0.5;
+      final bestStarts = best != null && best.top >= -0.5;
+      final better = best == null
+          ? true
+          : starts
+          ? (!bestStarts || y < best.top)
+          : (!bestStarts && y > best.top);
+      if (better) best = (entry: e.key, top: y, pixels: at);
+    }
+    _anchor = best;
+  }
+
+  /// After the frame: what the reader was looking at has not moved, unless
+  /// they scrolled. A height that changed above it (a card answered, a picture
+  /// loaded) is taken out of the view's position.
+  void _holdAnchor(({ChatEntry entry, double top, double pixels}) a) {
+    if (!_scroll.hasClients) return;
+    final box = _boxes[a.entry];
+    final top = _listTop();
+    if (box == null || !box.attached || !box.hasSize || top == null) return;
+    final p = _scroll.position;
+    final at = _laidOutAt(box);
+    if (at == null) return;
+    final expected = a.top - (at - a.pixels);
+    final now = box.localToGlobal(Offset.zero).dy - top;
+    final drift = now - expected;
+    if (drift.abs() < 0.5) return;
+    p.jumpTo((p.pixels + drift).clamp(p.minScrollExtent, p.maxScrollExtent));
   }
 
   @override
@@ -191,6 +369,8 @@ class _AgentTabViewState extends State<AgentTabView> {
         old.tabContext.chat != widget.tabContext.chat) {
       _maybeReveal();
     }
+    // A chat that came after the view has something to show.
+    _applySaved();
   }
 
   String? _revealing;
@@ -200,13 +380,17 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (uuid == null || chat == null || _revealing == uuid) return;
     _revealing = uuid;
+    // Going to a message, not to the end: nothing brings the view down.
+    _pinned = false;
     unawaited(() async {
       final found = await chat.reveal(uuid);
       if (!mounted) return;
       final entry = chat.entryOfUuid(uuid);
       if (found && entry != null) {
-        _follow = false;
-        setState(() => _target = entry);
+        setState(() {
+          _pinned = false;
+          _target = entry;
+        });
         _seek(entry, 0);
       }
       widget.tabContext.onRevealed?.call();
@@ -259,27 +443,221 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onTypeKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
+    _saveTimer?.cancel();
+    unawaited(_saveScroll());
     _text.removeListener(_onText);
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _text.dispose();
     _focus.dispose();
     super.dispose();
   }
 
+  /// Whether the composer is on screen: set by each build.
+  bool _composerShown = false;
+
+  /// Typing with nothing in the window taking text goes into the composer, as
+  /// in a chat app: the key is heard before any widget, the composer takes the
+  /// focus and gets the character itself (with no text field focused there is
+  /// no input connection for the platform to commit it to). Shortcuts, Enter,
+  /// Esc, Tab and the arrows keep their meaning; so does typing in a terminal,
+  /// a dialog or any other field.
+  bool _onTypeKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted || !_composerShown) return false;
+    final ch = event.character;
+    if (ch == null ||
+        ch.isEmpty ||
+        ch.codeUnits.any((c) => c < 0x20 || c == 0x7f)) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) {
+      return false;
+    }
+    if (!WindowKey.of(context) || ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    if (focus == _focus) return false;
+    if (at != null &&
+        (at.widget is EditableText ||
+            at.findAncestorWidgetOfExactType<EditableText>() != null ||
+            at.findAncestorWidgetOfExactType<AgentTerminalView>() != null)) {
+      return false;
+    }
+    // At the end, as a chat app does.
+    final v = _text.value;
+    _text.value = TextEditingValue(
+      text: v.text + ch,
+      selection: TextSelection.collapsed(offset: v.text.length + ch.length),
+    );
+    _focus.requestFocus();
+    return true;
+  }
+
   void _onChat() {
     if (!mounted) return;
-    setState(() {});
+    _applySaved();
     final n = _chat?.entries.length ?? 0;
-    if (_follow && n != _seen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-      });
+    final said = _saidCount();
+    if (_pinned || _stickNext) {
+      _baseSaid = said;
+      _unseen = 0;
+      setState(() {});
+      // New things, and the last one growing as it is written.
+      _stick();
+      if (n != _seen) _stickNext = false;
+    } else {
+      setState(() => _unseen = said > _baseSaid ? said - _baseSaid : 0);
     }
     _seen = n;
+  }
+
+  // --- Where the agent was left -------------------------------------------
+
+  String get _scrollKey {
+    final t = widget.tabContext;
+    return 'sshbox.agent.scroll.${t.session.host.id}.${t.workspace.id}.'
+        '${t.tab.id}';
+  }
+
+  Future<void> _loadSaved() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_scrollKey);
+      if (raw != null) {
+        final v = jsonDecode(raw);
+        if (v is Map) {
+          _saved = (
+            bottom: v['bottom'] == true,
+            id: v['id'] as String?,
+            offset: (v['offset'] as num?)?.toDouble() ?? 0,
+            said: (v['said'] as num?)?.toInt() ?? 0,
+            sid: v['sid'] as String?,
+          );
+        }
+      }
+    } on Object {
+      // What cannot be read is no place: the agent opens at its end.
+    }
+    _savedReady = true;
+    if (mounted) _applySaved();
+  }
+
+  /// Once, when there is a conversation to show: back to where it was left,
+  /// or the end when it was left there, when the place is gone, or when a
+  /// search sent here for one message.
+  void _applySaved() {
+    if (!_savedReady || _restoreDone || !mounted) return;
+    final chat = _chat;
+    if (chat == null || chat.entries.isEmpty) return;
+    _restoreDone = true;
+    // What was kept of another conversation under the same names is not this
+    // one's place.
+    final other =
+        _saved?.sid != null &&
+        chat.sessionId != null &&
+        _saved!.sid != chat.sessionId;
+    final saved = other ? null : _saved;
+    final entry = saved == null || saved.bottom || saved.id == null
+        ? null
+        : chat.entryOfId(saved.id!);
+    if (saved == null ||
+        entry == null ||
+        widget.tabContext.revealUuid != null) {
+      _stick();
+      return;
+    }
+    setState(() {
+      _pinned = false;
+      _baseSaid = saved.said;
+      final now = _saidCount();
+      _unseen = now > saved.said ? now - saved.said : 0;
+    });
+    _restoring = true;
+    _restoreTo(entry, saved.offset, 0);
+  }
+
+  /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
+  /// the top of the view.
+  void _restoreTo(ChatEntry entry, double offset, int tries) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) {
+        _restoring = false;
+        return;
+      }
+      final p = _scroll.position;
+      final box = _boxes[entry];
+      final top = _listTop();
+      if (box != null && box.attached && box.hasSize && top != null) {
+        final y = box.localToGlobal(Offset.zero).dy - top;
+        if ((y - offset).abs() < 1 || tries > 12) {
+          _restoring = false;
+          _onScroll();
+          return;
+        }
+        p.jumpTo((p.pixels + y - offset).clamp(0.0, p.maxScrollExtent));
+        _restoreTo(entry, offset, tries + 1);
+        return;
+      }
+      if (tries > 60) {
+        _restoring = false;
+        return;
+      }
+      final entries = _chat?.entries ?? const <ChatEntry>[];
+      final at = entries.indexOf(entry);
+      double to;
+      if (tries == 0 || _maxBuilt < 0) {
+        to = entries.length <= 1
+            ? 0
+            : p.maxScrollExtent * at / (entries.length - 1);
+      } else if (at < _minBuilt) {
+        to = p.pixels - p.viewportDimension * 0.8;
+      } else {
+        to = p.pixels + p.viewportDimension * 0.8;
+      }
+      _minBuilt = 1 << 30;
+      _maxBuilt = -1;
+      p.jumpTo(to.clamp(0.0, p.maxScrollExtent));
+      _restoreTo(entry, offset, tries + 1);
+    });
+  }
+
+  /// Keeps where the reader is, for the next time this agent opens: the
+  /// message at the top of the view and how far down it starts, not a pixel
+  /// count, which heights change under; or just "the end".
+  Future<void> _saveScroll() async {
+    final chat = _chat;
+    if (!_savedReady || !_restoreDone || _restoring || chat == null) return;
+    final a = _anchor;
+    final id = a == null ? null : chat.idOf(a.entry);
+    final Map<String, Object?> value;
+    if (_pinned || a == null || id == null) {
+      value = {'bottom': true};
+    } else {
+      value = {
+        'bottom': false,
+        'id': id,
+        'offset': a.top,
+        'said': _baseSaid,
+        'sid': chat.sessionId,
+      };
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_scrollKey, jsonEncode(value));
+    } on Object {
+      // Nothing kept is nothing lost but a place.
+    }
+  }
+
+  void _saveSoon() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 400), _saveScroll);
   }
 
   // --- Attachments and @ --------------------------------------------------
@@ -291,7 +669,90 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   bool get _attachable => _chat != null && widget.tabContext.chat != null;
 
+  static final _imageToken = RegExp(r'\[image(\d+)\]');
+  bool _syncing = false;
+
+  /// What is written and what is attached are one: a picture's `[imageN]` in
+  /// the text and its chip go together, and the numbers run 1, 2, 3 in the
+  /// order the tokens stand, which is the order the pictures are sent in. A
+  /// token that has been deleted takes its chip with it, and so does the
+  /// `@path` of an uploaded file.
+  void _syncTokens() {
+    if (_syncing || _attached.isEmpty) return;
+    final text = _text.text;
+    final pictures = [
+      for (final a in _attached)
+        if (a.isPicture) a,
+    ];
+    final inText = <ComposerAttachment>[];
+    final firsts = <Match, ComposerAttachment>{};
+    for (final m in _imageToken.allMatches(text)) {
+      final n = int.parse(m[1]!);
+      final a = pictures.where((p) => p.number == n).firstOrNull;
+      if (a != null && !inText.contains(a)) {
+        inText.add(a);
+        firsts[m] = a;
+      }
+    }
+    final gone = [
+      ...pictures.where((a) => !inText.contains(a)),
+      for (final a in _attached)
+        if (!a.isPicture &&
+            !a.uploading &&
+            a.mention != null &&
+            !text.contains(a.mention!))
+          a,
+    ];
+    var renumbered = false;
+    for (final (i, a) in inText.indexed) {
+      if (a.number != i + 1) renumbered = true;
+    }
+    if (gone.isEmpty && !renumbered) return;
+    // The text with each first token named by its new number.
+    final sel = _text.selection.baseOffset;
+    var shift = 0;
+    final out = StringBuffer();
+    var at = 0;
+    for (final e in firsts.entries) {
+      final m = e.key;
+      final label = '[image${inText.indexOf(e.value) + 1}]';
+      out.write(text.substring(at, m.start));
+      out.write(label);
+      if (sel >= m.end) shift += label.length - (m.end - m.start);
+      at = m.end;
+    }
+    out.write(text.substring(at));
+    for (final (i, a) in inText.indexed) {
+      a.number = i + 1;
+    }
+    _syncing = true;
+    try {
+      final next = out.toString();
+      if (next != text) {
+        _text.value = TextEditingValue(
+          text: next,
+          selection: sel < 0
+              ? const TextSelection.collapsed(offset: 0)
+              : TextSelection.collapsed(
+                  offset: (sel + shift).clamp(0, next.length),
+                ),
+        );
+      }
+    } finally {
+      _syncing = false;
+    }
+    setState(() => _attached.removeWhere(gone.contains));
+    _attachTick.poke();
+  }
+
   void _onText() {
+    _syncTokens();
+    if (_recall != null && _text.text != _recalled) {
+      // An edit: what is in the box is now the reader's own.
+      _recall = null;
+      _recalled = null;
+      _draft = '';
+    }
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -362,6 +823,182 @@ class _AgentTabViewState extends State<AgentTabView> {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  // --- Prompt history, as Claude Code's own ↑ ------------------------------
+
+  /// Where in [_prompts] the box is, or null when it holds the reader's own
+  /// text; and what that was before the first ↑.
+  int? _recall;
+  String _draft = '';
+
+  /// What the box held as a recalled prompt was put in it: any other text is
+  /// an edit, which ends the browsing.
+  String? _recalled;
+
+  /// This agent's own prompts, oldest first, as every device sees them: what
+  /// the user typed, slash commands included, a run of the same prompt once.
+  /// What Claude Code wrote itself (a task notification, a meta line) is not
+  /// one.
+  List<String> get _prompts {
+    final out = <String>[];
+    for (final e in _chat?.entries ?? const <ChatEntry>[]) {
+      String? p;
+      if (e is ChatSaid && e.mine) {
+        final t = e.text.trim();
+        if (t.isNotEmpty && !t.startsWith('<')) p = e.text;
+      } else if (e is ChatCommand) {
+        p = '/${e.name} ${e.args}'.trim();
+      }
+      if (p != null && (out.isEmpty || out.last != p)) out.add(p);
+    }
+    return out;
+  }
+
+  bool get _caretOnFirstLine {
+    final v = _text.value;
+    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
+    return !v.text.substring(0, v.selection.baseOffset).contains('\n');
+  }
+
+  bool get _caretOnLastLine {
+    final v = _text.value;
+    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
+    return !v.text.substring(v.selection.baseOffset).contains('\n');
+  }
+
+  void _show(String text, {required bool atEnd}) {
+    _recalled = text;
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: atEnd ? text.length : 0),
+    );
+  }
+
+  /// ↑ ↓ and Esc as the CLI has them; null for a key that is not these now.
+  KeyEventResult? _historyKey(KeyEvent event, LogicalKeyboardKey key) {
+    if (_mentionOpen) return null;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed) {
+      return null;
+    }
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return null;
+    if (key == LogicalKeyboardKey.escape && _recall != null) {
+      if (event is KeyDownEvent) _leaveHistory(restore: true);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp && _caretOnFirstLine) {
+      final all = _prompts;
+      final at = _recall == null ? all.length : _recall!;
+      if (at <= 0) return null;
+      if (event is KeyDownEvent) {
+        if (_recall == null) _draft = _text.text;
+        _recall = at - 1;
+        _show(all[at - 1], atEnd: false);
+        setState(() {});
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown &&
+        _recall != null &&
+        _caretOnLastLine) {
+      if (event is KeyDownEvent) {
+        final all = _prompts;
+        final next = _recall! + 1;
+        if (next >= all.length) {
+          _leaveHistory(restore: true);
+        } else {
+          _recall = next;
+          _show(all[next], atEnd: true);
+          setState(() {});
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    return null;
+  }
+
+  /// Back to the reader's own text, as it was before the first ↑.
+  void _leaveHistory({required bool restore}) {
+    if (restore) {
+      _show(_draft, atEnd: true);
+    }
+    _recall = null;
+    _recalled = null;
+    _draft = '';
+    setState(() {});
+  }
+
+  /// The history list a phone opens, where there is no ↑.
+  Future<void> _historyList(BuildContext anchor) async {
+    final all = _prompts.reversed.toList();
+    if (all.isEmpty) return;
+    final picked = await showComposerPopup<String>(
+      context,
+      anchor: anchor,
+      builder: (ctx, close) {
+        final p = TermulThemeData.of(ctx).palette;
+        return Column(
+          key: const ValueKey('history-list'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TuiText('PROMPT HISTORY', size: 10, tone: TuiTextTone.dim),
+            ),
+            for (final (i, text) in all.take(30).indexed)
+              InkWell(
+                key: ValueKey('history-$i'),
+                onTap: () => close(text),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.text, fontSize: 13),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    _recall = null;
+    _recalled = null;
+    _show(picked, atEnd: true);
+    _recalled = null;
+    _focus.requestFocus();
+  }
+
+  /// Enter sends and Shift+Enter makes a new line, wherever the box has the
+  /// focus; the slash and `@` lists below this have had their word first.
+  KeyEventResult _onEnterKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || !_focus.hasFocus) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final hist = _historyKey(event, key);
+    if (hist != null) return hist;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    // A word being composed (an IME) is finished by Enter, not sent.
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      _insertAtCaret('\n', spaced: false);
+    } else if (event is KeyDownEvent) {
+      _send();
+    }
+    return KeyEventResult.handled;
   }
 
   void _refuse(String why) {
@@ -439,7 +1076,10 @@ class _AgentTabViewState extends State<AgentTabView> {
         if (imageMediaType(Uint8List.fromList(head)) != null) {
           final image = await prepareImage(await f.readAsBytes(), file.name);
           if (mounted) {
-            setState(() => _attached.add(ComposerAttachment.picture(image)));
+            final picture = ComposerAttachment.picture(image)
+              ..number = _attached.where((a) => a.isPicture).length + 1;
+            setState(() => _attached.add(picture));
+            _insertAtCaret('[image${picture.number}] ');
             _attachTick.poke();
           }
         } else {
@@ -530,13 +1170,14 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
   }
 
-  void _insertAtCaret(String insert) {
+  void _insertAtCaret(String insert, {bool spaced = true}) {
     final v = _text.value;
     final sel = v.selection.isValid
         ? v.selection
         : TextSelection.collapsed(offset: v.text.length);
     final before = v.text.substring(0, sel.start);
-    final apart = before.isNotEmpty && !RegExp(r'\s$').hasMatch(before);
+    final apart =
+        spaced && before.isNotEmpty && !RegExp(r'\s$').hasMatch(before);
     final text = '${apart ? ' ' : ''}$insert';
     _text.value = TextEditingValue(
       text: v.text.replaceRange(sel.start, sel.end, text),
@@ -547,6 +1188,18 @@ class _AgentTabViewState extends State<AgentTabView> {
   void _removeAttachment(ComposerAttachment item) {
     setState(() => _attached.remove(item));
     _attachTick.poke();
+    if (item.isPicture) {
+      final text = _text.text;
+      final m = RegExp('\\[image${item.number}\\] ?').firstMatch(text);
+      if (m != null) {
+        _text.value = TextEditingValue(
+          text: text.replaceRange(m.start, m.end, ''),
+          selection: TextSelection.collapsed(offset: m.start),
+        );
+      }
+      _syncTokens();
+      return;
+    }
     final token = item.mention;
     if (token != null) {
       final text = _text.text;
@@ -570,8 +1223,9 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (chat == null) return;
     final text = _text.text;
+    // In the order of their tokens in the text, which is how they are named.
     final images = [
-      for (final a in _attached)
+      for (final a in [..._attached]..sort((x, y) => x.number - y.number))
         if (a.image != null) a.image!,
     ];
     if (_attached.any((a) => a.uploading)) {
@@ -605,7 +1259,14 @@ class _AgentTabViewState extends State<AgentTabView> {
         _mention = null;
       });
       _attachTick.poke();
-      _follow = true;
+      _recall = null;
+      _recalled = null;
+      _draft = '';
+      // What was just sent is seen, wherever the reader was.
+      _pinned = true;
+      _stickNext = true;
+      _unseen = 0;
+      _stick();
       _focus.requestFocus();
     } else {
       showToast(
@@ -619,9 +1280,9 @@ class _AgentTabViewState extends State<AgentTabView> {
   List<AttachItem> _composerItems() => [
     for (final a in _attached)
       AttachItem(
-        name: a.name,
+        name: a.isPicture ? 'image${a.number}' : a.name,
         subtitle: a.isPicture
-            ? humanSize(a.size)
+            ? '${a.name} · ${humanSize(a.size)}'
             : '${humanSize(a.size)} · ${fileTypeOf(a.name)}',
         thumb: a.image?.bytes,
         uploading: a.uploading,
@@ -755,14 +1416,14 @@ class _AgentTabViewState extends State<AgentTabView> {
     for (final (i, pic) in said.pictures.indexed)
       if (pic.bytes != null)
         AttachItem(
-          name: 'picture ${i + 1}',
+          name: 'image${i + 1}',
           subtitle: humanSize(pic.bytes!.length),
           thumb: pic.bytes,
           onOpen: () => unawaited(
             showAttachmentPreview(
               context,
               AttachmentSource(
-                name: 'picture ${i + 1}',
+                name: 'image${i + 1}',
                 size: pic.bytes!.length,
                 imageBytes: pic.bytes,
               ),
@@ -919,57 +1580,122 @@ class _AgentTabViewState extends State<AgentTabView> {
         lastDay = d;
       }
     }
+    _composerShown =
+        chat.hold == null &&
+        !((chat.notSignedIn && !t.signInRetrying) || _loginCard);
     final body = Column(
       children: [
         Expanded(
-          child: ListView.builder(
-            controller: _scroll,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-            itemCount: entries.length,
-            itemBuilder: (context, i) {
-              if (i < _minBuilt) _minBuilt = i;
-              if (i > _maxBuilt) _maxBuilt = i;
-              return Container(
-                key: identical(entries[i], _target) ? _targetKey : null,
-                color: identical(entries[i], _flash) ? p.selection : null,
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _timed(
-                  entries[i],
-                  days[i],
-                  SizedBox(
-                    width: double.infinity,
-                    child: _withSent(
-                      entries[i],
-                      drawAgentEntry(
-                        _linked(_withoutPictures(entries[i])),
-                        onTapLink: _link,
-                        question: (q) => ChatAskCard(
-                          key: ObjectKey(q.ask),
-                          ask: q.ask,
-                          hint: chat.askHint(q.ask),
-                          onAnswer: (ask, answers) =>
-                              chat.answerAsk(ask, answers),
-                          onDecline: chat.declineAsk,
+          child: Stack(
+            children: [
+              NotificationListener<ScrollEndNotification>(
+                onNotification: (_) {
+                  _saveSoon();
+                  return false;
+                },
+                child: NotificationListener<ScrollMetricsNotification>(
+                  // The box grew or shrank under a reader at the bottom.
+                  onNotification: (n) {
+                    if (_pinned &&
+                        !_sticking &&
+                        n.metrics.maxScrollExtent - n.metrics.pixels >
+                            bottomSlack) {
+                      _stick();
+                    }
+                    return false;
+                  },
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 14,
+                    ),
+                    itemCount: entries.length,
+                    // Each message keeps its widget, and what it holds, as others
+                    // come and go around it.
+                    findChildIndexCallback: (key) {
+                      if (key is! ObjectKey) return null;
+                      final at = entries.indexOf(key.value! as ChatEntry);
+                      return at < 0 ? null : at;
+                    },
+                    itemBuilder: (context, i) {
+                      if (i < _minBuilt) _minBuilt = i;
+                      if (i > _maxBuilt) _maxBuilt = i;
+                      return _ItemProbe(
+                        key: ObjectKey(entries[i]),
+                        entry: entries[i],
+                        boxes: _boxes,
+                        child: Container(
+                          key: identical(entries[i], _target)
+                              ? _targetKey
+                              : null,
+                          color: identical(entries[i], _flash)
+                              ? p.selection
+                              : null,
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _timed(
+                            entries[i],
+                            days[i],
+                            SizedBox(
+                              width: double.infinity,
+                              child: _withSent(
+                                entries[i],
+                                drawAgentEntry(
+                                  _linked(_withoutPictures(entries[i])),
+                                  onTapLink: _link,
+                                  question: (q) => ChatAskCard(
+                                    key: ObjectKey(q.ask),
+                                    ask: q.ask,
+                                    hint: chat.askHint(q.ask),
+                                    onAnswer: (ask, answers) =>
+                                        chat.answerAsk(ask, answers),
+                                    onDecline: chat.declineAsk,
+                                  ),
+                                  permission: (r) => PermissionCard(
+                                    key: ObjectKey(r),
+                                    request: r,
+                                    rules: chat.rulesForRequest(r),
+                                    onAllow: () => chat.allow(r),
+                                    onAllowScope: (scope) =>
+                                        chat.allow(r, scope: scope),
+                                    onDeny: () => chat.deny(r),
+                                  ),
+                                  refused: (run) => AllowRetryButton(
+                                    key: ValueKey('allow-retry-${run.id}'),
+                                    rules: chat.rulesForRun(run),
+                                    onPick: (scope) =>
+                                        chat.retryDenied(run, scope),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        permission: (r) => PermissionCard(
-                          key: ObjectKey(r),
-                          request: r,
-                          rules: chat.rulesForRequest(r),
-                          onAllow: () => chat.allow(r),
-                          onAllowScope: (scope) => chat.allow(r, scope: scope),
-                          onDeny: () => chat.deny(r),
-                        ),
-                        refused: (run) => AllowRetryButton(
-                          key: ValueKey('allow-retry-${run.id}'),
-                          rules: chat.rulesForRun(run),
-                          onPick: (scope) => chat.retryDenied(run, scope),
-                        ),
-                      ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              if (!_pinned)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 12,
+                  child: Center(
+                    child: _NewMessagesPill(
+                      unseen: _unseen,
+                      onTap: () {
+                        setState(() {
+                          _pinned = true;
+                          _unseen = 0;
+                          _baseSaid = _saidCount();
+                        });
+                        _stick();
+                      },
                     ),
                   ),
                 ),
-              );
-            },
+            ],
           ),
         ),
         if ((chat.notSignedIn && !t.signInRetrying) || _loginCard)
@@ -1008,109 +1734,130 @@ class _AgentTabViewState extends State<AgentTabView> {
               failed: _projectFiles == null ? _filesError : null,
             ),
           AttachStrip(items: _composerItems, changes: _attachTick),
-          SlashCommandMenu(
-            controller: _text,
-            commands: chat.slashCommands == null
-                ? const AsyncSnapshot.nothing()
-                : AsyncSnapshot.withData(
-                    ConnectionState.done,
-                    chat.slashCommands!,
-                  ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: p.border)),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    key: const ValueKey('attach-button'),
-                    tooltip: 'Attach a file or picture',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 20,
-                    onPressed: _pickFiles,
-                    icon: const Icon(Icons.add),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Focus(
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onKeyEvent: _onMentionKey,
-                      child: Actions(
-                        actions: {
-                          PasteTextIntent: _PasteImageOrText(_pasteImage),
-                        },
-                        child: TuiInput(
-                          controller: _text,
-                          focusNode: _focus,
-                          hint: 'Message ${t.tab.name}…',
-                          onSubmitted: (_) => _send(),
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _onEnterKey,
+            child: SlashCommandMenu(
+              controller: _text,
+              commands: chat.slashCommands == null
+                  ? const AsyncSnapshot.nothing()
+                  : AsyncSnapshot.withData(
+                      ConnectionState.done,
+                      chat.slashCommands!,
+                    ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: p.border)),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      key: const ValueKey('attach-button'),
+                      tooltip: 'Attach a file or picture',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 20,
+                      onPressed: _pickFiles,
+                      icon: const Icon(Icons.add),
+                    ),
+                    if (MediaQuery.sizeOf(context).width < composerSheetBelow &&
+                        _prompts.isNotEmpty)
+                      Builder(
+                        builder: (anchor) => IconButton(
+                          key: const ValueKey('history-button'),
+                          tooltip: 'Prompt history',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 20,
+                          onPressed: () => unawaited(_historyList(anchor)),
+                          icon: const Icon(Icons.history),
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: _onMentionKey,
+                        child: Actions(
+                          actions: {
+                            PasteTextIntent: _PasteImageOrText(_pasteImage),
+                          },
+                          child: TuiInput(
+                            controller: _text,
+                            focusNode: _focus,
+                            hint: 'Message ${t.tab.name}…',
+                            maxLines: composerMaxLines,
+                            onSubmitted: (_) => _send(),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (chat.permission != null) ...[
-                    // Claude's mode, changed for every device: live, or for Bypass
-                    // by the relay starting Claude again with --resume.
-                    ModeChip(
-                      mode: chat.permission!,
-                      enabled: chat.canChange,
-                      disabledHint: 'Not attached to the agent.',
-                      onPick: (mode) async {
-                        if (mode == chat.permission) return;
-                        if (mode == ChatPermission.bypass &&
-                            !await confirmBypass(context, restarts: true)) {
-                          return;
-                        }
-                        if (!chat.setPermission(mode) && context.mounted) {
-                          showToast(
-                            context,
-                            'Not changed: not attached to the agent yet.',
-                            type: TuiToastType.warning,
-                          );
-                        }
+                    const SizedBox(width: 8),
+                    if (chat.permission != null) ...[
+                      // Claude's mode, changed for every device: live, or for Bypass
+                      // by the relay starting Claude again with --resume.
+                      ModeChip(
+                        mode: chat.permission!,
+                        enabled: chat.canChange,
+                        disabledHint: 'Not attached to the agent.',
+                        onPick: (mode) async {
+                          if (mode == chat.permission) return;
+                          if (mode == ChatPermission.bypass &&
+                              !await confirmBypass(context, restarts: true)) {
+                            return;
+                          }
+                          if (!chat.setPermission(mode) && context.mounted) {
+                            showToast(
+                              context,
+                              'Not changed: not attached to the agent yet.',
+                              type: TuiToastType.warning,
+                            );
+                          }
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    InfoChip(
+                      listenable: chat,
+                      onPickModel: (alias) => chat.setModel(alias),
+                      onPickEffort: (level) {
+                        if (level != null) chat.setEffort(level);
+                      },
+                      info: () {
+                        final id = chat.modelId ?? t.tab.model;
+                        return ComposerInfo(
+                          modelId: id,
+                          modelName:
+                              ChatModel.shortName(id) ??
+                              ChatModel.shortName(chat.modelAlias),
+                          modelAlias: chat.modelAlias,
+                          effort: chat.effort,
+                          contextTokens: chat.context?.recounting ?? false
+                              ? null
+                              : chat.context?.tokens,
+                          contextWindow: chat.context?.window,
+                          tokensIn: chat.tokensIn,
+                          tokensOut: chat.tokensOut,
+                          costUsd: chat.costUsd,
+                          limits: chat.quota?.windows ?? const [],
+                          title: t.tab.name,
+                          canPickModel: chat.canChange,
+                          canPickEffort: chat.canChange,
+                        );
                       },
                     ),
                     const SizedBox(width: 8),
+                    TuiButton(
+                      label: 'Send',
+                      logName: 'Agent send',
+                      onPressed: _send,
+                    ),
                   ],
-                  InfoChip(
-                    listenable: chat,
-                    onPickModel: (alias) => chat.setModel(alias),
-                    onPickEffort: (level) {
-                      if (level != null) chat.setEffort(level);
-                    },
-                    info: () {
-                      final id = chat.modelId ?? t.tab.model;
-                      return ComposerInfo(
-                        modelId: id,
-                        modelName:
-                            ChatModel.shortName(id) ??
-                            ChatModel.shortName(chat.modelAlias),
-                        modelAlias: chat.modelAlias,
-                        effort: chat.effort,
-                        contextTokens: chat.context?.recounting ?? false
-                            ? null
-                            : chat.context?.tokens,
-                        contextWindow: chat.context?.window,
-                        tokensIn: chat.tokensIn,
-                        tokensOut: chat.tokensOut,
-                        costUsd: chat.costUsd,
-                        limits: chat.quota?.windows ?? const [],
-                        title: t.tab.name,
-                        canPickModel: chat.canChange,
-                        canPickEffort: chat.canChange,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  TuiButton(
-                    label: 'Send',
-                    logName: 'Agent send',
-                    onPressed: _send,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1713,4 +2460,90 @@ class _PasteImageOrText extends Action<PasteTextIntent> {
 
 class _Tick extends ChangeNotifier {
   void poke() => notifyListeners();
+}
+
+/// The floating button over the end of the conversation while the reader is
+/// away from it: how many messages came in meanwhile, or a plain jump.
+class _NewMessagesPill extends StatelessWidget {
+  const _NewMessagesPill({required this.unseen, required this.onTap});
+
+  final int unseen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final label = unseen == 0
+        ? '↓ Jump to latest'
+        : '↓ $unseen new message${unseen == 1 ? '' : 's'}';
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: unseen == 0 ? p.panel : p.accent,
+        elevation: 3,
+        shape: StadiumBorder(
+          side: BorderSide(color: unseen == 0 ? p.border : p.accent),
+        ),
+        child: InkWell(
+          key: ValueKey(unseen == 0 ? 'jump-latest' : 'new-messages'),
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: TuiText(
+              label,
+              size: 12,
+              bold: unseen != 0,
+              tone: TuiTextTone.normal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lets the conversation find where a message is on screen: it keeps the
+/// message's box in [boxes] while it is built.
+class _ItemProbe extends SingleChildRenderObjectWidget {
+  const _ItemProbe({
+    super.key,
+    required this.entry,
+    required this.boxes,
+    required super.child,
+  });
+
+  final ChatEntry entry;
+  final Map<ChatEntry, RenderBox> boxes;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderItemProbe(entry, boxes);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderItemProbe r) {
+    r.entry = entry;
+    r.boxes = boxes;
+  }
+}
+
+class _RenderItemProbe extends RenderProxyBox {
+  _RenderItemProbe(this.entry, this.boxes);
+
+  ChatEntry entry;
+  Map<ChatEntry, RenderBox> boxes;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    boxes[entry] = this;
+  }
+
+  @override
+  void detach() {
+    if (identical(boxes[entry], this)) boxes.remove(entry);
+    super.detach();
+  }
 }

@@ -117,10 +117,27 @@ env:
 - tapOn:
     text: "Send"
     waitToSettleTimeoutMs: 500
-- swipe:
-    start: 50%, 25%
-    end: 50%, 50%
-    duration: 400
+# The message shown first: the swipe was once made as the list was still
+# settling under the send, and nothing was scrolled (v1.0.164-rc.1's gate, #579).
+- extendedWaitUntil:
+    visible: "(?s).*late: go.*"
+    timeout: 10000
+# The reader's hand, up to three times with a short wait each, until the button
+# says the end is not reached. The assertion after it is strict: a button that
+# never comes fails the flow.
+- repeat:
+    while:
+      notVisible: "(?s).*Jump to latest.*"
+    times: 3
+    commands:
+      - swipe:
+          start: 50%, 25%
+          end: 50%, 50%
+          duration: 400
+      - extendedWaitUntil:
+          visible: "(?s).*Jump to latest.*"
+          timeout: 2500
+          optional: true
 - extendedWaitUntil:
     visible: "(?s).*Jump to latest.*"
     timeout: 5000

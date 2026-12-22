@@ -125,9 +125,39 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
 
+Background work (#574). Claude prints `system` events for what it runs in the background
+(`task_started`, `task_progress`, `task_updated`, `task_notification`, and
+`background_tasks_changed` with the whole list of what still runs); a sub-agent's own
+events carry `parent_tool_use_id`. They are logged like any event. The relay keeps the last
+`background_tasks_changed` list (cleared when claude exits or starts), and a client that
+attaches is told it once after `live`, as `{"seq":0,"ev":{"relay":"background","tasks":[…]}}`,
+unless the list is empty, so a replay that began after a task did still knows it runs. A
+device may stop one task with the control request `stop_task` and a `task_id` (letters,
+digits, `_`, `-`, at most 64; anything else gets `rejected`); Claude answers `success` (measured on 2.1.353 even for
+a task id it does not have), and an error answer would change nothing either. An agent with tasks running is
+not idle (`sleep` says "background tasks are running"): closing claude would kill them. A turn
+Claude starts by itself, when a task ends (`system`/`init` … `result` with `origin.kind`
+`task-notification`, no user message before it), counts as a turn from its first `init` or
+top-level `assistant` event until its `result`, so it is not slept in the middle either.
+
 Every client has a bounded queue (16384 lines / 16 MiB; a lone bigger line is still accepted). One that does not read is
 sent `dropped` and disconnected — it never delays Claude or the others — and
 reattaches with `--from <last seq + 1>`.
+
+## Reading background work from the host (#574)
+
+Three read-only commands, each named by ids and never by a path. `tasktail --session S
+--task T [--lines N] [--max BYTES]` prints the end of a background task's output (20 lines,
+16 KiB by default; at most 200 and 256 KiB; a line cut at 2000 bytes): the file is looked
+up as `<root>/claude-<uid>/<project>/<S>/tasks/<T>.output` under `CLAUDE_CODE_TMPDIR`,
+`/tmp` and the temp folder, and must be a regular file, no link, in this user's
+`claude-<uid>` folder, its resolved path still under the root; otherwise nothing is printed.
+`subagents --session S` lists the session's sub-agents, a line each, `<file> TAB <meta json,
+4 KB> TAB <tool calls in the last 2 MB> TAB <size> TAB <last timestamp>` (what Chat mode's
+listing prints, so one parser reads both; at most 200, links skipped), and `subagent
+--session S --file agent-ID [--max BYTES]` prints the user and assistant lines of that
+sub-agent's transcript (tail, a cut or 512 KiB-plus line dropped). A link in the way of the
+session's folder, its `subagents` folder or a file makes them print nothing.
 
 ## Log window
 
@@ -160,8 +190,9 @@ channel with umask 077.
 ## Sleep and wake
 
 An agent is idle when its last turn finished (a `result` was seen), no ask is
-pending and nothing was sent or printed for `--idle` (default `JEANSH_AGENT_IDLE`,
-else 15 minutes; `0` never sleeps; kept in meta as `idle`). Then claude's stdin is
+pending, no background task runs, no scheduled job is alive (see below) and
+nothing was sent or printed for the idle time, counted from the later of the last
+activity and the moment the last of those let go. Then claude's stdin is
 closed (TERM after 5 s, KILL after 8 s) and, once the process is gone, the relay
 logs `{"relay":"sleeping"}`. The relay, socket, log and clients stay; `list` says
 `sleeping`. Only a *user* message wakes it (a `control_response` does not): the
@@ -171,6 +202,114 @@ in order, also when the message arrived while claude was still going down. A
 failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
 exits; `start` without `--resume` then resumes the session from meta.
+
+### Sleeping is the user's to set, never to force (#578)
+
+How long an agent may sit idle is a setting, not a command. `idle --default V`
+sets the host's (`~/.config/jeansh/agent.json`), `idle --ws W --tab T --set V` one
+agent's (kept in its meta as `idle_override`; `default` follows the host again), `V`
+being `5m`, `1h`, any duration from 100 ms to 168 h, or `never` (= `0`, never
+sleeps). The agent's own wins, then the host's, then `JEANSH_AGENT_IDLE`, then 15
+minutes. `idle` alone prints the host's (`default_secs`, `default_set`). A running
+relay re-reads them within a second and says `{"relay":"settings_changed","idle_set":…,
+"idle_secs":…}` when an agent's changes: no restart. (`start --idle` still sets an
+agent's own, for tests.) The `sleep` command and the relay's `sleep` hello are refused
+unless the relay and the command run with `JEANSH_AGENT_TEST_SLEEP=1`.
+
+`list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
+a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it
+will sleep, absent while something holds it or it never does) and `restart_pending`.
+
+Scheduled jobs (CronCreate, `/loop`, ScheduleWakeup) are session-only in claude, so
+closing it to sleep would end them. Claude prints no event for them (measured on
+2.1.353), so the relay reads the calls and their answers: `Scheduled recurring job ID`,
+`Scheduled one-shot task ID … Next run: Dec 22 12:21am`, `Next wakeup scheduled for
+00:22:00 (in 113s)`, `Cancelled job ID`, and CronList's one line a job, which replaces what
+it knew. A recurring job lasts until cancelled (or 30 days), a one-shot one until its time
+plus `JEANSH_AGENT_CRON_GRACE` (90 s). The turn a job starts is a turn like any other.
+
+**What the schedule tab reads.** The relay keeps, for each job, its `id`, `kind` (`cron`
+or `wakeup`), `recurring`, `pattern` (the cron expression, from the call), `human` (claude's
+words for it, "Every minute"), `prompt`, `created`, `next` (unix ms: a recurring job's from
+the expression, to the second; a one-shot's from claude's answer, to the minute) and its
+`runs`. Claude lists no jobs to anyone outside (`list_scheduled_tasks` and the like answer
+`unsupported_request` over the control protocol) and a fire's one stream event,
+`system/command_lifecycle` (`started` with `wakeup_source`, then `completed`), names neither
+job nor prompt. So when a fire completes the relay reads its prompt from the transcript, the
+newest user line with `isMeta`, and gives the run (`at`, `seq`: the log's seq of the
+`started` event, which is where the turn begins; `uuid`: that transcript line) to the job
+with that prompt, the one due first if several have it; a fire it cannot match is kept
+in `unmatched_runs`. A one-shot job that has run, a cancelled one and one that expired go to
+the history (`past`, the last 30, state `fired`, `cancelled`, `expired` or `ended`).
+Cancelling is claude's to do (`CronDelete`), so a device asks the agent in a message.
+
+The whole picture is `{"relay":"schedules","jobs":[…],"past":[…],"unmatched_runs":[…]}`, a
+logged relay event whenever it changes, and a banner (seq 0) to a device that attaches.
+`schedules --ws W --tab T` prints the same JSON from `schedules.json`, which the relay
+writes in the agent's folder and an agent started again reads back (its jobs end with the
+process; the history stays).
+
+**Peers.** Who an agent talks with is read from its session's transcript, where claude keeps
+both directions: a user line with `origin` `{"kind":"peer","from":NAME}` is a message another
+session sent it; an assistant `SendMessage` call whose answer was no error is one it sent
+(a broadcast to `*` is not a session and is left out). `peers --ws W --tab T [--limit N]`
+prints `{"peers":[{name, direction (in|out|both), last_at (unix ms), count (both ways),
+last_preview (200 characters, plain text), uuid (the newest message's transcript line)}]}`,
+newest first, at most 50, names compared without case. The relay says the same as
+`{"relay":"peers","peers":[…]}` when it changes (it rereads the transcript tail, at most twice
+a second and never holding its lock, when a turn begins and when one ends; a peer's message is
+written to the transcript when it is taken) and sends it as a banner to a device that attaches.
+A message claude holds or refuses (`crossSessionInbound`) is never in the transcript, so is never
+listed.
+
+**taskfollow.** `taskfollow --session S --task T [--ws W --tab A] [--lines N | --from BYTE]
+[--quiet D]` streams a background task's output file as `tasktail` finds it (by ids alone,
+the same checks): the last N lines (default 20; `--from` starts at a byte instead), then each
+complete line as it is written (a long line cut at 2000 characters; a half line waits for its
+end). With `--ws` and `--tab` it ends when the agent's relay no longer lists the task
+(`hello` cmd `taskrunning`), after reading the file to its end; a task claude has not
+listed yet is given 3 s. Without them it ends when the file has been quiet for `--quiet`
+(never by default) or its reader is gone. A task with no file ends at once, printing nothing.
+
+A restart for a new permission mode (`jeansh_restart`) while background tasks or
+scheduled jobs hold the agent is not refused: the relay logs `{"relay":"restart_deferred",
+"permission_mode":M,"waiting_for":…,"tasks":N,"scheduled":N}` (a device that attaches
+later gets it as a banner), keeps `restart_pending` in meta and applies it by itself as
+soon as nothing holds the agent (`restarted`, `started`). A turn in progress or a pending
+ask still refuses it.
+
+## Waking a sleeping agent for another session's message (#569)
+
+Claude Code sends a message by looking the receiver up in
+`~/.claude/sessions` and writing to the socket its entry names. A sleeping
+agent has no process and no entry, so the sender is told "No agent named X is
+reachable". Nothing is registered for it and no message passes through the
+relay; instead a hook on the **sender** wakes the agent first:
+
+- `hook presend` is a PreToolUse hook on `SendMessage`. It reads
+  `tool_input.to` (a name, or `name [ref]`, the ref cut), looks for a sleeping
+  or waking agent of this host with that name, tab id or `ws/tab`, sends its
+  relay `hello` with `cmd: "wake"` (the relay wakes as it does for a user
+  message, `--resume`), and waits until a `sessions/*.json` entry of the
+  agent's session answers a connection on its `messagingSocketPath` (10 s,
+  `JEANSH_AGENT_HOOK_WAIT`). It always exits 0, so a send is never blocked;
+  a failed wake prints a `systemMessage` ("could not wake X: …") and a line in
+  the agent's `diag.log`. Anything that is not a sleeping agent returns at
+  once.
+- `hook listagents` is a PostToolUse hook on `ListAgents`: it adds the sleeping
+  agents to the answer as `additionalContext`, since they are not listed.
+- Agents started by the relay get both through `--settings
+  <data>/claude-hooks.json`. For a person's own sessions,
+  `hook install | uninstall | status [--file F]` merges the two entries into
+  `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`: every other key is kept, the
+  old file is kept as `settings.json.jeansh-bak`, a file that is not a JSON
+  object is left alone with an error, and `uninstall` removes only these
+  entries. The app asks before the first install on a host.
+
+Measured on Claude Code 2.1.352: PreToolUse fires for SendMessage, a hook may
+take longer than 10 s without the send failing, wake plus ready takes about a
+second. Messages between sessions of different permission modes can still be
+held by Claude Code for the receiver's approval.
 
 ## Where the relay starts (macOS and the Keychain)
 

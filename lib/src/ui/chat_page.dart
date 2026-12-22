@@ -2999,13 +2999,13 @@ class _Answer extends StatelessWidget {
   final String text;
   final MarkdownTapLinkCallback onTapLink;
 
-  // termul's answer, holding the Markdown renderer the preview uses.
+  // termul's answer, holding the Markdown renderer the preview uses. It is
+  // already a SelectionArea: a second one inside it takes the press, and so
+  // the focus, and the outer one, with nothing selected in it, then took the
+  // copy chord and copied nothing.
   @override
-  Widget build(BuildContext context) => TuiChatAnswer(
-    child: SelectionArea(
-      child: _ChatMarkdown(text: text, onTapLink: onTapLink),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      TuiChatAnswer(child: _ChatMarkdown(text: text, onTapLink: onTapLink));
 }
 
 /// The one Markdown setup a chat draws with, what was asked and what was

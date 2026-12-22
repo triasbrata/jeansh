@@ -104,7 +104,7 @@ final List<SettingsSection> settingsSections = [
   ),
   const SettingsSection(
     id: 'agents',
-    title: 'New agents',
+    title: 'Agents',
     summary: 'Default model and permissions',
   ),
   SettingsSection(
@@ -330,6 +330,13 @@ final List<SettingEntry> settingsIndex = [
     'agents',
     help: 'Manual, Accept edits, Plan, Auto or Bypass for a new agent',
     keywords: ['manual', 'accept edits', 'plan', 'auto', 'bypass', 'agent'],
+  ),
+  const SettingEntry(
+    'agents.idle',
+    'Sleep when idle for',
+    'agents',
+    help: '5, 15, 30 or 60 minutes, or never: when an idle agent is put away',
+    keywords: ['sleep', 'idle', 'never', 'timeout', 'agent', 'wake'],
   ),
   SettingEntry(
     'local.tmux',

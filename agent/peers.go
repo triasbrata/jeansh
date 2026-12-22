@@ -1,0 +1,332 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// Who an agent talks with, derived from its session's transcript, which is
+// where claude keeps both directions (no hook is needed, and it covers every
+// sender and every agent, awake or woken):
+//
+//	in   a user line whose origin is {"kind":"peer","from":<sender>}: a message
+//	     another Claude session sent to this one
+//	out  an assistant tool_use of SendMessage whose `to` names a session, whose
+//	     answer was not an error: a message this one sent
+//
+// A message that claude holds or refuses (`crossSessionInbound`) is never
+// written to the transcript and so is never listed.
+
+const (
+	peersTail       = 512 << 10
+	peersCap        = 50
+	peersPreviewMax = 200
+)
+
+type peerView struct {
+	Name        string `json:"name"`
+	Direction   string `json:"direction"` // in, out or both
+	LastAt      int64  `json:"last_at"`   // unix ms of the newest message, either way
+	Count       int    `json:"count"`     // messages seen, both ways
+	LastPreview string `json:"last_preview"`
+	UUID        string `json:"uuid,omitempty"` // the transcript line of the newest
+}
+
+type peerMsg struct {
+	name, preview, uuid string
+	at                  int64
+	in                  bool
+}
+
+func peerPreview(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || (r >= 0x7f && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > peersPreviewMax {
+		s = string(r[:peersPreviewMax])
+	}
+	return s
+}
+
+// sendTarget is the receiver a SendMessage names: "name" or "name [ref]".
+func sendTarget(to string) string {
+	to = strings.TrimSpace(to)
+	if i := strings.Index(to, " ["); i > 0 {
+		to = strings.TrimSpace(to[:i])
+	}
+	if to == "*" || strings.ContainsAny(to, "\r\n") {
+		return ""
+	}
+	return peerPreview(to)
+}
+
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var bl []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &bl) != nil {
+		return ""
+	}
+	var out []string
+	for _, b := range bl {
+		if b.Type == "text" || b.Type == "" {
+			out = append(out, b.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// scanPeers reads the tail of a transcript and lists the sessions this one
+// exchanged messages with, newest first.
+func scanPeers(transcript string) []peerView {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b, err := readTail(f, peersTail)
+	if err != nil {
+		return nil
+	}
+	type call struct {
+		msg peerMsg
+	}
+	calls := map[string]*call{} // tool_use id → the send, until its answer
+	var msgs []*peerMsg
+	var order []string
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		isIn := bytes.Contains(l, []byte(`"peer"`)) && bytes.Contains(l, []byte(`"origin"`))
+		isOut := bytes.Contains(l, []byte(`"SendMessage"`))
+		isRes := len(calls) > 0 && bytes.Contains(l, []byte(`"tool_result"`))
+		if !isIn && !isOut && !isRes {
+			continue
+		}
+		var ev struct {
+			Type      string `json:"type"`
+			UUID      string `json:"uuid"`
+			Timestamp string `json:"timestamp"`
+			Origin    struct {
+				Kind string `json:"kind"`
+				From string `json:"from"`
+			} `json:"origin"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(l, &ev) != nil {
+			continue
+		}
+		at := int64(0)
+		if t, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
+			at = t.UnixMilli()
+		}
+		switch {
+		case ev.Type == "user" && ev.Origin.Kind == "peer" && ev.Origin.From != "":
+			m := &peerMsg{name: peerPreview(ev.Origin.From), preview: peerPreview(contentText(ev.Message.Content)),
+				uuid: ev.UUID, at: at, in: true}
+			if m.name != "" {
+				msgs = append(msgs, m)
+			}
+		case ev.Type == "assistant":
+			var blocks []struct {
+				Type  string `json:"type"`
+				ID    string `json:"id"`
+				Name  string `json:"name"`
+				Input struct {
+					To      string          `json:"to"`
+					Summary string          `json:"summary"`
+					Message json.RawMessage `json:"message"`
+				} `json:"input"`
+			}
+			if json.Unmarshal(ev.Message.Content, &blocks) != nil {
+				continue
+			}
+			for _, bl := range blocks {
+				if bl.Type != "tool_use" || bl.Name != "SendMessage" {
+					continue
+				}
+				name := sendTarget(bl.Input.To)
+				if name == "" {
+					continue
+				}
+				text := contentText(bl.Input.Message)
+				if text == "" {
+					text = bl.Input.Summary
+				}
+				m := &peerMsg{name: name, preview: peerPreview(text), uuid: ev.UUID, at: at}
+				calls[bl.ID] = &call{*m}
+				order = append(order, bl.ID)
+			}
+		case ev.Type == "user" && isRes:
+			var blocks []struct {
+				Type      string `json:"type"`
+				ToolUseID string `json:"tool_use_id"`
+				IsError   bool   `json:"is_error"`
+			}
+			if json.Unmarshal(ev.Message.Content, &blocks) != nil {
+				continue
+			}
+			for _, bl := range blocks {
+				if bl.Type != "tool_result" {
+					continue
+				}
+				if c, ok := calls[bl.ToolUseID]; ok {
+					delete(calls, bl.ToolUseID)
+					if !bl.IsError {
+						m := c.msg
+						msgs = append(msgs, &m)
+					}
+				}
+			}
+		}
+	}
+	// A send whose answer is beyond the tail still counts (its answer is
+	// unknown, not an error).
+	for _, id := range order {
+		if c, ok := calls[id]; ok {
+			m := c.msg
+			msgs = append(msgs, &m)
+		}
+	}
+	agg := map[string]*peerView{}
+	for _, m := range msgs {
+		key := strings.ToLower(m.name)
+		p := agg[key]
+		if p == nil {
+			p = &peerView{Name: m.name}
+			agg[key] = p
+		}
+		dir := "out"
+		if m.in {
+			dir = "in"
+		}
+		if p.Count == 0 {
+			p.Direction = dir
+		} else if p.Direction != dir {
+			p.Direction = "both"
+		}
+		p.Count++
+		if m.at >= p.LastAt {
+			p.LastAt, p.LastPreview, p.UUID, p.Name = m.at, m.preview, m.uuid, m.name
+		}
+	}
+	out := make([]peerView, 0, len(agg))
+	for _, p := range agg {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastAt != out[j].LastAt {
+			return out[i].LastAt > out[j].LastAt
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	if len(out) > peersCap {
+		out = out[:peersCap]
+	}
+	return out
+}
+
+// peersOf reads an agent's session transcript for its peers.
+func peersOf(session string) []peerView {
+	if !validSession(session) {
+		return []peerView{}
+	}
+	p := findTranscriptBySession(session)
+	if p == "" {
+		return []peerView{}
+	}
+	out := scanPeers(p)
+	if out == nil {
+		out = []peerView{}
+	}
+	return out
+}
+
+// cmdPeers prints {"peers":[…]} for one agent: who messaged it and whom it
+// messaged, newest first.
+func cmdPeers(args []string) int {
+	fs := newFlags("peers")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
+	limit := fs.Int("limit", 0, "")
+	if err := fs.Parse(args); err != nil {
+		return fail(2, "peers: %v", err)
+	}
+	if !validID(*ws) || !validID(*tab) {
+		return fail(2, "peers: --ws and --tab required")
+	}
+	m, err := readMeta(agentDir(*ws, *tab))
+	if err != nil {
+		return fail(1, "peers: no such agent")
+	}
+	out := peersOf(m.SessionID)
+	if *limit > 0 && len(out) > *limit {
+		out = out[:*limit]
+	}
+	return printJSON(map[string]any{"peers": out})
+}
+
+// ---- the relay's side ----------------------------------------------------------
+
+type peerState struct {
+	busy    atomic.Bool
+	again   atomic.Bool  // a kick came while one was running
+	lastRun atomic.Int64 // unix ms of the last scan
+	sig     string       // under the server's mu
+	list    []peerView   // under the server's mu
+}
+
+func peersEvent(list []peerView) map[string]any {
+	if list == nil {
+		list = []peerView{}
+	}
+	return map[string]any{"relay": "peers", "peers": list}
+}
+
+// kickPeers rereads the transcript in the background, one read at a time and
+// not more than twice a second (a kick that comes meanwhile is served by the
+// next read, never dropped), and says `peers` to the devices when the list
+// changed. It never holds the server's lock while it reads.
+func (s *server) kickPeers() {
+	if !s.peers.busy.CompareAndSwap(false, true) {
+		s.peers.again.Store(true)
+		return
+	}
+	go func() {
+		if wait := 500*time.Millisecond - time.Since(time.UnixMilli(s.peers.lastRun.Load())); wait > 0 {
+			time.Sleep(wait)
+		}
+		s.peers.again.Store(false)
+		s.mu.Lock()
+		session := s.meta.SessionID
+		s.mu.Unlock()
+		list := peersOf(session)
+		s.peers.lastRun.Store(time.Now().UnixMilli())
+		b, _ := json.Marshal(list)
+		s.mu.Lock()
+		if string(b) != s.peers.sig && !(s.peers.sig == "" && len(list) == 0) {
+			s.peers.sig, s.peers.list = string(b), list
+			s.emitRelayLocked(peersEvent(list))
+		}
+		s.mu.Unlock()
+		s.peers.busy.Store(false)
+		if s.peers.again.Load() {
+			s.kickPeers()
+		}
+	}()
+}

@@ -14,7 +14,12 @@ import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
 import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
-import '../settings_page.dart' show terminalSettings, terminalThemeOf;
+import '../../platform.dart';
+import '../ctrl_click.dart' show LinkCandidate;
+import '../settings_page.dart' show terminalSettings;
+import '../terminal_page.dart' show openUrl;
+import '../terminal_pane_host.dart';
+import '../text_size.dart' show ContentText;
 import '../tui.dart';
 import 'agent_dialogs.dart';
 
@@ -60,7 +65,34 @@ class AgentTerminalView extends StatefulWidget {
     this.typeInto,
     this.accepts,
     this.shell = '',
+    this.shown = true,
+    this.hostId = 'agent',
+    this.hostName = 'the host',
+    this.upload,
+    this.openWeb,
+    this.openPath,
   });
+
+  /// This terminal is the one on screen: only that one is typed into, and
+  /// only that one takes the typing from the window coming back to the front.
+  final bool shown;
+
+  /// The host it runs on, for what a program on it asks to do (copy to this
+  /// device's clipboard) and for the Transfers tab.
+  final String hostId;
+  final String hostName;
+
+  /// Sends a file to the host, for a pasted picture, a dropped file or the
+  /// key bar's upload; null where the host takes none.
+  final HostUpload? upload;
+
+  /// Opens a web address; a web tab or the browser by default.
+  final FutureOr<void> Function(Uri url)? openWeb;
+
+  /// Opens a path named in the terminal's output, from a Ctrl+tap or the
+  /// menu; null opens none.
+  final Future<void> Function(LinkCandidate link, {List<String> longer})?
+  openPath;
 
   final String name;
   final String folder;
@@ -87,9 +119,45 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
   bool _opening = false;
   String _queued = '';
 
+  /// Everything around the terminal it shares with the main terminal page:
+  /// selection, menu, paste, drop, links, the key bar and the magic key. A
+  /// text field — the agent's composer — shares the screen, so the terminal
+  /// never takes the typing from it.
+  late final TerminalPaneController _panes = TerminalPaneController(
+    owner: this,
+    hostId: widget.hostId,
+    hostName: widget.hostName,
+    sendRaw: _write,
+    pasteTerminal: () => _terminal!,
+    openWeb: (url) => widget.openWeb?.call(url) ?? openUrl(context, url),
+    upload: widget.upload,
+    openPath: widget.openPath,
+    onChanged: () => setState(() {}),
+    grabsFocus: false,
+  );
+
+  /// Raw bytes to the pty, as typed; nothing while it is not open.
+  void _write(String data) {
+    _channel?.write(Uint8List.fromList(utf8.encode(data)));
+  }
+
+  /// The sign-in card's text and what was typed before the pty opened go in
+  /// as they are: a key-bar modifier armed meanwhile is not theirs.
+  bool _typingFor = false;
+
+  void _typeAsIs(String text) {
+    _typingFor = true;
+    try {
+      _terminal?.textInput(text);
+    } finally {
+      _typingFor = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _panes.init();
     widget.typeInto?.addListener(_typeWanted);
     WidgetsBinding.instance.addPostFrameCallback((_) => _typeWanted());
   }
@@ -111,7 +179,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     if (input == null || !(widget.accepts?.call(input) ?? true)) return;
     widget.typeInto!.value = null;
     if (_channel != null) {
-      _terminal?.textInput(input.text);
+      _typeAsIs(input.text);
     } else {
       _queued += input.text;
     }
@@ -132,6 +200,7 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
   void dispose() {
     _resizeTimer?.cancel();
     widget.typeInto?.removeListener(_typeWanted);
+    _panes.dispose();
     unawaited(_sub?.cancel());
     _channel?.close();
     super.dispose();
@@ -152,15 +221,17 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
         channel.close();
         return;
       }
-      _channel = channel;
+      // Built again: the key bar's keys, the magic key and the drop target
+      // wait for the pty.
+      setState(() => _channel = channel);
       _sent = (columns, rows);
       final terminal = _terminal!;
       terminal.onOutput = (data) =>
-          channel.write(Uint8List.fromList(utf8.encode(data)));
+          _write(_typingFor ? data : _panes.outgoing(data));
       if (_queued.isNotEmpty) {
         final text = _queued;
         _queued = '';
-        terminal.textInput(text);
+        _typeAsIs(text);
       }
       _sub = channel.output.listen(
         (bytes) => terminal.write(utf8.decode(bytes, allowMalformed: true)),
@@ -195,15 +266,57 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
         _resizeTimer?.cancel();
         _resizeTimer = Timer(agentTerminalResizeDelay, _sendSize);
       };
-    return ValueListenableBuilder(
-      valueListenable: terminalSettings,
-      builder: (context, style, _) => TerminalView(
-        terminal,
-        textStyle: style,
-        theme: terminalThemeOf(context),
-        padding: const EdgeInsets.all(6),
-        autofocus: false,
-      ),
+    // The key bar and the magic key stand in for a phone's missing keyboard;
+    // a desktop has a real one.
+    final phone = !isDesktop;
+    return Column(
+      children: [
+        Expanded(
+          child: _panes.dropTarget(
+            enabled: _channel != null && widget.shown,
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                ValueListenableBuilder(
+                  valueListenable: terminalSettings,
+                  builder: (context, style, _) => ContentText(
+                    scale: false,
+                    child: _panes.paneView(
+                      terminal,
+                      style,
+                      focused: widget.shown,
+                      padding: const EdgeInsets.all(6),
+                      where: 'agent terminal',
+                    ),
+                  ),
+                ),
+                ?_panes.uploadBar(),
+                if (phone && _channel != null)
+                  Positioned.fill(child: _panes.magicKey()),
+              ],
+            ),
+          ),
+        ),
+        if (phone)
+          _panes.keyBarWidget(
+            showKeys: _channel != null,
+            leading: [
+              if (widget.upload != null)
+                IconButton(
+                  tooltip: 'Upload a file to /tmp',
+                  onPressed: _channel != null && _panes.sending == null
+                      ? _panes.attachFile
+                      : null,
+                  icon: const Icon(Icons.attach_file),
+                ),
+              IconButton(
+                tooltip: 'Show the keyboard',
+                onPressed: _panes.showKeyboard,
+                icon: const Icon(Icons.keyboard_outlined),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -227,7 +340,33 @@ class AgentTerminalDock extends StatefulWidget {
     this.folded,
     this.folderMissing = false,
     this.windows = false,
+    this.active = true,
+    this.hostId = 'agent',
+    this.hostName = 'the host',
+    this.upload,
+    this.openWeb,
+    this.openLink,
   });
+
+  /// This project's dock is the one on screen: its terminals are the only
+  /// ones typed into.
+  final bool active;
+
+  /// The host the terminals run on: see [AgentTerminalView.hostId].
+  final String hostId;
+  final String hostName;
+
+  /// Sends a file to the host; null where it takes none.
+  final HostUpload? upload;
+  final FutureOr<void> Function(Uri url)? openWeb;
+
+  /// Opens a path a terminal names, for the project it is in.
+  final Future<void> Function(
+    AgentProject project,
+    LinkCandidate link, {
+    List<String> longer,
+  })?
+  openLink;
 
   /// The project's folder is not on the host: the terminal opens in the
   /// login folder, and the header says so rather than showing the path.
@@ -436,6 +575,20 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                                 i.wsId == widget.workspace.id &&
                                 i.projectId == widget.project.id,
                             shell: t.shell,
+                            shown:
+                                widget.active && !folded && t.n == current?.n,
+                            hostId: widget.hostId,
+                            hostName: widget.hostName,
+                            upload: widget.upload,
+                            openWeb: widget.openWeb,
+                            openPath: widget.openLink == null
+                                ? null
+                                : (link, {longer = const []}) =>
+                                      widget.openLink!(
+                                        widget.project,
+                                        link,
+                                        longer: longer,
+                                      ),
                           ),
                       ],
                     ),

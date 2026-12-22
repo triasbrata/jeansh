@@ -54,12 +54,26 @@ func run(args []string) int {
 		return cmdWS(rest)
 	case "sleep":
 		return cmdSleep(rest)
+	case "idle":
+		return cmdIdle(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
 		return cmdSearch(rest)
 	case "transcript":
 		return cmdTranscript(rest)
+	case "tasktail":
+		return cmdTaskTail(rest)
+	case "taskfollow":
+		return cmdTaskFollow(rest)
+	case "schedules":
+		return cmdSchedules(rest)
+	case "peers":
+		return cmdPeers(rest)
+	case "subagents":
+		return cmdSubAgents(rest)
+	case "subagent":
+		return cmdSubAgent(rest)
 	case "gitprobe":
 		return cmdGitProbe(rest)
 	case "gitdiff":
@@ -70,6 +84,8 @@ func run(args []string) int {
 		return cmdFiles(rest)
 	case "gitlist":
 		return cmdGitList(rest)
+	case "hook":
+		return cmdHook(rest)
 	}
 	return usage()
 }
@@ -81,13 +97,19 @@ func usage() int {
   attach --ws W --tab T [--from SEQ] [--label L]
   list   [--ws W]
   stop   --ws W --tab T
-  sleep  --ws W --tab T | --all-idle
+  idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
+  tasktail --session S --task T [--lines N] [--max BYTES]
+  taskfollow --session S --task T [--ws W --tab T] [--lines N | --from BYTE] [--quiet D]
+  schedules --ws W --tab T
+  peers --ws W --tab T [--limit N]
+  subagents --session S | subagent --session S --file agent-ID [--max BYTES]
   search [--ws W] [--limit N] [--] QUERY
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P
-  ws list | get ID | put ID [--if-updated TS] | delete ID`)
+  ws list | get ID | put ID [--if-updated TS] | delete ID
+  hook presend | listagents (Claude Code hooks) | install | uninstall | status [--file F]`)
 	return 2
 }
 

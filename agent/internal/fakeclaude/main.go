@@ -19,6 +19,8 @@
 //	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
 //	              rule, with no ask, and asks the next time. A message that
 //	              reads "The user now allows `Bash(cmd)` ..." is a retry: RUN cmd.
+//	BG secs name, SUB secs desc, SUBSUB secs desc   background work, see bg.go
+//	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
 //	NOLOGIN       answer as a claude that is not signed in does, unless
 //	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
 //
@@ -28,6 +30,15 @@
 // set_model, apply_flag_settings and get_settings. Each is recorded, one JSON
 // per line, in $FAKE_CLAUDE_STATE/controls.log, and init carries the
 // permissionMode the process runs in.
+//
+// With FAKE_CLAUDE_REGISTRY (a folder standing for ~/.claude/sessions) and
+// FAKE_CLAUDE_SOCKS (a folder for sockets) set, it registers itself as Claude
+// Code 2.1.352 does: a <pid>.json entry with its session id, name and a
+// messagingSocketPath, first with a placeholder name (30 ms) and then final,
+// and a socket that takes one JSON line from a peer. A line is appended to
+// $FAKE_CLAUDE_STATE/peer.log and answered as a turn whose result has
+// origin {kind: peer, name: <from>}; an empty connection is ignored. The entry
+// and the socket go when claude exits.
 //
 // FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory),
 // responses.log (every control_response received, one JSON per line) and
@@ -40,9 +51,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -132,6 +148,7 @@ func main() {
 				Mode     string         `json:"mode"`
 				Model    string         `json:"model"`
 				Settings map[string]any `json:"settings"`
+				TaskID   string         `json:"task_id"`
 			} `json:"request"`
 		}
 		if json.Unmarshal(line, &c) != nil {
@@ -166,6 +183,13 @@ func main() {
 				effort = v
 			}
 			ok(nil)
+		case "stop_task":
+			if bgStop(c.Request.TaskID) {
+				ok(map[string]any{})
+			} else {
+				emit(map[string]any{"type": "control_response", "response": map[string]any{
+					"subtype": "error", "request_id": c.RequestID, "error": "No running task found with ID: " + c.Request.TaskID}})
+			}
 		case "get_settings":
 			ok(map[string]any{"applied": map[string]any{"model": "fake", "effort": effort}})
 		default:
@@ -278,6 +302,10 @@ func main() {
 		emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid, "result": text})
 	}
 
+	if reg := os.Getenv("FAKE_CLAUDE_REGISTRY"); reg != "" {
+		defer startPeer(reg, state)()
+	}
+
 	r := bufio.NewReaderSize(os.Stdin, 1<<20)
 	started := false
 	for {
@@ -357,6 +385,9 @@ func absIn(rel string) string {
 
 func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
 	f := strings.Fields(text)
+	if handleBG(f, result) || handleCron(f, result) {
+		return
+	}
 	switch {
 	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
 		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])
@@ -420,6 +451,29 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 			"<tool_use_error>This call has not run, because a message for you came first. Please address it and call again if it is still needed.</tool_use_error>")
 		tool("Read", map[string]any{"file_path": "/nope"}, true, "<tool_use_error>File does not exist.</tool_use_error>")
 		result("skipped done")
+	case strings.HasPrefix(text, "LONG "):
+		// LONG n: n answers of mixed heights, each opening with "msg i".
+		n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(text, "LONG ")))
+		for i := 0; i < n; i++ {
+			var b strings.Builder
+			fmt.Fprintf(&b, "msg %d", i)
+			for k := 1; k < 1+(i*7)%6; k++ {
+				fmt.Fprintf(&b, "\n\nline %d of message %d", k, i)
+			}
+			emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "text", "text": b.String()}}}})
+		}
+		result("long done")
+	case strings.HasPrefix(text, "LATER "):
+		// LATER n: after four seconds, n more answers, as a reader scrolled
+		// up sees them arrive.
+		n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(text, "LATER ")))
+		time.Sleep(4 * time.Second)
+		for i := 0; i < n; i++ {
+			emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+				"role": "assistant", "content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("later %d", i)}}}})
+		}
+		result("later done")
 	case strings.Contains(text, "SLOW"):
 		time.Sleep(1500 * time.Millisecond)
 		result("slow done")
@@ -564,4 +618,76 @@ func liveElsewhere(session string) bool {
 		return st == "idle" || st == "busy" || state == "blocked" || state == "working"
 	}
 	return false
+}
+
+// startPeer registers this process like a claude that takes peer messages and
+// returns what removes the registration again.
+func startPeer(reg, state string) func() {
+	socks := os.Getenv("FAKE_CLAUDE_SOCKS")
+	os.MkdirAll(reg, 0o700)
+	os.MkdirAll(socks, 0o700)
+	pid := os.Getpid()
+	entry := filepath.Join(reg, fmt.Sprintf("%d.json", pid))
+	sock := filepath.Join(socks, fmt.Sprintf("fake-%d.sock", pid))
+	write := func(name, path string) {
+		b, _ := json.Marshal(map[string]any{"pid": pid, "sessionId": sid, "name": name,
+			"cwd": mustWd(), "procStart": "fake", "peerProtocol": 1, "messagingSocketPath": path})
+		tmp := entry + ".tmp"
+		os.WriteFile(tmp, b, 0o600)
+		os.Rename(tmp, entry)
+	}
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			os.Remove(entry)
+			os.Remove(sock)
+		})
+	}
+	// A placeholder name made from the folder shows for a moment, as in the
+	// real thing, and the socket takes connections only afterwards.
+	write(filepath.Base(mustWd()), "")
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			return
+		}
+		write("peer-"+sid[:8], sock)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				c.SetReadDeadline(time.Now().Add(3 * time.Second))
+				line, _ := bufio.NewReader(c).ReadBytes('\n')
+				if len(strings.TrimSpace(string(line))) == 0 {
+					return // a probe
+				}
+				var m struct {
+					From string `json:"from"`
+					Text string `json:"text"`
+				}
+				json.Unmarshal(line, &m)
+				if state != "" {
+					f, _ := os.OpenFile(state+"/peer.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+					f.WriteString(strings.TrimSpace(string(line)) + "\n")
+					f.Close()
+				}
+				emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
+					"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "peer: " + m.Text}}}})
+				emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid,
+					"result": "peer: " + m.Text, "origin": map[string]any{"kind": "peer", "name": m.From}})
+			}()
+		}
+	}()
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sigs
+		cleanup()
+		os.Exit(0)
+	}()
+	return cleanup
 }
