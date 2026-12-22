@@ -972,11 +972,7 @@ class Buffer {
   }
 
   void lineFeed() {
-    final row = _cursorY;
     index();
-    // Jeansh: a line feed is a hard break, so the row it moves onto is no
-    // longer the continuation of the one above (see JEANSH.md).
-    if (_cursorY != row) currentLine.isWrapped = false;
     if (terminal.lineFeedMode) {
       setCursorX(0);
     }
