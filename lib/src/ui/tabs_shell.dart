@@ -783,6 +783,11 @@ class _TabsShellState extends State<TabsShell> {
               tab.path == widget.sessions.activePath
           ? widget.sessions.activeLine
           : null,
+      highlight:
+          tab.session.id == widget.sessions.activeId &&
+              tab.path == widget.sessions.activePath
+          ? widget.sessions.activeHighlight
+          : null,
     ),
     // Like a web tab: a chat brought back from an earlier run starts Claude
     // on the host the first time it shows, not as the app starts.
