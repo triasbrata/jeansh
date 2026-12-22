@@ -4814,6 +4814,12 @@ touch '${done.path}'
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
+    // A menu still closing ignores pointers over the whole route, so the tap
+    // and the text would both be lost (run 51028534412). Not a failure by
+    // itself: the taps below say so if it lasts.
+    for (var i = 0; i < 40 && input.hitTestable().evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.tap(input);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(input, text);
@@ -6902,7 +6908,15 @@ touch '${done.path}'
         () => adeTabs().evaluate().length == 2,
         'both agents again',
       );
-      await adeSh('pkill -x claude; rm -f $adeState/args.txt');
+      // Asleep, not killed: a claude killed while awake leaves its agent
+      // stopped, and a message no longer wakes it (run 51028510260).
+      await _until(
+        tester,
+        () async => (await adeSh('pgrep -u e2e -x claude | wc -l')) == '0',
+        'both agents to sleep',
+        timeout: const Duration(seconds: 30),
+      );
+      await adeSh('rm -f $adeState/args.txt');
       await tester.tap(adeTabs().last);
       await tester.pump(const Duration(milliseconds: 500));
       await adeSend(tester, 'wake up');
@@ -7568,6 +7582,19 @@ touch '${done.path}'
             .getTopLeft(find.byKey(const ValueKey('attach-ade-notes.txt')))
             .dx,
         tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+      );
+      // A chip still uploading ignores its tap (run 51025701705).
+      await _until(
+        tester,
+        () => find
+            .descendant(
+              of: find.byKey(const ValueKey('attach-ade-notes.txt')),
+              matching: find.textContaining('uploading', findRichText: true),
+            )
+            .evaluate()
+            .isEmpty,
+        'the file to be uploaded',
+        timeout: const Duration(seconds: 30),
       );
       await tester.tap(find.byKey(const ValueKey('attach-ade-notes.txt')));
       await adeWait(
