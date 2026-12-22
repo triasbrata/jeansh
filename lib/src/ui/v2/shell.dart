@@ -135,6 +135,9 @@ class _V2ShellState extends State<V2Shell> {
     await prefs.setBool(V2Shell.collapsedKey, collapsed);
   }
 
+  Future<int> _hostCount(String id) async =>
+      (await widget.repository.inProfile(id)).length;
+
   /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
   void _show(SidebarMode mode) {
     setState(() => _mode = mode);
@@ -451,7 +454,10 @@ class _V2ShellState extends State<V2Shell> {
                     child: Center(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: ProfileDots(onDelete: widget.onDeleteProfile),
+                        child: ProfileDots(
+                          onDelete: widget.onDeleteProfile,
+                          hostCount: _hostCount,
+                        ),
                       ),
                     ),
                   ),
@@ -506,6 +512,7 @@ class _V2ShellState extends State<V2Shell> {
                         child: ProfileDots(
                           vertical: true,
                           onDelete: widget.onDeleteProfile,
+                          hostCount: _hostCount,
                         ),
                       ),
                     ),

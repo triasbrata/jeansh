@@ -39,10 +39,18 @@ class ProfileDot extends StatelessWidget {
 
 /// The profiles as dots, and +. [vertical] for the collapsed rail.
 class ProfileDots extends StatelessWidget {
-  const ProfileDots({super.key, required this.onDelete, this.vertical = false});
+  const ProfileDots({
+    super.key,
+    required this.onDelete,
+    required this.hostCount,
+    this.vertical = false,
+  });
 
   /// Removes a profile and everything it holds, once the user has said so.
   final Future<void> Function(String id) onDelete;
+
+  /// How many hosts a profile holds, for the question before it goes.
+  final Future<int> Function(String id) hostCount;
   final bool vertical;
 
   @override
@@ -110,13 +118,16 @@ class ProfileDots extends StatelessWidget {
         ]);
         if (colour != null) await profileStore.setColour(profile.id, colour);
       case 'delete':
+        final hosts = await hostCount(profile.id);
+        if (!context.mounted) return;
         final sure = await showTuiConfirmDialog(
           context,
           title: 'Delete profile ${profile.name}?',
           message: 'Delete ${profile.name}?',
           detail:
-              'Removes its hosts, keys, known hosts and workspace list from '
-              'this device. This cannot be undone.',
+              'Removes its $hosts ${hosts == 1 ? 'host' : 'hosts'}, keys, '
+              'known hosts and workspace list from this device. This cannot '
+              'be undone.',
           confirmLabel: 'Delete',
           cancelLabel: 'Cancel',
         );

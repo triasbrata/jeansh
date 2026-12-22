@@ -602,7 +602,7 @@ void main() {
 
       await rightClick('Work');
       await _tap(tester, find.text('Delete…'));
-      expect(find.textContaining('cannot be undone'), findsOneWidget);
+      expect(find.textContaining('Removes its 1 host, keys'), findsOneWidget);
       await _tap(tester, find.bySemanticsLabel('Cancel'));
       expect(rig.deleted, isEmpty);
 
