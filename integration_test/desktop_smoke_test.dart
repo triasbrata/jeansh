@@ -8040,15 +8040,6 @@ touch '${done.path}'
           'size ${t.terminal.viewWidth}x${t.terminal.viewHeight}, '
           'lines ${t.terminal.buffer.lines.length}',
         );
-        final chain = <String>[];
-        FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
-          chain.add(e.widget.runtimeType.toString());
-          return chain.length < 12;
-        });
-        debugPrint(
-          'ade dump: focus chain ${chain.join(' < ')}; text '
-          '${_text(t).where((l) => l.trim().isNotEmpty).join(' ⏎ ')}',
-        );
       }
     } catch (e) {
       debugPrint('ade dump: no terminal state: $e');
@@ -8340,9 +8331,12 @@ touch '${done.path}'
       await _drag(tester, file.path, dir, onto: over);
       await _until(
         tester,
-        () =>
-            _text(view)
-                .any((l) => l.contains('/tmp/') && l.contains('e2e-ade-drop')),
+        // The dock is 48 columns wide, so the prompt and the path wrap: read
+        // the rows as the one line they are.
+        () {
+          final typed = _text(view).join();
+          return typed.contains('/tmp/') && typed.contains('e2e-ade-drop');
+        },
         'the uploaded path at the prompt',
         timeout: const Duration(seconds: 40),
       );
@@ -8366,9 +8360,9 @@ touch '${done.path}'
       await _paste(tester);
       await _until(
         tester,
-        () =>
-            _text(view)
-                .any((l) => RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(l)),
+        () => RegExp(
+          r'/tmp/\S*pasted-\d{8}-\d{6}',
+        ).hasMatch(_text(view).join()),
         'the pasted picture\'s path at the prompt',
         timeout: const Duration(seconds: 40),
       );
