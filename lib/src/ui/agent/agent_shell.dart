@@ -81,6 +81,7 @@ class AgentWorkspaceView extends StatefulWidget {
     @visibleForTesting this.gitRun,
     @visibleForTesting this.terminalRun,
     @visibleForTesting this.openPty,
+    @visibleForTesting this.openCommand,
     @visibleForTesting this.browser,
     @visibleForTesting this.editor,
     this.pollEvery = const Duration(seconds: 5),
@@ -121,6 +122,10 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Runs a tmux command for the terminals, and opens a pty for one.
   final TerminalRun? terminalRun;
   final OpenPty? openPty;
+
+  /// Opens the command of a terminal in tmux's control mode; the session's
+  /// own channel by default.
+  final OpenCommand? openCommand;
 
   /// The files of the host; the session's own by default.
   final FileBrowser? browser;
@@ -2093,10 +2098,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         // A normal tab's own tmux, in control mode; a test that
                         // hands in a pty keeps plain tmux in it.
                         openCommand:
-                            widget.openPty == null &&
-                                !widget.session.agentOnWindows
-                            ? widget.session.openChannel
-                            : null,
+                            widget.openCommand ??
+                            (widget.openPty == null &&
+                                    !widget.session.agentOnWindows
+                                ? widget.session.openChannel
+                                : null),
                         windows:
                             widget.session.agentOnWindows &&
                             widget.terminalRun == null,

@@ -8430,6 +8430,94 @@ touch '${done.path}'
     }, real: true),
   );
 
+  // The dock terminal's panes are tmux's: a split and a close from the pane's
+  // right-click menu, from the dock bar's split buttons and from a pane's own
+  // ×, each read back from tmux itself.
+  _test(
+    'agent mode: the terminal splits and closes panes from its menu, the bar '
+    'and a pane\'s ×, as tmux counts them',
+    skip: adeSkip,
+    (tester) async {
+      PaneChrome.debugAlwaysExpanded = true;
+      addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
+      await adeStart(tester);
+      await adeFit(tester);
+      await adeTerm(tester);
+      const tmux = 'env -u TMUX_TMPDIR tmux';
+      const session =
+          "\"\$($tmux ls -F '#{session_name}' | grep ^ade_ | head -1)\"";
+      // [count, how many distinct lefts, how many distinct tops]
+      Future<List<int>> panes() async {
+        final out = await adeSh(
+          "$tmux list-panes -t $session -F '#{pane_left} #{pane_top}'",
+        );
+        final rows = [
+          for (final l in out.split('\n'))
+            if (l.trim().isNotEmpty) l.trim().split(' '),
+        ];
+        return [
+          rows.length,
+          {for (final r in rows) r.first}.length,
+          {for (final r in rows) r.last}.length,
+        ];
+      }
+
+      Future<void> until(
+        List<int> want,
+        String what,
+      ) async {
+        var got = await panes();
+        for (var i = 0; i < 40 && got.join() != want.join(); i++) {
+          await tester.pump(const Duration(milliseconds: 500));
+          got = await panes();
+        }
+        expect(
+          got,
+          want,
+          reason: '$what: tmux has panes/lefts/tops $got, wanted $want',
+        );
+      }
+
+      Future<void> menu(String item) async {
+        final at = tester.getCenter(find.byType(TerminalView).first);
+        final click = await tester.startGesture(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await click.up();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(item));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(item));
+        await tester.pumpAndSettle();
+      }
+
+      await until([1, 1, 1], 'a fresh terminal is one pane');
+
+      // The menu: side by side, then close the new pane.
+      await menu('Split pane vertically');
+      await until([2, 2, 1], 'the menu splits side by side');
+      await menu('Close pane');
+      await until([1, 1, 1], 'the menu closes a pane');
+
+      // The bar: one above the other, then side by side, then the panes' ×.
+      await tester.tap(find.byKey(const ValueKey('terminal-split-down')));
+      await until([2, 1, 2], 'the bar splits one above the other');
+      await tester.tap(find.byKey(const ValueKey('terminal-split-right')));
+      await until([3, 2, 2], 'the bar splits side by side');
+      for (var left = 2; left >= 1; left--) {
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byTooltip('Close pane').last);
+        await tester.pumpAndSettle();
+        await until(
+          left == 2 ? [2, 1, 2] : [1, 1, 1],
+          'a pane\'s × closes it',
+        );
+      }
+    },
+  );
+
   // 4. Focus.
   _test(
     'agent mode: ade terminal focus: a click on the terminal types into it, '
