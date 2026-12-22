@@ -966,10 +966,16 @@ void main() {
       // The sidebar stays as it was.
       expect(tester.getSize(_action('Refresh')), const Size(24, 24));
       expect(tester.getSize(_row('limiter.go')).height, lessThan(44));
+      expect(tester.getSize(_row('shop · my box')).height, lessThan(44));
 
       await _phone(tester);
 
       expect(phone(), isTrue);
+      // The workspace row above the lists is a thumb's too.
+      expect(
+        tester.getSize(_row('shop · my box')).height,
+        greaterThanOrEqualTo(44),
+      );
       for (final tooltip in [
         'Refresh',
         'Stage limiter.go',
@@ -1215,8 +1221,24 @@ void main() {
     expect(find.text('NEW PROJECT'), findsWidgets);
     await _end(tester, rig);
 
+    // Each button is a thumb's on a phone.
+    rig = await _open(tester, before: (host) => host.workspace(project: false));
+    await _phone(tester);
+    expect(_height(tester, _button('New project')), greaterThanOrEqualTo(44));
+    await _end(tester, rig);
+
     rig = await _open(tester, before: (_) {}, connect: false);
     expect(_named('Create a workspace'), findsOneWidget);
+    await _phone(tester);
+    expect(
+      _height(tester, _button('Create a workspace')),
+      greaterThanOrEqualTo(44),
+    );
+    await _end(tester, rig);
+
+    rig = await _open(tester, before: (_) {}, hosts: false, connect: false);
+    await _phone(tester);
+    expect(_height(tester, _button('Add host')), greaterThanOrEqualTo(44));
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

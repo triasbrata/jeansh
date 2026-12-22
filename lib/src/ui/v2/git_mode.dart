@@ -13,6 +13,7 @@ import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'git_controller.dart';
+import 'home_mode.dart' show forFinger, showModeActions;
 import 'menu_sheet.dart';
 import 'sidebar_row.dart';
 
@@ -74,17 +75,6 @@ class _GitModeState extends State<GitMode> {
     _scroll.dispose();
     super.dispose();
   }
-
-  /// [child] made tall enough for a finger, on a phone.
-  Widget _touch(Widget child) => widget.phone
-      ? ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: SidebarRow.touchHeight,
-            minWidth: SidebarRow.touchHeight,
-          ),
-          child: child,
-        )
-      : child;
 
   /// A menu under [anchor], or on a phone a sheet.
   Future<T?> _choose<T>(BuildContext anchor, List<TuiMenuEntry<T>> entries) =>
@@ -160,7 +150,8 @@ class _GitModeState extends State<GitMode> {
                       label: 'Repository',
                       child: InkWell(
                         onTap: () => unawaited(_pickRepo(anchor)),
-                        child: _touch(
+                        child: forFinger(
+                          touch: widget.phone,
                           Row(
                             children: [
                               Flexible(child: label),
@@ -378,7 +369,8 @@ class _GitModeState extends State<GitMode> {
       Wrap(
         spacing: 8,
         children: [
-          _touch(
+          forFinger(
+            touch: widget.phone,
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
@@ -386,7 +378,8 @@ class _GitModeState extends State<GitMode> {
               onPressed: _git.cancelBranch,
             ),
           ),
-          _touch(
+          forFinger(
+            touch: widget.phone,
             TuiButton(
               label: 'Create',
               logName: 'Create branch',
@@ -426,7 +419,8 @@ class _GitModeState extends State<GitMode> {
               ),
             ),
           ),
-          _touch(
+          forFinger(
+            touch: widget.phone,
             TuiButton(
               label: 'Push',
               logName: 'Push',
@@ -437,7 +431,8 @@ class _GitModeState extends State<GitMode> {
             ),
           ),
           const SizedBox(width: 6),
-          _touch(
+          forFinger(
+            touch: widget.phone,
             TuiButton(
               label: 'Pull',
               logName: 'Pull',
@@ -574,11 +569,7 @@ class _GitModeState extends State<GitMode> {
         logName: 'Discard',
       ),
     ];
-    if (widget.phone) {
-      (await showMenuSheet<VoidCallback>(context, entries))?.call();
-    } else {
-      await showActionsAt(context, at, entries);
-    }
+    await showModeActions(context, at, entries, sheet: widget.phone);
   }
 
   Future<void> _discard(GitStatusEntry entry) async {
@@ -627,7 +618,8 @@ class _GitModeState extends State<GitMode> {
           const SizedBox(height: 8),
           ValueListenableBuilder(
             valueListenable: _git.message,
-            builder: (context, message, _) => _touch(
+            builder: (context, message, _) => forFinger(
+              touch: widget.phone,
               TuiButton(
                 label: staged == 0
                     ? 'Commit'

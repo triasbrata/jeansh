@@ -47,6 +47,7 @@ class GitModeBody extends SidebarModeBody {
       final host = noHosts() ? null : store.host;
       final workspace = store.workspace;
       final project = store.project;
+      final touch = ShellScope.phone(context);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -54,14 +55,16 @@ class GitModeBody extends SidebarModeBody {
           const SizedBox(height: 8),
           if (noHosts())
             SidebarEmpty(
+              touch: touch,
               title: 'No workspace yet',
               detail: 'Add a host, then create a workspace on it.',
               action: 'Add host',
               onPressed: onAddHost,
             ),
-          if (host != null) HostHeader(store: store, quiet: true),
+          if (host != null) HostHeader(store: store, quiet: true, touch: touch),
           if (host != null && workspace == null)
             SidebarEmpty(
+              touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
               action: 'Create a workspace',
               onPressed: () =>
@@ -69,6 +72,7 @@ class GitModeBody extends SidebarModeBody {
             ),
           if (host != null && workspace != null && project == null)
             SidebarEmpty(
+              touch: touch,
               detail: 'Git shows the repository of a project.',
               action: 'New project',
               onPressed: () => unawaited(store.addProject(context)),
