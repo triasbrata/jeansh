@@ -56,6 +56,9 @@ class FakeAgentHost {
   /// What `hook install` refuses with, when it does.
   String? hookInstallError;
 
+  /// The defaults and archived projects, as `ws pref` keeps them.
+  final Map<String, dynamic> prefs = {};
+
   /// Runs before a put is applied, so a test can have another device write
   /// in between.
   void Function()? beforePut;
@@ -140,7 +143,22 @@ class FakeAgentHost {
       return jsonEncode({'session_id': adopt.group(1), 'agent': key});
     }
     if (command.endsWith('ws list')) {
-      return jsonEncode({'workspaces': files.values.toList()});
+      return jsonEncode({'workspaces': files.values.toList(), 'prefs': prefs});
+    }
+    final pref = RegExp(r"ws pref '([^']+)' (\w+) '([^']+)'$")
+        .firstMatch(command);
+    if (pref != null) {
+      final [ws, change, project] = [for (var i = 1; i <= 3; i++) pref[i]!];
+      final archived = (prefs['archived'] ??= <String, dynamic>{}) as Map;
+      final ids = (archived[ws] ??= <dynamic>[]) as List;
+      if (change == 'default') {
+        prefs['default_workspace'] = ws;
+        (prefs['default'] ??= <String, dynamic>{}) as Map;
+        (prefs['default'] as Map)[ws] = project;
+      }
+      if (change == 'archive') ids.add(project);
+      if (change == 'restore') ids.remove(project);
+      return jsonEncode({'prefs': prefs});
     }
     final del = RegExp(r"ws delete '([^']+)'$").firstMatch(command);
     if (del != null) {

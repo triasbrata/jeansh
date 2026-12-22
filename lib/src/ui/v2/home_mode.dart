@@ -221,14 +221,14 @@ class HomeMode extends StatelessWidget {
           logName: 'Rename project',
         ),
         TuiMenuItem(
-          value: () => store.setDefault(project.id),
+          value: () => unawaited(store.setDefault(context, project.id)),
           label: 'Set as default',
           leading: const Icon(Icons.star_outline, size: 14),
           logName: 'Set default project',
         ),
         const TuiMenuDivider(),
         TuiMenuItem(
-          value: () => store.archive(project.id),
+          value: () => unawaited(store.archive(context, project.id)),
           label: 'Archive project',
           leading: const Icon(Icons.archive_outlined, size: 14),
           logName: 'Archive project',
@@ -251,7 +251,7 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// The projects put away on this device, each to be brought back.
+  /// The projects put away, each to be brought back.
   Widget _archived(BuildContext context) => Builder(
     builder: (row) => SidebarRow(
       label: 'Archived (${store.archived.length})',
@@ -267,7 +267,7 @@ class HomeMode extends StatelessWidget {
             [
               for (final project in store.archived)
                 TuiMenuItem(
-                  value: () => store.restore(project.id),
+                  value: () => unawaited(store.restore(context, project.id)),
                   label: 'Restore ${project.name}',
                   logName: 'Restore project',
                 ),
