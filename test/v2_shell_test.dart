@@ -548,6 +548,14 @@ void main() {
     expect(rig.opened, isEmpty);
   });
 
+  testWidgets('asked for twice at once, it is one palette', (tester) async {
+    final rig = await _open(tester);
+    expect(rig.controller.openPalette(), isTrue);
+    expect(rig.controller.openPalette(), isTrue);
+    await _settle(tester);
+    expect(find.byKey(paletteKey), findsOneWidget);
+  });
+
   testWidgets('the arrows keep the picked line in sight', (tester) async {
     await _open(tester, size: const Size(1200, 360));
     await _tap(tester, find.bySemanticsLabel(RegExp('^Search, ')));

@@ -233,17 +233,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   bool _palette() {
     if (!_beside) return false;
-    unawaited(_openPalette());
+    // Asked again before it is up, it is still the one palette.
+    if (!_paletteOpen) unawaited(_openPalette());
     return true;
   }
 
   Future<void> _openPalette() async {
+    setState(() => _paletteOpen = true);
     final databases = [
       for (final db in await loadDatabases())
         if (profileStore.shows(db.profileId)) db,
     ];
     if (!mounted) return;
-    setState(() => _paletteOpen = true);
     final files = (_bodies[SidebarMode.files]! as FilesModeBody).current;
     await showPalette(
       context,
