@@ -3123,12 +3123,7 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
 /// was given is drawn here the way the tool reads, so the row is termul's
 /// look around Jeansh's own body.
 class _ToolRow extends StatefulWidget {
-  const _ToolRow({
-    required this.run,
-    this.sub,
-    this.onOpenSub,
-    this.action,
-  });
+  const _ToolRow({required this.run, this.sub, this.onOpenSub, this.action});
 
   final ChatToolRun run;
 
@@ -3306,7 +3301,11 @@ class _ToolRowState extends State<_ToolRow> {
                                   style: TextStyle(
                                     fontFamily: TermulFonts.mono,
                                     fontSize: 13,
-                                    color: run.failed ? p.red : p.accent,
+                                    color: run.failed
+                                        ? p.red
+                                        : run.skipped
+                                        ? p.dim
+                                        : p.accent,
                                   ),
                                 )
                               : const Center(child: TuiSpinner(size: 14)),
@@ -3323,16 +3322,31 @@ class _ToolRowState extends State<_ToolRow> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            run.summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: TermulFonts.mono,
-                              fontSize: 11,
-                              color: p.dim,
-                            ),
-                          ),
+                          child: run.skipped
+                              ? Tooltip(
+                                  message: run.rawResult ?? '',
+                                  child: Text(
+                                    'Skipped — a new message came first',
+                                    key: const ValueKey('tool-skipped'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontStyle: FontStyle.italic,
+                                      color: p.dim,
+                                    ),
+                                  ),
+                                )
+                              : Text(
+                                  run.summary,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: TermulFonts.mono,
+                                    fontSize: 11,
+                                    color: p.dim,
+                                  ),
+                                ),
                         ),
                         Text(
                           _open ? '▾' : '▸',
