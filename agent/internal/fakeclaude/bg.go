@@ -209,7 +209,7 @@ func handleBG(f []string, result func(string)) bool {
 	switch f[0] {
 	case "BG":
 		d, name := secs(f)
-		call := fmt.Sprintf("toolu_bg%d", time.Now().UnixNano())
+		call := uniqueID("toolu_bg")
 		useCall(call, "Bash", map[string]any{"command": "sleep; echo " + name, "description": name, "run_in_background": true}, nil)
 		t := bgBegin("local_bash", name, "", call)
 		useResult(call, "Command running in background with ID: "+t.id, nil)
@@ -224,7 +224,7 @@ func handleBG(f []string, result func(string)) bool {
 		return true
 	case "SUB", "SUBSUB":
 		d, desc := secs(f)
-		call := fmt.Sprintf("toolu_sub%d", time.Now().UnixNano())
+		call := uniqueID("toolu_sub")
 		useCall(call, "Agent", map[string]any{"description": desc, "subagent_type": "general-purpose", "prompt": "do " + desc}, nil)
 		t := bgBegin("local_agent", desc, "general-purpose", call)
 		useResult(call, "Async agent launched successfully.\nagentId: "+t.id, nil)

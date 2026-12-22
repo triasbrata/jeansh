@@ -70,6 +70,9 @@ class _MermaidBlockState extends State<MermaidBlock> {
   final _scroll = ScrollController();
   late MermaidRead _read = readMermaid(widget.source);
 
+  /// The source in place of the diagram it was drawn as.
+  bool _showSource = false;
+
   @override
   void didUpdateWidget(MermaidBlock old) {
     super.didUpdateWidget(old);
@@ -87,7 +90,18 @@ class _MermaidBlockState extends State<MermaidBlock> {
     final p = TermulThemeData.of(context).palette;
     // A code block's own fill, which the diagram sits in.
     final background = p.surface;
-    final Widget body = switch (_read) {
+    final read = _read;
+    final Widget body = switch (read) {
+      MermaidDrawable() when _showSource => Container(
+        key: const ValueKey('mermaid-source-view'),
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        color: background,
+        child: SelectableText(
+          widget.source.trimRight(),
+          style: widget.codeStyle,
+        ),
+      ),
       MermaidDrawable diagram => Scrollbar(
         controller: _scroll,
         child: SingleChildScrollView(
@@ -140,17 +154,36 @@ class _MermaidBlockState extends State<MermaidBlock> {
         ),
       ),
     };
-    if (!widget.copyable) return body;
+    final drawable = read is MermaidDrawable;
+    if (!widget.copyable && !drawable) return body;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(child: body),
-        TuiIconButton(
-          icon: '⎘',
-          tooltip: 'Copy diagram source',
-          size: 40,
-          onPressed: () => copyMermaid(context, widget.source),
-        ),
+        if (drawable) ...[
+          TuiIconButton(
+            key: const ValueKey('mermaid-expand'),
+            icon: '⤢',
+            tooltip: 'Expand diagram',
+            size: 40,
+            onPressed: () =>
+                unawaited(showMermaidFull(context, read, widget.source)),
+          ),
+          TuiIconButton(
+            key: const ValueKey('mermaid-source'),
+            icon: _showSource ? '◧' : '{}',
+            tooltip: _showSource ? 'Show diagram' : 'Show source',
+            size: 40,
+            onPressed: () => setState(() => _showSource = !_showSource),
+          ),
+        ],
+        if (widget.copyable)
+          TuiIconButton(
+            icon: '⎘',
+            tooltip: 'Copy diagram source',
+            size: 40,
+            onPressed: () => copyMermaid(context, widget.source),
+          ),
       ],
     );
   }
@@ -471,3 +504,63 @@ class _MermaidViewState extends State<MermaidView> {
     ),
   );
 }
+
+/// A diagram as large as the window allows, to pinch and pan: a dialog that
+/// Esc, its button or a click outside closes.
+Future<void> showMermaidFull(
+  BuildContext context,
+  MermaidDrawable diagram,
+  String source,
+) => showDialog<void>(
+  context: context,
+  builder: (context) {
+    final size = MediaQuery.sizeOf(context);
+    final p = TermulThemeData.of(context).palette;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).pop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Dialog(
+          key: const ValueKey('mermaid-full'),
+          insetPadding: const EdgeInsets.all(24),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: size.width * 0.92,
+            height: size.height * 0.88,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    const Expanded(child: Text('Diagram')),
+                    IconButton(
+                      tooltip: 'Close',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: InteractiveViewer(
+                    constrained: false,
+                    minScale: 0.3,
+                    maxScale: 4,
+                    boundaryMargin: const EdgeInsets.all(48),
+                    child: MermaidCanvas(
+                      diagram: diagram,
+                      source: source,
+                      background: p.surface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);

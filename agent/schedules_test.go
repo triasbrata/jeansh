@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +176,9 @@ func TestSchedulesReachALateDeviceAndOutliveTheRelay(t *testing.T) {
 	a := r.attach("A")
 	a.user("CRON1 1 first")
 	a.user("CRON later")
-	a.mustWait("first ran", schedulesWith(func(e env) bool { return findJob(e, "past", "first") != nil }))
+	if _, ok := a.wait(schedulesWith(func(e env) bool { return findJob(e, "past", "first") != nil }), 30*time.Second); !ok {
+		t.Fatalf("first never ran\n%s", schedDiag(r, a))
+	}
 	b := r.attach("B", "--from", "999999")
 	got := b.mustWait("a banner for the late device", func(e env) bool {
 		return e.Seq == 0 && e.typ() == "relay:schedules" && findJob(e, "jobs", "later") != nil && findJob(e, "past", "first") != nil
@@ -549,4 +553,34 @@ func mustRead(p string) string {
 		return err.Error()
 	}
 	return string(b)
+}
+
+// schedDiag is what there is to know when a scheduled job did not show up:
+// the schedules events and tool answers the device saw, and the files.
+func schedDiag(r *rig, a *attached) string {
+	var b strings.Builder
+	n := 0
+	for _, e := range a.snapshot() {
+		raw, _ := json.Marshal(e.Ev)
+		if n < 25 || e.typ() == "relay:exited" {
+			fmt.Fprintf(&b, "ev %d %s %.300s\n", e.Seq, e.typ(), raw)
+		}
+		n++
+	}
+	evs := a.snapshot()
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].typ() == "relay:schedules" {
+			raw, _ := json.Marshal(evs[i].Ev)
+			fmt.Fprintf(&b, "last schedules: %s\n", raw)
+			break
+		}
+	}
+	for _, f := range []string{"schedules.json", "claude.err", "agent.err"} {
+		fmt.Fprintf(&b, "%s: %.2000s\n", f, mustRead(filepath.Join(r.agentDir("w", "t"), f)))
+	}
+	m, _ := filepath.Glob(filepath.Join(r.home, ".claude", "projects", "*", "*.jsonl"))
+	for _, p := range m {
+		fmt.Fprintf(&b, "transcript %s: %.1500s\n", p, mustRead(p))
+	}
+	return b.String()
 }

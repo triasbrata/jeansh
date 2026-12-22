@@ -203,7 +203,7 @@ func cmdServe(args []string) int {
 	if err := s.openLog(); err != nil {
 		return startupFail("cannot open the event log: " + err.Error())
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, schedFile)); err == nil {
+	if b, err := readFileRetry(filepath.Join(dir, schedFile)); err == nil {
 		s.sched.load(b)
 		s.schedVer = s.sched.ver
 	}
@@ -336,7 +336,9 @@ loop:
 	}
 
 	ln.Close()
-	os.Remove("sock")
+	if err := os.Remove("sock"); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, "jeansh-agent: the socket stays:", err)
+	}
 	os.Remove("ready")
 	os.Remove("pid")
 	s.closeClients()

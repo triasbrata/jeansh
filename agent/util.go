@@ -213,8 +213,21 @@ type meta struct {
 	ExitCode       *int   `json:"exit_code,omitempty"`
 }
 
+// readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read
+// that meets the rename is refused ("being used by another process") about one
+// time in five hundred while the file is busy; without a few tries an agent
+// drops out of `list` for a moment and a hook does not find it.
+func readFileRetry(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	for i := 0; err != nil && !os.IsNotExist(err) && runtime.GOOS == "windows" && i < 20; i++ {
+		time.Sleep(10 * time.Millisecond)
+		b, err = os.ReadFile(path)
+	}
+	return b, err
+}
+
 func readMeta(dir string) (*meta, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	b, err := readFileRetry(filepath.Join(dir, "meta.json"))
 	if err != nil {
 		return nil, err
 	}

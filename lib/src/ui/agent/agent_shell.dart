@@ -1257,10 +1257,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   late String _idleSent;
 
   /// The host keeps one "sleep when idle for" for every device: a device that
-  /// finds none there gives its own, and one that changes it in Settings
-  /// hands it over at once.
+  /// finds none there gives the one picked on it, and one that changes it in
+  /// Settings hands it over at once. A device where none was picked leaves the
+  /// host to its own.
   Future<void> _syncIdleDefault() async {
-    if (!mounted) return;
+    if (!mounted || !agentDefaults.idleChosen) return;
     final host = await _ws.cli.idleDefault();
     if (host == null || host.set || !mounted) return;
     await _ws.cli.setIdleDefault(agentDefaults.idle.value).catchError((_) {});

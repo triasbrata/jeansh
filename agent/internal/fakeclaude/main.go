@@ -251,7 +251,7 @@ func main() {
 		ch := make(chan string, 4)
 		responses[id] = ch
 		rmu.Unlock()
-		callID := fmt.Sprintf("toolu_%d", time.Now().UnixNano())
+		callID := uniqueID("toolu_")
 		emit(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
 			"subtype": "can_use_tool", "tool_name": "Bash", "input": input, "tool_use_id": callID,
 			"permission_suggestions": []any{
@@ -365,7 +365,7 @@ func main() {
 
 // tool emits one tool call of the conversation and its result.
 func tool(name string, input map[string]any, failed bool, out string) {
-	toolWith(fmt.Sprintf("toolu_%d", time.Now().UnixNano()), name, input, failed, out)
+	toolWith(uniqueID("toolu_"), name, input, failed, out)
 }
 
 // toolWith is tool under a given tool_use_id.
@@ -439,6 +439,8 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 			"result": "Not logged in · Please run /login", "api_error_status": nil})
 	case strings.Contains(text, "NOLOGIN"):
 		result("signed in")
+	case strings.Contains(text, "MERMAID"):
+		result("The flow:\n\n```mermaid\nflowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n  B -->|no| A\n```\n\nthat is all")
 	case strings.Contains(text, "WHICH"):
 		exe, _ := os.Executable()
 		result("which: " + exe + " user=" + os.Getenv("USER") + " path=" + os.Getenv("PATH"))

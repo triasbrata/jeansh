@@ -7646,6 +7646,38 @@ touch '${done.path}'
     },
   );
 
+  // A ```mermaid fence in an agent's answer is drawn as a diagram (the
+  // fake claude answers MERMAID with a flowchart), can be expanded and shown
+  // as its source.
+  _test(
+    'agent mode: a mermaid flowchart in an answer is a diagram, expands, and '
+    'shows its source',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'MERMAID please');
+      await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
+      expect(find.text('that is all'), findsOneWidget);
+      expect(find.textContaining('flowchart TD'), findsNothing,
+          reason: 'drawn, not shown as text');
+      await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('mermaid-full')),
+        'the large view',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('mermaid-full')).evaluate().isEmpty,
+        'the large view to close',
+      );
+      await tester.tap(find.byKey(const ValueKey('mermaid-source')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('flowchart TD'), findsOneWidget);
+    },
+  );
+
   // A long conversation: a reader scrolled up is never moved by what arrives
   // (a pill counts it), the pill brings them to the end, and where they were
   // is remembered when they go to another agent and come back.
