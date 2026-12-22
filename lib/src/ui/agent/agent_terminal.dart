@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -459,6 +460,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     unawaited(_terminals.ensureOne());
   }
 
+  String get _jKey =>
+      defaultTargetPlatform == TargetPlatform.macOS ? '⌘J' : 'Ctrl+J';
+
+  /// Folds the dock to its bar, or opens it again: the one thing the arrow,
+  /// the bar's empty part and the minimize button all do.
+  void _toggleFold() => unawaited(
+    agentLayout.setTerminal(
+      _folded ? AgentTerminalSize.normal : AgentTerminalSize.folded,
+    ),
+  );
+
   Future<void> _add([String shell = 'powershell']) async {
     // Adding is asking to see it.
     if (agentLayout.terminal == AgentTerminalSize.folded) {
@@ -607,9 +619,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         children: [
           InkWell(
             key: const ValueKey('terminal-fold'),
-            onTap: () => agentLayout.setTerminal(
-              folded ? AgentTerminalSize.normal : AgentTerminalSize.folded,
-            ),
+            onTap: _toggleFold,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
@@ -621,9 +631,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ),
             ),
           ),
-          Expanded(
+          Flexible(
             child: ListView(
               scrollDirection: Axis.horizontal,
+              shrinkWrap: true,
               children: [
                 for (final t in _terminals.tabs) _tab(p, t),
                 if (widget.windows)
@@ -654,6 +665,14 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     onPressed: _add,
                   ),
               ],
+            ),
+          ),
+          // The bar's empty part folds and opens it too, as a title bar does.
+          Expanded(
+            child: InkWell(
+              key: const ValueKey('terminal-header-blank'),
+              onTap: _toggleFold,
+              child: const SizedBox(height: double.infinity),
             ),
           ),
           if (widget.windows)
@@ -688,10 +707,22 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ),
             ),
           IconButton(
+            key: const ValueKey('terminal-minimize'),
+            tooltip: folded
+                ? 'Show the terminal ($_jKey)'
+                : 'Hide the terminal ($_jKey)',
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            icon: Icon(
+              folded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+            ),
+            onPressed: _toggleFold,
+          ),
+          IconButton(
             key: const ValueKey('terminal-maximize'),
             tooltip: size == AgentTerminalSize.maximized
-                ? 'Restore the terminal'
-                : 'Maximize the terminal',
+                ? 'Restore the terminal ($_jKey with Shift)'
+                : 'Maximize the terminal ($_jKey with Shift)',
             visualDensity: VisualDensity.compact,
             iconSize: 15,
             icon: Icon(

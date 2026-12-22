@@ -2871,6 +2871,67 @@ void main() {
     });
   });
 
+  testWidgets('a tool call Claude did not run is a grey note, never a red '
+      'error with tags; a real error loses only its tags', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    void tool(String id, String result) {
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': id,
+              'name': 'Bash',
+              'input': {'command': 'ls $id'},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': id,
+              'is_error': true,
+              'content': result,
+            },
+          ],
+        },
+      });
+    }
+
+    tool(
+      't1',
+      '<tool_use_error>This call has not run, because a message for you came '
+          'first.</tool_use_error>',
+    );
+    tool('t2', '<tool_use_error>No such file.</tool_use_error>');
+    await tester.pump(const Duration(milliseconds: 300));
+    final runs = chat.entries.whereType<ChatToolRun>().toList();
+    expect(runs[0].skipped, isTrue);
+    expect(runs[0].failed, isFalse);
+    expect(runs[1].skipped, isFalse);
+    expect(runs[1].failed, isTrue);
+    expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
+    expect(find.text('Skipped — a new message came first'), findsOneWidget);
+    expect(find.textContaining('<tool_use_error>'), findsNothing);
+    // Open the real error: its text, red, with no tags.
+    await tester.tap(find.textContaining('ls t2'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('No such file.'), findsOneWidget);
+    expect(
+      find.textContaining('<tool_use_error>', findRichText: true),
+      findsNothing,
+    );
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('a mermaid diagram in an agent message', () {
     const flow =
         'flowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n  B -->|no| A';

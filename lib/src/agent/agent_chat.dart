@@ -1556,8 +1556,15 @@ class AgentChat extends ChangeNotifier {
           final result = _resultText(block['content']);
           final run = _tools[id];
           if (run != null) {
-            run.result = result;
-            run.failed = block['is_error'] == true;
+            final outcome = ToolOutcome.read(
+              result,
+              isError: block['is_error'] == true,
+            );
+            run
+              ..rawResult = result
+              ..result = outcome.text
+              ..skipped = outcome.skipped;
+            run.failed = outcome.failed;
             run.denied =
                 run.failed &&
                 (_deniedCalls.contains(id) || looksDenied(result));

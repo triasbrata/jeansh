@@ -135,6 +135,12 @@ class ChatToolRun extends ChatEntry {
   String? result;
   bool failed = false;
 
+  /// Claude Code did not run the call because a message came first (or the
+  /// user interrupted): normal, so neither red nor an error. [rawResult] is
+  /// what it said, tags and all.
+  bool skipped = false;
+  String? rawResult;
+
   /// The call was refused rather than failed: by the user on a card, by a
   /// permission rule or by Auto mode's classifier. Agent mode offers "Allow
   /// and retry" on such a row.
@@ -746,6 +752,46 @@ class ChatProgress {
     if (tokens < 1000) return '$tokens';
     final k = tokens / 1000;
     return '${k < 10 ? k.toStringAsFixed(1).replaceFirst('.0', '') : k.round()}k';
+  }
+}
+
+/// What a tool's result says, read as Claude Code writes its own: an error is
+/// wrapped in `<tool_use_error>…</tool_use_error>`, whose tags are never shown.
+/// A call it did not run because a message came first (or the user
+/// interrupted) is not a failure at all.
+class ToolOutcome {
+  const ToolOutcome({
+    required this.text,
+    required this.failed,
+    required this.skipped,
+  });
+
+  /// The result with its wrapper taken off.
+  final String text;
+  final bool failed;
+  final bool skipped;
+
+  static final _wrapped = RegExp(
+    r'^\s*<tool_use_error>([\s\S]*?)</tool_use_error>\s*$',
+  );
+  static final _notRun = RegExp(
+    r'(has not run|did not run|was not run|not been run|not run because)',
+    caseSensitive: false,
+  );
+  static final _why = RegExp(
+    r'(came first|interrupted|new message|user sent)',
+    caseSensitive: false,
+  );
+
+  static ToolOutcome read(String result, {required bool isError}) {
+    final m = _wrapped.firstMatch(result);
+    final text = (m == null ? result : m[1]!).trim();
+    final skipped = isError && _notRun.hasMatch(text) && _why.hasMatch(text);
+    return ToolOutcome(
+      text: text,
+      failed: isError && !skipped,
+      skipped: skipped,
+    );
   }
 }
 
@@ -5866,9 +5912,12 @@ class ClaudeChat extends ChangeNotifier {
         }
         continue;
       }
+      final outcome = ToolOutcome.read(result, isError: failed);
       run
-        ..result = result
-        ..failed = failed;
+        ..rawResult = result
+        ..result = outcome.text
+        ..failed = outcome.failed
+        ..skipped = outcome.skipped;
       if (run.isSubAgentCall) _wantSubAgents();
       changed = true;
     }
