@@ -22,7 +22,6 @@ import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
-import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
