@@ -336,6 +336,21 @@ class HomeStore extends ChangeNotifier {
       if (_hidden.contains(p.id)) p,
   ];
 
+  /// The workspace and project of [hostId] that the file at [path] lies in,
+  /// by what was last read of them; null where it is in none.
+  ({String workspace, String project})? placeOf(String hostId, String path) {
+    for (final ws in _memos[hostId]?.cache ?? const <Workspace>[]) {
+      for (final p in ws.projects) {
+        // A folder from home is known here only by how it ends.
+        final within = p.path.startsWith('~/')
+            ? path.contains('${p.path.substring(1)}/')
+            : path.startsWith('${p.path}/');
+        if (within) return (workspace: ws.name, project: p.name);
+      }
+    }
+    return null;
+  }
+
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
   /// The one project open: the one opened last, else the default, else the

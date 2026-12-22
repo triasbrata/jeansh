@@ -193,7 +193,7 @@ class FilesModeController extends ChangeNotifier {
           if (folder != root && RemotePath.isWithin(folder, root))
             _list(folder, project),
       ]);
-      if (nameText.text.isNotEmpty && id == _projectId) await _readFiles();
+      if (nameText.text.isNotEmpty && id == _projectId) await _readFiles(id);
     } on Object catch (error) {
       _fail(id, project, error);
     } finally {
@@ -290,11 +290,10 @@ class FilesModeController extends ChangeNotifier {
 
   void filterNames(String text) {
     _changed();
-    if (text.isNotEmpty) unawaited(_readFiles());
+    if (text.isNotEmpty) unawaited(_readFiles(_projectId));
   }
 
-  Future<void> _readFiles() async {
-    final id = _projectId;
+  Future<void> _readFiles(String id) async {
     final root = _roots[id];
     if (root == null || _files.containsKey(id) || !_readingFiles.add(id)) {
       return;
@@ -310,6 +309,46 @@ class FilesModeController extends ChangeNotifier {
     } finally {
       _readingFiles.remove(id);
       _changed();
+    }
+  }
+
+  /// Reads the file names of every project not read yet, for a search by
+  /// name across the workspace.
+  Future<void> readNames() async {
+    if (host.run == null) return;
+    for (var i = 0; i < _projects.length; i += parallel) {
+      await Future.wait([
+        for (final p in _projects.skip(i).take(parallel)) _readNamesOf(p),
+      ]);
+    }
+  }
+
+  Future<void> _readNamesOf(AgentProject project) async {
+    if (!_roots.containsKey(project.id)) {
+      try {
+        final home = _home ??= await host.browser().resolveHome();
+        _roots[project.id] = RemotePath.resolve(project.path, home);
+      } on Object {
+        // Not connected: there is nothing to name.
+        return;
+      }
+    }
+    await _readFiles(project.id);
+  }
+
+  /// Every file whose name is read, each with its project, its full path and
+  /// the folder it lies in under the project.
+  Iterable<({AgentProject project, String path, String folder})> names() sync* {
+    for (final project in _projects) {
+      final root = _roots[project.id];
+      for (final file in _files[project.id] ?? const <String>[]) {
+        final slash = file.lastIndexOf('/');
+        yield (
+          project: project,
+          path: root == '/' ? '/$file' : '$root/$file',
+          folder: slash < 0 ? '' : file.substring(0, slash),
+        );
+      }
     }
   }
 

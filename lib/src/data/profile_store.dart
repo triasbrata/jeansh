@@ -92,6 +92,12 @@ class ProfileStore extends ChangeNotifier {
     await _changed();
   }
 
+  /// Whether a profile other than [except] is called [name] already, however
+  /// it is cased.
+  bool nameTaken(String name, {String? except}) => _profiles.any(
+    (p) => p.id != except && p.name.toLowerCase() == name.trim().toLowerCase(),
+  );
+
   /// A blank name keeps the old one.
   Future<void> rename(String id, String name) async {
     if (name.trim().isEmpty) return;

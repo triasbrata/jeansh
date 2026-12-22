@@ -54,13 +54,19 @@ class HomeMode extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(top: 8),
       children: [
-        if (noHosts)
+        if (noHosts) ...[
+          const SidebarRow(
+            label: 'No workspace',
+            icon: Icons.layers_outlined,
+            bold: true,
+          ),
           SidebarEmpty(
             title: 'No workspace yet',
             detail: 'Add a host, then create a workspace on it.',
             action: 'Add host',
             onPressed: onAddHost,
           ),
+        ],
         if (host != null) HostHeader(store: store),
         SidebarRow(
           label: 'Hosts',
@@ -109,7 +115,9 @@ class HomeMode extends StatelessWidget {
     if (ws == null) {
       return [
         SidebarEmpty(
-          detail: 'A workspace holds projects, agents and terminals.',
+          // Until the host has been asked, there may be one.
+          title: store.known ? 'No workspace yet' : null,
+          detail: 'Create a workspace on ${host.displayName}.',
           action: 'Create a workspace',
           onPressed: () =>
               unawaited(store.newWorkspace(context, onlyIfNone: true)),
