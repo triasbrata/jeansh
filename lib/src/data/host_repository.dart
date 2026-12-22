@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/outbox.dart';
@@ -19,6 +20,9 @@ class HostRepository {
   static const storageKey = 'sshbox.hosts.v1';
 
   final SecretStore _secrets;
+
+  /// Counts the saves, so what lists hosts outside Home reads them again.
+  final ValueNotifier<int> changes = ValueNotifier(0);
 
   Future<List<HostProfile>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -50,6 +54,7 @@ class HostRepository {
       storageKey,
       jsonEncode(hosts.map((host) => host.toJson()).toList()),
     );
+    changes.value++;
   }
 
   /// Inserts, or replaces in place so the list order stays stable while editing.

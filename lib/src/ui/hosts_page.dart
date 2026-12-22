@@ -29,6 +29,7 @@ import 'text_size_control.dart';
 import 'toast.dart';
 import 'tui.dart';
 import 'update_dialog.dart';
+import 'v2/shell_scope.dart';
 
 class HostsPage extends StatefulWidget {
   const HostsPage({
@@ -629,23 +630,26 @@ class _HomeHeader extends StatelessWidget {
                     children: [
                       for (final (tooltip, icon, onTap) in actions) ...[
                         // Left of Settings, while a newer release is out.
+                        // Beside the sidebar, Settings is down there.
                         if (tooltip == 'Settings') const UpdateChip(),
-                        TuiTooltip(
-                          message: tooltip,
-                          child: Semantics(
-                            container: true,
-                            button: true,
-                            label: tooltip,
-                            child: GestureDetector(
-                              onTap: onTap,
-                              behavior: HitTestBehavior.opaque,
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Icon(icon, size: 20, color: p.accent),
+                        if (tooltip != 'Settings' ||
+                            !ShellScope.besideSidebar(context))
+                          TuiTooltip(
+                            message: tooltip,
+                            child: Semantics(
+                              container: true,
+                              button: true,
+                              label: tooltip,
+                              child: GestureDetector(
+                                onTap: onTap,
+                                behavior: HitTestBehavior.opaque,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: Icon(icon, size: 20, color: p.accent),
+                                ),
                               ),
                             ),
                           ),
-                        ),
                       ],
                     ],
                   ),

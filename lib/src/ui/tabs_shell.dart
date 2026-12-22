@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/host_repository.dart';
+import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
 import '../files/html_site.dart';
@@ -41,6 +42,7 @@ import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
 import 'tab_tag_ui.dart';
+import 'v2/shell_scope.dart';
 import 'tab_tags.dart';
 import 'terminal_page.dart';
 import 'title_bar.dart';
@@ -98,7 +100,11 @@ class TabsShell extends StatefulWidget {
     this.moveTargets,
     this.onMove,
     this.reconnect,
+    this.controller,
   });
+
+  /// What the v2 sidebar closes a tab through, so it asks as the strip does.
+  final TabsShellController? controller;
 
   /// What reconnects a tab: the connect sheet, unless a test brings a
   /// stand-in. True once the session is kept.
@@ -177,9 +183,19 @@ class TabsShell extends StatefulWidget {
 class _TabsShellState extends State<TabsShell> {
   late final _groups = widget.groups ?? TabGroups();
 
+  /// The profile whose tabs the strip shows, the tab each profile was last
+  /// on, and the tab showing when the tabs last changed.
+  late String _profile;
+  final Map<String, String?> _lastActive = {};
+  String? _activeWas;
+
   @override
   void initState() {
     super.initState();
+    widget.controller?._state = this;
+    _profile = profileStore.activeId;
+    _activeWas = _activeTabId();
+    profileStore.addListener(_onProfile);
     widget.sessions.addListener(_onSessionsChanged);
     _groups.addListener(_onSessionsChanged);
     transfers.addListener(_onTransfers);
@@ -201,6 +217,8 @@ class _TabsShellState extends State<TabsShell> {
     if (widget.sessions.closeSmallest == closeSmallest) {
       widget.sessions.closeSmallest = null;
     }
+    if (widget.controller?._state == this) widget.controller?._state = null;
+    profileStore.removeListener(_onProfile);
     widget.sessions.removeListener(_onSessionsChanged);
     _groups.removeListener(_onSessionsChanged);
     if (widget.groups == null) _groups.dispose();
@@ -236,7 +254,59 @@ class _TabsShellState extends State<TabsShell> {
     );
   }
 
+  /// The profile the tab [id] belongs to; null when there is no such tab,
+  /// and for Transfers, which every profile has.
+  String? _profileOfTab(String? id) {
+    for (final tab in _tabs()) {
+      if (_idOf(tab) == id) return tab.session.host.profile;
+    }
+    for (final tab in widget.sessions.dbTabs) {
+      if (_dbIdOf(tab) == id) return tab.db.profileId ?? defaultProfileId;
+    }
+    return null;
+  }
+
+  /// Shows the tab [id] of the profile showing, or Hosts when it has gone.
+  void _showInProfile(String? id) {
+    if (_profileOfTab(id) == profileStore.activeId) {
+      _selectId(id!);
+    } else {
+      widget.sessions.select(null);
+    }
+  }
+
   void _onSessionsChanged() {
+    final now = _activeTabId();
+    final owner = _profileOfTab(now);
+    if (owner != null && owner != profileStore.activeId) {
+      if (_activeWas != null &&
+          _activeWas != _transfersId &&
+          _profileOfTab(_activeWas) == null) {
+        // A tab closed and its neighbour is another profile's: stay.
+        _showInProfile(null);
+        return;
+      }
+      // Opened from a link or a notification: its profile comes with it.
+      unawaited(profileStore.select(owner));
+    }
+    _activeWas = _activeTabId();
+    if (mounted) setState(() {});
+  }
+
+  /// Another profile: nothing closes, its own tabs are shown, on the one it
+  /// was last on.
+  void _onProfile() {
+    final next = profileStore.activeId;
+    if (next != _profile) {
+      final was = _activeWas;
+      _lastActive[_profile] = _profileOfTab(was) == _profile ? was : null;
+      _profile = next;
+      // Already on one of its own: that is what asked for the switch.
+      final now = _activeTabId();
+      if (_profileOfTab(now) != next && now != _transfersId) {
+        _showInProfile(_lastActive[next]);
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -259,21 +329,7 @@ class _TabsShellState extends State<TabsShell> {
   /// opened from it. A file tab sits next to its session because it is that
   /// session it is read over, a web tab because it was that session's link —
   /// closing the shell takes them with it.
-  List<TabRef> _tabs() => [
-    for (final session in widget.sessions.sessions) ...[
-      (session: session, kind: TabKind.terminal, path: null, web: null),
-      if (session.chatOpen)
-        (session: session, kind: TabKind.chat, path: null, web: null),
-      if (session.gitOpen)
-        (session: session, kind: TabKind.git, path: null, web: null),
-      for (final diff in session.diffs)
-        (session: session, kind: TabKind.diff, path: diff.key, web: null),
-      for (final path in session.openFiles)
-        (session: session, kind: TabKind.file, path: path, web: null),
-      for (final web in session.webTabs)
-        (session: session, kind: TabKind.web, path: null, web: web),
-    ],
-  ];
+  List<TabRef> _tabs() => _tabsOf(widget.sessions);
 
   /// Writes a file tree root into the host's saved profile, and hands the
   /// result to the sessions open on it so their next reconnect starts there.
@@ -911,6 +967,12 @@ class _TabsShellState extends State<TabsShell> {
     }
   }
 
+  /// The same for a tab named by its id: a database's, or Transfers.
+  Future<void> _askThenCloseId(String id) async {
+    if (!await confirmCloseTab(context)) return;
+    if (mounted) await _closeById(id);
+  }
+
   /// A tab's ✕ or Close tab: asks first when Settings says so.
   Future<void> _askThenCloseTab(TabRef tab) async {
     if (!await confirmCloseTab(context)) return;
@@ -1048,6 +1110,23 @@ class _TabsShellState extends State<TabsShell> {
               1;
     final active = activeIndex == 0 ? null : ids[activeIndex - 1];
 
+    // The strip is the profile's own. The pages of the others stay in the
+    // stack below, so switching profile closes nothing and loses nothing.
+    final shownTabs = [
+      for (final tab in tabs)
+        if (profileStore.shows(tab.session.host.profileId)) tab,
+    ];
+    final shownDbs = [
+      for (final tab in databases)
+        if (profileStore.shows(tab.db.profileId)) tab,
+    ];
+    final shownIds = [
+      ...shownTabs.map(_idOf),
+      ...shownDbs.map(_dbIdOf),
+      if (showTransfers) _transfersId,
+    ];
+    final stripIndex = active == null ? 0 : shownIds.indexOf(active) + 1;
+
     // The tabs as the user dragged them, each named by what survives a
     // restart; two tabs with one name still keep an order apiece.
     final keys = _keyMap(tabs, databases, showTransfers);
@@ -1111,9 +1190,9 @@ class _TabsShellState extends State<TabsShell> {
 
     Widget strip(TabPosition? side) => TabStrip(
       key: _stripKey,
-      tabs: tabs,
-      databases: databases,
-      activeIndex: activeIndex,
+      tabs: shownTabs,
+      databases: shownDbs,
+      activeIndex: stripIndex,
       onSelect: widget.sessions.select,
       onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
       onClose: _askThenCloseTab,
@@ -1153,10 +1232,17 @@ class _TabsShellState extends State<TabsShell> {
       groups: _groups,
       moveLabel: _moveLabel,
       onMove: widget.onMove == null ? null : (id) => unawaited(_moveTabs(id)),
-      order: order,
+      order: [
+        for (final id in order)
+          if (shownIds.contains(id)) id,
+      ],
       side: side,
-      onReorder: (ids) =>
-          widget.sessions.setTabOrder([for (final id in ids) keys[id]!]),
+      onReorder: (ids) => widget.sessions.setTabOrder([
+        for (final id in ids) keys[id]!,
+        // The other profiles' keep the order they had.
+        for (final id in order)
+          if (!shownIds.contains(id)) keys[id]!,
+      ]),
       tagging: _tagging(keys),
     );
     final content = KeyedSubtree(
@@ -1390,6 +1476,122 @@ class TabStrip extends StatefulWidget {
   @override
   State<TabStrip> createState() => _TabStripState();
 }
+
+/// What the v2 sidebar closes a tab through.
+class TabsShellController {
+  _TabsShellState? _state;
+
+  /// Closes the tab [id] as its chip's ✕ does, asking first where that asks.
+  Future<void> close(String id) async => _state?._askThenCloseId(id);
+}
+
+/// A tab as the v2 sidebar and its palette list it.
+typedef ShellTab = ({
+  String id,
+  String label,
+  IconData icon,
+  bool active,
+
+  /// A shell: listed under its project or on Hosts, not under Open tabs.
+  bool terminal,
+  VoidCallback select,
+});
+
+/// The tabs of the profile showing, in the strip's order, without Hosts.
+List<ShellTab> shellTabs(SessionManager sessions) {
+  final tabs = [
+    for (final tab in _tabsOf(sessions))
+      if (profileStore.shows(tab.session.host.profileId)) tab,
+  ];
+  final databases = [
+    for (final tab in sessions.dbTabs)
+      if (profileStore.shows(tab.db.profileId)) tab,
+  ];
+  final transfers = sessions.transfersTab;
+  final keys = uniqueKeys({
+    for (final tab in tabs) _idOf(tab): _TabsShellState._stableKey(tab),
+    for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+    if (transfers) _transfersId: 'transfers',
+  });
+  final byId = <String, ShellTab>{
+    for (final tab in tabs)
+      _idOf(tab): (
+        id: _idOf(tab),
+        label:
+            sessions.tabTitles[_TabsShellState._stableKey(tab)] ?? _nameOf(tab),
+        icon: _iconOf(tab),
+        active:
+            !sessions.transfersActive &&
+            sessions.activeDb == null &&
+            sessions.activeId == tab.session.id &&
+            sessions.activeKind == tab.kind &&
+            sessions.activePath == tab.path &&
+            sessions.activeWeb == tab.web,
+        terminal: tab.kind == TabKind.terminal,
+        select: () => sessions.select(
+          tab.session.id,
+          kind: tab.kind,
+          path: tab.path,
+          web: tab.web,
+        ),
+      ),
+    for (final tab in databases)
+      _dbIdOf(tab): (
+        id: _dbIdOf(tab),
+        label: sessions.tabTitles['db:${tab.db.id}'] ?? tab.title,
+        icon: Icons.storage,
+        active: sessions.activeDb == tab,
+        terminal: false,
+        select: () => sessions.select(null, db: tab),
+      ),
+    if (transfers)
+      _transfersId: (
+        id: _transfersId,
+        label: sessions.tabTitles['transfers'] ?? 'Transfers',
+        icon: Icons.swap_vert,
+        active: sessions.transfersActive,
+        terminal: false,
+        select: () => sessions.showTransfers(select: true),
+      ),
+  };
+  return [
+    for (final id in applyTabOrder(
+      byId.keys.toList(),
+      (id) => keys[id]!,
+      sessions.tabOrder,
+    ))
+      byId[id]!,
+  ];
+}
+
+/// Left to right: each session's shell, then what was opened from it.
+List<TabRef> _tabsOf(SessionManager sessions) => [
+  for (final session in sessions.sessions) ...[
+    (session: session, kind: TabKind.terminal, path: null, web: null),
+    if (session.chatOpen)
+      (session: session, kind: TabKind.chat, path: null, web: null),
+    if (session.gitOpen)
+      (session: session, kind: TabKind.git, path: null, web: null),
+    for (final diff in session.diffs)
+      (session: session, kind: TabKind.diff, path: diff.key, web: null),
+    for (final path in session.openFiles)
+      (session: session, kind: TabKind.file, path: path, web: null),
+    for (final web in session.webTabs)
+      (session: session, kind: TabKind.web, path: null, web: web),
+  ],
+];
+
+IconData _iconOf(TabRef tab) => switch (tab.kind) {
+  TabKind.chat => Icons.forum_outlined,
+  TabKind.git => Icons.account_tree_outlined,
+  TabKind.diff => Icons.difference_outlined,
+  TabKind.file => Icons.description_outlined,
+  TabKind.web => Icons.public,
+  // tmux, said quietly: the same chip, split.
+  TabKind.terminal when tab.session.tmux != null =>
+    Icons.vertical_split_outlined,
+  TabKind.terminal => Icons.terminal,
+};
 
 /// Names a tab for as long as it is open, whatever index it is at.
 String _idOf(TabRef tab) =>
@@ -2329,8 +2531,14 @@ class _TabStripState extends State<TabStrip> {
                 children: [
                   _TabChip(
                     icon: Icons.home_outlined,
-                    label: icons ? null : 'Home',
-                    tooltip: 'Home',
+                    label: icons
+                        ? null
+                        : ShellScope.besideSidebar(context)
+                        ? 'Hosts'
+                        : 'Home',
+                    tooltip: ShellScope.besideSidebar(context)
+                        ? 'Hosts'
+                        : 'Home',
                     selected: widget.activeIndex == 0,
                     onTap: () => widget.onSelect(null),
                   ),
@@ -2481,17 +2689,7 @@ class _TabStripState extends State<TabStrip> {
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
-        icon: switch (tab.kind) {
-          TabKind.chat => Icons.forum_outlined,
-          TabKind.git => Icons.account_tree_outlined,
-          TabKind.diff => Icons.difference_outlined,
-          TabKind.file => Icons.description_outlined,
-          TabKind.web => Icons.public,
-          // tmux, said quietly: the same chip, split.
-          TabKind.terminal when tab.session.tmux != null =>
-            Icons.vertical_split_outlined,
-          TabKind.terminal => Icons.terminal,
-        },
+        icon: _iconOf(tab),
         label: name,
         cutFirst:
             (tab.kind == TabKind.file ||
@@ -2611,7 +2809,10 @@ class _TabStripState extends State<TabStrip> {
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
-    final inset = drawsInTitleBar ? titleBar.value.inset : 0.0;
+    // Beside the sidebar the window's buttons are over that, not the strip.
+    final beside = ShellScope.besideSidebar(context);
+    final inset = drawsInTitleBar && !beside ? titleBar.value.inset : 0.0;
+    final homeName = beside ? 'Hosts' : 'Home';
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.
     final bar = Container(
       height: 40,
@@ -2645,8 +2846,8 @@ class _TabStripState extends State<TabStrip> {
               // session, handing the room back to the tabs that need it.
               _TabChip(
                 icon: Icons.home_outlined,
-                label: widget.activeIndex == 0 ? 'Home' : null,
-                tooltip: 'Home',
+                label: beside || widget.activeIndex == 0 ? homeName : null,
+                tooltip: homeName,
                 selected: widget.activeIndex == 0,
                 onTap: () => widget.onSelect(null),
               ),
