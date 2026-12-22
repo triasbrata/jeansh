@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory, File, FileSystemException;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -768,7 +767,7 @@ void main() {
 
   testWidgets('uploads what the phone picks into the folder it was asked for',
       (tester) async {
-    useFakePicker().next = [_PhoneFile('photo.jpg'), _PhoneFile('song.mp3')];
+    useFakePicker().next = [PhoneFile('photo.jpg'), PhoneFile('song.mp3')];
     final browser = FakeFileBrowser();
     final uploads = _logged('action files upload');
     await _pumpBrowser(tester, browser);
@@ -787,7 +786,7 @@ void main() {
 
   testWidgets('a name already there asks: replace, keep both or skip',
       (tester) async {
-    useFakePicker().next = [_PhoneFile('notes.txt')];
+    useFakePicker().next = [PhoneFile('notes.txt')];
     final browser = FakeFileBrowser();
     await _pumpBrowser(tester, browser);
 
@@ -819,7 +818,7 @@ void main() {
   });
 
   testWidgets('an upload the host refuses says why', (tester) async {
-    useFakePicker().next = [_PhoneFile('photo.jpg')];
+    useFakePicker().next = [PhoneFile('photo.jpg')];
     const refused = 'Could not upload photo.jpg to /home/me/dev: '
         'permission denied.';
     final browser = FakeFileBrowser()
@@ -1283,32 +1282,6 @@ Future<void> _rowActionUnsettled(
   await tester.pump();
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 600));
-}
-
-/// A file on the phone, as the picker hands one over: a copy with a path.
-final class _PhoneFile extends PlatformFile {
-  _PhoneFile(this.name);
-
-  @override
-  final String name;
-
-  @override
-  Uri get uri => Uri.file('/phone/$name');
-
-  @override
-  get xFile => throw UnimplementedError();
-
-  @override
-  int? lengthSync() => 0;
-
-  @override
-  Future<int> length() async => 0;
-
-  @override
-  Future<Uint8List> readAsBytes() async => Uint8List(0);
-
-  @override
-  Stream<Uint8List> readAsByteStream() => const Stream.empty();
 }
 
 /// Opens everything, and remembers what it was handed.
