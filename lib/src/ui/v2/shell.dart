@@ -17,6 +17,7 @@ import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../update_dialog.dart';
 import 'files_body.dart';
+import 'git_body.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'palette.dart';
@@ -49,6 +50,7 @@ class V2Shell extends StatefulWidget {
     required this.home,
     required this.onOpenAgent,
     required this.onOpenFile,
+    required this.onOpenDiff,
     required this.child,
     this.controller,
   });
@@ -72,6 +74,9 @@ class V2Shell extends StatefulWidget {
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
+
+  /// Opens a diff in a tab, from the sidebar's Git mode.
+  final OpenSidebarDiff onOpenDiff;
 
   final V2ShellController? controller;
   final Widget child;
@@ -132,16 +137,26 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   late final Map<SidebarMode, SidebarModeBody> _bodies = {
     for (final mode in SidebarMode.values)
       if (mode != SidebarMode.home)
-        mode: mode == SidebarMode.files
-            ? FilesModeBody(
-                store: widget.home,
-                sessions: widget.sessions,
-                noHosts: () => _hosts?.isEmpty ?? false,
-                onAddHost: _addHost,
-                onOpenFile: widget.onOpenFile,
-              )
-            : PlaceholderModeBody(mode),
+        mode: switch (mode) {
+          SidebarMode.files => FilesModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            noHosts: _noHosts,
+            onAddHost: _addHost,
+            onOpenFile: widget.onOpenFile,
+          ),
+          SidebarMode.git => GitModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            noHosts: _noHosts,
+            onAddHost: _addHost,
+            onOpenDiff: widget.onOpenDiff,
+          ),
+          _ => PlaceholderModeBody(mode),
+        },
   };
+
+  bool _noHosts() => _hosts?.isEmpty ?? false;
 
   @override
   void initState() {

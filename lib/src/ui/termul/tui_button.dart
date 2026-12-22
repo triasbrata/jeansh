@@ -7,7 +7,8 @@
 // upper-cased one drawn, so a finder or a screen reader reads the word;
 // and the button is a node of its own, so that word is not run together
 // with the text beside it; a label wider than the room it is given, as at
-// a large UI text size, wraps rather than overflows.
+// a large UI text size, wraps rather than overflows. `centered` puts the
+// label in the middle of a button given a width to fill.
 
 import 'package:flutter/material.dart';
 
@@ -26,6 +27,7 @@ class TuiButton extends StatefulWidget {
     this.variant = TuiButtonVariant.primary,
     this.prefix,
     this.logName,
+    this.centered = false,
   });
 
   final String label;
@@ -37,6 +39,9 @@ class TuiButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final String? prefix;
+
+  /// Jeansh: the label in the middle of a button wider than it.
+  final bool centered;
 
   @override
   State<TuiButton> createState() => _TuiButtonState();
@@ -114,6 +119,9 @@ class _TuiButtonState extends State<TuiButton> {
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: widget.centered
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
               children: [
                 Flexible(
                   child: Padding(

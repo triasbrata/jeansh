@@ -41,6 +41,7 @@ import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/agent_window.dart';
 import 'ui/tabs_shell.dart';
+import 'git/git_diff.dart';
 import 'ui/v2/home_store.dart';
 import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
@@ -497,6 +498,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
+    onOpenDiff: (host, diff) => unawaited(_openSidebarDiff(window, host, diff)),
     child: tabs,
   );
 
@@ -1169,8 +1171,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// Shows [restored], a tab brought back from an earlier run, and connects
   /// it in its sheet. False when the sheet was closed before it connected.
-  /// A file picked in the sidebar's Files mode: a tab beside [host]'s shell,
-  /// one of which is connected first where there is none.
+  /// A file picked in the sidebar's Files mode: a tab beside [host]'s shell.
   Future<void> _openSidebarFile(
     AppWindow window,
     HostProfile host,
@@ -1178,6 +1179,32 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     int? line,
     String? highlight,
   }) async {
+    final session = await _sidebarSession(window, host);
+    if (session == null) return;
+    window.sessions.openFile(
+      session.id,
+      path,
+      line: line,
+      highlight: highlight,
+    );
+  }
+
+  /// A change or a commit picked in the sidebar's Git mode, likewise.
+  Future<void> _openSidebarDiff(
+    AppWindow window,
+    HostProfile host,
+    GitDiff diff,
+  ) async {
+    final session = await _sidebarSession(window, host);
+    if (session != null) window.sessions.openDiff(session.id, diff);
+  }
+
+  /// The shell of [host] a tab from the sidebar sits beside, connected first
+  /// where there is none; null when it did not come to that.
+  Future<LiveSession?> _sidebarSession(
+    AppWindow window,
+    HostProfile host,
+  ) async {
     final sessions = window.sessions;
     var session = sessions
         .sessionsFor(host.id)
@@ -1186,11 +1213,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) {
       final restored = sessions.restoredTab(host.id);
       if (restored != null) {
-        if (!await _connectRestored(window, restored)) return;
+        if (!await _connectRestored(window, restored)) return null;
         session = restored;
       } else {
         final context = window.navigator.currentContext;
-        if (context == null || !context.mounted) return;
+        if (context == null || !context.mounted) return null;
         session = await openInSheet(
           context,
           sessions,
@@ -1199,9 +1226,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           transport: widget.transport,
         );
       }
-      if (session == null) return;
     }
-    sessions.openFile(session.id, path, line: line, highlight: highlight);
+    return session;
   }
 
   Future<bool> _connectRestored(AppWindow window, LiveSession restored) async {

@@ -239,6 +239,7 @@ class _Rig {
           controller: controller,
           onOpenFile: (host, path, {line, highlight}) =>
               files.add('${host.id} $path $line $highlight'),
+          onOpenDiff: (_, _) {},
           onOpenAgent: (host, focus) =>
               opened.add((host: host.id, focus: focus)),
           child: TabsShell(

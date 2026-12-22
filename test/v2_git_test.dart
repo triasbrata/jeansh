@@ -1,0 +1,933 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/git/git_repo.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/host_edit_page.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/git_body.dart';
+import 'package:sshbox/src/ui/v2/git_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+
+import 'fake_agent_host.dart';
+
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my box',
+  host: '10.0.0.5',
+  username: 'me',
+  agentMode: true,
+);
+
+/// A host whose git is this machine's, in a folder of the test's own, behind
+/// a real shell, so what the sidebar asks is what git would be asked.
+class _Host extends ChangeNotifier {
+  _Host(this.sandbox)
+    : env = {
+        'HOME': sandbox.path,
+        'XDG_CONFIG_HOME': sandbox.path,
+        'GIT_CONFIG_NOSYSTEM': '1',
+      };
+
+  final Directory sandbox;
+  final Map<String, String> env;
+  final agent = FakeAgentHost();
+  final asked = <String>[];
+  bool up = true;
+
+  /// Keeps a push from finishing until it is completed.
+  Completer<void>? holdPush;
+
+  Stream<String> lines(String command) async* {
+    asked.add(command);
+    if (command.contains("'push'")) await holdPush?.future;
+    _running++;
+    try {
+      final process = await Process.start(
+        'sh',
+        ['-c', command],
+        workingDirectory: sandbox.path,
+        environment: env,
+      );
+      yield* process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+    } finally {
+      _running--;
+    }
+  }
+
+  void drop() {
+    up = false;
+    notifyListeners();
+  }
+
+  String path(String name) => '${sandbox.path}/$name';
+
+  /// Git, for the test's own setting up; plain Dart IO, so call it from
+  /// `tester.runAsync` once the widgets are up.
+  String git(String dir, List<String> args) {
+    final result = Process.runSync(
+      'git',
+      args,
+      workingDirectory: path(dir),
+      environment: env,
+    );
+    if (result.exitCode != 0) {
+      fail('git ${args.join(' ')}: ${result.stdout}${result.stderr}');
+    }
+    return (result.stdout as String).trim();
+  }
+
+  void write(String file, String text) => File(path(file))
+    ..createSync(recursive: true)
+    ..writeAsStringSync(text);
+
+  String read(String file) => File(path(file)).readAsStringSync();
+
+  void commit(String dir, String file, String text) {
+    write('$dir/$file', text);
+    git(dir, ['add', '--all']);
+    git(dir, ['commit', '--quiet', '-m', 'edit $file']);
+  }
+
+  void repository(String name) {
+    Directory(path(name)).createSync(recursive: true);
+    git(name, ['init', '--quiet', '--initial-branch=main']);
+    git(name, ['config', 'user.name', 'Ada']);
+    git(name, ['config', 'user.email', 'ada@example.com']);
+    commit(name, 'limiter.go', 'one\ntwo\n');
+  }
+
+  /// `api`, a clone of a bare `origin.git`, and `theirs`, another.
+  void cloned() {
+    repository('seed');
+    git('seed', ['clone', '--quiet', '--bare', '.', path('origin.git')]);
+    for (final name in ['api', 'theirs']) {
+      git('seed', ['clone', '--quiet', path('origin.git'), path(name)]);
+      git(name, ['config', 'user.name', 'Ada']);
+      git(name, ['config', 'user.email', 'ada@example.com']);
+    }
+  }
+
+  /// The workspace read from the host: one project, at [folder].
+  void workspace({String? folder, bool project = true}) {
+    agent.files['shop'] = {
+      'v': 2,
+      'id': 'shop',
+      'name': 'shop',
+      'projects': [
+        if (project)
+          {
+            'id': 'api',
+            'name': 'svc',
+            'path': folder ?? path('api'),
+            'tabs': <Object>[],
+          },
+      ],
+      'updated': 'u0',
+      'by': 'x',
+    };
+  }
+}
+
+/// A shell that is up and says nothing, for a tab to sit beside.
+class _Up implements SessionTransport {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Rig {
+  _Rig(this.host);
+
+  final _Host host;
+  final secrets = InMemorySecretStore();
+  late final repository = HostRepository(secrets);
+  final sessions = SessionManager();
+  final tabs = TabsShellController();
+  final opened = <GitDiff>[];
+  bool reachable = true;
+  int connects = 0;
+
+  late final home = HomeStore(
+    connect: (context, profile) async {
+      connects++;
+      if (!reachable) return null;
+      host.up = true;
+      return HomeLink(
+        run: host.agent.run,
+        changes: host,
+        isConnected: () => host.up,
+        close: () {},
+        device: 'here',
+        commands: host.lines,
+      );
+    },
+  );
+
+  Future<void> show(WidgetTester tester) => tester.pumpWidget(
+    MaterialApp(
+      home: V2Shell(
+        repository: repository,
+        secrets: secrets,
+        sessions: sessions,
+        tabs: tabs,
+        onOpenHost: (_) async {},
+        onDeleteProfile: (_) async {},
+        home: home,
+        onOpenFile: (_, _, {line, highlight}) {},
+        onOpenDiff: (_, diff) => opened.add(diff),
+        onOpenAgent: (_, _) {},
+        child: TabsShell(
+          controller: tabs,
+          repository: repository,
+          secrets: secrets,
+          sessions: sessions,
+          onOpenHost: (_) async {},
+        ),
+      ),
+    ),
+  );
+}
+
+/// Commands started and not yet done.
+int _running = 0;
+
+/// Lets the host's commands run, which take real time, until none has for
+/// [quiet] rounds and the widgets have caught up with what they said.
+Future<void> _settle(WidgetTester tester, [int quiet = 20]) async {
+  var still = 0;
+  for (var i = 0; i < 1500 && still < quiet; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 12)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    still = _running == 0 ? still + 1 : 0;
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+Finder _in(String text) => find.descendant(
+  of: find.byKey(GitModeBody.bodyKey),
+  matching: find.text(text),
+);
+
+Finder _named(Pattern label) => find.bySemanticsLabel(label);
+
+Finder _row(String label) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.label == label,
+  description: 'row $label',
+);
+
+bool _enabled(WidgetTester tester, String label) =>
+    tester
+        .widget<TuiButton>(
+          find.byWidgetPredicate((w) => w is TuiButton && w.label == label),
+        )
+        .onPressed !=
+    null;
+
+Future<void> _rightClick(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tapAt(
+    tester.getCenter(finder),
+    buttons: kSecondaryButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await _settle(tester, 15);
+}
+
+/// The diff tab's own command, run.
+Future<String> _read(WidgetTester tester, GitDiff diff) async =>
+    (await tester.runAsync(diff.read))!;
+
+/// The window on the sidebar's Git mode, over a sandbox [before] fills.
+Future<_Rig> _open(
+  WidgetTester tester, {
+  required void Function(_Host host) before,
+  bool connect = true,
+  bool hosts = true,
+}) async {
+  tester.view.physicalSize = const Size(1200, 1100);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  profileStore.reset();
+  await profileStore.load();
+  addTearDown(profileStore.reset);
+  final temp = Directory.systemTemp.createTempSync('v2-git');
+  final sandbox = Directory(temp.resolveSymbolicLinksSync());
+  addTearDown(() => sandbox.deleteSync(recursive: true));
+  final host = _Host(sandbox);
+  _running = 0;
+  before(host);
+  final rig = _Rig(host);
+  addTearDown(rig.sessions.closeAll);
+  if (hosts) await rig.repository.upsert(mine);
+  await rig.show(tester);
+  await _settle(tester, 5);
+  if (connect) {
+    // Home's button connects and reads the workspace.
+    await _tap(tester, find.text('CREATE A WORKSPACE'));
+  }
+  await _tap(tester, _named('Git').first);
+  await _settle(tester);
+  return rig;
+}
+
+/// Takes the window down and lets go of the connection and its timer.
+Future<void> _end(WidgetTester tester, _Rig rig) async {
+  await tester.pumpWidget(const SizedBox());
+  rig.home.dispose();
+  await tester.pump(const Duration(seconds: 40));
+}
+
+/// A project with one file staged and one changed, in a clone of a remote.
+void _changes(_Host host) {
+  host.cloned();
+  host.write('api/limiter_test.go', 'a\nb\nc\n');
+  host.git('api', ['add', 'limiter_test.go']);
+  host.write('api/limiter.go', 'one\ntwo!\nthree\n');
+  host.workspace(folder: '~/api');
+}
+
+void main() {
+  testWidgets('shows the branch, what is staged and changed with their lines, '
+      'and the history; a change opens its diff', (tester) async {
+    final rig = await _open(tester, before: _changes);
+
+    expect(_in('Git · svc'), findsOneWidget);
+    expect(_named('Branch main'), findsOneWidget);
+    // A screen reader can open the menu too.
+    expect(
+      tester.getSemantics(_named('Branch main')),
+      isSemantics(hasTapAction: true, isButton: true),
+    );
+    expect(_in('↑0 ↓0'), findsOneWidget);
+    expect(_enabled(tester, 'Push'), isFalse);
+    expect(_enabled(tester, 'Pull'), isFalse);
+    expect(_row('Staged (1)'), findsOneWidget);
+    expect(_row('Changes (1)'), findsOneWidget);
+    expect(_row('limiter_test.go'), findsOneWidget);
+    expect(_in('+3'), findsOneWidget);
+    expect(find.textContaining('+2 -1', findRichText: true), findsOneWidget);
+    expect(_named(RegExp('Added')), findsOneWidget);
+    expect(_named(RegExp('Modified')), findsOneWidget);
+    expect(_in('HISTORY'), findsOneWidget);
+    expect(_row('edit limiter.go'), findsOneWidget);
+    expect(find.textContaining('· you ·'), findsOneWidget);
+
+    await _tap(tester, _row('limiter.go'));
+    expect(rig.opened.last.title, 'limiter.go · diff');
+    expect(await _read(tester, rig.opened.last), contains('+two!'));
+    await _tap(tester, _row('limiter_test.go'));
+    expect(rig.opened.last.title, 'limiter_test.go · staged diff');
+    await _tap(tester, _row('edit limiter.go'));
+    expect(rig.opened.last.title, matches(r'^[0-9a-f]{7,} · diff$'));
+    expect(rig.opened.last.subtitle, 'edit limiter.go · 1 file · +2 −0');
+    expect(await _read(tester, rig.opened.last), contains('+two'));
+
+    // A section shuts and opens.
+    await _tap(tester, _row('Changes (1)'));
+    expect(_row('limiter.go'), findsNothing);
+    await _tap(tester, _row('Changes (1)'));
+    expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('stages, unstages and commits; the message is kept when the mode '
+      'is left, and the new commit is marked in History', (tester) async {
+    final rig = await _open(tester, before: _changes);
+
+    await _tap(tester, _named('Unstage limiter_test.go'));
+    expect(_row('Staged (1)'), findsNothing);
+    expect(_row('Changes (2)'), findsOneWidget);
+    expect(_enabled(tester, 'Commit'), isFalse);
+    await _tap(tester, _named('Stage limiter.go'));
+    await _tap(tester, _named('Stage limiter_test.go'));
+    expect(_row('Staged (2)'), findsOneWidget);
+    expect(_row('Changes (2)'), findsNothing);
+    expect(_enabled(tester, 'Commit 2 files'), isFalse);
+
+    await tester.enterText(find.byType(TextField), 'Add a limiter');
+    await tester.pump();
+    expect(_enabled(tester, 'Commit 2 files'), isTrue);
+
+    // Away and back.
+    await _tap(tester, _named('Home').first);
+    await _tap(tester, _named('Git').first);
+    expect(find.text('Add a limiter'), findsOneWidget);
+
+    shownToasts.clear();
+    await _tap(tester, _named('Commit 2 files'));
+    final sha = await tester.runAsync(
+      () async => rig.host.git('api', ['rev-parse', '--short', 'HEAD']),
+    );
+    expect(shownToasts, ['Committed $sha']);
+    expect(_in('No changes'), findsOneWidget);
+    expect(_in('↑1 ↓0'), findsOneWidget);
+    expect(_enabled(tester, 'Push'), isTrue);
+    expect(_enabled(tester, 'Commit'), isFalse);
+    expect(tester.widget<SidebarRow>(_row('Add a limiter')).selected, isTrue);
+
+    await _tap(tester, _named('Push'));
+    expect(_in('↑0 ↓0'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a push the remote is ahead of says to pull first, and Pull '
+      'brings it; refresh asks the remote', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.cloned();
+        host.workspace();
+      },
+    );
+    await tester.runAsync(() async {
+      rig.host.commit('theirs', 'theirs.txt', 't\n');
+      rig.host.git('theirs', ['push', '--quiet']);
+      rig.host.commit('api', 'mine.txt', 'm\n');
+    });
+    await _tap(tester, _named('Refresh'));
+    expect(_in('↑1 ↓1'), findsOneWidget);
+
+    await _tap(tester, _named('Push'));
+    const said = 'Push rejected: the remote has new commits. Pull first.';
+    expect(_in(said), findsOneWidget);
+
+    // The card's own button.
+    await _tap(tester, _named('Pull').last);
+    expect(_in(said), findsNothing);
+    expect(_in('↑2 ↓0'), findsOneWidget);
+    final held = rig.host.holdPush = Completer<void>();
+    await _tap(tester, _named('Push'));
+    expect(_in('Pushing main…'), findsOneWidget);
+    expect(_enabled(tester, 'Push'), isFalse);
+    held.complete();
+    await _settle(tester);
+    expect(_in('Pushing main…'), findsNothing);
+    expect(_in('↑0 ↓0'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a pull that conflicts says how many files and marks them, and '
+      'discarding one is not offered', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.cloned();
+        host.commit('theirs', 'limiter.go', 'theirs\n');
+        host.git('theirs', ['push', '--quiet']);
+        host.commit('api', 'limiter.go', 'mine\n');
+        host.workspace();
+      },
+    );
+
+    await _tap(tester, _named('Pull'));
+    expect(_in('Pull stopped: conflicts in 1 file'), findsOneWidget);
+    expect(_named(RegExp('Conflicted')), findsOneWidget);
+    expect(_row('Changes (1)'), findsOneWidget);
+    expect(rig.host.read('api/limiter.go'), contains('<<<<<<<'));
+
+    await _rightClick(tester, _row('limiter.go'));
+    final discard = tester.widget<PopupMenuItem<VoidCallback>>(
+      find.ancestor(
+        of: find.text('Discard changes…'),
+        matching: find.byWidgetPredicate(
+          (w) => w is PopupMenuItem<VoidCallback>,
+        ),
+      ),
+    );
+    expect(discard.enabled, isFalse);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a change’s menu opens its diff, stages it, and discards it '
+      'once confirmed', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/limiter.go', 'edited\n');
+        host.write('api/a/note.txt', 'new\n');
+        host.write('api/b/note.txt', 'new\n');
+        host.workspace();
+      },
+    );
+    // No remote, and two files of one name told apart by their folders.
+    expect(_in('No remote'), findsOneWidget);
+    expect(_enabled(tester, 'Push'), isFalse);
+    expect(_row('note.txt'), findsNWidgets(2));
+    expect(_in('a'), findsOneWidget);
+    expect(_in('b'), findsOneWidget);
+
+    await _rightClick(tester, _row('limiter.go'));
+    await _tap(tester, find.text('Open diff'));
+    expect(rig.opened.single.title, 'limiter.go · diff');
+
+    await _rightClick(tester, _row('limiter.go'));
+    await _tap(tester, find.text('Discard changes…'));
+    expect(find.text('DISCARD CHANGES TO LIMITER.GO?'), findsOneWidget);
+    expect(find.text('This cannot be undone.'), findsOneWidget);
+    await _tap(tester, _named('Cancel'));
+    expect(rig.host.read('api/limiter.go'), 'edited\n');
+
+    await _rightClick(tester, _row('limiter.go'));
+    await _tap(tester, find.text('Discard changes…'));
+    await _tap(tester, _named('Discard'));
+    expect(rig.host.read('api/limiter.go'), 'one\ntwo\n');
+    expect(_row('limiter.go'), findsNothing);
+
+    // An untracked file is deleted, and the question says so.
+    await _rightClick(tester, _row('note.txt').first);
+    await _tap(tester, find.text('Discard changes…'));
+    expect(
+      find.text('The file is deleted. This cannot be undone.'),
+      findsOneWidget,
+    );
+    await _tap(tester, _named('Discard'));
+    expect(_row('note.txt'), findsOneWidget);
+    expect(File(rig.host.path('api/a/note.txt')).existsSync(), isFalse);
+
+    // A long press opens the same menu, for a touch screen.
+    await tester.longPress(_row('note.txt'));
+    await _settle(tester, 15);
+    expect(find.text('Open diff'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester, 15);
+
+    // What git will not do is said.
+    shownToasts.clear();
+    rig.host.write('api/.git/index.lock', '');
+    await _tap(tester, _named('Stage b/note.txt'));
+    expect(shownToasts.single, contains('index.lock'));
+    File(rig.host.path('api/.git/index.lock')).deleteSync();
+
+    // Stage, from the menu; a staged row has none.
+    await _rightClick(tester, _row('note.txt'));
+    await _tap(tester, find.text('Stage'));
+    expect(_row('Staged (1)'), findsOneWidget);
+    await _rightClick(tester, _row('note.txt'));
+    expect(find.text('Open diff'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('the branch menu switches a clean checkout, refuses one with '
+      'changes, and makes a new branch', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.git('api', ['branch', 'other']);
+        host.write('api/limiter.go', 'edited\n');
+        host.workspace();
+      },
+    );
+
+    await _tap(tester, _named('Branch main'));
+    expect(find.text('BRANCHES'), findsOneWidget);
+    expect(find.text('✓'), findsOneWidget);
+    await _tap(tester, find.text('other'));
+    const refused = 'Cannot switch: you have uncommitted changes';
+    expect(_in(refused), findsOneWidget);
+    expect(_named('Branch main'), findsOneWidget);
+
+    // New branch, cancelled by Escape and by the button, refused for a name
+    // taken, then made, the change coming along.
+    await _tap(tester, _named('Branch main'));
+    await _tap(tester, find.text('New branch…'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester, 3);
+    expect(_named('Branch main'), findsOneWidget);
+    await _tap(tester, _named('Branch main'));
+    await _tap(tester, find.text('New branch…'));
+    await _tap(tester, _named('Cancel'));
+    expect(_named('Branch main'), findsOneWidget);
+
+    await _tap(tester, _named('Branch main'));
+    await _tap(tester, find.text('New branch…'));
+    final field = find.widgetWithText(TuiInput, 'Branch name');
+    await tester.enterText(
+      find.descendant(of: field, matching: find.byType(TextField)),
+      'other',
+    );
+    await _tap(tester, _named('Create'));
+    expect(find.textContaining("already exists"), findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: field, matching: find.byType(TextField)),
+      'feature/x',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(_named('Branch feature/x'), findsOneWidget);
+    expect(_row('Changes (1)'), findsOneWidget);
+
+    // Clean, the switch goes, and the refusal is gone.
+    await tester.runAsync(
+      () async => rig.host.git('api', ['checkout', '--', 'limiter.go']),
+    );
+    await _tap(tester, _named('Refresh'));
+    await _tap(tester, _named('Branch feature/x'));
+    await _tap(tester, find.text('other'));
+    expect(_named('Branch other'), findsOneWidget);
+    expect(_in(refused), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a commit git refuses says why in a line, keeping the message '
+      'and what is staged', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.git('api', ['config', '--unset', 'user.name']);
+        host.git('api', ['config', '--unset', 'user.email']);
+        host.git('api', ['config', 'user.useConfigOnly', 'true']);
+        host.write('api/limiter.go', 'edited\n');
+        host.git('api', ['add', 'limiter.go']);
+        host.workspace();
+      },
+    );
+    await tester.enterText(find.byType(TextField), 'Try');
+    await _settle(tester, 3);
+    await _tap(tester, _named('Commit 1 file'));
+
+    expect(_in('Commit failed: user.name is not set'), findsOneWidget);
+    expect(find.text('Try'), findsOneWidget);
+    expect(_row('Staged (1)'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a folder under no version control offers Initialize', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.write('api/readme', 'hello\n');
+        host.workspace();
+      },
+    );
+    expect(_in('Not a Git repository'), findsOneWidget);
+    expect(_in('svc is not under version control.'), findsOneWidget);
+    expect(_in('HISTORY'), findsNothing);
+
+    await _tap(tester, _named('Initialize'));
+    expect(_in('Not a Git repository'), findsNothing);
+    expect(_row('readme'), findsOneWidget);
+    expect(_in('No commits yet'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a folder holding several repositories picks between them', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('mono/one');
+        host.repository('mono/two');
+        host.git('mono/two', ['switch', '--quiet', '-c', 'side']);
+        host.git('mono/one', [
+          'worktree',
+          'add',
+          '--quiet',
+          '-b',
+          'wt',
+          host.path('mono/three'),
+        ]);
+        host.workspace(folder: host.path('mono'));
+      },
+    );
+    expect(_in('Git · one'), findsOneWidget);
+    expect(_named('Branch main'), findsOneWidget);
+
+    await _tap(tester, _named(RegExp('^Repository')));
+    expect(find.text('three (worktree of one)'), findsOneWidget);
+    await _tap(tester, find.text('two'));
+    expect(_in('Git · two'), findsOneWidget);
+    expect(_named('Branch side'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a host not connected says so, and Retry connects and reads', (
+    tester,
+  ) async {
+    final rig = await _open(tester, before: _changes);
+    rig.host.drop();
+    await _settle(tester);
+    expect(_in('Could not read Git status'), findsOneWidget);
+    expect(
+      _in(
+        'my box is not connected. Retry reconnects, then reads the status '
+        'again.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('is disconnected'), findsNothing);
+    expect(_row('limiter.go'), findsNothing);
+
+    await _tap(tester, _named('Retry'));
+    expect(rig.connects, 2);
+    expect(_in('Could not read Git status'), findsNothing);
+    expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a repository git cannot read says what git said, and Retry '
+      'reads again', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/.git/index', 'not an index');
+        host.workspace();
+      },
+    );
+    expect(_in('Could not read Git status'), findsOneWidget);
+    expect(find.textContaining('index file'), findsOneWidget);
+
+    File(rig.host.path('api/.git/index')).deleteSync();
+    await _tap(tester, _named('Retry'));
+    expect(_in('Could not read Git status'), findsNothing);
+    expect(_named('Branch main'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a rename and a deletion have their letters, and the row whose '
+      'diff tab is showing is marked', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.commit('api', 'old.txt', 'a\nb\nc\n');
+        host.git('api', ['mv', 'old.txt', 'new.txt']);
+        File(host.path('api/limiter.go')).deleteSync();
+        host.workspace();
+      },
+    );
+    expect(_named(RegExp('Renamed')), findsOneWidget);
+    expect(_named(RegExp('Deleted')), findsOneWidget);
+    bool marked() => tester.widget<SidebarRow>(_row('new.txt')).selected;
+    expect(marked(), isFalse);
+
+    final session = rig.sessions.open(mine, transport: (_, _) => _Up());
+    rig.sessions.openDiff(
+      session.id,
+      GitDiff(
+        key: '${rig.host.path('api')}:new.txt:staged',
+        title: 'new.txt · staged diff',
+        subtitle: 'new.txt · api',
+        read: () async => '',
+      ),
+    );
+    await _settle(tester);
+    expect(marked(), isTrue);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('with no host offers to add one, and with no workspace to make '
+      'one, which reads the one the host has', (tester) async {
+    var rig = await _open(tester, before: (_) {}, connect: false, hosts: false);
+    expect(_in('No workspace yet'), findsOneWidget);
+    await _tap(tester, _named('Add host').last);
+    expect(find.byType(HostEditPage), findsOneWidget);
+    await _end(tester, rig);
+
+    rig = await _open(tester, before: _changes, connect: false);
+    await _tap(tester, _named('Create a workspace'));
+    expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('with no host, no workspace or no project, says which', (
+    tester,
+  ) async {
+    var rig = await _open(
+      tester,
+      before: (host) => host.workspace(project: false),
+    );
+    expect(_in('Git shows the repository of a project.'), findsOneWidget);
+    await _tap(tester, _named('New project'));
+    expect(find.text('NEW PROJECT'), findsWidgets);
+    await _end(tester, rig);
+
+    rig = await _open(tester, before: (_) {}, connect: false);
+    expect(_named('Create a workspace'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  group('the controller', () {
+    late _Host host;
+    late Directory sandbox;
+
+    setUp(() {
+      sandbox = Directory(
+        Directory.systemTemp
+            .createTempSync('v2-git-ctl')
+            .resolveSymbolicLinksSync(),
+      );
+      host = _Host(sandbox)..repository('api');
+    });
+    tearDown(() => sandbox.deleteSync(recursive: true));
+
+    GitModeController controller({GitRunner? run}) {
+      final git = GitModeController(
+        run: run ?? host.lines,
+        folder: host.path('api'),
+      );
+      addTearDown(git.dispose);
+      return git;
+    }
+
+    test('asked to read again while it is still looking, does not say there '
+        'is no repository', () async {
+      final git = controller();
+      final said = <bool>[];
+      git.addListener(() => said.add(git.notRepository));
+
+      await Future.wait([git.refresh(), git.refresh()]);
+
+      expect(said, everyElement(isFalse));
+      expect(git.branch, 'main');
+      expect(git.reading, isFalse);
+    });
+
+    test('a change made while it is reading leaves nothing spinning', () async {
+      final git = controller();
+      await git.refresh();
+      host.write('api/limiter.go', 'edited\n');
+
+      final reading = git.refresh();
+      await git.stage('limiter.go');
+      await reading;
+
+      expect(git.reading, isFalse);
+      expect(git.acting, isFalse);
+      expect(git.staged.single.path, 'limiter.go');
+    });
+
+    test(
+      'a search for repositories that fails is a read that failed',
+      () async {
+        for (final thrown in <Object>[
+          const GitException('git: not found'),
+          StateError('the channel closed'),
+        ]) {
+          final git = controller(run: (_) => throw thrown);
+          await git.refresh();
+          expect(
+            git.readError,
+            contains(switch (thrown) {
+              GitException() => 'git: not found',
+              _ => 'the channel closed',
+            }),
+          );
+          expect(git.notRepository, isFalse);
+        }
+      },
+    );
+
+    test('says which way a change, a read, a push or a pull failed', () async {
+      String? failing;
+      Object thrown = const GitException('fatal: no\nhint: try');
+      final git = controller(
+        run: (command) {
+          if (failing != null && command.contains(failing!)) throw thrown;
+          return host.lines(command);
+        },
+      );
+      await git.refresh();
+
+      failing = "'push'";
+      await git.push();
+      expect(
+        git.syncError,
+        'Push failed: There is no remote to push this branch to.',
+      );
+      failing = "'pull'";
+      await git.pull();
+      expect(git.syncError, 'Pull failed: no');
+
+      failing = "'commit'";
+      thrown = const GitException('*** Please tell me who you are.');
+      git.message.text = 'Try';
+      expect(await git.commit(), isNull);
+      expect(git.commitError, 'Commit failed: user.name is not set');
+
+      // Whatever else a transport throws is said too.
+      failing = "'add'";
+      thrown = StateError('the channel closed');
+      expect(await git.stage('limiter.go'), contains('the channel closed'));
+
+      // A read that fails after a change is the card's to say.
+      failing = "'status'";
+      await git.stage('limiter.go');
+      expect(git.readError, contains('the channel closed'));
+      failing = null;
+      await git.refresh();
+      expect(git.readError, isNull);
+
+      // A diff is still offered when its counts cannot be read.
+      failing = "'--numstat'";
+      thrown = const GitException('no');
+      final diff = await git.commitDiff(git.repo!, git.log.first);
+      expect(diff.subtitle, 'edit limiter.go');
+
+      // Branches that cannot be listed leave the rest.
+      failing = "'for-each-ref'";
+      await git.refresh();
+      expect(git.branches, isEmpty);
+      expect(git.branch, 'main');
+    });
+
+    test('a switch git refuses says why, and an init that fails too', () async {
+      var fail = false;
+      final git = controller(
+        run: (command) {
+          if (fail && command.contains("'switch'")) {
+            throw const GitException('error: a merge is in progress');
+          }
+          if (fail && command.contains("'init'")) {
+            throw const GitException('read-only file system');
+          }
+          return host.lines(command);
+        },
+      );
+      host.git('api', ['branch', 'other']);
+      await git.refresh();
+      final other = git.branches.firstWhere((b) => b.name == 'other');
+      fail = true;
+
+      await git.switchTo(other);
+      expect(git.branchError, 'Cannot switch: a merge is in progress');
+      await git.init();
+      expect(git.readError, 'read-only file system');
+      expect(git.acting, isFalse);
+    });
+  });
+}

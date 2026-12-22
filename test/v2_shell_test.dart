@@ -24,6 +24,7 @@ import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/update/updater.dart';
 
@@ -160,6 +161,7 @@ Future<_Rig> _open(
         onOpenHost: (id) async => rig.opened.add(id),
         home: rig.home,
         onOpenFile: (_, _, {line, highlight}) {},
+        onOpenDiff: (_, _) {},
         onOpenAgent: (_, _) {},
         onDeleteProfile: (id) async {
           rig.deleted.add(id);
@@ -348,10 +350,10 @@ void main() {
     expect(find.text('Database is not in the sidebar yet.'), findsOneWidget);
     expect(_inSidebar('Hosts'), findsNothing);
     await _tap(tester, _named('Git'));
-    expect(find.text('Git is not in the sidebar yet.'), findsOneWidget);
+    expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
 
     await _tap(tester, _named('Hide sidebar'));
-    expect(find.text('Git is not in the sidebar yet.'), findsNothing);
+    expect(find.byKey(GitModeBody.bodyKey), findsNothing);
     expect(_named('Show sidebar'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
