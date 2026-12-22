@@ -39,12 +39,13 @@ void main() {
     test('reads the index and the working tree as two columns', () async {
       final host = _Host({
         'porcelain': (
+          // As `-z` writes them: one after another, each ended by a NUL.
           lines: [
-            'M  lib/a.dart',
-            ' M lib/b.dart',
-            'MM lib/c.dart',
-            '?? notes.txt',
-            'D  gone.txt',
+            'M  lib/a.dart\u0000'
+                ' M lib/b.dart\u0000'
+                'MM lib/c.dart\u0000'
+                '?? notes.txt\u0000'
+                'D  gone.txt\u0000',
           ],
           status: 0,
         ),
@@ -77,7 +78,7 @@ void main() {
 
     test('names a rename by where it landed', () async {
       final host = _Host({
-        'porcelain': (lines: ['R  old.dart -> new.dart'], status: 0),
+        'porcelain': (lines: ['R  new.dart\u0000old.dart\u0000'], status: 0),
       });
       final repo = GitRepo(root: '/app', run: host.run);
 
@@ -85,6 +86,26 @@ void main() {
 
       expect(status.single.path, 'new.dart');
       expect(status.single.staged, GitChange.renamed);
+    });
+
+    test('reads past what git warned about on stderr', () async {
+      final host = _Host({
+        'porcelain': (
+          lines: [
+            "warning: could not open directory 'x/': Permission denied",
+            ' M a.dart\u0000warning: something between',
+            '?? b.dart\u0000',
+            'warning: and after',
+          ],
+          status: 0,
+        ),
+      });
+      final repo = GitRepo(root: '/app', run: host.run);
+
+      expect((await repo.status()).map((entry) => entry.path), [
+        'a.dart',
+        'b.dart',
+      ]);
     });
 
     test('runs against the root, wherever the shell is standing', () async {
@@ -332,6 +353,44 @@ void main() {
       await git(path, ['commit', '--quiet', '--allow-empty', '-m', 'first']);
       return path;
     }
+
+    test('a name with a space or an accent is staged, shown and unstaged by '
+        'the name status gives', () async {
+      final root = await repository('${sandbox.path}/spaces');
+      const names = ['my notes.txt', 'r\u00e9sum\u00e9.txt', 'say "hi".txt'];
+      for (final name in names) {
+        await File('$root/$name').writeAsString('one\n');
+      }
+      final repo = GitRepo(root: root, run: run);
+
+      var status = await repo.status();
+      expect(status.map((entry) => entry.path), names);
+
+      for (final entry in status) {
+        expect(await repo.diff(entry.path, staged: false), contains('+one'));
+        await repo.stage(entry.path);
+      }
+      status = await repo.status();
+      expect(
+        [for (final e in status) e.staged],
+        [for (final _ in names) GitChange.added],
+      );
+      for (final entry in status) {
+        await repo.unstage(entry.path);
+      }
+      expect(
+        [for (final e in await repo.status()) e.staged],
+        [for (final _ in names) GitChange.untracked],
+      );
+
+      // A rename names two files; only where it landed is a row.
+      await repo.stageAll();
+      await git(root, ['commit', '--quiet', '-m', 'names']);
+      await git(root, ['mv', 'my notes.txt', 'your notes.txt']);
+      final renamed = await repo.status();
+      expect(renamed.single.path, 'your notes.txt');
+      expect(renamed.single.staged, GitChange.renamed);
+    });
 
     test('finds every worktree of a repository, nested deep or outside the '
         'folder, and leaves out one whose folder is gone', () async {
