@@ -33,6 +33,7 @@ class SidebarRow extends StatelessWidget {
     this.depth = 0,
     this.chevron,
     this.icon,
+    this.iconColor,
     this.detail,
     this.badge,
     this.mark,
@@ -54,6 +55,9 @@ class SidebarRow extends StatelessWidget {
   /// Null leaves no room for one.
   final SidebarChevron? chevron;
   final IconData? icon;
+
+  /// The icon's colour when it is not the usual one.
+  final Color? iconColor;
 
   /// Dim monospace text straight after the label, such as `:40`.
   final String? detail;
@@ -195,7 +199,7 @@ class SidebarRow extends StatelessWidget {
                       child: Icon(
                         icon,
                         size: 15,
-                        color: selected ? p.accent : p.dim,
+                        color: iconColor ?? (selected ? p.accent : p.dim),
                       ),
                     ),
                     const SizedBox(width: 7),

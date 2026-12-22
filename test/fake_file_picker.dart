@@ -143,3 +143,33 @@ FakeSaveDialog useFakeSaveDialog(String? path, {bool fails = false}) {
   addTearDown(() => FileSelectorPlatform.instance = real);
   return dialog;
 }
+
+/// A file on the phone, as the picker hands one over: a copy with a path, or,
+/// not [local], one still with a cloud provider.
+final class PhoneFile extends PlatformFile {
+  PhoneFile(this.name, {this.local = true});
+
+  @override
+  final String name;
+
+  final bool local;
+
+  @override
+  Uri get uri =>
+      local ? Uri.file('/phone/$name') : Uri.parse('content://cloud/$name');
+
+  @override
+  get xFile => throw UnimplementedError();
+
+  @override
+  int? lengthSync() => 0;
+
+  @override
+  Future<int> length() async => 0;
+
+  @override
+  Future<Uint8List> readAsBytes() async => Uint8List(0);
+
+  @override
+  Stream<Uint8List> readAsByteStream() => const Stream.empty();
+}
