@@ -41,6 +41,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/session/tmux.dart' show TmuxSession;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
@@ -8069,6 +8070,19 @@ touch '${done.path}'
       debugPrint('ade dump: no window rect: $e');
     }
     debugPrint('ade dump: pointer events ${adeSeen.join(' | ')}');
+    String esc(String t) => t
+        .replaceAll('\x1b', 'ESC')
+        .replaceAll('\r', 'CR')
+        .replaceAll('\n', 'LF');
+    for (final line in TmuxSession.dbgRing) {
+      debugPrint('ade ring: ${esc(line)}');
+    }
+    debugPrint(
+      'ade dump: rows ${find.byType(TerminalView).evaluate().isEmpty ? '' : _text(tester.widget<TerminalView>(find.byType(TerminalView).first)).join(' ⏎ ')}',
+    );
+    debugPrint(
+      'ade dump: host pane ${(await adeSh('env -u TMUX_TMPDIR tmux list-sessions -F "#{session_name}" | while read s; do echo "== \$s"; env -u TMUX_TMPDIR tmux capture-pane -p -J -t "\$s" | grep -v "^\$"; done')).replaceAll('\n', ' ⏎ ')}',
+    );
     debugPrint(
       'ade dump: clipboard ${(await Clipboard.getData(Clipboard.kTextPlain))?.text}',
     );

@@ -1282,6 +1282,8 @@ class TmuxSession {
     final pane = _panes[id];
     if (pane == null) return;
     final held = pane._held;
+    dbgRing.add('${identityHashCode(this)} %$id held ${held != null} ${_client.answered} ${String.fromCharCodes(data)}');
+    if (dbgRing.length > 60) dbgRing.removeAt(0);
     if (held != null) {
       held.add((_client.answered, data));
     } else {
@@ -1556,6 +1558,8 @@ class TmuxSession {
   /// program would have set on its way in are put back too — vim is on the
   /// alternate screen, and wants its arrow keys in application form, and a
   /// TUI wants the mouse.
+  static final dbgRing = <String>[];
+
   Future<void> _fill(TmuxPane pane) async {
     final target = '-t %${pane.id}';
     final held = pane._held = [];
@@ -1581,6 +1585,7 @@ class TmuxSession {
       }
       final x = int.tryParse(flags[0]) ?? 0;
       final y = int.tryParse(flags[1]) ?? 0;
+      dbgRing.add('${identityHashCode(this)} fill %${pane.id} sent $captured cursor $x,$y: ${lines.where((l) => l.trim().isNotEmpty).join(' | ')}');
       pane._write(
         '\x1bc'
         '${flags[2] == '1' ? '\x1b[?1049h' : ''}'
