@@ -8521,41 +8521,37 @@ touch '${done.path}'
     },
   );
 
-  // A prompt and command exactly as wide as the terminal: bash forces the wrap,
-  // goes back to draw again, and the output used to land on a row still marked
-  // as the command's continuation. Which runner's host name did that by luck is
-  // set here by the prompt.
+  // A row left marked as a wrap and then ended by a line feed, which is what
+  // bash does with a prompt and command exactly as wide as the terminal. The
+  // bytes are printed here, so no host name, shell or typing speed decides
+  // whether it happens: a full row, a space that wraps, back up, a line feed.
   _test(
-    'agent mode: a command that exactly fills the terminal\'s width leaves its '
-    'output a line of its own',
+    'agent mode: a line feed onto a row once wrapped into leaves it a line of '
+    'its own',
     skip: adeSkip,
     (tester) async {
-      const command = 'echo menuwordqx';
       await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
-      // The width has to have settled before the prompt is measured by it.
-      await tester.pump(const Duration(seconds: 1));
-      final width = view.terminal.viewWidth;
-      final prompt = '${'p' * (width - command.length - 2)}> ';
-      await adePrinted(tester, view, "PS1='$prompt'; clear", prompt);
-      await adePrinted(tester, view, command, 'menuwordqx');
-      expect(view.terminal.viewWidth, width, reason: 'the width moved');
-      final lines = view.terminal.buffer.lines;
+      await adePrinted(
+        tester,
+        view,
+        // The word is put together by printf, so the typed line has none.
+        r"""clear; printf '%*s \r\033M\r\nmenuword%s\n' "$COLUMNS" x qx""",
+        'menuwordqx',
+      );
       final row = adeRow(view, 'menuwordqx');
-      // What makes this leg mean anything: the command's row is full.
+      // What makes this mean anything: the row above is full.
       expect(
-        [
-          for (var i = 0; i < row; i++) lines[i].getText(),
-        ].any((l) => l.startsWith(prompt) && l.length == width),
-        isTrue,
-        reason: 'the command did not exactly fill the row: ${_text(view)}',
+        view.terminal.buffer.lines[row - 1].getText().length,
+        view.terminal.viewWidth,
+        reason: 'the row above is not full: ${_text(view)}',
       );
       final word = view.terminal.buffer.getWordBoundary(CellOffset(3, row))!;
       expect(
         view.terminal.buffer.getText(word),
         'menuwordqx',
-        reason: 'the output row is read with the command: ${_text(view)}',
+        reason: 'the row is read with the one above: ${_text(view)}',
       );
     },
   );
