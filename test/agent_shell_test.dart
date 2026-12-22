@@ -307,6 +307,28 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('a device where no time was picked leaves the host to its '
+        'own', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      expect(h.host.idleDefault, isNull);
+      expect(h.host.commands.where((c) => c.contains(' idle')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a time picked in an earlier run is still handed over', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.defaultIdle': '1h',
+      });
+      await agentDefaults.load();
+      final h = _Harness();
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '1h');
+      await _end(tester);
+    });
+
     testWidgets('a change in Settings reaches the open host at once', (
       tester,
     ) async {
