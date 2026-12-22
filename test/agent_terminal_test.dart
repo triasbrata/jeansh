@@ -510,6 +510,39 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('a lower number appearing after a higher one leaves the '
+        'higher one\'s terminal open', (tester) async {
+      final tmux = _Tmux()
+        ..sessions['ade_blur_svc_2'] = (title: '', running: 'zsh');
+      final h = _Harness(tmux: tmux);
+      await _pump(tester, h);
+      expect(h.ptys.opened, ['ade_blur_svc_2']);
+
+      // Another device made terminal 1 later; this one reads it on a look.
+      tmux.sessions['ade_blur_svc_1'] = (title: '', running: 'zsh');
+      final dock = tester.state(find.byType(AgentTerminalDock));
+      await _terminalsOf(dock).refresh();
+      await _frames(tester);
+      expect(
+        h.ptys.opened.where((n) => n == 'ade_blur_svc_2'),
+        hasLength(1),
+        reason: 'terminal 2 was made again',
+      );
+      expect(h.ptys.closed, isNot(contains('ade_blur_svc_2')));
+      // Going to it, and back, makes nothing again either.
+      await tester.tap(_k('terminal-tab-1'));
+      await _frames(tester);
+      await tester.tap(_k('terminal-tab-2'));
+      await _frames(tester);
+      expect(
+        h.ptys.opened.where((n) => n == 'ade_blur_svc_2'),
+        hasLength(1),
+        reason: 'terminal 2 was made again',
+      );
+      expect(h.ptys.closed, isEmpty);
+      await _end(tester);
+    });
+
     testWidgets('+ adds a tab in the project folder that a second client '
         'sees; rename and close show on both', (tester) async {
       final tmux = _Tmux();
