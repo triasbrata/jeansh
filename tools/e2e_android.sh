@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -246,7 +246,7 @@ app_fresh() {
     'rm -rf files/chat_outbox' \
     'p=shared_prefs/FlutterSharedPreferences.xml' \
     '[ -f "$p" ] || exit 0' \
-    'sed -i -e "/name=\"flutter\.sshbox\.tabs\.v1\"/d" -e "/name=\"flutter\.sshbox\.chat\.folder\./d" "$p"' \
+    'sed -i -e "/name=\"flutter\.sshbox\.tabs\.v1\"/d" -e "/name=\"flutter\.sshbox\.chat\.folder\./d" -e "/name=\"flutter\.sshbox\.v2\.home\"/d" "$p"' \
     'echo "left: $(grep -cE "sshbox\.(tabs\.v1|chat\.folder\.)" "$p") saved tabs or folders, outbox $( [ -e files/chat_outbox ] && echo kept || echo gone)"' |
     adb shell "cat > $APP_FRESH_SH"
   echo "app_fresh: $(adb shell "run-as $APP_PKG sh $APP_FRESH_SH" 2>&1 | tr -d '\r')"
@@ -1352,7 +1352,7 @@ html_tab() {
 # A ✕ half under + still takes Maestro's tap on its visible half, so the tap
 # alone passes with the cap taken out. What the user sees is measured instead,
 # off the view tree (uiautomator's, and Maestro's own): the ✕ "Close TITLE"
-# ends at or before + ("New tab") begins, starts at or after Home ends, and is
+# ends at or before + ("New tab") begins, starts at or after Hosts ends, and is
 # as wide as the short step's whole ✕ -- a node the strip clips is reported
 # clipped, so a ✕ cut at the strip's edge comes out narrower.
 narrow_close_in_view() {
@@ -1410,7 +1410,7 @@ def find(label):
         print('%s %r: [%d,%d][%d,%d] width %d' % ((n[0], n[1]) + n[2:] + (n[4] - n[2],)))
     return found[0] if found else None
 
-close, plus, home = find(title), find('New tab'), find('Home')
+close, plus, home = find(title), find('New tab'), find('Hosts')
 if not close or not plus:
     print('FAIL: no %s' % ('✕ ' + repr(title) if not close else '+ (New tab)'))
     sys.exit(1)
@@ -1423,7 +1423,7 @@ fails = []
 if close[4] > plus[2] + 1:
     fails.append('the ✕ ends at %d, past + at %d' % (close[4], plus[2]))
 if home and close[2] < home[4] - 1:
-    fails.append('the ✕ starts at %d, before Home ends at %d' % (close[2], home[4]))
+    fails.append('the ✕ starts at %d, before Hosts ends at %d' % (close[2], home[4]))
 if width < whole - 2:
     fails.append('the ✕ is %d px wide where a whole one is %d: cut' % (width, whole))
 for f in fails:
@@ -5127,6 +5127,35 @@ done
 # title: a saved host's tab now shows its label, so it never sees a `cd`
 # land, on main or in the redesign. It wants its checks moved to this host.
 u_editor_save() { report editor_save editor_save; }
+
+# The v2 shell on a phone (#617, .maestro/v2_phone_shell.yaml). Files mode
+# reads a workspace through jeansh-agent, so one built from agent/ goes on the
+# host first, numbered past any release so that the app leaves it as it is.
+# Both are removed again: this home is the throwaway user's.
+v2_phone_shell() {
+  local status=0 home=/home/$SSH_USER bin
+  local dir=$home/.local/share/jeansh marker=$home/0-phone-shell.txt
+  echo "::group::v2_phone_shell: the header, the modes and a shell tab"
+  flow v2_phone_shell -e STEP=modes || status=1
+  echo "::endgroup::"
+  echo "::group::v2_phone_shell: Files"
+  bin=$(mktemp -d)/jeansh-agent
+  if (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    sudo -u "$SSH_USER" mkdir -p "$dir"
+    sudo install -o "$SSH_USER" -m 0700 "$bin" "$dir/jeansh-agent"
+    echo 'the phone shell reads me' | sudo -u "$SSH_USER" tee "$marker" >/dev/null
+    app_fresh
+    flow v2_phone_shell -e STEP=files || status=1
+    sudo rm -rf "$dir" "$marker"
+  else
+    echo "::error::jeansh-agent did not build"
+    status=1
+  fi
+  echo "::endgroup::"
+  return "$status"
+}
+u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
 u_md_rich_speed() { report_bare md_rich_speed md_rich_speed; }

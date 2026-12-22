@@ -7,11 +7,9 @@
 #
 # Two things this flow used to get wrong, worth knowing before editing it:
 #
-# It asserted and tapped "Hosts", a label the app has not had since e93419e —
-# the pinned chip reads "Home". Worse, while a session is showing, that chip
-# drops to its bare icon and carried no name at all, so there was nothing to
-# tap by any string. It now answers to "Home" in both states: as visible text
-# on the host list, and as a semantics label when it is only an icon.
+# The pinned chip reads "Hosts" since the v2 shell (#617), where Home is a mode
+# of the bottom bar. While a session is showing, the chip drops to its bare
+# icon, and answers to "Hosts" as a semantics label.
 #
 # It then asserted "Host" on the host list, which passed by accident: Maestro
 # matches substrings, so "Host" matched the "Hosts" section header — itself
@@ -49,12 +47,12 @@ env:
 # The strip stays put, with a closable tab for the session on it. The tab
 # takes the title the remote reports once it connects, so it is matched on the
 # close button rather than on the host label.
-- assertVisible: "Home"
+- assertVisible: "Hosts"
 - assertVisible: "(?s)Close .*"
 
 # Back to the pinned host list — the session tab is still there, so nothing
 # was torn down by looking away from it.
-- tapOn: "Home"
+- tapOn: "Hosts"
 - assertVisible: '(?s).*${HOST_LABEL}.*\n.*'
 - assertVisible: "(?s)Close .*"
 

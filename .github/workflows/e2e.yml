@@ -177,8 +177,11 @@ jobs:
         with:
           name: Linux
 
-      - run: flutter build apk --debug --dart-define=JEANSH_E2E_TRACE=true
+      # A version of its own where the run names none: jeansh-agent is pinned
+      # to the app's, and a build with none refuses the host's.
+      - run: flutter build apk --debug --dart-define=JEANSH_E2E_TRACE=true --dart-define="JEANSH_VERSION=$BUILD_VERSION"
         env:
+          BUILD_VERSION: ${{ inputs.version || '0.0.1+1' }}
           GRADLE_OPTS: -Dorg.gradle.caching=true
 
       - uses: ./.github/actions/gradle-build-cache

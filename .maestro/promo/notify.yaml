@@ -15,11 +15,13 @@
 # calendar widget.
 appId: cloud.brata.terminal
 ---
-# The Home tab, then the host card. The card is tapped by point: its text
+# The Hosts tab, then the host card. The point below was measured before the
+# v2 shell's header took room above the card (#617): measure it again before
+# filming. The card is tapped by point: its text
 # block is one node holding the address too, and the Flutter semantics tree is
 # sometimes empty when Maestro reads it, so a text match is the flakier way in.
 - tapOn:
-    text: "Home"
+    text: "Hosts"
 - extendedWaitUntil:
     visible: "Hosts"
     timeout: 10000
