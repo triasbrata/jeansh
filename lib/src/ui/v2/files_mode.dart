@@ -174,8 +174,10 @@ class _FilesModeState extends State<FilesMode> {
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
+                // A size under the typed text, so "Filter files" fits beside
+                // the switch in a mono UI font.
                 hintText: names ? 'Filter files' : 'Search',
-                hintStyle: _text(13, color: _p.dim),
+                hintStyle: _text(12, color: _p.dim),
               ),
             ),
           ),
@@ -216,7 +218,7 @@ class _FilesModeState extends State<FilesMode> {
           _files.focus.requestFocus();
         },
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           decoration: BoxDecoration(
             color: on ? _p.selection : null,
             borderRadius: BorderRadius.circular(5),
@@ -259,8 +261,8 @@ class _FilesModeState extends State<FilesMode> {
       padding: const EdgeInsets.only(left: 6),
       child: Row(
         children: [
-          Flexible(
-            flex: 3,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
             child: Builder(
               builder: (button) => Semantics(
                 container: true,
@@ -287,7 +289,6 @@ class _FilesModeState extends State<FilesMode> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            flex: 4,
             child: Text(
               _files.shownPath(project),
               textAlign: TextAlign.right,
@@ -551,12 +552,14 @@ class _FilesModeState extends State<FilesMode> {
 
   /// [line] with every [word] in it marked, whatever its case.
   Widget _marked(String line, String word) {
+    final matches = RegExp(RegExp.escape(word), caseSensitive: false);
+    // The row is some thirty characters: a match further along is brought
+    // into view.
+    final first = matches.firstMatch(line)?.start ?? 0;
+    if (first > 18) line = '…${line.substring(first - 12)}';
     final spans = <TextSpan>[];
     var at = 0;
-    for (final match in RegExp(
-      RegExp.escape(word),
-      caseSensitive: false,
-    ).allMatches(line)) {
+    for (final match in matches.allMatches(line)) {
       spans
         ..add(TextSpan(text: line.substring(at, match.start)))
         ..add(

@@ -255,6 +255,11 @@ void main() {
 
       expect(find.text('svc-auth'), findsOneWidget);
       expect(find.text('~/edot/svc-auth'), findsOneWidget);
+      // The refresh button sits at the row's right edge.
+      expect(
+        tester.getTopRight(find.byTooltip('Refresh')).dx,
+        tester.getTopRight(find.byType(FilesMode)).dx,
+      );
       expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
       expect(_row(tester, 'gateway.go').mark, 'A');
       expect(_rowNamed('.env'), findsNothing);
@@ -697,6 +702,22 @@ void main() {
         find.textContaining('focuses this field from anywhere'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a match far along a line is brought into view', (
+      tester,
+    ) async {
+      final host = _Host()
+        ..matches = {
+          _auth: ['./a.go:1:const theVeryLongNameOfThings = rate', 'JEND 1'],
+          _order: ['JEND 0'],
+          _web: ['JEND 0'],
+        };
+      await _pump(tester, host: host);
+
+      await _search(tester, 'rate');
+
+      expect(find.text('…eOfThings = rate'), findsOneWidget);
     });
 
     testWidgets('typing on drops the search under way', (tester) async {
