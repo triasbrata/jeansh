@@ -5,6 +5,7 @@ import '../../agent/agent_focus.dart';
 import '../../data/host_repository.dart';
 import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
+import '../../db/db_session.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import '../../update/updater.dart';
@@ -12,10 +13,12 @@ import '../host_edit_page.dart';
 import '../settings_page.dart'
     show SettingsTabHost, openSettings, settingsTabHosts;
 import '../tabs_shell.dart';
+import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../update_dialog.dart';
+import 'database_body.dart';
 import 'files_body.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
@@ -51,6 +54,7 @@ class V2Shell extends StatefulWidget {
     required this.onOpenFile,
     required this.child,
     this.controller,
+    this.openDatabase,
   });
 
   final HostRepository repository;
@@ -75,6 +79,10 @@ class V2Shell extends StatefulWidget {
 
   final V2ShellController? controller;
   final Widget child;
+
+  /// How the sidebar's Database mode connects; a test's stand-in, or the
+  /// saved host's SSH connection.
+  final DbOpener? openDatabase;
 
   static const narrowBelow = 720.0;
 
@@ -132,15 +140,33 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   late final Map<SidebarMode, SidebarModeBody> _bodies = {
     for (final mode in SidebarMode.values)
       if (mode != SidebarMode.home)
-        mode: mode == SidebarMode.files
-            ? FilesModeBody(
-                store: widget.home,
-                sessions: widget.sessions,
-                noHosts: () => _hosts?.isEmpty ?? false,
-                onAddHost: _addHost,
-                onOpenFile: widget.onOpenFile,
-              )
-            : PlaceholderModeBody(mode),
+        mode: switch (mode) {
+          SidebarMode.files => FilesModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            noHosts: () => _hosts?.isEmpty ?? false,
+            onAddHost: _addHost,
+            onOpenFile: widget.onOpenFile,
+          ),
+          SidebarMode.database => DatabaseModeBody(
+            store: widget.home,
+            sessions: widget.sessions,
+            repository: widget.repository,
+            secrets: widget.secrets,
+            open:
+                widget.openDatabase ??
+                (db, {required confirmHostKey, required onSignIn}) =>
+                    DbSession.open(
+                      db,
+                      secrets: widget.secrets,
+                      confirmHostKey: confirmHostKey,
+                      onSignIn: onSignIn,
+                    ),
+            noHosts: () => _hosts?.isEmpty ?? false,
+            onAddHost: _addHost,
+          ),
+          _ => PlaceholderModeBody(mode),
+        },
   };
 
   @override

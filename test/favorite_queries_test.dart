@@ -32,6 +32,24 @@ void _suite(String label, FavoriteQueries Function() make) {
       expect([for (final y in await f.list('a')) y.name], ['two']);
     });
 
+    test('keeps new text in place of the old, under the same rules', () async {
+      final x = await f.add('a', 'one', 'select 1');
+      var told = favoritesChanged.value;
+      await f.update('a', x.id, 'select 2');
+      expect((await f.list('a')).single.sql, 'select 2');
+      expect((await f.list('a')).single.name, 'one');
+      await f.update('a', 'nothing', 'select 3');
+      await f.update('b', x.id, 'select 3');
+      expect((await f.list('a')).single.sql, 'select 2');
+      await expectLater(
+        () => f.update('a', x.id, '  '),
+        throwsA(isA<DbException>()),
+      );
+      if (f is PrefsFavoriteQueries) {
+        expect(favoritesChanged.value, greaterThan(told));
+      }
+    });
+
     test('refuses a blank name, a blank query and a name taken', () async {
       await f.add('a', 'one', 'select 1');
       for (final bad in [
