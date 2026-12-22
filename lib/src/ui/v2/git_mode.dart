@@ -27,6 +27,7 @@ class GitMode extends StatefulWidget {
     required this.title,
     required this.hostName,
     required this.connected,
+    this.connecting = false,
     required this.onRetry,
     required this.onOpenDiff,
     this.activeKey,
@@ -38,6 +39,9 @@ class GitMode extends StatefulWidget {
   final String title;
   final String hostName;
   final bool connected;
+
+  /// A connection is being made: the header above says so.
+  final bool connecting;
 
   /// Connects the host again.
   final Future<void> Function() onRetry;
@@ -178,6 +182,7 @@ class _GitModeState extends State<GitMode> {
   }
 
   List<Widget> _body() {
+    if (!widget.connected && widget.connecting) return const [];
     if (!widget.connected || _git.readError != null) {
       return [
         _Card(

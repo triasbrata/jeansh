@@ -26,6 +26,7 @@ import 'text_size.dart';
 import 'tmux_panes.dart';
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/shell_scope.dart';
 
 /// Shows a [LiveSession]. Deliberately owns nothing that must survive
 /// navigation — the terminal, its scrollback and the SSH connection all belong
@@ -342,11 +343,13 @@ class _TerminalPageState extends State<TerminalPage> {
   /// one swaps the content of the drawer already open.
   bool _gitDrawer = false;
 
-  /// Settings decides where the repositories show: a tab beside the shell, as
+  /// Beside a sidebar that is on this host's project, its Git mode is where
+  /// the repositories show. Else Settings decides: a tab beside the shell, as
   /// they always did, or this page's own drawer over the terminal. It is read
   /// at the tap, so a change in Settings needs nothing reopened and leaves a
   /// git tab already open alone.
   void _openGit() {
+    if (ShellScope.showSidebarGit(context, _session.host.id)) return;
     if (!gitInDrawer.value) {
       widget.onOpenGit();
       return;
