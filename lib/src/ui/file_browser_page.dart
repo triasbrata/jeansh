@@ -25,19 +25,6 @@ typedef _Row = ({RemoteEntry entry, int depth});
 /// What to do with an upload whose name is already taken in its folder.
 enum _Clash { replace, keepBoth, skip }
 
-/// [name] as `name (1).ext`, counting up past every name in [taken]: the
-/// name "Keep both" gives an upload.
-String _keepBothName(String name, Set<String> taken) {
-  // A leading dot starts a dotfile's name, not an extension.
-  final dot = name.lastIndexOf('.');
-  final stem = dot > 0 ? name.substring(0, dot) : name;
-  final extension = dot > 0 ? name.substring(dot) : '';
-  for (var n = 1; ; n++) {
-    final candidate = '$stem ($n)$extension';
-    if (!taken.contains(candidate)) return candidate;
-  }
-}
-
 /// The remote filesystem as a tree, laid out the way VS Code's Explorer is.
 ///
 /// Dense one-line rows, a chevron on each folder, a file-type icon on each
@@ -690,13 +677,13 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
           // Never over a file without asking, and with the page gone there is
           // nobody to ask.
           final clash = mounted
-              ? await _askClash(name, _keepBothName(name, taken))
+              ? await _askClash(name, keepBothName(name, taken))
               : _Clash.skip;
           switch (clash) {
             case _Clash.replace:
               replace = true;
             case _Clash.keepBoth:
-              name = _keepBothName(name, taken);
+              name = keepBothName(name, taken);
             case _Clash.skip || null:
               continue;
           }
@@ -856,45 +843,13 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
     }
   }
 
-  /// Puts [entry]'s text on the clipboard without opening it in a tab.
-  ///
   /// Unlike the file tab's Copy content, the text is not here yet, so this
   /// one has to fetch it: the tree's busy flag goes up, which shows the app
   /// bar's bar and stops every row taking another long press until it lands.
-  ///
-  /// The size the listing already knows is checked first, so a 90 MB log is
-  /// refused where it stands rather than coming down the connection to be
-  /// declined at the other end. Whether it is text at all stays the browser's
-  /// call — the same [FileBrowser.readText] the editor leans on, binary rule
-  /// and all — and every refusal it makes is already a sentence to show.
   Future<void> _copyContent(RemoteEntry entry) async {
-    final size = entry.size;
-    if (size != null && size > copyLimit) {
-      _say(tooLargeToCopy(entry.name), TuiToastType.warning);
-      return;
-    }
     setState(() => _busy = true);
     try {
-      final file = await widget.browser.readText(
-        entry.path,
-        maxBytes: copyLimit,
-      );
-      if (!mounted) return;
-      await copyAndSay(
-        context,
-        entry.name,
-        () => Clipboard.setData(ClipboardData(text: file.text)),
-      );
-    } on FileBrowserException catch (error) {
-      if (!mounted) return;
-      // A file with no size in the listing, or one that grew since it: say
-      // the same thing the ceiling above says, not the editor's "too large
-      // to open here".
-      final tooLarge = error.fault == FileBrowserFault.tooLarge;
-      _say(
-        tooLarge ? tooLargeToCopy(entry.name) : error.message,
-        tooLarge ? TuiToastType.warning : TuiToastType.error,
-      );
+      await copyRemoteContent(context, widget.browser, entry);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

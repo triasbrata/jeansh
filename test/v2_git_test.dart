@@ -857,7 +857,7 @@ void main() {
       Object thrown = const GitException('fatal: no\nhint: try');
       final git = controller(
         run: (command) {
-          if (failing != null && command.contains(failing!)) throw thrown;
+          if (failing != null && command.contains(failing)) throw thrown;
           return host.lines(command);
         },
       );

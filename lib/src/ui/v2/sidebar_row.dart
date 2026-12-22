@@ -35,6 +35,7 @@ class SidebarRow extends StatelessWidget {
     this.icon,
     this.leading,
     this.after,
+    this.iconColor,
     this.detail,
     this.badge,
     this.mark,
@@ -63,6 +64,9 @@ class SidebarRow extends StatelessWidget {
   /// Drawn straight after the label, such as a file's added and removed
   /// lines.
   final Widget? after;
+
+  /// The icon's colour when it is not the usual one.
+  final Color? iconColor;
 
   /// Dim monospace text straight after the label, such as `:40`.
   final String? detail;
@@ -206,7 +210,7 @@ class SidebarRow extends StatelessWidget {
                       child: Icon(
                         icon,
                         size: 15,
-                        color: selected ? p.accent : p.dim,
+                        color: iconColor ?? (selected ? p.accent : p.dim),
                       ),
                     ),
                     const SizedBox(width: 7),

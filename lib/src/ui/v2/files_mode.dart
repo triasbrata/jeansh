@@ -2,17 +2,25 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../files/file_browser.dart';
 import '../../files/project_search.dart' show searchCap;
 import '../../telemetry/app_log.dart';
 import '../../telemetry/tap_log.dart';
+import '../file_download.dart' show desktopDownloads;
+import '../file_editor_page.dart'
+    show copyRemoteContent, isHtmlFile, isImageFile;
+import '../folder_download.dart' show canArchive;
+import '../right_click.dart';
 import '../settings_page.dart' show showDotfiles;
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
+import 'files_actions.dart';
 import 'files_controller.dart';
+import 'files_rows.dart';
 import 'sidebar_row.dart';
 
 export 'files_controller.dart';
@@ -31,6 +39,11 @@ class FilesMode extends StatefulWidget {
     required this.onOpenFile,
     this.activePath,
     this.onSelectProject,
+    this.onOpenTerminal,
+    this.onTypePath,
+    this.onOpenHtml,
+    this.onRemoved,
+    this.onRenamed,
   });
 
   final FilesModeController controller;
@@ -45,12 +58,31 @@ class FilesMode extends StatefulWidget {
   /// A project picked from the header's menu.
   final void Function(String projectId)? onSelectProject;
 
+  /// Opens a terminal in [folder]; null leaves Open in terminal out.
+  final void Function(String folder)? onOpenTerminal;
+
+  /// Puts a path at a shell's prompt; null leaves Type path out.
+  final void Function(String path)? onTypePath;
+
+  /// Shows an HTML file in a web tab; null where there are none.
+  final void Function(String path)? onOpenHtml;
+
+  /// [path] is gone from the host: whatever shows it, or a file under it,
+  /// closes.
+  final void Function(String path)? onRemoved;
+
+  /// [from] is now [to], a file or a folder.
+  final void Function(String from, String to)? onRenamed;
+
   @override
   State<FilesMode> createState() => _FilesModeState();
 }
 
 class _FilesModeState extends State<FilesMode> {
   FilesModeController get _files => widget.controller;
+
+  /// The row whose menu is open, drawn selected.
+  String? _menuFor;
 
   late Listenable _changes;
 
@@ -300,6 +332,15 @@ class _FilesModeState extends State<FilesMode> {
               ).copyWith(fontFamily: TermulFonts.mono),
             ),
           ),
+          if (widget.onTypePath != null && _files.root != null)
+            _iconButton(Icons.keyboard_outlined, 'Type path in terminal', () {
+              appLog.add('action files type path');
+              final root = _files.root!;
+              final at = _files.focused;
+              widget.onTypePath!(
+                at != null && RemotePath.isWithin(at, root) ? at : root,
+              );
+            }),
           if (_files.reading)
             const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
           else
@@ -319,12 +360,20 @@ class _FilesModeState extends State<FilesMode> {
       context,
       anchor: button,
       entries: [
+        TuiMenuHeader('Projects in ${_files.workspaceName}'),
         for (final project in _files.projects)
           TuiMenuItem(
             value: project.id,
-            label: project.name,
+            label: project.id == _files.defaultProjectId
+                ? '${project.name} · default'
+                : project.name,
             logName: 'Project',
-            checked: project.id == _files.project?.id,
+            leading: Icon(
+              Icons.folder_outlined,
+              size: 14,
+              color: project.id == _files.project?.id ? _p.accent : _p.dim,
+            ),
+            shortcut: project.id == _files.project?.id ? '✓' : null,
           ),
       ],
     );
@@ -358,14 +407,113 @@ class _FilesModeState extends State<FilesMode> {
           ),
       ]);
     }
-    if (_files.nameText.text.isNotEmpty) return _filtered(project.name);
-    final rows = _files.rows(dotfiles: showDotfiles.value);
-    if (rows.isEmpty) return _list([_note('This folder is empty')]);
-    return ListView.builder(
-      padding: EdgeInsets.zero,
-      itemCount: rows.length,
-      itemBuilder: (context, i) => _row(rows[i], filtering: false),
+    // Empty space is the project's folder.
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (d) => unawaited(_rootMenu(d.globalPosition)),
+      onLongPressStart: (d) => unawaited(_rootMenu(d.globalPosition)),
+      child: _files.nameText.text.isNotEmpty
+          ? _filtered(project.name)
+          : _lines(
+              _treeRows(
+                _files.rows(dotfiles: showDotfiles.value),
+                filtering: false,
+              ),
+              empty: 'This folder is empty',
+            ),
     );
+  }
+
+  Widget _lines(List<Widget> rows, {String? empty}) =>
+      rows.isEmpty && empty != null
+      ? _list([_note(empty)])
+      : ListView.builder(
+          padding: EdgeInsets.zero,
+          itemCount: rows.length,
+          itemBuilder: (context, i) => rows[i],
+        );
+
+  /// The tree's rows, with the name field and the transfers where they
+  /// belong.
+  List<Widget> _treeRows(List<FilesRow> rows, {required bool filtering}) {
+    final root = _files.root!;
+    final edit = _files.editing;
+    final out = <Widget>[];
+    // The depth at which "This folder is empty" would now be untrue.
+    int? filled;
+
+    void inside(String folder, int depth) {
+      final before = out.length;
+      if (edit != null &&
+          edit.kind != FilesEditKind.rename &&
+          edit.folder == folder) {
+        out.add(_nameField(edit, depth));
+      }
+      for (final job in _files.jobs) {
+        if (job.upload && job.anchor == folder) out.add(_jobRow(job, depth));
+      }
+      if (out.length > before) filled = depth;
+    }
+
+    inside(root, 0);
+    for (final row in rows) {
+      final entry = row.entry;
+      if (entry == null) {
+        if (row.unreadable || row.depth != filled) {
+          out.add(_row(row, filtering: filtering));
+        }
+        continue;
+      }
+      out.add(
+        edit != null && edit.entry?.path == entry.path
+            ? _nameField(edit, row.depth)
+            : _row(row, filtering: filtering),
+      );
+      for (final job in _files.jobs) {
+        if (!job.upload && job.anchor == entry.path) {
+          out.add(_jobRow(job, row.depth));
+        }
+      }
+      if (entry.isTraversable && (filtering || _files.isExpanded(entry.path))) {
+        inside(entry.path, row.depth + 1);
+      }
+    }
+    return out;
+  }
+
+  Widget _nameField(FilesEdit edit, int depth) => FilesNameField(
+    key: ObjectKey(edit),
+    files: _files,
+    edit: edit,
+    depth: depth,
+    onSubmit: () => unawaited(_commit()),
+  );
+
+  Widget _jobRow(FilesJob job, int depth) => FilesJobRow(
+    key: ObjectKey(job),
+    files: _files,
+    job: job,
+    depth: depth,
+    onRetry: () => unawaited(
+      job.upload ? _files.upload(job) : runDownload(context, _files, job),
+    ),
+  );
+
+  Future<void> _commit() async {
+    final edit = _files.editing;
+    // Taken now: the view may be gone when the host answers.
+    final open = widget.onOpenFile;
+    final renamed = widget.onRenamed;
+    final path = await _files.commitEdit();
+    if (path == null || edit == null) return;
+    switch (edit.kind) {
+      case FilesEditKind.newFile:
+        // What a new file is for is being written in.
+        open(path);
+      case FilesEditKind.rename:
+        renamed?.call(edit.entry!.path, path);
+      case FilesEditKind.newFolder:
+    }
   }
 
   Widget _filtered(String projectName) {
@@ -385,13 +533,10 @@ class _FilesModeState extends State<FilesMode> {
     final count = found.count == 1
         ? '1 file matches'
         : '${found.count} files match';
-    return ListView.builder(
-      padding: EdgeInsets.zero,
-      itemCount: found.rows.length + 1,
-      itemBuilder: (context, i) => i == found.rows.length
-          ? _note("$count '$needle' in $projectName")
-          : _row(found.rows[i], filtering: true),
-    );
+    return _lines([
+      ..._treeRows(found.rows, filtering: true),
+      _note("$count '$needle' in $projectName"),
+    ]);
   }
 
   Widget _row(FilesRow row, {required bool filtering}) {
@@ -413,8 +558,7 @@ class _FilesModeState extends State<FilesMode> {
     }
     final folder = entry.isTraversable;
     final mark = _files.markOf(entry.path);
-    return SidebarRow(
-      key: ValueKey(entry.path),
+    final line = SidebarRow(
       label: entry.name,
       depth: row.depth,
       chevron: !folder
@@ -429,14 +573,161 @@ class _FilesModeState extends State<FilesMode> {
       icon: folder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
       mark: mark,
       markColor: mark == 'A' ? _p.green : _p.yellow,
-      selected: !folder && entry.path == (widget.activePath ?? _files.selected),
+      selected: _menuFor != null
+          ? entry.path == _menuFor
+          : !folder && entry.path == (widget.activePath ?? _files.selected),
       logName: folder ? 'Folder' : 'File',
       // A filtered tree is every match, all open.
       onTap: folder && filtering ? null : () => _openEntry(entry),
     );
+    return GestureDetector(
+      key: ValueKey(entry.path),
+      onSecondaryTapUp: (d) => unawaited(_entryMenu(entry, d.globalPosition)),
+      onLongPressStart: (d) => unawaited(_entryMenu(entry, d.globalPosition)),
+      child: line,
+    );
+  }
+
+  TuiMenuItem<VoidCallback> _item(
+    IconData icon,
+    String label,
+    VoidCallback action,
+  ) => TuiMenuItem(
+    value: action,
+    label: label,
+    logName: label,
+    leading: Icon(icon, size: 14, color: _p.muted),
+  );
+
+  /// What can be made in [folder].
+  List<TuiMenuEntry<VoidCallback>> _newEntries(String folder) => [
+    _item(
+      Icons.insert_drive_file_outlined,
+      'New file…',
+      () => unawaited(_files.startNew(FilesEditKind.newFile, folder)),
+    ),
+    _item(
+      Icons.folder_outlined,
+      'New folder…',
+      () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+    ),
+    _item(
+      Icons.upload_outlined,
+      'Upload here…',
+      () => unawaited(pickAndUpload(context, _files, folder)),
+    ),
+  ];
+
+  Future<void> _rootMenu(Offset at) async {
+    final root = _files.root;
+    if (root == null) return;
+    final terminal = widget.onOpenTerminal;
+    await showActionsAt(context, at, [
+      ..._newEntries(root),
+      if (terminal != null)
+        _item(Icons.terminal, 'Open in terminal', () => terminal(root)),
+    ]);
+  }
+
+  /// A file's or a folder's menu: what the design draws, then what the file
+  /// drawer has besides.
+  Future<void> _entryMenu(RemoteEntry entry, Offset at) async {
+    final folder = entry.isTraversable;
+    // A file, or a link to one.
+    final isFile =
+        entry.kind == RemoteEntryKind.file ||
+        (entry.kind == RemoteEntryKind.symlink &&
+            entry.targetIsDirectory == false);
+    final terminal = widget.onOpenTerminal;
+    final html = widget.onOpenHtml;
+    _files.focused = entry.path;
+    setState(() => _menuFor = entry.path);
+
+    final copyPath = _item(Icons.copy_outlined, 'Copy path', () {
+      unawaited(Clipboard.setData(ClipboardData(text: entry.path)));
+      showToast(context, 'Path copied', type: TuiToastType.success);
+    });
+    final rename = _item(
+      Icons.edit_outlined,
+      'Rename…',
+      () => _files.startRename(entry),
+    );
+    final delete = _item(
+      Icons.delete_outline,
+      'Delete…',
+      () => unawaited(_delete(entry)),
+    );
+    void download({bool? zip}) => unawaited(
+      runDownload(
+        context,
+        _files,
+        FilesJob(upload: false, anchor: entry.path, name: entry.name, zip: zip),
+      ),
+    );
+
+    final extras = [
+      if (folder && canArchive(_files.host.browser()))
+        _item(
+          Icons.folder_zip_outlined,
+          'Download as zip',
+          () => download(zip: true),
+        ),
+      if (folder && desktopDownloads)
+        _item(
+          Icons.download_outlined,
+          'Download folder',
+          () => download(zip: false),
+        ),
+      if (html != null && isFile && isHtmlFile(entry.path))
+        _item(
+          Icons.open_in_browser,
+          'Open in browser tab',
+          () => html(entry.path),
+        ),
+      if (isFile && !isImageFile(entry.path))
+        _item(
+          Icons.content_copy,
+          'Copy content',
+          () => unawaited(
+            copyRemoteContent(context, _files.host.browser(), entry),
+          ),
+        ),
+    ];
+
+    await showActionsAt(context, at, [
+      if (folder) ...[
+        ..._newEntries(entry.path),
+        const TuiMenuDivider(),
+        copyPath,
+        if (terminal != null)
+          _item(Icons.terminal, 'Open in terminal', () => terminal(entry.path)),
+        const TuiMenuDivider(),
+        rename,
+        delete,
+      ] else ...[
+        _item(
+          Icons.insert_drive_file_outlined,
+          'Open',
+          () => _openEntry(entry),
+        ),
+        copyPath,
+        rename,
+        if (isFile) _item(Icons.download_outlined, 'Download', download),
+        const TuiMenuDivider(),
+        delete,
+      ],
+      if (extras.isNotEmpty) ...[const TuiMenuDivider(), ...extras],
+    ]);
+    if (mounted) setState(() => _menuFor = null);
+  }
+
+  Future<void> _delete(RemoteEntry entry) async {
+    final removed = widget.onRemoved;
+    if (await confirmDelete(context, _files, entry)) removed?.call(entry.path);
   }
 
   void _openEntry(RemoteEntry entry) {
+    _files.focused = entry.path;
     if (entry.isTraversable) {
       unawaited(_files.toggle(entry.path));
       return;
