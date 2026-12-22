@@ -7,6 +7,8 @@ import '../termul/tui_button.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_popover.dart';
+import '../termul/tui_swatch.dart';
 import '../termul/tui_tooltip.dart';
 
 extension ProfileColourLook on ProfileColour {
@@ -42,7 +44,6 @@ class ProfileDots extends StatelessWidget {
   const ProfileDots({
     super.key,
     required this.onDelete,
-    required this.hostCount,
     this.vertical = false,
     this.waiting,
   });
@@ -53,8 +54,6 @@ class ProfileDots extends StatelessWidget {
   /// Removes a profile and everything it holds, once the user has said so.
   final Future<void> Function(String id) onDelete;
 
-  /// How many hosts a profile holds, for the question before it goes.
-  final Future<int> Function(String id) hostCount;
   final bool vertical;
 
   @override
@@ -87,52 +86,60 @@ class ProfileDots extends StatelessWidget {
   }
 
   Future<void> _menu(BuildContext context, Profile profile, Offset at) async {
+    final p = TermulThemeData.of(context).palette;
     final last = profileStore.profiles.length < 2;
-    final picked = await showMenuAt<String>(context, at, [
-      const TuiMenuItem(value: 'rename', label: 'Rename…', logName: 'Rename'),
-      const TuiMenuItem(value: 'colour', label: 'Colour…', logName: 'Colour'),
-      const TuiMenuDivider(),
+    Widget icon(IconData data, [Color? color]) =>
+        Icon(data, size: 14, color: color ?? p.text);
+    final picked = await showMenuAt<Object>(context, at, [
+      TuiMenuItem(
+        value: 'rename',
+        label: 'Rename',
+        logName: 'Rename',
+        leading: icon(Icons.edit_outlined),
+      ),
+      TuiMenuSwatches(
+        label: 'Colour',
+        logName: 'Profile colour',
+        leading: icon(Icons.palette_outlined),
+        swatches: [
+          for (final colour in ProfileColour.values)
+            (
+              value: colour,
+              color: colour.color,
+              label: colour.label,
+              selected: colour == profile.colour,
+            ),
+        ],
+      ),
       TuiMenuItem(
         value: 'delete',
-        label: 'Delete…',
+        label: 'Delete',
         logName: 'Delete',
         destructive: true,
         enabled: !last,
-        shortcut: last ? 'last profile' : null,
+        shortcut: last ? 'Last profile' : null,
+        leading: icon(Icons.delete_outline, last ? p.dim : p.red),
       ),
     ]);
     if (picked == null || !context.mounted) return;
     switch (picked) {
+      case final ProfileColour colour:
+        await profileStore.setColour(profile.id, colour);
       case 'rename':
-        final name = await showDialog<String>(
-          context: context,
-          builder: (_) => _ProfileDialog(existing: profile),
+        final name = await showTuiPopover<String>(
+          context,
+          at: at - const Offset(24, 16),
+          builder: (_) => _Rename(profile),
         );
         if (name != null) await profileStore.rename(profile.id, name);
-      case 'colour':
-        final colour = await showMenuAt<ProfileColour>(context, at, [
-          for (final colour in ProfileColour.values)
-            TuiMenuItem(
-              value: colour,
-              label: colour == profile.colour
-                  ? '${colour.label} ✓'
-                  : colour.label,
-              logName: 'Profile colour',
-              leading: ProfileDot(colour),
-            ),
-        ]);
-        if (colour != null) await profileStore.setColour(profile.id, colour);
       case 'delete':
-        final hosts = await hostCount(profile.id);
-        if (!context.mounted) return;
         final sure = await showTuiConfirmDialog(
           context,
-          title: 'Delete profile ${profile.name}?',
+          title: 'Delete profile',
           message: 'Delete ${profile.name}?',
           detail:
-              'Removes its $hosts ${hosts == 1 ? 'host' : 'hosts'}, keys, '
-              'known hosts and workspace list from this device. This cannot '
-              'be undone.',
+              'Removes its hosts, SSH keys, known hosts and workspace list '
+              'from this device. This cannot be undone.',
           confirmLabel: 'Delete',
           cancelLabel: 'Cancel',
         );
@@ -142,12 +149,14 @@ class ProfileDots extends StatelessWidget {
 }
 
 /// Asks for a new profile's name and colour, makes it and shows it.
-Future<void> newProfile(BuildContext context) async {
-  await showDialog<String>(
-    context: context,
-    builder: (_) => const _ProfileDialog(),
-  );
-}
+Future<void> newProfile(BuildContext context) =>
+    showDialog<void>(context: context, builder: (_) => const _NewProfile());
+
+/// Why [name] will not do for a profile other than [except], or null.
+String? _taken(String name, {String? except}) =>
+    profileStore.nameTaken(name, except: except)
+    ? "A profile named '${name.trim()}' already exists"
+    : null;
 
 class _Dot extends StatelessWidget {
   const _Dot({
@@ -217,18 +226,52 @@ class _Dot extends StatelessWidget {
   );
 }
 
-/// A new profile's sheet, or, over [existing], its rename: pops the name.
-class _ProfileDialog extends StatefulWidget {
-  const _ProfileDialog({this.existing});
+/// The rename beside the dot: Enter pops the new name, Esc nothing.
+class _Rename extends StatefulWidget {
+  const _Rename(this.profile);
 
-  final Profile? existing;
+  final Profile profile;
 
   @override
-  State<_ProfileDialog> createState() => _ProfileDialogState();
+  State<_Rename> createState() => _RenameState();
 }
 
-class _ProfileDialogState extends State<_ProfileDialog> {
-  late final _name = TextEditingController(text: widget.existing?.name);
+class _RenameState extends State<_Rename> {
+  late final _name = TextEditingController(text: widget.profile.name);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TuiField(
+    label: 'Rename profile',
+    controller: _name,
+    autofocus: true,
+    helper: 'Enter to save · Esc to cancel',
+    errorText: _taken(_name.text, except: widget.profile.id),
+    onChanged: (_) => setState(() {}),
+    onSubmitted: (name) {
+      if (name.trim().isEmpty ||
+          _taken(name, except: widget.profile.id) != null) {
+        return;
+      }
+      Navigator.of(context).pop(name.trim());
+    },
+  );
+}
+
+class _NewProfile extends StatefulWidget {
+  const _NewProfile();
+
+  @override
+  State<_NewProfile> createState() => _NewProfileState();
+}
+
+class _NewProfileState extends State<_NewProfile> {
+  final _name = TextEditingController();
   ProfileColour _colour = ProfileColour.green;
 
   @override
@@ -237,30 +280,27 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     super.dispose();
   }
 
-  Future<void> _done() async {
-    final name = _name.text.trim();
-    if (name.isEmpty) return;
-    if (widget.existing == null) await profileStore.create(name, _colour);
-    if (mounted) Navigator.of(context).pop(name);
+  bool get _ready => _name.text.trim().isNotEmpty && _taken(_name.text) == null;
+
+  Future<void> _create() async {
+    if (!_ready) return;
+    await profileStore.create(_name.text, _colour);
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final fresh = widget.existing == null;
+    final small = Theme.of(context).textTheme.bodySmall!;
     return TuiDialog(
-      title: fresh ? 'New profile' : 'Rename profile',
-      detail: fresh
-          ? 'Hosts, SSH keys, known hosts and workspaces stay inside this '
-                'profile.'
-          : null,
+      title: 'New profile',
       actions: [
         TuiButton(
           label: 'Cancel',
           variant: TuiButtonVariant.ghost,
           onPressed: () => Navigator.of(context).pop(),
         ),
-        TuiButton(label: fresh ? 'Create' : 'Save', onPressed: _done),
+        TuiButton(label: 'Create', onPressed: _ready ? _create : null),
       ],
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -268,38 +308,35 @@ class _ProfileDialogState extends State<_ProfileDialog> {
         children: [
           TuiField(
             label: 'Name',
+            hint: 'Name',
             controller: _name,
             autofocus: true,
-            onSubmitted: (_) => _done(),
+            errorText: _taken(_name.text),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _create(),
           ),
-          if (fresh) ...[
-            const SizedBox(height: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final colour in ProfileColour.values)
-                  TuiIconButton(
-                    icon: _colour == colour ? '◉' : '●',
-                    data: _colour == colour
-                        ? Icons.radio_button_checked
-                        : Icons.circle,
-                    color: colour.color,
-                    iconSize: 18,
-                    size: 32,
-                    tooltip: colour.label,
-                    onPressed: () => setState(() => _colour = colour),
-                  ),
-              ],
-            ),
-          ] else
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'Enter to save · Esc to cancel',
-                style: Theme.of(context).textTheme.bodySmall!
-                    .copyWith(color: p.dim),
-              ),
-            ),
+          const SizedBox(height: 12),
+          Text('Colour', style: small.copyWith(color: p.muted)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final colour in ProfileColour.values)
+                TuiSwatch(
+                  color: colour.color,
+                  label: colour.label,
+                  selected: _colour == colour,
+                  size: 30,
+                  onTap: () => setState(() => _colour = colour),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Hosts, SSH keys, known hosts and workspaces stay inside this '
+            'profile.',
+            style: small.copyWith(color: p.dim),
+          ),
         ],
       ),
     );

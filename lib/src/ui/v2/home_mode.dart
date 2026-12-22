@@ -54,13 +54,19 @@ class HomeMode extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(top: 8),
       children: [
-        if (noHosts)
+        if (noHosts) ...[
+          const SidebarRow(
+            label: 'No workspace',
+            icon: Icons.layers_outlined,
+            bold: true,
+          ),
           SidebarEmpty(
             title: 'No workspace yet',
             detail: 'Add a host, then create a workspace on it.',
             action: 'Add host',
             onPressed: onAddHost,
           ),
+        ],
         if (host != null) HostHeader(store: store),
         SidebarRow(
           label: 'Hosts',
@@ -109,7 +115,9 @@ class HomeMode extends StatelessWidget {
     if (ws == null) {
       return [
         SidebarEmpty(
-          detail: 'A workspace holds projects, agents and terminals.',
+          // Until the host has been asked, there may be one.
+          title: store.known ? 'No workspace yet' : null,
+          detail: 'Create a workspace on ${host.displayName}.',
           action: 'Create a workspace',
           onPressed: () =>
               unawaited(store.newWorkspace(context, onlyIfNone: true)),
@@ -221,14 +229,14 @@ class HomeMode extends StatelessWidget {
           logName: 'Rename project',
         ),
         TuiMenuItem(
-          value: () => store.setDefault(project.id),
+          value: () => unawaited(store.setDefault(context, project.id)),
           label: 'Set as default',
           leading: const Icon(Icons.star_outline, size: 14),
           logName: 'Set default project',
         ),
         const TuiMenuDivider(),
         TuiMenuItem(
-          value: () => store.archive(project.id),
+          value: () => unawaited(store.archive(context, project.id)),
           label: 'Archive project',
           leading: const Icon(Icons.archive_outlined, size: 14),
           logName: 'Archive project',
@@ -251,7 +259,7 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// The projects put away on this device, each to be brought back.
+  /// The projects put away, each to be brought back.
   Widget _archived(BuildContext context) => Builder(
     builder: (row) => SidebarRow(
       label: 'Archived (${store.archived.length})',
@@ -267,7 +275,7 @@ class HomeMode extends StatelessWidget {
             [
               for (final project in store.archived)
                 TuiMenuItem(
-                  value: () => store.restore(project.id),
+                  value: () => unawaited(store.restore(context, project.id)),
                   label: 'Restore ${project.name}',
                   logName: 'Restore project',
                 ),

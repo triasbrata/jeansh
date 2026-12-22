@@ -103,6 +103,10 @@ class AgentCommands {
       'printf %s ${agentQuote(body)} | $program ws put ${agentQuote(id)}'
       '${ifUpdated == null ? '' : ' --if-updated ${agentQuote(ifUpdated)}'}';
   static String wsDelete(String id) => '$program ws delete ${agentQuote(id)}';
+
+  static String wsPref(String ws, WorkspaceChange change, String project) =>
+      '$program ws pref ${agentQuote(ws)} ${change.word} '
+      '${agentQuote(project)}';
   static String list([String? ws]) =>
       '$program list${ws == null ? '' : ' --ws ${agentQuote(ws)}'}';
   static String stop(String ws, String tab) =>
@@ -239,6 +243,18 @@ class AgentCommands {
 /// Runs [command] on the host and gives its stdout.
 typedef AgentRun = Future<String> Function(String command);
 
+/// What `ws pref` changes about a project.
+enum WorkspaceChange {
+  /// The project, and with it its workspace, is the default.
+  defaultProject('default'),
+  archive('archive'),
+  restore('restore');
+
+  const WorkspaceChange(this.word);
+
+  final String word;
+}
+
 /// The workspaces and agents of one host, over exec channels of one
 /// connection.
 class AgentCli {
@@ -268,13 +284,28 @@ class AgentCli {
     );
   }
 
-  Future<List<Workspace>> workspaces() async {
+  /// The host's workspaces and what every device shows alike of them; an
+  /// older agent keeps none of that.
+  Future<({List<Workspace> workspaces, WorkspacePrefs prefs})>
+  workspaces() async {
     final v = _json(await _run(AgentCommands.wsList()));
-    return [
-      if (v['workspaces'] case final List l)
-        for (final w in l) ?Workspace.fromJson(w),
-    ];
+    return (
+      workspaces: [
+        if (v['workspaces'] case final List l)
+          for (final w in l) ?Workspace.fromJson(w),
+      ],
+      prefs: WorkspacePrefs.fromJson(v['prefs']),
+    );
   }
+
+  /// Sets a default or archives, and returns what the host now keeps.
+  Future<WorkspacePrefs> setPref(
+    String ws,
+    WorkspaceChange change,
+    String project,
+  ) async => WorkspacePrefs.fromJson(
+    _json(await _run(AgentCommands.wsPref(ws, change, project)))['prefs'],
+  );
 
   /// Writes [ws]. [ifUpdated] is the `updated` read before ('new' for one
   /// that must not exist yet); a [WorkspaceConflict] says the host's copy has
