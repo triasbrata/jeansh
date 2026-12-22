@@ -541,8 +541,8 @@ void main() {
       expect(_files, findsOneWidget);
 
       await pick(tester, '/home/me/notes.txt');
-      await tester.tap(find.bySemanticsLabel(RegExp('^Tabs, ')));
-      await _settle(tester);
+      // A keyboard's ⌘⇧F, the one way to a mode screen over a file.
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
       expect(find.byType(FileEditorPage), findsNothing);
       await back();
       expect(open(tester), ['/home/me/notes.txt']);
