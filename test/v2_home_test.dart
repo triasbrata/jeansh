@@ -1085,6 +1085,22 @@ void main() {
       await rig.end(tester);
     });
 
+    testWidgets('is laid out for a thumb in a narrow window alone', (
+      tester,
+    ) async {
+      final rig = await files(tester);
+      bool phone() => tester.widget<FilesMode>(find.byType(FilesMode)).phone;
+      expect(phone(), isFalse);
+
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      // The tabs stay over the mode screen until it is asked for.
+      await _tap(tester, _named('Files mode'));
+
+      expect(phone(), isTrue);
+      await rig.end(tester);
+    });
+
     testWidgets("knows the host's default project, and hears of a new one", (
       tester,
     ) async {
