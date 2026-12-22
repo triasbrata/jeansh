@@ -61,8 +61,8 @@ env:
       - extendedWaitUntil:
           notVisible: "New profile"
           timeout: 10000
-      # Home's Hosts row, and a shell from its card: all the screen is the
-      # tab's, with no bar under it.
+      # Home's Hosts row, and a shell from its card: the screen is the tab's,
+      # with neither the header over it nor the bar under it.
       - tapOn: "Hosts"
       - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
       - tapOn:
@@ -72,20 +72,9 @@ env:
           visible: "Upload a file to /tmp"
           timeout: 30000
       - assertNotVisible: "Git mode"
-      - assertVisible: "Tabs, 2 open"
-      # Home lists the shell, a tap brings it back, and back returns to Home.
-      - tapOn: "Tabs, 2 open"
-      - extendedWaitUntil:
-          visible: "Open tabs"
-          timeout: 10000
-      - takeScreenshot: v2-phone-home
-      - tapOn:
-          text: "(?s)${HOST_LABEL}.*"
-          below: "Open tabs"
-      - extendedWaitUntil:
-          visible: "Upload a file to /tmp"
-          timeout: 10000
-      # Twice where the first takes the keyboard down.
+      - assertNotVisible: "Profile Personal"
+      # Back returns to Home, which lists the shell. Twice where the first
+      # takes the keyboard down.
       - hideKeyboard
       - runFlow:
           when:
@@ -95,7 +84,24 @@ env:
       - extendedWaitUntil:
           visible: "Open tabs"
           timeout: 10000
-      - assertVisible: "Git mode"
+      - assertVisible: "Tabs, 2 open"
+      - takeScreenshot: v2-phone-home
+      - tapOn:
+          text: "(?s)${HOST_LABEL}.*"
+          below: "Open tabs"
+      - extendedWaitUntil:
+          visible: "Upload a file to /tmp"
+          timeout: 10000
+      - takeScreenshot: v2-phone-shell-tab
+      - hideKeyboard
+      - runFlow:
+          when:
+            notVisible: "Git mode"
+          commands:
+            - pressKey: Back
+      - extendedWaitUntil:
+          visible: "Open tabs"
+          timeout: 10000
       - tapOn: "(?s)Close ${HOST_LABEL}.*"
       - extendedWaitUntil:
           visible: "Tabs, 1 open"
@@ -146,9 +152,9 @@ env:
       # A tap opens it over the screen; back closes it and uncovers Files.
       - tapOn: "0-phone-shell.txt"
       - extendedWaitUntil:
-          visible: "Tabs, 2 open"
+          notVisible: "Files mode"
           timeout: 20000
-      - assertNotVisible: "Git mode"
+      - assertNotVisible: "Profile Personal"
       - hideKeyboard
       - runFlow:
           when:
@@ -159,4 +165,5 @@ env:
           visible: "Files mode"
           timeout: 10000
       - assertVisible: "0-phone-shell.txt"
-      - assertVisible: "Tabs, 1 open"
+      # The host's shell stays, which the file was opened beside.
+      - assertVisible: "Tabs, 2 open"
