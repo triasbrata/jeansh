@@ -439,6 +439,8 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 			"result": "Not logged in · Please run /login", "api_error_status": nil})
 	case strings.Contains(text, "NOLOGIN"):
 		result("signed in")
+	case strings.Contains(text, "MERMAID"):
+		result("The flow:\n\n```mermaid\nflowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n  B -->|no| A\n```\n\nthat is all")
 	case strings.Contains(text, "WHICH"):
 		exe, _ := os.Executable()
 		result("which: " + exe + " user=" + os.Getenv("USER") + " path=" + os.Getenv("PATH"))

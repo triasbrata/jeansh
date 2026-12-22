@@ -23,6 +23,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
@@ -104,6 +105,7 @@ Widget _view(
   Future<List<({String path, String name})>> Function()? pickFiles,
   Future<({String path, String name})?> Function()? clipboardPicture,
   Widget Function(BuildContext, AgentTabContext)? terminal,
+  void Function(String, int?)? onPeek,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -130,6 +132,7 @@ Widget _view(
           run: run,
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
+          onPeek: onPeek,
         ),
         terminal: terminal,
       ),
@@ -2865,6 +2868,134 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('a mermaid diagram in an agent message', () {
+    const flow =
+        'flowchart TD\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n  B -->|no| A';
+
+    void say(_Wire w, String text) => w.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
+    });
+
+    // onPeek is set, as in the app: the message goes through the path linker.
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat, onPeek: (_, _) {}));
+      return (chat, wire);
+    }
+
+    Future<void> end(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    testWidgets('a flowchart is a diagram, not text, with the rest of the '
+        'message around it', (tester) async {
+      final (chat, wire) = await open(tester);
+      say(wire, 'The flow:\n\n```mermaid\n$flow\n```\n\nsee src/app.go');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(MermaidBlock), findsOneWidget);
+      expect(find.textContaining('flowchart TD'), findsNothing);
+      expect(find.textContaining('A[Start]'), findsNothing);
+      expect(find.text('The flow:'), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('a button expands it, the source can be looked at and '
+        'switched back, and Esc closes the large view', (tester) async {
+      final (chat, wire) = await open(tester);
+      say(wire, '```mermaid\n$flow\n```');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('mermaid-full')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('mermaid-full')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('mermaid-source')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('mermaid-source-view')), findsOneWidget);
+      expect(find.textContaining('flowchart TD'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('mermaid-source')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('mermaid-source-view')), findsNothing);
+      expect(find.textContaining('flowchart TD'), findsNothing);
+      await end(tester, chat);
+    });
+
+    testWidgets('a diagram that cannot be read shows its source with why, and '
+        'has no expand button', (tester) async {
+      final (chat, wire) = await open(tester);
+      say(wire, '```mermaid\npie\n  "a": 1\n```');
+      say(wire, '```mermaid\nflowchart TD\n  subgraph one\n    A --> B\n```');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(MermaidBlock), findsNWidgets(2));
+      expect(find.textContaining('pie is not drawn natively'), findsOneWidget);
+      expect(find.textContaining('not drawn natively:'), findsOneWidget);
+      expect(find.textContaining('"a": 1', findRichText: true), findsOneWidget);
+      expect(find.byKey(const ValueKey('mermaid-expand')), findsNothing);
+      await end(tester, chat);
+    });
+
+    testWidgets('while its fence is open the source is shown, and the diagram '
+        'is drawn once it has closed', (tester) async {
+      final (chat, wire) = await open(tester);
+      say(wire, 'Working on it:\n\n```mermaid\nflowchart TD\n  A --> B');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(MermaidBlock), findsNothing);
+      expect(
+        find.textContaining('A --> B', findRichText: true),
+        findsOneWidget,
+      );
+      say(wire, 'Done:\n\n```mermaid\nflowchart TD\n  A --> B\n```');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(MermaidBlock), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('one read from the transcript is drawn too', (tester) async {
+      _big(tester);
+      final wire = _Wire();
+      final chat = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        sessionId: 'sess',
+        reconnectDelay: const Duration(days: 1),
+        history: (_) async => [
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'h1',
+            'message': {
+              'content': [
+                {'type': 'text', 'text': '```mermaid\n$flow\n```'},
+              ],
+            },
+          }),
+        ],
+      );
+      await chat.connect();
+      wire.relay('attached');
+      wire.relay('live');
+      say(wire, 'live message');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpWidget(_view(chat, reveal: 'h1', onPeek: (_, _) {}));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(find.byType(MermaidBlock), findsOneWidget);
+      await end(tester, chat);
     });
   });
 }
