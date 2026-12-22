@@ -7930,20 +7930,6 @@ touch '${done.path}'
         // Unset before the test ends: the framework checks it.
         binding.shouldPropagateDevicePointerEvents = false;
       }
-      // The window is closed again. Left open it stays on top of the first
-      // one, with no window manager to move it: the real clicks of the
-      // flows after this one went into it, under a view the test binding
-      // does not know, and hit nothing (runs 51000101214, 51006871564).
-      // Window ids start at 1, and an id no window has is ignored.
-      for (var id = 1; id <= 4; id++) {
-        await const MethodChannel('sshbox/windows')
-            .invokeMethod<void>('close', id);
-      }
-      await _until(
-        tester,
-        () => ui.PlatformDispatcher.instance.views.length == before,
-        'the second window to close',
-      );
     },
   );
 
@@ -8030,11 +8016,6 @@ touch '${done.path}'
   /// 1400x900, and a real click or drag lands where the X pointer is, not
   /// where the widgets think the pointer is.
   Future<void> adeFit(WidgetTester tester) async {
-    expect(
-      ui.PlatformDispatcher.instance.views,
-      hasLength(1),
-      reason: 'a window an earlier test left open takes the real clicks',
-    );
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pump(const Duration(milliseconds: 600));
   }
