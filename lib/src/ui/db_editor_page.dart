@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
@@ -274,6 +275,9 @@ class _DbEditorState extends State<_DbEditor> {
     if (!_form.currentState!.validate()) return;
     final address = _address.text.trim();
     final db = DbConnection(
+      profileId: widget.existing == null
+          ? profileStore.stamp
+          : widget.existing!.profileId,
       id:
           widget.existing?.id ??
           DateTime.now().microsecondsSinceEpoch.toString(),

@@ -72,7 +72,11 @@ class DbConnection {
     this.database = '',
     this.safety = const DbSafety(),
     this.createIfMissing = false,
+    this.profileId,
   });
+
+  /// The profile this belongs to; null for Personal's.
+  final String? profileId;
 
   final String id;
   final DbKind kind;
@@ -122,6 +126,7 @@ class DbConnection {
     'database': database,
     'safety': safety.toJson(),
     if (createIfMissing) 'createIfMissing': true,
+    'profileId': ?profileId,
   };
 
   factory DbConnection.fromJson(Map<String, dynamic> json) {
@@ -140,6 +145,7 @@ class DbConnection {
       database: json['database'] as String? ?? '',
       safety: DbSafety.fromJson(json['safety']),
       createIfMissing: json['createIfMissing'] as bool? ?? false,
+      profileId: json['profileId'] as String?,
     );
   }
 }

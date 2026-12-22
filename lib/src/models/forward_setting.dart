@@ -12,7 +12,11 @@ class ForwardSetting {
     required this.hostId,
     this.name = '',
     this.mappings = const [],
+    this.profileId,
   });
+
+  /// The profile this belongs to; null for Personal's.
+  final String? profileId;
 
   final String id;
 
@@ -40,6 +44,7 @@ class ForwardSetting {
     'hostId': hostId,
     'name': name,
     'mappings': [for (final mapping in mappings) mapping.toJson()],
+    'profileId': ?profileId,
   };
 
   factory ForwardSetting.fromJson(Map<String, dynamic> json) => ForwardSetting(
@@ -47,6 +52,7 @@ class ForwardSetting {
     hostId: json['hostId'] as String? ?? '',
     name: json['name'] as String? ?? '',
     mappings: _mappings(json['mappings']),
+    profileId: json['profileId'] as String?,
   );
 
   /// The port forwards hosts kept themselves before this page, from [hosts]

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
@@ -110,6 +111,7 @@ class _HostsPageState extends State<HostsPage> {
     super.initState();
     _reload();
     widget.sessions.addListener(_onSessionsChanged);
+    profileStore.addListener(_onSessionsChanged);
     if (_local && widget.onOpenWsl != null) {
       unawaited(
         widget.findWslDistros().then((distros) {
@@ -122,6 +124,7 @@ class _HostsPageState extends State<HostsPage> {
   @override
   void dispose() {
     widget.sessions.removeListener(_onSessionsChanged);
+    profileStore.removeListener(_onSessionsChanged);
     super.dispose();
   }
 
@@ -133,8 +136,11 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> _reload() async {
-    final hosts = await widget.repository.load();
-    final databases = await loadDatabases();
+    final hosts = await widget.repository.inProfile();
+    final databases = [
+      for (final db in await loadDatabases())
+        if (profileStore.shows(db.profileId)) db,
+    ];
     final used = databases.isEmpty ? const <String, DateTime>{} : await _used();
     if (!mounted) return;
     setState(() {
@@ -238,7 +244,11 @@ class _HostsPageState extends State<HostsPage> {
     // relay confirms.
     unawaited(widget.sessions.notifyKeys?.revoke(host.id));
     final remaining = await widget.repository.delete(host.id);
-    await _offerToForgetKeys(host, remaining);
+    // Another profile's host at the same address has pins of its own.
+    await _offerToForgetKeys(host, [
+      for (final other in remaining)
+        if (other.profile == host.profile) other,
+    ]);
     await _reload();
   }
 
@@ -249,7 +259,7 @@ class _HostsPageState extends State<HostsPage> {
     HostProfile host,
     List<HostProfile> remaining,
   ) async {
-    final store = KnownHostStore();
+    final store = KnownHostStore(host.profile);
     final pins = [
       for (final pin in await store.pinsFor(host))
         if (!remaining.any(
@@ -298,7 +308,8 @@ class _HostsPageState extends State<HostsPage> {
   /// it would only keep its connection open.
   Future<void> _afterDatabaseChange() async {
     await _reload();
-    final saved = {for (final db in _databases ?? const []) db.id};
+    // Every profile's: one not showing keeps its tabs.
+    final saved = {for (final db in await loadDatabases()) db.id};
     for (final tab in widget.sessions.dbTabs) {
       if (!saved.contains(tab.db.id)) widget.sessions.closeDb(tab);
     }
