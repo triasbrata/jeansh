@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/update/updater.dart';
 
@@ -84,6 +85,7 @@ class _Rig {
   final controller = V2ShellController();
   final opened = <String>[];
   final deleted = <String>[];
+  final home = HomeStore(connect: (_, _) async => null);
 
   Finder get field => find.bySemanticsLabel(RegExp('^Search, '));
 
@@ -142,6 +144,7 @@ Future<_Rig> _open(
   addTearDown(profileStore.reset);
   final rig = _Rig();
   addTearDown(rig.sessions.closeAll);
+  addTearDown(rig.home.dispose);
   for (final host in hosts) {
     await rig.repository.upsert(host);
   }
@@ -154,6 +157,8 @@ Future<_Rig> _open(
         tabs: rig.tabs,
         controller: rig.controller,
         onOpenHost: (id) async => rig.opened.add(id),
+        home: rig.home,
+        onOpenAgent: (_, _) {},
         onDeleteProfile: (id) async {
           rig.deleted.add(id);
           await profileStore.remove(id);
@@ -230,11 +235,15 @@ void main() {
     await _settle(tester);
     expect(_inSidebar('Open tabs'), findsOneWidget);
     expect(_inSidebar('orders'), findsOneWidget);
-    expect(_inSidebar('my box'), findsNothing, reason: 'a shell is not listed');
+    expect(
+      _inSidebar('my box'),
+      findsOneWidget,
+      reason: 'the workspace switcher alone: a shell is not listed',
+    );
     expect(rig.crumbs(tester), 'Personal › orders');
 
     // A plain shell is under Hosts.
-    await _tap(tester, find.text('my box').first);
+    await _tap(tester, find.text('my box').last);
     expect(rig.crumbs(tester), 'Personal › Hosts');
 
     await _tap(tester, _inSidebar('orders'));

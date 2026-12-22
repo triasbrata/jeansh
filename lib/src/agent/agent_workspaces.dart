@@ -280,6 +280,22 @@ class AgentWorkspaces extends ChangeNotifier {
     return project;
   }
 
+  Future<bool> renameProject(
+    String wsId,
+    String projectId,
+    String name,
+  ) async =>
+      await _mutate(
+        wsId,
+        (w) => w.copyWith(
+          projects: [
+            for (final p in w.projects)
+              p.id == projectId ? p.copyWith(name: name) : p,
+          ],
+        ),
+      ) !=
+      null;
+
   /// Removes a project, its agents stopped first.
   Future<bool> removeProject(String wsId, String projectId) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;

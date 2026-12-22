@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
@@ -170,12 +171,16 @@ class _Harness {
   late final AgentWorkspaces ws;
   late final LiveSession session;
 
+  /// What the sidebar asks the window to show.
+  final focus = ValueNotifier<AgentFocus?>(null);
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () {},
       workspaces: ws,
+      focus: focus,
       browser: files ?? _Files(),
       gitRun: (_) async => 'NOGIT\n',
       terminalRun: tmux.run,
@@ -402,6 +407,99 @@ void main() {
     expect(ptys.opened, hasLength(1));
     await tester.pumpWidget(app(show: false));
     expect(ptys.closed, ['ade_blur_svc_1']);
+  });
+
+  group('what the sidebar asks the window', () {
+    testWidgets('an agent asked for before the host was read is shown, a later '
+        'one too, and one made since is read first', (tester) async {
+      final h = _Harness();
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        tab: 'media-c',
+      );
+      await _pump(tester, h);
+      expect(find.text('VIEW media/c'), findsOneWidget);
+
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        tab: 'svc-b',
+      );
+      await _frames(tester, 8);
+      expect(find.text('VIEW svc/b'), findsOneWidget);
+
+      // Another device, or the sidebar, added it after this window read.
+      h.host.otherDeviceWrites('blur', (doc) {
+        ((doc['projects'] as List).first['tabs'] as List).add({
+          'id': 'svc-new',
+          'name': 'new',
+          'session': 's9',
+        });
+      });
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        tab: 'svc-new',
+      );
+      await _frames(tester, 8);
+      expect(find.text('VIEW svc/new'), findsOneWidget);
+
+      h.focus.value = AgentFocus(workspace: 'blur', project: 'nowhere');
+      await _frames(tester, 8);
+      expect(find.text('That is gone.'), findsOneWidget);
+      expect(find.text('VIEW svc/new'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await _end(tester);
+    });
+
+    testWidgets('a terminal asked for is the one in front, the dock unfolded, '
+        'and again after it was left for another', (tester) async {
+      final tmux = _Tmux()
+        ..sessions['ade_blur_svc_1'] = (title: '', running: 'zsh')
+        ..sessions['ade_blur_svc_2'] = (title: '', running: 'zsh');
+      final h = _Harness(tmux: tmux);
+      await agentLayout.setTerminal(AgentTerminalSize.folded);
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        terminal: 2,
+      );
+      await _pump(tester, h);
+      expect(agentLayout.terminal, AgentTerminalSize.normal);
+      expect(h.ptys.opened, ['ade_blur_svc_2']);
+
+      await _select(tester, 'terminal-tab-1');
+      expect(h.ptys.opened, ['ade_blur_svc_2', 'ade_blur_svc_1']);
+      tmux.sessions['ade_blur_svc_3'] = (title: 'build', running: 'zsh');
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        terminal: 3,
+      );
+      await _frames(tester, 10);
+      expect(h.ptys.opened.last, 'ade_blur_svc_3');
+      await _end(tester);
+    });
+
+    testWidgets('a new agent asked for opens the launcher, and a project with '
+        'no agent has its terminal', (tester) async {
+      final h = _Harness();
+      h.host.files['blur']!['projects'] = [
+        ...h.host.files['blur']!['projects'] as List,
+        {'id': 'bare', 'name': 'bare', 'path': '/srv/bare', 'tabs': []},
+      ];
+      await _pump(tester, h);
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'bare',
+        newAgent: true,
+      );
+      await _frames(tester, 10);
+      expect(_k('launcher-field'), findsOneWidget);
+      expect(h.tmux.created, contains('ade_blur_bare_1'));
+      await _end(tester);
+    });
   });
 
   group('the project\'s terminal', () {

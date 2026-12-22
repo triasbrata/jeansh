@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../../agent/agent_focus.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
@@ -347,7 +348,11 @@ class AgentTerminalDock extends StatefulWidget {
     this.upload,
     this.openWeb,
     this.openLink,
+    this.focus,
   });
+
+  /// A terminal asked for from outside, by its number.
+  final AgentFocus? focus;
 
   /// This project's dock is the one on screen: its terminals are the only
   /// ones typed into.
@@ -418,6 +423,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   void initState() {
     super.initState();
     _terminals.addListener(_changed);
+    _terminals.selected = widget.focus?.terminal;
     agentLayout.addListener(_layoutChanged);
     unawaited(_terminals.refresh().then((_) => _maybeEnsure()));
     if (!widget.windows) {
@@ -430,6 +436,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   @override
   void didUpdateWidget(AgentTerminalDock old) {
     super.didUpdateWidget(old);
+    final asked = widget.focus?.terminal;
+    if (!identical(widget.focus, old.focus) && asked != null) {
+      _terminals.selected = asked;
+      // One just made elsewhere may not be listed yet.
+      unawaited(_terminals.refresh());
+    }
     _maybeEnsure();
   }
 
@@ -569,38 +581,48 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     )
                   : shown.isEmpty
                   ? _emptyDock()
-                  : IndexedStack(
-                      index: shown
-                          .indexWhere((t) => t.n == current?.n)
-                          .clamp(0, shown.length - 1),
+                  // Not an IndexedStack: it keys its own wrappers by place,
+                  // so a view moving up the list (a lower number visited
+                  // later, or one closed) would be made again and its pty
+                  // reopened.
+                  : Stack(
+                      fit: StackFit.expand,
                       children: [
                         for (final t in shown)
-                          AgentTerminalView(
+                          Offstage(
                             key: ValueKey('term-${t.session}'),
-                            name: t.session,
-                            folder: widget.project.path,
-                            open: widget.open,
-                            typeInto: t.n == current?.n
-                                ? agentTerminalInput
-                                : null,
-                            accepts: (i) =>
-                                i.wsId == widget.workspace.id &&
-                                i.projectId == widget.project.id,
-                            shell: t.shell,
-                            shown:
-                                widget.active && !folded && t.n == current?.n,
-                            hostId: widget.hostId,
-                            hostName: widget.hostName,
-                            upload: widget.upload,
-                            openWeb: widget.openWeb,
-                            openPath: widget.openLink == null
-                                ? null
-                                : (link, {longer = const []}) =>
-                                      widget.openLink!(
-                                        widget.project,
-                                        link,
-                                        longer: longer,
-                                      ),
+                            offstage: t.n != current?.n,
+                            child: ExcludeFocus(
+                              excluding: t.n != current?.n,
+                              child: AgentTerminalView(
+                                name: t.session,
+                                folder: widget.project.path,
+                                open: widget.open,
+                                typeInto: t.n == current?.n
+                                    ? agentTerminalInput
+                                    : null,
+                                accepts: (i) =>
+                                    i.wsId == widget.workspace.id &&
+                                    i.projectId == widget.project.id,
+                                shell: t.shell,
+                                shown:
+                                    widget.active &&
+                                    !folded &&
+                                    t.n == current?.n,
+                                hostId: widget.hostId,
+                                hostName: widget.hostName,
+                                upload: widget.upload,
+                                openWeb: widget.openWeb,
+                                openPath: widget.openLink == null
+                                    ? null
+                                    : (link, {longer = const []}) =>
+                                          widget.openLink!(
+                                            widget.project,
+                                            link,
+                                            longer: longer,
+                                          ),
+                              ),
+                            ),
                           ),
                       ],
                     ),

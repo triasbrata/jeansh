@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../agent/agent_ensure.dart';
+import '../agent/agent_focus.dart';
 import '../agent/agent_install.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
@@ -39,6 +41,7 @@ class AgentWindowPage extends StatefulWidget {
     required this.onClose,
     this.transport,
     this.onOpenTerminal,
+    this.focus,
     @visibleForTesting this.connect,
     @visibleForTesting this.ensure,
     @visibleForTesting this.body,
@@ -57,6 +60,9 @@ class AgentWindowPage extends StatefulWidget {
 
   /// Opens a plain terminal on this host, from the window's top bar.
   final VoidCallback? onOpenTerminal;
+
+  /// What the sidebar asks this window to show.
+  final ValueListenable<AgentFocus?>? focus;
   final AgentConnect? connect;
   final AgentEnsure? ensure;
 
@@ -175,6 +181,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             session: session,
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
+            focus: widget.focus,
             onReconnect: () => connectInSheet(
               context,
               session,

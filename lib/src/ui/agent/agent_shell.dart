@@ -15,6 +15,7 @@ import '../../agent/agent_idle.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
+import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
@@ -72,6 +73,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.onClose,
     this.onReconnect,
     this.onOpenTerminal,
+    this.focus,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -93,6 +95,9 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
   final VoidCallback? onOpenTerminal;
+
+  /// What the sidebar asks this window to show, then and later.
+  final ValueListenable<AgentFocus?>? focus;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -545,10 +550,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _ws.addListener(_changed);
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
+    widget.focus?.addListener(_focusAsked);
     unawaited(agentLayout.load());
     unawaited(_loadRail());
     unawaited(
       _ws.load().then((_) {
+        _focusAsked();
         _openSelected();
         return _syncIdleDefault();
       }),
@@ -571,6 +578,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _tick.dispose();
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
+    widget.focus?.removeListener(_focusAsked);
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
     agentLayout.removeListener(_changed);
@@ -582,6 +590,48 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     if (widget.workspaces == null) _ws.dispose();
     super.dispose();
+  }
+
+  /// The last [AgentFocus] shown.
+  AgentFocus? _focused;
+
+  void _focusAsked() => unawaited(_showFocus());
+
+  Future<void> _showFocus() async {
+    final asked = widget.focus?.value;
+    if (asked == null || identical(asked, _focused) || !_ws.loaded) return;
+    _focused = asked;
+    bool known() {
+      final project = _ws.workspaces
+          .where((w) => w.id == asked.workspace)
+          .firstOrNull
+          ?.project(asked.project);
+      return project != null &&
+          (asked.tab == null || project.tabs.any((t) => t.id == asked.tab));
+    }
+
+    // Made in the sidebar since this window last read the host.
+    if (!known()) await _ws.load();
+    if (!mounted || !identical(asked, _focused)) return;
+    if (!known()) {
+      showToast(context, 'That is gone.', type: TuiToastType.warning);
+      return;
+    }
+    setState(() => _activeFile = null);
+    _setOpen(asked.workspace, true);
+    _ws.selectProject(asked.workspace, asked.project);
+    final tab = asked.tab;
+    if (tab != null) {
+      _noWake.remove('${asked.workspace}/$tab');
+      _ws.selectTab(tab);
+    }
+    if (asked.terminal != null) {
+      await agentLayout.load();
+      if (agentLayout.terminal == AgentTerminalSize.folded) {
+        await agentLayout.setTerminal(AgentTerminalSize.normal);
+      }
+    }
+    if (asked.newAgent) await _newAgent();
   }
 
   /// Whether each project's folder is on the host, by path: false is a folder
@@ -1957,8 +2007,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           );
     final wide = _wide(context);
     final panel = wide ? _panel() : null;
-    if (sel != null) {
-      _docks['${ws.id}/${sel.project.id}'] = (ws: ws, project: sel.project);
+    // A project with no agent has its terminals too.
+    final docked = sel?.project ?? _ws.selectedProject;
+    if (docked != null) {
+      _docks['${ws.id}/${docked.id}'] = (ws: ws, project: docked);
     }
     final tabs = Column(
       children: [
@@ -1998,7 +2050,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     ({AgentProject project, AgentTab tab})? sel,
     bool wide,
   ) {
-    final current = sel == null ? null : '${ws.id}/${sel.project.id}';
+    final docked = sel?.project ?? _ws.selectedProject;
+    final current = docked == null ? null : '${ws.id}/${docked.id}';
     final chosen = agentLayout.terminalChosen;
     final size = !wide && !chosen
         ? AgentTerminalSize.folded
@@ -2108,6 +2161,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                                   )
                             : null,
                         openLink: _openTerminalLink,
+                        focus:
+                            _focused?.workspace == e.value.ws.id &&
+                                _focused?.project == e.value.project.id
+                            ? _focused
+                            : null,
                       ),
                     ),
                 ],

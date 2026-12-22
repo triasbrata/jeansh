@@ -54,6 +54,8 @@ class AgentInfo {
     this.cron = 0,
     this.sleepAt = 0,
     this.restartPending = '',
+    this.turn,
+    this.asking = 0,
   });
   final String ws;
   final String tab;
@@ -74,6 +76,13 @@ class AgentInfo {
   final int cron;
   final int sleepAt;
   final String restartPending;
+
+  /// Whether a turn is running now; null when the host's agent does not say
+  /// (one started by an older jeansh-agent).
+  final bool? turn;
+
+  /// Permission asks nobody has answered.
+  final int asking;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -399,6 +408,8 @@ class AgentCli {
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',
+              turn: a['turn'] is bool ? a['turn'] as bool : null,
+              asking: a['asking'] is int ? a['asking'] as int : 0,
             ),
     ];
   }

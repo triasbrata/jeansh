@@ -57,6 +57,13 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
   final bool? checked;
 }
 
+/// Jeansh: a small caption over a group of rows; nothing to pick.
+class TuiMenuHeader<T> extends TuiMenuEntry<T> {
+  const TuiMenuHeader(this.label);
+
+  final String label;
+}
+
 /// Hairline divider between groups.
 class TuiMenuDivider<T> extends TuiMenuEntry<T> {
   const TuiMenuDivider();
@@ -157,6 +164,22 @@ PopupMenuEntry<T> _toPopupEntry<T>(
 ) {
   return switch (entry) {
     TuiMenuDivider() => PopupMenuDivider(height: 9, color: p.border),
+    TuiMenuHeader(:final label) => PopupMenuItem<T>(
+      enabled: false,
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Text(
+        label.toUpperCase(),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontFamily: TermulFonts.mono,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: p.muted,
+        ),
+      ),
+    ),
     TuiMenuItem(
       :final value,
       :final label,

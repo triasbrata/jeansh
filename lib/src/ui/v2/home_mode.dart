@@ -1,29 +1,44 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_focus.dart';
+import '../../agent/agent_terminals.dart';
+import '../../agent/workspace.dart';
+import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
+import '../../telemetry/tap_log.dart';
+import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
-import '../termul/tui_tooltip.dart';
+import '../termul/tui_menu.dart';
+import 'home_store.dart';
 import 'sidebar_row.dart';
 
-/// The sidebar's Home: the hosts dashboard, and the open tabs that are not
-/// shells.
+/// The sidebar's Home: the workspace picked, its projects, the open one's
+/// agents and terminals, and the open tabs that are not shells.
 class HomeMode extends StatelessWidget {
   const HomeMode({
     super.key,
     required this.sessions,
     required this.tabs,
+    required this.store,
     required this.noHosts,
     required this.onAddHost,
+    required this.onOpenAgent,
   });
 
   final SessionManager sessions;
   final TabsShellController tabs;
+  final HomeStore store;
 
   /// The profile showing has no host saved.
   final bool noHosts;
   final VoidCallback onAddHost;
+
+  /// Shows an agent or a terminal of [host] in its Agent mode window.
+  final void Function(HostProfile host, AgentFocus focus) onOpenAgent;
 
   @override
   Widget build(BuildContext context) {
@@ -34,33 +49,31 @@ class HomeMode extends StatelessWidget {
       for (final tab in all)
         if (!tab.terminal) tab,
     ];
+    final host = noHosts ? null : store.host;
     return ListView(
       padding: const EdgeInsets.only(top: 8),
       children: [
         if (noHosts)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'No workspace yet',
-                  style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Add a host, then create a workspace on it.',
-                  style: text.bodySmall!.copyWith(color: p.dim),
-                ),
-                const SizedBox(height: 10),
-                TuiButton(
-                  label: 'Add host',
-                  logName: 'Add host',
-                  onPressed: onAddHost,
-                ),
-              ],
-            ),
+          _Empty(
+            title: 'No workspace yet',
+            detail: 'Add a host, then create a workspace on it.',
+            action: 'Add host',
+            onPressed: onAddHost,
           ),
+        if (host != null) ...[
+          _switcher(context, host),
+          if (store.connecting)
+            _Line('Connecting to ${host.displayName}…', color: p.dim)
+          else if (!store.connected && store.known)
+            _Line(
+              '${host.displayName} is disconnected ·',
+              color: p.red,
+              action: 'Reconnect',
+              onAction: () => unawaited(store.ensureConnected(context)),
+            )
+          else if (store.error != null)
+            _Line(store.error!, color: p.red),
+        ],
         SidebarRow(
           label: 'Hosts',
           icon: Icons.dns_outlined,
@@ -69,6 +82,7 @@ class HomeMode extends StatelessWidget {
           selected: all.every((tab) => !tab.active || tab.terminal),
           onTap: () => sessions.select(null),
         ),
+        if (host != null) ..._workspace(context, host),
         if (others.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
@@ -81,32 +95,507 @@ class HomeMode extends StatelessWidget {
             ),
           ),
           for (final tab in others)
-            Stack(
+            SidebarRow(
               key: ValueKey(tab.id),
-              alignment: Alignment.centerRight,
-              children: [
-                SidebarRow(
-                  label: tab.label,
-                  icon: tab.icon,
-                  // Room for the close button, so a long name stops short.
-                  mark: '     ',
-                  logName: 'Open tab',
-                  selected: tab.active,
-                  onTap: tab.select,
-                ),
-                TuiIconButton(
-                  icon: '×',
-                  data: Icons.close,
-                  color: p.dim,
-                  iconSize: 13,
-                  size: 28,
-                  tooltip: 'Close ${tab.label}',
-                  onPressed: () => tabs.close(tab.id),
-                ),
-              ],
+              label: tab.label,
+              icon: tab.icon,
+              logName: 'Open tab',
+              selected: tab.active,
+              onTap: tab.select,
+              trailing: _Small(
+                icon: Icons.close,
+                tooltip: 'Close ${tab.label}',
+                logName: 'Close tab',
+                onPressed: () => tabs.close(tab.id),
+              ),
             ),
         ],
       ],
+    );
+  }
+
+  /// `edot · dev-box`: the workspace and its host, and the menu of others.
+  Widget _switcher(BuildContext context, HostProfile host) {
+    final name = store.workspace?.name;
+    return Builder(
+      builder: (row) => SidebarRow(
+        label: name == null ? host.displayName : '$name · ${host.displayName}',
+        icon: Icons.layers_outlined,
+        bold: true,
+        logName: 'Workspace switcher',
+        trailing: IgnorePointer(
+          child: Icon(
+            Icons.keyboard_arrow_down,
+            size: 14,
+            color: TermulThemeData.of(context).palette.dim,
+          ),
+        ),
+        onTap: () {
+          final box = row.findRenderObject()! as RenderBox;
+          unawaited(
+            showActionsAt(
+              context,
+              box.localToGlobal(Offset(0, box.size.height)),
+              _switcherEntries(context, host),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<TuiMenuEntry<VoidCallback>> _switcherEntries(
+    BuildContext context,
+    HostProfile host,
+  ) => [
+    if (store.workspaces.isNotEmpty) ...[
+      TuiMenuHeader('Workspaces on ${host.displayName}'),
+      for (final ws in store.workspaces)
+        TuiMenuItem(
+          value: () => store.pickWorkspace(ws.id),
+          label: ws.name,
+          checked: ws.id == store.workspace?.id,
+          logName: 'Pick workspace',
+        ),
+    ],
+    if (store.otherHosts.isNotEmpty) ...[
+      const TuiMenuHeader('Other hosts'),
+      for (final other in store.otherHosts)
+        TuiMenuItem(
+          value: () => unawaited(store.pickHost(context, other.id)),
+          label: other.displayName,
+          leading: const Icon(Icons.dns_outlined, size: 14),
+          logName: 'Pick host',
+        ),
+    ],
+    const TuiMenuDivider(),
+    TuiMenuItem(
+      value: () => unawaited(store.newWorkspace(context)),
+      label: 'New workspace…',
+      leading: const Icon(Icons.add, size: 14),
+      logName: 'New workspace',
+    ),
+  ];
+
+  /// The projects, then the open one's agents and terminals; or, with no
+  /// workspace to show, the way to make one.
+  List<Widget> _workspace(BuildContext context, HostProfile host) {
+    final ws = store.workspace;
+    if (ws == null) {
+      return [
+        _Empty(
+          detail: 'A workspace holds projects, agents and terminals.',
+          action: 'Create a workspace',
+          onPressed: () =>
+              unawaited(store.newWorkspace(context, onlyIfNone: true)),
+        ),
+      ];
+    }
+    final p = TermulThemeData.of(context).palette;
+    final open = store.project;
+    final away = !store.connected;
+    final unavailable =
+        'Not available while ${host.displayName} is disconnected';
+    Widget dim(Widget child) =>
+        away ? Opacity(opacity: 0.45, child: child) : child;
+    return [
+      dim(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Section(
+              'Projects',
+              add: 'New project',
+              onAdd: () => unawaited(store.addProject(context)),
+            ),
+            for (final project in store.projects)
+              _project(context, host, ws, project, project.id == open?.id),
+            if (store.archived.isNotEmpty) _archived(context),
+            if (open != null) ...[
+              _Section(
+                'Agents · ${open.name}',
+                add: 'New agent',
+                onAdd: () => onOpenAgent(
+                  host,
+                  AgentFocus(
+                    workspace: ws.id,
+                    project: open.id,
+                    newAgent: true,
+                  ),
+                ),
+              ),
+              if (away)
+                _Line(unavailable, color: p.dim)
+              else if (open.tabs.isEmpty)
+                _Line('No agents yet', color: p.dim)
+              else
+                for (final tab in open.tabs)
+                  _agent(context, host, ws, open, tab),
+              _Section(
+                'Terminals · ${open.name}',
+                add: 'New terminal',
+                onAdd: () => unawaited(_newTerminal(context, host, ws, open)),
+              ),
+              if (away)
+                _Line(unavailable, color: p.dim)
+              else if (!store.tmux)
+                _Line('Terminals are in the agent window', color: p.dim)
+              else if (store.terminals.isEmpty)
+                _Line('No terminals yet', color: p.dim)
+              else
+                for (final terminal in store.terminals)
+                  _terminal(host, ws, open, terminal),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _project(
+    BuildContext context,
+    HostProfile host,
+    Workspace ws,
+    AgentProject project,
+    bool open,
+  ) {
+    void menu(Offset at) => unawaited(
+      showActionsAt(context, at, [
+        TuiMenuItem(
+          value: () => store.openProject(project.id),
+          label: 'Open',
+          leading: const Icon(Icons.folder_outlined, size: 14),
+          logName: 'Open project',
+        ),
+        TuiMenuItem(
+          value: () {
+            store.openProject(project.id);
+            onOpenAgent(
+              host,
+              AgentFocus(workspace: ws.id, project: project.id, newAgent: true),
+            );
+          },
+          label: 'New agent here',
+          leading: const Icon(Icons.auto_awesome, size: 14),
+          logName: 'New agent here',
+        ),
+        TuiMenuItem(
+          value: () {
+            store.openProject(project.id);
+            unawaited(_newTerminal(context, host, ws, project));
+          },
+          label: 'New terminal here',
+          leading: const Icon(Icons.terminal, size: 14),
+          logName: 'New terminal here',
+        ),
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          value: () => unawaited(store.renameProject(context, project)),
+          label: 'Rename…',
+          leading: const Icon(Icons.edit_outlined, size: 14),
+          logName: 'Rename project',
+        ),
+        TuiMenuItem(
+          value: () => store.setDefault(project.id),
+          label: 'Set as default',
+          leading: const Icon(Icons.star_outline, size: 14),
+          logName: 'Set default project',
+        ),
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          value: () => store.archive(project.id),
+          label: 'Archive project',
+          leading: const Icon(Icons.archive_outlined, size: 14),
+          logName: 'Archive project',
+        ),
+      ]),
+    );
+
+    return GestureDetector(
+      onSecondaryTapUp: (d) => menu(d.globalPosition),
+      onLongPressStart: (d) => menu(d.globalPosition),
+      child: SidebarRow(
+        label: project.name,
+        chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+        icon: Icons.folder_outlined,
+        badge: project.id == store.defaultProject ? 'default' : null,
+        bold: open,
+        logName: 'Project',
+        onTap: () => store.openProject(project.id),
+      ),
+    );
+  }
+
+  /// The projects put away on this device, each to be brought back.
+  Widget _archived(BuildContext context) => Builder(
+    builder: (row) => SidebarRow(
+      label: 'Archived (${store.archived.length})',
+      chevron: SidebarChevron.blank,
+      tone: TermulThemeData.of(context).palette.dim,
+      logName: 'Archived projects',
+      onTap: () {
+        final box = row.findRenderObject()! as RenderBox;
+        unawaited(
+          showActionsAt(
+            context,
+            box.localToGlobal(Offset(0, box.size.height)),
+            [
+              for (final project in store.archived)
+                TuiMenuItem(
+                  value: () => store.restore(project.id),
+                  label: 'Restore ${project.name}',
+                  logName: 'Restore project',
+                ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+
+  Widget _agent(
+    BuildContext context,
+    HostProfile host,
+    Workspace ws,
+    AgentProject project,
+    AgentTab tab,
+  ) {
+    final p = TermulThemeData.of(context).palette;
+    final status = store.statusOf(tab);
+    final colour = switch (status) {
+      HomeAgentStatus.working || HomeAgentStatus.running => p.green,
+      HomeAgentStatus.needsYou => p.yellow,
+      HomeAgentStatus.stopped => p.red,
+      _ => p.dim,
+    };
+    return SidebarRow(
+      label: tab.name,
+      icon: Icons.auto_awesome,
+      subtitle: _Under(status.label, dot: colour),
+      logName: 'Agent',
+      onTap: () => onOpenAgent(
+        host,
+        AgentFocus(workspace: ws.id, project: project.id, tab: tab.id),
+      ),
+    );
+  }
+
+  Widget _terminal(
+    HostProfile host,
+    Workspace ws,
+    AgentProject project,
+    TerminalTab terminal,
+  ) => SidebarRow(
+    label: terminal.label,
+    icon: Icons.terminal,
+    subtitle: _Under(project.path),
+    logName: 'Terminal',
+    onTap: () => onOpenAgent(
+      host,
+      AgentFocus(workspace: ws.id, project: project.id, terminal: terminal.n),
+    ),
+  );
+
+  Future<void> _newTerminal(
+    BuildContext context,
+    HostProfile host,
+    Workspace ws,
+    AgentProject project,
+  ) async {
+    // A Windows host's terminals live in its window: show that.
+    final n = store.connected && !store.tmux
+        ? 1
+        : await store.newTerminal(context);
+    if (n == null) return;
+    onOpenAgent(
+      host,
+      AgentFocus(workspace: ws.id, project: project.id, terminal: n),
+    );
+  }
+}
+
+/// A small control at a row's right end.
+class _Small extends StatelessWidget {
+  const _Small({
+    required this.icon,
+    required this.tooltip,
+    required this.logName,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final String logName;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: tooltip,
+    child: Tooltip(
+      message: tooltip,
+      excludeFromSemantics: true,
+      child: InkResponse(
+        radius: 14,
+        onTap: () {
+          logTap(context, logName, 'button');
+          onPressed();
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(
+            icon,
+            size: 14,
+            color: TermulThemeData.of(context).palette.dim,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The caption over a group of rows, with its add button.
+class _Section extends StatelessWidget {
+  const _Section(this.title, {required this.add, required this.onAdd});
+
+  final String title;
+  final String add;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                color: p.muted,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          _Small(icon: Icons.add, tooltip: add, logName: add, onPressed: onAdd),
+        ],
+      ),
+    );
+  }
+}
+
+/// A row's second line: a status dot and a few words.
+class _Under extends StatelessWidget {
+  const _Under(this.text, {this.dot});
+
+  final String text;
+  final Color? dot;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Row(
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: dot ?? p.dim,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(fontSize: 11, color: p.dim),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A sentence in the list, and what can be done about it.
+class _Line extends StatelessWidget {
+  const _Line(this.text, {required this.color, this.action, this.onAction});
+
+  final String text;
+  final Color color;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall!.copyWith(color: color);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      child: Wrap(
+        spacing: 8,
+        children: [
+          Text(text, style: style),
+          if (action != null)
+            Semantics(
+              button: true,
+              child: InkWell(
+                onTap: onAction,
+                child: Text(
+                  action!,
+                  style: style.copyWith(
+                    color: TermulThemeData.of(context).palette.accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty({
+    this.title,
+    required this.detail,
+    required this.action,
+    required this.onPressed,
+  });
+
+  final String? title;
+  final String detail;
+  final String action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null) ...[
+            Text(
+              title!,
+              style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+          ],
+          Text(detail, style: text.bodySmall!.copyWith(color: p.dim)),
+          const SizedBox(height: 10),
+          TuiButton(label: action, logName: action, onPressed: onPressed),
+        ],
+      ),
     );
   }
 }

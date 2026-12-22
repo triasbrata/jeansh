@@ -44,7 +44,11 @@ class ProfileDots extends StatelessWidget {
     required this.onDelete,
     required this.hostCount,
     this.vertical = false,
+    this.waiting,
   });
+
+  /// Whether an agent of a profile waits for the user: its dot says so.
+  final bool Function(String id)? waiting;
 
   /// Removes a profile and everything it holds, once the user has said so.
   final Future<void> Function(String id) onDelete;
@@ -66,6 +70,7 @@ class ProfileDots extends StatelessWidget {
             _Dot(
               profile: profile,
               selected: profile.id == profileStore.activeId,
+              waiting: waiting?.call(profile.id) ?? false,
               onMenu: (at) => _menu(context, profile, at),
             ),
           TuiIconButton(
@@ -148,11 +153,13 @@ class _Dot extends StatelessWidget {
   const _Dot({
     required this.profile,
     required this.selected,
+    required this.waiting,
     required this.onMenu,
   });
 
   final Profile profile;
   final bool selected;
+  final bool waiting;
   final void Function(Offset at) onMenu;
 
   @override
@@ -162,7 +169,9 @@ class _Dot extends StatelessWidget {
       container: true,
       button: true,
       selected: selected,
-      label: 'Profile ${profile.name}',
+      label: waiting
+          ? 'Profile ${profile.name}, an agent is waiting'
+          : 'Profile ${profile.name}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => profileStore.select(profile.id),
@@ -171,19 +180,36 @@ class _Dot extends StatelessWidget {
         child: SizedBox(
           width: 28,
           height: 28,
-          child: Center(
-            child: Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  width: 1.5,
-                  color: selected ? profile.colour.color : Colors.transparent,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    width: 1.5,
+                    color: selected ? profile.colour.color : Colors.transparent,
+                  ),
                 ),
+                child: Center(child: ProfileDot(profile.colour)),
               ),
-              child: Center(child: ProfileDot(profile.colour)),
-            ),
+              if (waiting)
+                Positioned(
+                  top: 3,
+                  right: 3,
+                  child: Container(
+                    key: ValueKey('waiting-${profile.id}'),
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: TermulThemeData.of(context).palette.yellow,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

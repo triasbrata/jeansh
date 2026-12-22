@@ -9,15 +9,18 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:xterm2/xterm.dart';
 
 /// A shell that is up at once and keeps every byte the terminal sends it.
@@ -208,6 +211,32 @@ void main() {
     await _settle(tester);
     expect(find.byType(TerminalView), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets("what the sidebar opens shows in its host's Agent mode window, "
+      'and its connection is one of its own', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    await _start(tester, _Shell());
+    final shell = tester.widget<V2Shell>(find.byType(V2Shell));
+
+    // jeansh-agent cannot be looked for over this stand-in: no link.
+    final made = shell.home.connect(
+      tester.element(find.byType(V2Shell)),
+      theirs,
+    );
+    await _settle(tester);
+    expect(await made, isNull);
+    await tester.pump(const Duration(seconds: 6));
+
+    final focus = AgentFocus(workspace: 'shop', project: 'api');
+    shell.onOpenAgent(theirs, focus);
+    await _settle(tester);
+    final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+    expect(page.host.id, 'theirs');
+    expect(page.focus!.value, same(focus));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  });
 
   testWidgets('a narrow window leaves the chords alone', (tester) async {
     await _start(tester, _Shell());

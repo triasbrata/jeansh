@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../agent/agent_focus.dart';
 import '../../data/host_repository.dart';
 import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
@@ -15,6 +16,7 @@ import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../update_dialog.dart';
 import 'home_mode.dart';
+import 'home_store.dart';
 import 'palette.dart';
 import 'profile_bar.dart';
 import 'shell_scope.dart';
@@ -42,6 +44,8 @@ class V2Shell extends StatefulWidget {
     required this.tabs,
     required this.onOpenHost,
     required this.onDeleteProfile,
+    required this.home,
+    required this.onOpenAgent,
     required this.child,
     this.controller,
   });
@@ -56,6 +60,12 @@ class V2Shell extends StatefulWidget {
 
   /// Removes a profile and everything it holds, in every window.
   final Future<void> Function(String id) onDeleteProfile;
+
+  /// What Home shows of the hosts, shared by every window.
+  final HomeStore home;
+
+  /// Shows an agent or a terminal of a host in its Agent mode window.
+  final void Function(HostProfile host, AgentFocus focus) onOpenAgent;
 
   final V2ShellController? controller;
   final Widget child;
@@ -115,8 +125,13 @@ class _V2ShellState extends State<V2Shell> {
   }
 
   Future<void> _loadHosts() async {
-    final hosts = await widget.repository.inProfile();
-    if (mounted) setState(() => _hosts = hosts);
+    final profile = profileStore.activeId;
+    final hosts = await widget.repository.inProfile(profile);
+    final saved = await widget.repository.load();
+    if (!mounted) return;
+    widget.home.prune({for (final host in saved) host.id});
+    widget.home.show(profile, hosts);
+    setState(() => _hosts = hosts);
   }
 
   Future<void> _loadCollapsed() async {
@@ -373,10 +388,16 @@ class _V2ShellState extends State<V2Shell> {
   Widget _sidebar(BuildContext context) {
     final body = _mode == SidebarMode.home
         ? ListenableBuilder(
-            listenable: Listenable.merge([widget.sessions, profileStore]),
+            listenable: Listenable.merge([
+              widget.sessions,
+              profileStore,
+              widget.home,
+            ]),
             builder: (context, _) => HomeMode(
               sessions: widget.sessions,
               tabs: widget.tabs,
+              store: widget.home,
+              onOpenAgent: widget.onOpenAgent,
               noHosts: _hosts?.isEmpty ?? false,
               onAddHost: _addHost,
             ),
@@ -454,9 +475,13 @@ class _V2ShellState extends State<V2Shell> {
                     child: Center(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: ProfileDots(
-                          onDelete: widget.onDeleteProfile,
-                          hostCount: _hostCount,
+                        child: ListenableBuilder(
+                          listenable: widget.home,
+                          builder: (context, _) => ProfileDots(
+                            onDelete: widget.onDeleteProfile,
+                            hostCount: _hostCount,
+                            waiting: widget.home.waiting,
+                          ),
                         ),
                       ),
                     ),
@@ -509,10 +534,14 @@ class _V2ShellState extends State<V2Shell> {
                     child: Align(
                       alignment: Alignment.bottomCenter,
                       child: SingleChildScrollView(
-                        child: ProfileDots(
-                          vertical: true,
-                          onDelete: widget.onDeleteProfile,
-                          hostCount: _hostCount,
+                        child: ListenableBuilder(
+                          listenable: widget.home,
+                          builder: (context, _) => ProfileDots(
+                            vertical: true,
+                            onDelete: widget.onDeleteProfile,
+                            hostCount: _hostCount,
+                            waiting: widget.home.waiting,
+                          ),
                         ),
                       ),
                     ),
