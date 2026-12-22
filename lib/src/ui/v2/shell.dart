@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -6,6 +9,7 @@ import '../../data/host_repository.dart';
 import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
+import '../../files/file_browser.dart' show RemotePath;
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import '../../update/updater.dart';
@@ -20,12 +24,14 @@ import '../title_bar.dart';
 import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
+import 'files_controller.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'palette.dart';
 import 'profile_bar.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'update_popover.dart';
 
 /// What the app's keys ask of a window's sidebar.
 class V2ShellController {
@@ -137,6 +143,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// The profile showing's hosts; null until read.
   List<HostProfile>? _hosts;
 
+  bool _paletteOpen = false;
+
   late final Map<SidebarMode, SidebarModeBody> _bodies = {
     for (final mode in SidebarMode.values)
       if (mode != SidebarMode.home)
@@ -220,8 +228,20 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     await prefs.setBool(V2Shell.collapsedKey, collapsed);
   }
 
-  Future<int> _hostCount(String id) async =>
-      (await widget.repository.inProfile(id)).length;
+  /// Where the tab showing is: its workspace and project for a file in one,
+  /// else its own name, else Hosts.
+  List<String> _where() {
+    final tab = shellTabs(widget.sessions)
+        .where((tab) => tab.active && !tab.terminal)
+        .firstOrNull;
+    if (tab == null) return const ['Hosts'];
+    final path = tab.path;
+    final place = path == null ? null : widget.home.placeOf(tab.hostId!, path);
+    // A file's tab is named for its host: the file says more.
+    return place == null
+        ? [path == null ? tab.label : RemotePath.basename(path)]
+        : [place.workspace, place.project];
+  }
 
   /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
   void _show(SidebarMode mode) {
@@ -238,52 +258,220 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   bool _palette() {
     if (!_beside) return false;
-    showPalette(context, [
-      for (final tab in shellTabs(widget.sessions))
-        (label: tab.label, detail: 'tab', icon: tab.icon, run: tab.select),
-      for (final host in _hosts ?? const <HostProfile>[])
-        (
-          label: host.displayName,
-          detail: '${host.username}@${host.host}',
-          icon: Icons.dns_outlined,
-          run: () => widget.onOpenHost(host.id),
-        ),
-      (
-        label: 'Hosts',
-        detail: 'dashboard',
-        icon: Icons.home_outlined,
-        run: () => widget.sessions.select(null),
-      ),
-      for (final mode in SidebarMode.values)
-        (
-          label: '${mode.label} mode',
-          detail: 'sidebar',
-          icon: mode.icon,
-          run: () => _show(mode),
-        ),
-      for (final profile in profileStore.profiles)
-        if (profile.id != profileStore.activeId)
-          (
-            label: profile.name,
-            detail: 'profile',
-            icon: Icons.person_outline,
-            run: () => profileStore.select(profile.id),
-          ),
-      (label: 'Add host', detail: '', icon: Icons.add, run: _addHost),
-      (
-        label: 'New profile',
-        detail: '',
-        icon: Icons.person_add_outlined,
-        run: () => newProfile(context),
-      ),
-      (
-        label: 'Settings',
-        detail: '',
-        icon: Icons.settings_outlined,
-        run: _settings,
-      ),
-    ]);
+    // Asked again before it is up, it is still the one palette.
+    if (!_paletteOpen) unawaited(_openPalette());
     return true;
+  }
+
+  Future<void> _openPalette() async {
+    setState(() => _paletteOpen = true);
+    final databases = [
+      for (final db in await loadDatabases())
+        if (profileStore.shows(db.profileId)) db,
+    ];
+    if (!mounted) return;
+    final files = (_bodies[SidebarMode.files]! as FilesModeBody).current;
+    await showPalette(
+      context,
+      groups: (typed) => _paletteGroups(databases, files, typed),
+      changes: Listenable.merge([widget.sessions, widget.home, files]),
+      // Names are read only from a host already connected, and only once
+      // something is asked for by name.
+      onType: () {
+        if (widget.home.connected) unawaited(files?.readNames());
+      },
+    );
+    if (mounted) setState(() => _paletteOpen = false);
+  }
+
+  List<PaletteGroup> _paletteGroups(
+    List<DbConnection> databases,
+    FilesModeController? files,
+    bool typed,
+  ) {
+    final home = widget.home;
+    final host = (_hosts?.isEmpty ?? true) ? null : home.host;
+    final ws = host == null ? null : home.workspace;
+    final tabs = shellTabs(widget.sessions);
+    final open = {for (final tab in tabs) tab.path};
+    final hosts = {for (final h in _hosts ?? const <HostProfile>[]) h.id: h};
+    final chord = defaultTargetPlatform == TargetPlatform.macOS
+        ? '⌘,'
+        : 'Ctrl+,';
+    return [
+      (
+        title: 'Agents',
+        entries: [
+          if (ws != null)
+            for (final p in home.projects)
+              for (final t in p.tabs)
+                (
+                  label: t.name,
+                  detail: [
+                    if (home.connected) home.statusOf(t).label,
+                    ws.name,
+                    p.name,
+                  ].join(' · '),
+                  icon: Icons.auto_awesome,
+                  run: () {
+                    home.openProject(p.id);
+                    widget.onOpenAgent(
+                      host!,
+                      AgentFocus(workspace: ws.id, project: p.id, tab: t.id),
+                    );
+                  },
+                ),
+        ],
+      ),
+      (title: 'Files', entries: _paletteFiles(tabs, open, host, files, typed)),
+      (
+        title: 'Projects',
+        entries: [
+          if (ws != null)
+            for (final p in home.projects)
+              (
+                label: p.name,
+                detail: '${ws.name} · ${host!.displayName}',
+                icon: Icons.folder_outlined,
+                run: () {
+                  home.openProject(p.id);
+                  _show(SidebarMode.home);
+                },
+              ),
+        ],
+      ),
+      (
+        title: 'Hosts',
+        entries: [
+          for (final h in hosts.values)
+            (
+              label: h.displayName,
+              detail: '${h.username}@${h.host}',
+              icon: Icons.dns_outlined,
+              run: () => widget.onOpenHost(h.id),
+            ),
+        ],
+      ),
+      (
+        title: 'Database',
+        entries: [
+          for (final db in databases)
+            if (hosts[db.hostId] case final h?)
+              (
+                label: db.displayName(h),
+                detail: h.displayName,
+                icon: Icons.storage,
+                run: () => widget.sessions.openDb(db, db.displayName(h)),
+              ),
+        ],
+      ),
+      (
+        title: 'Tabs',
+        entries: [
+          for (final tab in tabs)
+            if (tab.path == null && !tab.database && !tab.settings)
+              (
+                label: tab.label,
+                detail: 'open',
+                icon: tab.icon,
+                run: tab.select,
+              ),
+        ],
+      ),
+      (
+        title: 'Commands',
+        entries: [
+          if (ws != null && home.project != null)
+            (
+              label: 'New agent',
+              detail: home.project!.name,
+              icon: Icons.add,
+              run: () => widget.onOpenAgent(
+                host!,
+                AgentFocus(
+                  workspace: ws.id,
+                  project: home.project!.id,
+                  newAgent: true,
+                ),
+              ),
+            ),
+          (
+            label: 'Open Settings',
+            detail: chord,
+            icon: Icons.settings_outlined,
+            run: _settings,
+          ),
+          // The rest wait to be typed for.
+          if (typed) ...[
+            (label: 'Add host', detail: '', icon: Icons.add, run: _addHost),
+            (
+              label: 'New profile',
+              detail: '',
+              icon: Icons.person_add_outlined,
+              run: () => newProfile(context),
+            ),
+            (
+              label: 'Hosts',
+              detail: 'dashboard',
+              icon: Icons.home_outlined,
+              run: () => widget.sessions.select(null),
+            ),
+            for (final mode in SidebarMode.values)
+              (
+                label: '${mode.label} mode',
+                detail: 'sidebar',
+                icon: mode.icon,
+                run: () => _show(mode),
+              ),
+            for (final profile in profileStore.profiles)
+              if (profile.id != profileStore.activeId)
+                (
+                  label: 'Switch to ${profile.name}',
+                  detail: 'profile',
+                  icon: Icons.person_outline,
+                  run: () => profileStore.select(profile.id),
+                ),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  /// The files open in a tab, then every file of the workspace by name, those
+  /// only once something is typed.
+  Iterable<PaletteEntry> _paletteFiles(
+    List<ShellTab> tabs,
+    Set<String?> open,
+    HostProfile? host,
+    FilesModeController? files,
+    bool typed,
+  ) sync* {
+    for (final tab in tabs) {
+      final path = tab.path;
+      if (path == null) continue;
+      final place = widget.home.placeOf(tab.hostId!, path);
+      yield (
+        label: RemotePath.basename(path),
+        detail: place == null ? 'recent' : 'recent · ${place.project}',
+        icon: tab.icon,
+        run: tab.select,
+      );
+    }
+    if (host == null || files == null || !typed) return;
+    for (final file in files.names()) {
+      if (open.contains(file.path)) continue;
+      yield (
+        label: RemotePath.basename(file.path),
+        detail: file.folder.isEmpty
+            ? file.project.name
+            : '${file.project.name} · ${file.folder}',
+        icon: Icons.insert_drive_file_outlined,
+        run: () {
+          widget.home.openProject(file.project.id);
+          widget.onOpenFile(host, file.path);
+        },
+      );
+    }
   }
 
   Future<void> _addHost() => Navigator.of(context).push<void>(
@@ -301,10 +489,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     notifyKeys: widget.sessions.notifyKeys,
   );
 
-  Future<void> _update() async {
+  /// The download icon: what there is to update to, by the icon; with
+  /// nothing known of yet, a check.
+  Future<void> _update(BuildContext icon) async {
     final update = updateAvailable.value;
     if (update == null) return checkForUpdates(context);
-    await showUpdate(context, update);
+    final box = icon.findRenderObject()! as RenderBox;
+    await showUpdatePopover(
+      context,
+      update,
+      at: box.localToGlobal(Offset.zero),
+    );
   }
 
   @override
@@ -415,13 +610,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     valueListenable: updateAvailable,
     builder: (context, update, _) => Stack(
       children: [
-        _spot(
-          context,
-          icon: Icons.file_download_outlined,
-          tooltip: update == null
-              ? 'Check for updates'
-              : 'Update ${update.version}',
-          onPressed: _update,
+        Builder(
+          builder: (icon) => _spot(
+            context,
+            icon: Icons.file_download_outlined,
+            tooltip: update == null
+                ? 'Check for updates'
+                : 'Update ${update.version}',
+            onPressed: () => _update(icon),
+          ),
         ),
         if (update != null)
           Positioned(
@@ -433,7 +630,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
-                  color: TermulThemeData.of(context).palette.accent,
+                  color: TermulThemeData.of(context).palette.red,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -490,17 +687,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
             child: ListenableBuilder(
-              listenable: Listenable.merge([widget.sessions, profileStore]),
+              listenable: Listenable.merge([
+                widget.sessions,
+                profileStore,
+                widget.home,
+              ]),
               builder: (context, _) => Breadcrumb(
                 colour: profileStore.active.colour,
-                crumbs: [
-                  profileStore.active.name,
-                  shellTabs(widget.sessions)
-                          .where((tab) => tab.active && !tab.terminal)
-                          .firstOrNull
-                          ?.label ??
-                      'Hosts',
-                ],
+                crumbs: [profileStore.active.name, ..._where()],
+                focused: _paletteOpen,
                 onTap: _palette,
               ),
             ),
@@ -549,7 +744,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                           listenable: widget.home,
                           builder: (context, _) => ProfileDots(
                             onDelete: widget.onDeleteProfile,
-                            hostCount: _hostCount,
                             waiting: widget.home.waiting,
                           ),
                         ),
@@ -609,7 +803,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                           builder: (context, _) => ProfileDots(
                             vertical: true,
                             onDelete: widget.onDeleteProfile,
-                            hostCount: _hostCount,
                             waiting: widget.home.waiting,
                           ),
                         ),
@@ -636,7 +829,11 @@ class Breadcrumb extends StatelessWidget {
     required this.colour,
     required this.crumbs,
     required this.onTap,
+    this.focused = false,
   });
+
+  /// Its palette is open: the field wears a focus ring.
+  final bool focused;
 
   final ProfileColour colour;
   final List<String> crumbs;
@@ -669,7 +866,12 @@ class Breadcrumb extends StatelessWidget {
       excludeSemantics: true,
       child: Material(
         color: p.surface.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: focused
+              ? BorderSide(color: p.accent, width: 1.5)
+              : BorderSide.none,
+        ),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(8),

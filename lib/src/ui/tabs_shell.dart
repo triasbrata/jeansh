@@ -1535,6 +1535,14 @@ typedef ShellTab = ({
 
   /// A shell: listed under its project or on Hosts, not under Open tabs.
   bool terminal,
+
+  /// Whether it is a saved database's, or the app's own Settings.
+  bool database,
+  bool settings,
+
+  /// The host of a file's tab, and the file.
+  String? hostId,
+  String? path,
   VoidCallback select,
 });
 
@@ -1568,6 +1576,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
             sessions.activePath == tab.path &&
             sessions.activeWeb == tab.web,
         terminal: tab.kind == TabKind.terminal,
+        database: false,
+        settings: false,
+        hostId: tab.session.host.id,
+        path: tab.kind == TabKind.file ? tab.path : null,
         select: () => sessions.select(
           tab.session.id,
           kind: tab.kind,
@@ -1582,6 +1594,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         icon: _dbIcon(tab),
         active: sessions.activeDb == tab,
         terminal: false,
+        database: true,
+        settings: false,
+        hostId: null,
+        path: null,
         select: () => sessions.select(null, db: tab),
       ),
     for (final page in sessions.appPages)
@@ -1591,6 +1607,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         icon: _pageIcon(page),
         active: sessions.activePage == page,
         terminal: false,
+        database: false,
+        settings: page == AppPage.settings,
+        hostId: null,
+        path: null,
         select: () => sessions.showPage(page, select: true),
       ),
   };

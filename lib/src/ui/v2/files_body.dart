@@ -173,13 +173,19 @@ class FilesModeBody extends SidebarModeBody {
     },
   );
 
-  @override
-  bool search() {
+  /// The controller of the host and workspace showing, where there is one.
+  FilesModeController? get current {
     final host = noHosts() ? null : store.host;
     final workspace = store.workspace;
-    if (host == null || workspace == null) return false;
-    _of(host, workspace).controller.searchContent();
-    return true;
+    if (host == null || workspace == null) return null;
+    return _of(host, workspace).controller;
+  }
+
+  @override
+  bool search() {
+    final files = current;
+    files?.searchContent();
+    return files != null;
   }
 
   @override

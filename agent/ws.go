@@ -26,7 +26,7 @@ const (
 
 func cmdWS(args []string) int {
 	if len(args) == 0 {
-		return fail(exitUsage, "ws: list | get ID | put ID | delete ID")
+		return fail(exitUsage, "ws: list | get ID | put ID | delete ID | pref ID CHANGE PROJECT")
 	}
 	sub, rest := args[0], args[1:]
 	if sub == "list" {
@@ -39,8 +39,11 @@ func cmdWS(args []string) int {
 		return fail(exitUsage, "ws %s: missing id", sub)
 	}
 	id := rest[0]
-	if err := fs.Parse(rest[1:]); err != nil {
-		return fail(exitUsage, "ws %s: %v", sub, err)
+	// pref's own words follow the id; the others take flags there
+	if sub != "pref" {
+		if err := fs.Parse(rest[1:]); err != nil {
+			return fail(exitUsage, "ws %s: %v", sub, err)
+		}
 	}
 	if !validID(id) {
 		return fail(exitUsage, "ws %s: id must match [a-z0-9-]{1,64}", sub)
@@ -52,6 +55,8 @@ func cmdWS(args []string) int {
 		}
 	})
 	switch sub {
+	case "pref":
+		return wsPref(id, rest[1:])
 	case "get":
 		b, err := readFileRetry(wsPath(id))
 		if err != nil {
@@ -93,7 +98,7 @@ func wsList() int {
 		}
 		docs = append(docs, json.RawMessage(out))
 	}
-	return printJSON(map[string]any{"workspaces": docs})
+	return printJSON(map[string]any{"workspaces": docs, "prefs": readPrefs()})
 }
 
 type wsTab struct {
@@ -347,9 +352,12 @@ func wsDelete(id string) int {
 		return printJSON(map[string]any{"deleted": false})
 	}
 	defer lk.Close()
-	err = os.Remove(wsPath(id))
-	if err != nil && !os.IsNotExist(err) {
+	removed := os.Remove(wsPath(id))
+	if removed != nil && !os.IsNotExist(removed) {
+		return fail(1, "ws delete: %v", removed)
+	}
+	if err := forgetPrefs(id); err != nil {
 		return fail(1, "ws delete: %v", err)
 	}
-	return printJSON(map[string]any{"deleted": err == nil})
+	return printJSON(map[string]any{"deleted": removed == nil})
 }
