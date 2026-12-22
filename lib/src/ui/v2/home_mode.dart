@@ -77,8 +77,11 @@ class HomeMode extends StatelessWidget {
           label: 'Hosts',
           icon: Icons.dns_outlined,
           logName: 'Hosts',
-          // A plain shell on a host is under Hosts too.
-          selected: all.every((tab) => !tab.active || tab.terminal),
+          // A plain shell on a host is under Hosts too, where it has no line
+          // of its own.
+          selected: all.every(
+            (tab) => !tab.active || (tab.terminal && !listShells),
+          ),
           onTap: () => sessions.select(null),
         ),
         if (host != null) ..._workspace(context, host),
