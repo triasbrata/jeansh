@@ -941,6 +941,9 @@ class _TabsShellState extends State<TabsShell> {
 
   Future<void> _closeStep() async {
     final id = _activeTabId();
+    // A narrow window's mode screen is over the tabs: the one under it is not
+    // closed unseen.
+    if (id != null && !Visibility.of(context)) return;
     if (id == null) {
       // Home is a place to be, not a thing to close: with tabs still open
       // the chord brings back the one shown last, and the window goes only

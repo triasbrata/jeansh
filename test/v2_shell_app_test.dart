@@ -1205,6 +1205,28 @@ void main() {
       expect(_sessions(tester).sessions, isEmpty);
     }, variant: desk);
 
+    testWidgets('the close chord leaves a tab under a narrow window\'s mode '
+        'screen open', (tester) async {
+      await _start(tester, _Shell());
+      await _openTerminal(tester);
+      final session = _sessions(tester).sessions.single;
+      tester.view.physicalSize = const Size(700, 800);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+      expect(find.byType(TerminalView), findsNothing);
+
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
+      expect(_sessions(tester).sessions.single, same(session));
+
+      _sessions(tester).select(null);
+      await _settle(tester);
+      _sessions(tester).select(session.id);
+      await _settle(tester);
+      expect(find.byType(TerminalView), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
+      expect(_sessions(tester).sessions, isEmpty);
+    }, variant: desk);
+
     testWidgets('with a page over the tabs, and in a narrow window, it is a '
         'page as before', (tester) async {
       await _start(tester, _Shell());
