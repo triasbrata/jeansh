@@ -713,8 +713,10 @@ class _TabsShellState extends State<TabsShell> {
 
   /// [strip] at the side's width, with a handle on its inner edge that
   /// drags the width, kept with the window's tabs.
-  Widget _sideStrip(Widget strip, TabPosition side) => _SideStrip(
+  Widget _sideStrip(Widget strip, TabPosition side, double room) => _SideStrip(
     width: widget.sessions.sideWidth,
+    // The column gives up width before the page beside it goes under 240.
+    max: math.max(56, math.min(480, room - 240)),
     right: side == TabPosition.right,
     onResized: widget.sessions.setSideWidth,
     child: strip,
@@ -1363,10 +1365,12 @@ class _TabsShellState extends State<TabsShell> {
           valueListenable: tabPosition,
           builder: (context, position, _) => LayoutBuilder(
             builder: (context, box) {
-              // A phone-width window keeps the tabs on top.
+              // A phone-width window keeps the tabs on top. The window, not
+              // what a sidebar leaves of it.
               final side =
                   position == TabPosition.top ||
-                      box.maxWidth < TabPositionSetting.narrowBelow
+                      MediaQuery.sizeOf(context).width <
+                          TabPositionSetting.narrowBelow
                   ? null
                   : position;
               if (side == null) {
@@ -1388,10 +1392,10 @@ class _TabsShellState extends State<TabsShell> {
                     child: Row(
                       children: [
                         if (side == TabPosition.left)
-                          _sideStrip(strip(side), side),
+                          _sideStrip(strip(side), side, box.maxWidth),
                         Expanded(child: content),
                         if (side == TabPosition.right)
-                          _sideStrip(strip(side), side),
+                          _sideStrip(strip(side), side, box.maxWidth),
                       ],
                     ),
                   ),
@@ -3706,12 +3710,14 @@ class _BugButtonState extends State<_BugButton> {
 class _SideStrip extends StatefulWidget {
   const _SideStrip({
     required this.width,
+    required this.max,
     required this.right,
     required this.onResized,
     required this.child,
   });
 
   final double width;
+  final double max;
   final bool right;
   final ValueChanged<double> onResized;
   final Widget child;
@@ -3731,10 +3737,11 @@ class _SideStripState extends State<_SideStrip> {
     _from = null;
     if (!held) return;
     setState(() => _dragging = null);
-    if (w != null && w != widget.width) widget.onResized(w);
+    // Not moved: a width the window holds down stays as it was set.
+    if (w != null && w != _startWidth) widget.onResized(w);
   }
 
-  static double _clamp(double w) => w.clamp(56.0, 480.0);
+  double _clamp(double w) => w.clamp(56.0, widget.max);
 
   @override
   Widget build(BuildContext context) {
@@ -3755,8 +3762,8 @@ class _SideStripState extends State<_SideStrip> {
             return;
           }
           _from = e.position.dx;
-          _startWidth = widget.width;
-          setState(() => _dragging = _clamp(_startWidth));
+          _startWidth = _clamp(widget.width);
+          setState(() => _dragging = _startWidth);
         },
         onPointerMove: (e) {
           final from = _from;
