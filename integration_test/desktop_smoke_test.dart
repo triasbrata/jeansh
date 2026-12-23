@@ -68,6 +68,7 @@ import 'package:sshbox/src/ui/key_bar.dart'
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart' show normaliseMac;
+import 'package:sshbox/src/ui/chat_ask_card.dart';
 import 'package:sshbox/src/ui/chat_page.dart'
     show ChatPage, ContextGauge, FolderPicker;
 import 'package:sshbox/src/files/transfers.dart'
@@ -5190,6 +5191,62 @@ touch '${done.path}'
         await adeSh('grep -c . $adeState/responses.log'),
         '1',
         reason: 'exactly one answer reached claude',
+      );
+    },
+  );
+
+  _test(
+    "agent mode: the question card's Other box takes several lines: a real "
+    'Enter is a new line, a paste keeps its lines, and Ctrl+Enter sends them',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'QUESTION');
+      final field = find.descendant(
+        of: find.byType(ChatAskCard),
+        matching: find.byType(TextField),
+      );
+      await _until(
+        tester,
+        () => field.hitTestable().evaluate().isNotEmpty,
+        'the question card',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(field);
+      await tester.pump(const Duration(milliseconds: 300));
+      String typed() => tester.widget<TextField>(field).controller!.text;
+      Future<void> has(String text) => _until(
+        tester,
+        () => typed() == text,
+        'the box to hold ${jsonEncode(text)}, not ${jsonEncode(typed())}',
+      );
+
+      await _xType(tester, 'first', enter: false);
+      await has('first');
+      await _xdo(['key', 'Return']);
+      await has('first\n');
+      await _xType(tester, 'second', enter: false);
+      await has('first\nsecond');
+      await _xdo(['key', 'shift+Return']);
+      await has('first\nsecond\n');
+      final put = await Process.run('sh', [
+        '-c',
+        r'printf %s "$1" | xclip -selection clipboard -i >/dev/null 2>&1',
+        'sh',
+        'third\nfourth',
+      ]);
+      expect(put.exitCode, 0);
+      await _xdo(['key', 'ctrl+v']);
+      const answer = 'first\nsecond\nthird\nfourth';
+      await has(answer);
+      expect(await adeSh('cat $adeState/responses.log 2>/dev/null; true'), '');
+
+      await _xdo(['key', 'ctrl+Return']);
+      await adeAnswer(tester, 'answered');
+      final sent = jsonDecode(await adeSh('cat $adeState/responses.log')) as Map;
+      expect(
+        ((sent['response'] as Map)['response'] as Map)['updatedInput'],
+        containsPair('answers', {'What should change?': answer}),
       );
     },
   );
