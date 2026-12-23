@@ -1,6 +1,7 @@
 // ignore_for_file: sort_child_properties_last
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -63,6 +64,9 @@ class AgentRightPanel extends StatefulWidget {
     this.git,
     this.request,
     this.fullPage = false,
+    this.folded = false,
+    this.onUnfold,
+    this.room = double.infinity,
   });
 
   final FileBrowser browser;
@@ -82,6 +86,15 @@ class AgentRightPanel extends StatefulWidget {
 
   /// Fills a page of its own, as on a phone: no rail, no resizing.
   final bool fullPage;
+
+  /// The window has no room for the panel beside the conversation: it is its
+  /// rail whatever the saved state, which stays as it was, and a press on it
+  /// goes to [onUnfold] to show the panel some other way.
+  final bool folded;
+  final VoidCallback? onUnfold;
+
+  /// What the window can spare a peek that widens the panel.
+  final double room;
 
   @override
   State<AgentRightPanel> createState() => _AgentRightPanelState();
@@ -240,7 +253,8 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final state = agentLayout.panel;
-    if (!widget.fullPage && state == AgentPanelState.minimized) {
+    if (!widget.fullPage &&
+        (widget.folded || state == AgentPanelState.minimized)) {
       return _rail(p);
     }
     final peeking = _peek != null;
@@ -250,7 +264,10 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         : state == AgentPanelState.expanded
         ? screen * 0.5
         : peeking
-        ? agentLayout.panelWidth.clamp(520.0, screen * 0.5)
+        ? math.max(
+            agentLayout.panelWidth,
+            math.min(520.0, math.min(screen * 0.5, widget.room)),
+          )
         : agentLayout.panelWidth;
     final body = Container(
       decoration: BoxDecoration(
@@ -297,6 +314,11 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   // ---- rail -----------------------------------------------------------------
+
+  void _unfold() {
+    if (widget.folded) return widget.onUnfold?.call();
+    unawaited(agentLayout.setPanel(AgentPanelState.normal));
+  }
 
   Widget _rail(TermulPalette p) {
     final git = widget.git;
@@ -359,7 +381,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
             widget.changed.length,
             () {
               unawaited(agentLayout.setFileCollapsed(false));
-              unawaited(agentLayout.setPanel(AgentPanelState.normal));
+              _unfold();
             },
           ),
           if (git?.isRepo == true)
@@ -370,7 +392,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               git!.status!.files.length,
               () {
                 unawaited(agentLayout.setGitCollapsed(false));
-                unawaited(agentLayout.setPanel(AgentPanelState.normal));
+                _unfold();
               },
             ),
         ],

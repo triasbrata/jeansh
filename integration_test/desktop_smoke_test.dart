@@ -26,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
+        AppBar,
         DropdownButton,
         IconButton,
         Icons,
@@ -7844,8 +7845,11 @@ touch '${done.path}'
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
-      expect(find.textContaining('flowchart TD'), findsNothing,
-          reason: 'drawn, not shown as text');
+      expect(
+        find.textContaining('flowchart TD'),
+        findsNothing,
+        reason: 'drawn, not shown as text',
+      );
       await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
       await adeWait(
         tester,
@@ -8029,6 +8033,50 @@ touch '${done.path}'
       );
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
       expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
+    },
+  );
+
+  _test(
+    'agent mode: in a narrow window the side panel folds to its rail and '
+    'opens as a page',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      tester.view.physicalSize = const Size(650, 720);
+      final rail = find.byKey(const ValueKey('agent-panel-rail'));
+      await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
+      await tester.pump(const Duration(milliseconds: 600));
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final field = tester.getRect(box);
+      debugPrint('shell at 650 px: field $field');
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('rail-file')));
+      final page = find.widgetWithText(AppBar, 'Files');
+      await _until(tester, () => page.evaluate().isNotEmpty, 'the Files page');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pageBack();
+      await _until(tester, () => page.evaluate().isEmpty, 'the window again');
+      // The top bar's actions, on it or in its menu.
+      final more = find.byKey(const ValueKey('agent-header-more'));
+      debugPrint('shell at 650 px: menu ${more.evaluate().isNotEmpty}');
+      if (more.evaluate().isNotEmpty) {
+        await tester.tap(more);
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('Wake sleeping agents…'), findsOneWidget);
+        expect(find.text('SSH terminal'), findsOneWidget);
+        await _escape(tester);
+      } else {
+        for (final key in ['agent-wake-hooks', 'agent-ssh-terminal']) {
+          expect(
+            find.byKey(ValueKey(key)).hitTestable(),
+            findsOneWidget,
+            reason: key,
+          );
+        }
+      }
     },
   );
 
@@ -8645,9 +8693,8 @@ touch '${done.path}'
       await _paste(tester);
       await _until(
         tester,
-        () => RegExp(
-          r'/tmp/\S*pasted-\d{8}-\d{6}',
-        ).hasMatch(_text(view).join()),
+        () =>
+            RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(_text(view).join()),
         'the pasted picture\'s path at the prompt',
         timeout: const Duration(seconds: 40),
       );
@@ -8728,10 +8775,7 @@ touch '${done.path}'
         ];
       }
 
-      Future<void> until(
-        List<int> want,
-        String what,
-      ) async {
+      Future<void> until(List<int> want, String what) async {
         var got = await panes();
         for (var i = 0; i < 40 && got.join() != want.join(); i++) {
           await tester.pump(const Duration(milliseconds: 500));
@@ -8776,10 +8820,7 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 500));
         await tester.tap(find.byTooltip('Close pane').last);
         await tester.pumpAndSettle();
-        await until(
-          left == 2 ? [2, 1, 2] : [1, 1, 1],
-          'a pane\'s × closes it',
-        );
+        await until(left == 2 ? [2, 1, 2] : [1, 1, 1], 'a pane\'s × closes it');
       }
     },
   );
@@ -13972,9 +14013,8 @@ touch '${done.path}'
         expect(fill.width, closeTo(track.width * fraction, 1), reason: '$n');
         expect(fill.height, 4, reason: '$n');
       }
-      Future<void> pointer(Offset at) => _realPointer(
-        () => _osMouse(tester, ['move ${at.dx} ${at.dy}']),
-      );
+      Future<void> pointer(Offset at) =>
+          _realPointer(() => _osMouse(tester, ['move ${at.dx} ${at.dy}']));
       await pointer(tester.getCenter(bars.at(1)));
       await _until(
         tester,
