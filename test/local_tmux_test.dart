@@ -629,7 +629,6 @@ void main() {
     );
     await _settle(tester);
     await tester.pump(const Duration(seconds: 10));
-    expect(appLog.current, contains('tmux: not used, plain shell: tmux'));
 
     // Relaunched, tmux working now and holding no session of that name.
     final machine = _Machine(tmuxThere: false);
@@ -639,6 +638,7 @@ void main() {
     expect(find.textContaining('has ended'), findsNothing);
     expect(machine.checked, isEmpty);
     expect(machine.attached, hasLength(1));
+    expect(appLog.current, contains('tmux: not used, plain shell: tmux'));
     await tester.pump(const Duration(seconds: 10));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
