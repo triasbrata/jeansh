@@ -241,11 +241,17 @@ func TestRealClaudeSettings(t *testing.T) {
 
 // TestRealClaudeJobs: the genuine Claude Code runs background commands under
 // the shell prefix; the agent sleeps with them running, wakes when one ends,
-// is told once, knows the other still runs and starts neither again.
+// is told once, knows the other still runs and starts neither again. Then the
+// same with claude's sandbox on and claude killed rather than put to sleep.
 func TestRealClaudeJobs(t *testing.T) {
 	if os.Getenv("JEANSH_AGENT_REAL") != "1" {
 		t.Skip("set JEANSH_AGENT_REAL=1 to run against the real claude")
 	}
+	t.Run("sleep", func(t *testing.T) { realJobs(t, false) })
+	t.Run("sandbox, claude killed", func(t *testing.T) { realJobs(t, true) })
+}
+
+func realJobs(t *testing.T, sandboxAndKill bool) {
 	realHome, _ := os.UserHomeDir()
 	cwd, err := os.MkdirTemp("", "jar")
 	if err != nil {
@@ -253,6 +259,11 @@ func TestRealClaudeJobs(t *testing.T) {
 	}
 	cwd, _ = filepath.EvalSymlinks(cwd)
 	mangled := strings.NewReplacer("/", "-", ".", "-", "_", "-").Replace(cwd)
+	if sandboxAndKill {
+		os.MkdirAll(filepath.Join(cwd, ".claude"), 0o700)
+		os.WriteFile(filepath.Join(cwd, ".claude", "settings.json"),
+			[]byte(`{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}`), 0o600)
+	}
 	// The two files an agent writes in the data folder name this test's
 	// binary: what the host's own agent had there is put back.
 	for _, n := range []string{"claude-hooks.json", shellFile} {
@@ -311,6 +322,25 @@ func TestRealClaudeJobs(t *testing.T) {
 				"response": map[string]any{"behavior": "allow", "updatedInput": req["input"]}}})
 		}
 	}
+	// A folder claude's sandbox does not let a command write to.
+	outside, err := os.MkdirTemp("/tmp", "jeansh-outside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outside) })
+	// The foreground goes through the prefix too: the folder a command moved
+	// to is kept for the next, and the exit code reaches claude.
+	a.user("Make two separate Bash calls in the foreground: first `mkdir -p sub && cd sub`, then `pwd; touch " + outside + "/probe; exit 7`. " +
+		"Then reply with the second call's output and exit code.")
+	fg := a.mustWait("foreground result", func(e env) bool { allow(); return e.typ() == "result" })
+	if text := fmt.Sprint(fg.Ev["result"]); !strings.Contains(text, filepath.Join(cwd, "sub")) || !strings.Contains(text, "7") {
+		t.Errorf("foreground: %s", text)
+	}
+	// The supervisor's command is inside the sandbox, or the run proves
+	// nothing about it.
+	if _, err := os.Stat(filepath.Join(outside, "probe")); (err == nil) == sandboxAndKill {
+		t.Errorf("sandbox %v, the file outside was written: %v", sandboxAndKill, err == nil)
+	}
 	a.user("Make two Bash calls, each with run_in_background set to true: `sleep 30; echo jeansh-short-done` " +
 		"and `sleep 300; echo jeansh-long-done`. Then reply with only the word STARTED.")
 	jobs := func() []map[string]any {
@@ -320,7 +350,7 @@ func TestRealClaudeJobs(t *testing.T) {
 		return l.Jobs
 	}
 	waitFor(t, "two jobs", 90*time.Second, func() bool { allow(); return len(jobs()) == 2 })
-	a.mustWait("first result", func(e env) bool { return e.typ() == "result" })
+	a.mustWait("first result", func(e env) bool { return e.typ() == "result" && e.Seq > fg.Seq })
 	var short, long map[string]any
 	for _, j := range jobs() {
 		t.Logf("job %v: %v (%v) log %v", j["id"], j["command"], j["state"], j["log"])
@@ -334,12 +364,28 @@ func TestRealClaudeJobs(t *testing.T) {
 		t.Fatal("not the two commands")
 	}
 	longPid := int(long["pid"].(float64))
-	if out, code := r.run(nil, "sleep", "--ws", ws, "--tab", tab); code != 0 {
-		t.Fatalf("sleep with jobs running: %s", out)
-	}
-	a.mustWait("sleeping", func(e env) bool { return e.typ() == "relay:sleeping" })
-	if syscall.Kill(longPid, 0) != nil {
-		t.Fatal("the job went with claude")
+	if sandboxAndKill {
+		m, _ := readMeta(filepath.Join(agentsRootFor(realHome), ws, tab))
+		sid := m.SessionID
+		syscall.Kill(m.ClaudePid, syscall.SIGKILL)
+		a.mustWait("claude gone", func(e env) bool { return e.typ() == "relay:exited" })
+		time.Sleep(5 * time.Second) // past the grace a lone shim gets
+		if syscall.Kill(longPid, 0) != nil {
+			t.Fatal("the job went with claude")
+		}
+		if out, code := r.run(nil, "start", "--ws", ws, "--tab", tab, "--cwd", cwd, "--model", "haiku",
+			"--resume", sid, "--", "--setting-sources", "project"); code != 0 {
+			t.Fatalf("resume: %s", out)
+		}
+		a = r.attachArgs([]string{"attach", "--ws", ws, "--tab", tab, "--label", "B"})
+	} else {
+		if out, code := r.run(nil, "sleep", "--ws", ws, "--tab", tab); code != 0 {
+			t.Fatalf("sleep with jobs running: %s", out)
+		}
+		a.mustWait("sleeping", func(e env) bool { return e.typ() == "relay:sleeping" })
+		if syscall.Kill(longPid, 0) != nil {
+			t.Fatal("the job went with claude")
+		}
 	}
 	var note string
 	waitFor(t, "told", 90*time.Second, func() bool {
@@ -356,7 +402,13 @@ func TestRealClaudeJobs(t *testing.T) {
 	if b, _ := os.ReadFile(short["log"].(string)); !strings.Contains(string(b), "jeansh-short-done") {
 		t.Errorf("log %q", b)
 	}
-	woke := a.mustWait("waking", func(e env) bool { return e.typ() == "relay:waking" })
+	wake := "relay:waking"
+	if sandboxAndKill {
+		wake = "relay:user" // resumed and awake already: only told
+	}
+	woke := a.mustWait("told in the log", func(e env) bool {
+		return e.typ() == wake && (wake != "relay:user" || e.Ev["by"] == "jeansh")
+	})
 	// Resuming, Claude Code closes its own "stopped" notices with an empty
 	// result that asked the model nothing; the wake is the turn that answers.
 	answeredTurn := func(e env) bool {
