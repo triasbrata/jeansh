@@ -1,12 +1,16 @@
 // ignore_for_file: sort_child_properties_last
 
 import 'dart:async';
+import 'dart:convert' show LineSplitter;
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_processes.dart';
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
@@ -38,6 +42,7 @@ import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
+import 'process_view.dart';
 import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
@@ -212,6 +217,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// Agents opened from a search: not started if they were not running.
   final Set<String> _noWake = {};
+
+  /// Ended processes closed with their ×, and what was last read of each
+  /// one's output, both by `ws/tab/id`.
+  final Set<String> _dismissed = {};
+  final Map<String, List<String>> _tails = {};
   String? _revealKey;
   String? _revealUuid;
   Timer? _poll;
@@ -1477,7 +1487,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   String _jobsNote(String wsId, Iterable<AgentTab> tabs) {
     var n = 0;
     for (final t in tabs) {
-      n += _ws.infoOf(wsId, t.id)?.jobs ?? 0;
+      n += _runningOf(wsId, t.id);
     }
     if (n == 0) return '';
     return n == 1
@@ -1688,7 +1698,78 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
     if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
-    return agentIdleNote(_ws.infoOf(wsId, tabId));
+    return agentIdleNote(
+      _ws.infoOf(wsId, tabId),
+      background: _runningOf(wsId, tabId),
+    );
+  }
+
+  /// What runs in the background for an agent: its shells, Monitors, jeansh
+  /// jobs and background sub-agents. What its conversation says, once it is
+  /// read to the end; until then what the host's listing counts.
+  int _runningOf(String wsId, String tabId) {
+    final chat = _chats['$wsId/$tabId'];
+    final info = _ws.infoOf(wsId, tabId);
+    if (chat == null || !chat.caughtUp) {
+      return math.max(info?.bg ?? 0, info?.jobs ?? 0);
+    }
+    return processesOf(chat).where((p) => p.running).length +
+        chat.runningHelpers.where((t) => !t.ownedBySubagent).length;
+  }
+
+  /// The processes of [sel]'s agent, for its project's terminal dock.
+  DockProcesses? _processes(
+    Workspace ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) {
+    if (sel == null) return null;
+    final key = '${ws.id}/${sel.tab.id}';
+    final chat = _chats[key];
+    if (chat == null) return null;
+    return DockProcesses(
+      agent: sel.tab.name,
+      list: [
+        for (final p in processesOf(chat))
+          if (!_dismissed.contains('$key/${p.id}')) p,
+      ],
+      cached: (id) => _tails['$key/$id'] ?? const [],
+      read: (p) async {
+        final List<String> lines;
+        if (p.job) {
+          try {
+            final out = await _ws.cli.jobTail(ws.id, sel.tab.id, p.id);
+            lines = [
+              for (final l in const LineSplitter().convert(out))
+                stripControls(l),
+            ];
+          } catch (_) {
+            return null;
+          }
+        } else {
+          if (!await chat.refreshTaskOutput(p.id)) return null;
+          lines = chat.backgroundTasks
+              .where((t) => t.taskId == p.id)
+              .expand((t) => t.tail)
+              .toList();
+        }
+        return _tails['$key/${p.id}'] = lines;
+      },
+      onStop: (p) => unawaited(_stopProcess(chat, ws.id, sel.tab.id, p)),
+      onDismiss: (p) => setState(() => _dismissed.add('$key/${p.id}')),
+    );
+  }
+
+  Future<void> _stopProcess(
+    AgentChat chat,
+    String wsId,
+    String tabId,
+    AgentProcess process,
+  ) async {
+    if (process.job) {
+      await _guard(() => _ws.cli.stopJob(wsId, tabId, process.id));
+    } else if (!chat.stopBackground(process.id)) {
+      showToast(context, 'Not stopped: no link to the agent just now.');
+    }
   }
 
   /// The agent whose name is being edited in place.
@@ -1846,15 +1927,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   Future<void> _removeTab(Workspace w, AgentTab t) async {
+    final running = _runningOf(w.id, t.id);
     final ok = await showTuiConfirmDialog(
       context,
       title: 'remove agent',
       message: 'Remove ${t.name}?',
-      detail:
-          'The agent is stopped and leaves the workspace on every device.'
-          '${_jobsNote(w.id, [t])}',
+      detail: running == 0
+          ? 'The agent is stopped and leaves the workspace on every device.'
+          : 'Its conversation leaves this list. $running running '
+                '${running == 1 ? 'job' : 'jobs'} will stop.',
       confirmLabel: 'Remove',
-      cancelLabel: 'Keep it',
+      cancelLabel: running == 0 ? 'Keep it' : 'Cancel',
     );
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
@@ -2606,6 +2689,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                                   )
                             : null,
                         openLink: _openTerminalLink,
+                        processes: e.key == current
+                            ? _processes(ws, sel)
+                            : null,
                         focus:
                             _focused?.workspace == e.value.ws.id &&
                                 _focused?.project == e.value.project.id
