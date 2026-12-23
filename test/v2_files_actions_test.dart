@@ -947,10 +947,7 @@ void main() {
       );
       // Full width, from the bottom, as tall as its rows.
       expect(tester.getSize(option('Open')), const Size(390, 48));
-      expect(
-        tester.getBottomLeft(option('Delete…')).dy,
-        closeTo(844 - 8, 1),
-      );
+      expect(tester.getBottomLeft(option('Delete…')).dy, closeTo(844 - 8, 1));
       await _tap(tester, option('Copy path'));
       expect(copied, ['$_root/notes.txt']);
       expect(find.byType(TuiSheetOption), findsNothing);

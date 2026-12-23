@@ -531,10 +531,7 @@ void main() {
       await _frames(tester);
       await _type(tester, 'lim');
 
-      expect(
-        fixture.host.commands.last,
-        contains("sh '$_auth/internal'"),
-      );
+      expect(fixture.host.commands.last, contains("sh '$_auth/internal'"));
       expect(_rowNamed('limiter.go'), findsOneWidget);
       expect(
         fixture.controller.names().map((file) => file.path),
@@ -566,8 +563,8 @@ void main() {
       await pathMenu(tester);
 
       final labels = [
-        for (final item in find.byWidgetPredicate((w) => w is PopupMenuItem)
-            .evaluate())
+        for (final item
+            in find.byWidgetPredicate((w) => w is PopupMenuItem).evaluate())
           tester
               .widgetList<Text>(
                 find.descendant(
