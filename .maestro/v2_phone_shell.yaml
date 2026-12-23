@@ -35,7 +35,7 @@ env:
       - assertNotVisible: '(?s).*${HOST_LABEL}.*\n.*'
       - tapOn: "Files mode"
       - extendedWaitUntil:
-          visible: "(?s)A workspace holds .*"
+          visible: "(?s)Create a workspace on .*"
           timeout: 10000
       - tapOn: "Database mode"
       - extendedWaitUntil:
@@ -45,7 +45,7 @@ env:
       # Git mode connects the host as it is first shown, and on a host with no
       # jeansh-agent that asks to install it.
       - extendedWaitUntil:
-          visible: "(?si)not now|A workspace holds .*|Could not read Git status"
+          visible: "(?si)not now|Create a workspace on .*|Could not read Git status"
           timeout: 30000
       - runFlow:
           when:
@@ -53,7 +53,7 @@ env:
           commands:
             - tapOn: "(?i)not now"
       - extendedWaitUntil:
-          visible: "(?s)(A workspace holds |Could not read Git status).*"
+          visible: "(?s)(Create a workspace on |Could not read Git status).*"
           timeout: 10000
       # The tab count is the way to the tabs, which Home lists.
       - tapOn: "Tabs, 0 open"
@@ -139,12 +139,19 @@ env:
       - tapOn: "Create a workspace"
       # The setup sheet: the host has the agent or not, and the host key may
       # be asked on the way.
-      - tapOn:
-          text: "Set up"
-          optional: true
-      - tapOn:
-          text: "Continue"
-          optional: true
+      - extendedWaitUntil:
+          visible: "(?s)Set up .*|No workspace on .*|Trust|Name your workspace"
+          timeout: 40000
+      - runFlow:
+          when:
+            visible: "(?s)Set up .* for Agent mode"
+          commands:
+            - tapOn: "Set up"
+      - runFlow:
+          when:
+            visible: "(?s)No workspace on .*"
+          commands:
+            - tapOn: "Continue"
       - extendedWaitUntil:
           visible: "(?s)Trust|Install jeansh-agent.*|Name your workspace"
           timeout: 40000
@@ -154,9 +161,11 @@ env:
       - extendedWaitUntil:
           visible: "(?s)Install jeansh-agent.*|Name your workspace"
           timeout: 40000
-      - tapOn:
-          text: "Install"
-          optional: true
+      - runFlow:
+          when:
+            visible: "(?s)Install jeansh-agent.*"
+          commands:
+            - tapOn: "Install"
       - extendedWaitUntil:
           visible: "Name your workspace"
           timeout: 90000

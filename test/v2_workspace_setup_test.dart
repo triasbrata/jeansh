@@ -525,4 +525,33 @@ void main() {
     expect(_text('Name your workspace'), findsOneWidget);
     expect(find.byType(BottomSheet), findsOneWidget);
   });
+
+  _test(
+    'on a short phone with the keyboard up the sheet scrolls and its buttons '
+    'can be reached',
+    (tester) async {
+      await _open(
+        tester,
+        wide: false,
+        how: _Install.none,
+        records: {'box': '1.2.3'},
+      );
+      await _tap(tester, _button('Continue'));
+      expect(_text('Name your workspace'), findsOneWidget);
+      // Nothing focuses the field by itself on a phone.
+      expect(
+        tester.widget<TuiField>(_field('Workspace name')).autofocus,
+        isFalse,
+      );
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await _settle(tester);
+      await _tap(tester, _button('Continue'));
+      expect(_text('Create your first project'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      await tester.ensureVisible(_button('Create project'));
+      expect(tester.getRect(_button('Create project')).bottom, lessThan(340));
+    },
+  );
 }

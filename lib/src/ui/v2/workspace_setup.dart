@@ -389,7 +389,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
       SetupPhase.project || SetupPhase.creating => _projectPhase(p, text),
     };
     final stepper = _stepper(p, text);
-    return Padding(
+    final card = Padding(
       padding: EdgeInsets.fromLTRB(
         widget.sheet ? 16 : 24,
         widget.sheet ? 8 : 22,
@@ -412,12 +412,20 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           ),
           if (stepper != null) ...[const SizedBox(height: 10), stepper],
           const SizedBox(height: 12),
-          Flexible(child: SingleChildScrollView(child: body)),
+          if (widget.sheet)
+            body
+          else
+            Flexible(child: SingleChildScrollView(child: body)),
           const SizedBox(height: 16),
           _buttons(actions),
         ],
       ),
     );
+    // A sheet scrolls as a whole, so with the keyboard up the buttons can
+    // still be reached.
+    return widget.sheet
+        ? Flexible(child: SingleChildScrollView(child: card))
+        : card;
   }
 
   Widget _buttons(List<TuiButton> actions) {
@@ -760,7 +768,8 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
         TuiField(
           label: 'Workspace name',
           controller: _name,
-          autofocus: true,
+          // A phone's keyboard would cover the sheet before it is read.
+          autofocus: !widget.sheet,
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) {
             if (_name.text.trim().isNotEmpty) unawaited(_toProject());
