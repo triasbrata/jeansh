@@ -117,7 +117,7 @@ Future<void> _until(
   }
 }
 
-Finder _label(String text) => find.byWidgetPredicate(
+Finder _label(String text) => byWidgetOutsideSidebar(
   (w) =>
       w is Text &&
       (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() ==

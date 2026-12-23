@@ -13301,7 +13301,11 @@ touch '${done.path}'
         await tester.tap(find.byTooltip('Back'));
         await _until(
           tester,
-          () => find.byTooltip('Known hosts').evaluate().isNotEmpty,
+          () =>
+              find.byTooltip('Known hosts').evaluate().isNotEmpty &&
+              // Home is findable under the page still going, whose buttons a
+              // next call would take for a page just opened.
+              find.byTooltip('Import known_hosts').evaluate().isEmpty,
           'Home again',
         );
         return said;
