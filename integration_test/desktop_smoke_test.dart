@@ -43,6 +43,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
+import 'package:sshbox/src/ui/agent/composer_row.dart' show ComposerRow;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart'
     show ChatNotice, ChatSaid, ClaudeChat;
@@ -4631,8 +4632,14 @@ touch '${done.path}'
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
     for (final key in prefs.getKeys().toList()) {
-      if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
+      // And the panel's: one a test left expanded narrows the conversation
+      // for every test after it.
+      if (key.startsWith('sshbox.agent.scroll.') ||
+          key.startsWith('sshbox.agent.panel.')) {
+        await prefs.remove(key);
+      }
     }
+    agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
@@ -4806,12 +4813,7 @@ touch '${done.path}'
     );
     final send = _label('Send').last;
     final row = find
-        .ancestor(
-          of: send,
-          matching: find.byWidgetPredicate(
-            (w) => w is Row && w.children.any((c) => c is Expanded),
-          ),
-        )
+        .ancestor(of: send, matching: find.byType(ComposerRow))
         .first;
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
