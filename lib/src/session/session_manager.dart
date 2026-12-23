@@ -2845,6 +2845,13 @@ class SessionManager extends ChangeNotifier {
     if (_activeWeb == web && !_landOnRecent()) select(id);
   }
 
+  /// What a files-only session was made for is done with it, and left no tab:
+  /// it goes. One with a tab, or with a shell, stays.
+  void closeIfTabless(int id) {
+    final session = _sessions[id];
+    if (session != null) _dropIfEmpty(session);
+  }
+
   /// A files-only session is closed with the last tab opened from it.
   bool _dropIfEmpty(LiveSession session) {
     if (!session.filesOnly || session._lastTab != null) return false;

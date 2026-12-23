@@ -1040,6 +1040,30 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
       await _settle(tester);
+      // The connection the file's tab is on stays.
+      expect(_sessions(tester).sessions, hasLength(1));
+
+      // One made only to serve the page goes with its notice.
+      _sessions(tester).close(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      actions(tester).openHtml(theirs, '/home/me/index.html');
+      // The connect sheet first, on the test's clock; then the site, on the
+      // real one.
+      for (var i = 0; i < 4; i++) {
+        await _settle(tester);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        );
+      }
+      await _settle(tester);
+      expect(find.textContaining('is shown in your browser'), findsOneWidget);
+      expect(_sessions(tester).sessions, hasLength(1));
+      await tester.tap(find.text('DONE'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 500)),
+      );
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
