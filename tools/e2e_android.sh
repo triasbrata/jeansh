@@ -5001,8 +5001,9 @@ v2_phone_git() {
     g init -q -b main 0-v2-repo
     g init -q --bare "$1"
     cd 0-v2-repo
-    # The job's XDG_CONFIG_HOME reaches this user's ssh session, and git's
-    # warnings about it would stand over the diff.
+    # The XDG_CONFIG_HOME of the job reaches the ssh session of this user, and
+    # the warnings of git about it would stand over the diff. No apostrophes
+    # here: this is inside single quotes.
     git config core.excludesFile /dev/null
     git config core.attributesFile /dev/null
     seq -s " " 1 80 >long.txt
