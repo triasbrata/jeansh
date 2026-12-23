@@ -1,23 +1,10 @@
-// How long a key takes in Markdown Rich text, measured where it is real: run
-// in profile on the desktop lane (e2e.yml) through flutter drive, which
-// `flutter test` cannot do:
-//
-//   flutter drive --profile -d linux \
-//     --driver=test_driver/integration_test.dart \
-//     --target=integration_test/rich_text_perf_test.dart
-//
-// A measure, never a gate: it prints `perf:` lines and passes unless the
-// typing itself went missing. The editor alone, with nothing else of the app,
-// so what is timed is the editor. The 200 KB file (#683) goes through the
-// file page too, which does its own work on every key, and once with
-// semantics off, as with no screen reader or accessibility service on:
-// testWidgets turns them on unless told not to.
+// Diagnostic only, never merged: where the raster time of a key goes in
+// Rich text on a 200 KB file (#683).
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
@@ -27,9 +14,6 @@ import 'package:sshbox/src/ui/termul/termul_theme.dart';
 
 import '../test/fake_file_browser.dart';
 
-/// A document of [sections] sections in a README's mix: headings, prose
-/// with marks and links, a list with a task, a fence and a table now and
-/// then.
 String _doc(int sections) => [
   for (var i = 0; i < sections; i++)
     '## Section $i\n'
@@ -44,7 +28,6 @@ String _doc(int sections) => [
         '${i % 7 == 0 ? '\n| a | b |\n|---|---|\n| $i | x |\n' : ''}',
 ].join('\n');
 
-/// The first of [_doc] to pass 200 KB, the size #683 measured.
 int _sections200k() {
   var sections = 1;
   while (_doc(sections).length < 200 * 1024) {
@@ -53,119 +36,179 @@ int _sections200k() {
   return sections;
 }
 
+String _f(num us) => (us / 1000).toStringAsFixed(1);
+
+/// Self time by event name, per thread of interest.
+void _print(String title, List<Map<String, dynamic>> events) {
+  final threads = <Object, String>{};
+  final marks = <(int, int, bool, Map<String, dynamic>)>[];
+  var seq = 0;
+  for (final e in events) {
+    final ph = e['ph'];
+    if (ph == 'M' && e['name'] == 'thread_name') {
+      threads[e['tid'] as Object] = (e['args'] as Map)['name'] as String;
+      continue;
+    }
+    final ts = e['ts'];
+    if (ts is! int) continue;
+    if (ph == 'B') marks.add((ts, seq++, true, e));
+    if (ph == 'E') marks.add((ts, seq++, false, e));
+    if (ph == 'X' && e['dur'] is int) {
+      marks.add((ts, seq++, true, e));
+      marks.add((ts + (e['dur'] as int), seq++, false, e));
+    }
+  }
+  marks.sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+  final stacks = <Object, List<(String, int, List<int>)>>{};
+  final self = <Object, Map<String, (int, int, int)>>{};
+  for (final (ts, _, begin, e) in marks) {
+    final tid = e['tid'] as Object;
+    final stack = stacks[tid] ??= [];
+    if (begin) {
+      stack.add((e['name'] as String, ts, [0]));
+      continue;
+    }
+    if (stack.isEmpty) continue;
+    final (name, start, child) = stack.removeLast();
+    final dur = ts - start;
+    if (stack.isNotEmpty) stack.last.$3[0] += dur;
+    final m = self[tid] ??= {};
+    final (s, t, n) = m[name] ?? (0, 0, 0);
+    m[name] = (s + dur - child[0], t + dur, n + 1);
+  }
+  for (final MapEntry(key: tid, value: m) in self.entries) {
+    final total = m.values.fold(0, (a, v) => a + v.$1);
+    if (total < 20000) continue;
+    final top = m.entries.toList()..sort((a, b) => b.value.$1 - a.value.$1);
+    debugPrint(
+      'diag: $title thread ${threads[tid] ?? tid}, self ${_f(total)} ms total',
+    );
+    for (final e in top.take(18)) {
+      debugPrint(
+        'diag:   ${_f(e.value.$1)} ms self, ${_f(e.value.$2)} ms incl, '
+        'x${e.value.$3} ${e.key}',
+      );
+    }
+  }
+}
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
-  int at(List<int> sorted, double q) =>
-      sorted.isEmpty ? -1 : sorted[((sorted.length - 1) * q).round()];
-
-  /// Types 40 letters into the middle of the Rich text on screen and prints
-  /// what a key cost; [doc] is what it opened with.
-  Future<void> measure(WidgetTester tester, String name, String doc) async {
-    final lines = '\n'.allMatches(doc).length;
+  Future<void> run(
+    WidgetTester tester,
+    String name,
+    String doc, {
+    bool cull = false,
+    bool trace = false,
+  }) async {
+    tester.platformDispatcher.semanticsEnabledTestValue = false;
+    addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
+    diagCull = cull;
+    final browser = FakeFileBrowser()..contents['/home/me/big.md'] = doc;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: TermulTheme.of(TermulPalette.paper),
+        home: FileEditorPage(browser: browser, path: '/home/me/big.md'),
+      ),
+    );
+    await tester.pumpAndSettle();
     final field = find.descendant(
       of: find.byType(MarkdownRichEditor),
       matching: find.byType(EditableText),
     );
     await tester.showKeyboard(field);
-    final c = tester.widget<EditableText>(field).controller;
-    // Mid-document, at the end of a paragraph.
+    final widget = tester.widget<EditableText>(field);
+    final c = widget.controller;
     final caret = c.text.indexOf('screens.', c.text.length ~/ 2) + 8;
     c.selection = TextSelection.collapsed(offset: caret);
     await tester.pumpAndSettle();
 
-    final timings = <ui.FrameTiming>[];
-    void heard(List<ui.FrameTiming> t) => timings.addAll(t);
-    SchedulerBinding.instance.addTimingsCallback(heard);
-    final keys = <int>[];
-    final handled = <int>[];
-    for (var i = 0; i < 40; i++) {
+    final types = <String, int>{};
+    void walk(Layer layer) {
+      types.update('${layer.runtimeType}', (v) => v + 1, ifAbsent: () => 1);
+      if (layer is ContainerLayer) {
+        for (var l = layer.firstChild; l != null; l = l.nextSibling) {
+          walk(l);
+        }
+      }
+    }
+
+    walk(binding.renderViews.first.debugLayer!);
+    debugPrint(
+      'diag: $name: window ${tester.view.physicalSize}, scrolled to '
+      '${widget.scrollController!.offset.round()}, layers $types',
+    );
+
+    Future<void> measure(String what, Future<void> Function(int i) step) async {
+      final timings = <ui.FrameTiming>[];
+      void heard(List<ui.FrameTiming> t) => timings.addAll(t);
+      SchedulerBinding.instance.addTimingsCallback(heard);
+      final total = <int>[];
+      for (var i = 0; i < 12; i++) {
+        final sw = Stopwatch()..start();
+        await step(i);
+        await tester.pump();
+        total.add(sw.elapsedMicroseconds);
+      }
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await Future<void>.delayed(const Duration(seconds: 3));
+      SchedulerBinding.instance.removeTimingsCallback(heard);
+      String p50(Iterable<int> xs) {
+        final s = xs.toList()..sort();
+        return s.isEmpty ? '-' : _f(s[s.length ~/ 2]);
+      }
+
+      debugPrint(
+        'diag: $name, $what: step p50 ${p50(total)} ms; ${timings.length} '
+        'frames: build p50 ${p50(timings.map((t) => t.buildDuration.inMicroseconds))}, '
+        'raster p50 ${p50(timings.map((t) => t.rasterDuration.inMicroseconds))} ms',
+      );
+    }
+
+    Future<void> type(int i) async {
       final v = c.value;
       final p = v.selection.baseOffset;
-      final next = TextEditingValue(
+      c.value = TextEditingValue(
         text: v.text.replaceRange(p, p, 'x'),
         selection: TextSelection.collapsed(offset: p + 1),
       );
-      final sw = Stopwatch()..start();
-      // What a key does to the field: the text one letter longer. Setting
-      // it runs everything that hears of a change before it returns.
-      c.value = next;
-      handled.add(sw.elapsedMicroseconds);
-      await tester.pump();
-      keys.add(sw.elapsedMicroseconds);
     }
-    await tester.pumpAndSettle(const Duration(milliseconds: 100));
-    SchedulerBinding.instance.removeTimingsCallback(heard);
 
-    int ms(Duration d) => d.inMicroseconds;
-    final build = [for (final t in timings) ms(t.buildDuration)]..sort();
-    final raster = [for (final t in timings) ms(t.rasterDuration)]..sort();
-    keys.sort();
-    handled.sort();
-    String f(int us) => (us / 1000).toStringAsFixed(1);
-    debugPrint(
-      'perf: rich text, $name ($lines lines, ${doc.length} chars), '
-      '${kProfileMode
-          ? 'profile'
-          : kReleaseMode
-          ? 'release'
-          : 'debug'}: '
-      'a key, change to frame drawn: p50 ${f(at(keys, .5))} ms '
-      'p90 ${f(at(keys, .9))} ms max ${f(at(keys, 1))} ms, '
-      'of which hearing the change p50 ${f(at(handled, .5))} ms; '
-      '${timings.length} frames: build p50 ${f(at(build, .5))} ms '
-      'p90 ${f(at(build, .9))} ms, raster p50 ${f(at(raster, .5))} ms '
-      'p90 ${f(at(raster, .9))} ms',
-    );
-    expect(c.text.length, doc.length + 40, reason: 'keys lost');
-  }
-
-  Widget app(Widget home) =>
-      MaterialApp(theme: TermulTheme.of(TermulPalette.paper), home: home);
-
-  for (final (name, sections) in [('500 lines', 60), ('1.5k lines', 180)]) {
-    testWidgets('perf: a key in Rich text, $name', (tester) async {
-      var text = _doc(sections);
-      await tester.pumpWidget(
-        app(
-          Scaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) => MarkdownRichEditor(
-                text: text,
-                onChanged: (t, {required coalesce}) => setState(() => text = t),
-                blockBuilder: (context, md) => Text(md),
-                onOpenLink: (_) {},
-                onRefused: (_) {},
-                askLink: (_) async => null,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await measure(tester, name, _doc(sections));
+    await measure('typing', type);
+    final at = widget.scrollController!.offset;
+    await measure('scrolling 1 px, no edit', (i) async {
+      widget.scrollController!.jumpTo(at + (i.isEven ? 1 : 0));
     });
+    await measure('caret moving in the line, no edit', (i) async {
+      c.selection = TextSelection.collapsed(offset: caret - (i.isEven ? 1 : 0));
+    });
+    if (trace) {
+      final timeline = await binding.traceTimeline(() async {
+        for (var i = 0; i < 3; i++) {
+          await type(i);
+          await tester.pump();
+        }
+        await Future<void>.delayed(const Duration(seconds: 5));
+      });
+      _print('$name, 3 keys', [for (final e in timeline.traceEvents!) e.json!]);
+    }
   }
 
-  for (final semantics in [false, true]) {
-    final name =
-        '200 KB in the file page, semantics ${semantics ? 'on' : 'off'}';
-    testWidgets('perf: a key in Rich text, $name', (tester) async {
-      final doc = _doc(_sections200k());
-      final browser = FakeFileBrowser()..contents['/home/me/big.md'] = doc;
-      // Said for the platform too: the Linux runner turns semantics on in
-      // every app, so a test taking no handle of its own still had them.
-      if (!semantics) {
-        tester.platformDispatcher.semanticsEnabledTestValue = false;
-        addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
-      }
-      await tester.pumpWidget(
-        app(FileEditorPage(browser: browser, path: '/home/me/big.md')),
-      );
-      await tester.pumpAndSettle();
-      expect(SemanticsBinding.instance.semanticsEnabled, semantics);
-      await measure(tester, name, doc);
-    }, semanticsEnabled: semantics);
-  }
+  testWidgets('diag: 500 lines', (tester) async {
+    await run(tester, '500 lines', _doc(60), trace: true);
+  }, semanticsEnabled: false);
+  testWidgets('diag: 200 KB', (tester) async {
+    await run(tester, '200 KB', _doc(_sections200k()), trace: true);
+  }, semanticsEnabled: false);
+  testWidgets('diag: 200 KB, off-screen sections not painted', (tester) async {
+    await run(
+      tester,
+      '200 KB culled',
+      _doc(_sections200k()),
+      cull: true,
+      trace: true,
+    );
+  }, semanticsEnabled: false);
 }

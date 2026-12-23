@@ -542,7 +542,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -607,62 +607,13 @@ jobs:
       # runner's loopback, as an older version, so there is something newer
       # to offer. The feed override is read by debug builds alone, never a
       # release.
-      - name: Drive the desktop build
-        timeout-minutes: 32
-        env:
-          # The several-windows phases are the job desktop-mw.
-          E2E_NO_MW: "1"
-          E2E_SHOTS: ${{ runner.temp }}/shots
-          JEANSH_E2E_SHARD: ${{ matrix.shard }}/3
-          # A hand run's plain_name narrows the smoke tests to those whose name
-          # contains it (flutter test --plain-name), in both shards; empty
-          # (always, for a release) runs them all.
-          PLAIN_NAME: ${{ inputs.plain_name }}
-        run: |
-          feed=http://127.0.0.1:47719
-          narrow=()
-          [ -z "$PLAIN_NAME" ] || narrow=(--plain-name "$PLAIN_NAME")
-          tools/e2e_desktop.sh linux "${narrow[@]}" \
-            --dart-define=JEANSH_UPDATE_HOST=$feed \
-            --dart-define=JEANSH_UPDATE_FEED=$feed/latest.json \
-            --dart-define=JEANSH_VERSION=1.0.0+1
-
-      # Markdown Rich text, how long a key takes, in profile: a measure for a
-      # person to read, never a gate. flutter test runs debug alone, so this
-      # goes through flutter drive; it prints `perf:` lines.
-      - name: Rich text frame times, in profile
-        if: ${{ always() && matrix.shard == 0 }}
-        timeout-minutes: 15
-        continue-on-error: true
+      - name: Rich text raster trace
+        timeout-minutes: 30
         run: |
           xvfb-run -a --server-args="-screen 0 1280x900x24" \
-            flutter drive --profile -d linux \
+            flutter drive --profile -d linux --trace-skia \
               --driver=test_driver/integration_test.dart \
               --target=integration_test/rich_text_perf_test.dart
-
-      # Keychain reads: on Linux nothing is kept, so a reconnect asks the
-      # Secret Service again; the macOS job runs the same test where it is
-      # kept and a reconnect asks nothing.
-      - name: Keychain reads
-        if: ${{ always() && matrix.shard == 0 }}
-        timeout-minutes: 8
-        run: E2E_TESTS=integration_test/keychain_test.dart tools/e2e_desktop.sh linux
-
-      # #136: Download once more on a session bus with no XDG portal at all,
-      # as on a desktop that runs none, where file_picker could not save.
-      - name: Download with no XDG portal
-        if: ${{ always() && matrix.shard == 0 }}
-        timeout-minutes: 5
-        run: |
-          JEANSH_E2E_NO_PORTAL=1 tools/e2e_desktop.sh linux \
-            --plain-name 'Download saves through the save dialog'
-
-      # What a test grabbed of the display: evidence, kept a week.
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: desktop-shots-${{ matrix.shard }}
-          path: ${{ runner.temp }}/shots
           if-no-files-found: ignore
           retention-days: 7
 
@@ -993,7 +944,7 @@ jobs:
   # smoke shards, so neither step's ceiling grows with them. Real X input under
   # openbox, one phase a process. Report-only.
   desktop-mw:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' || inputs.only == 'linux-mw' }}
+    if: false
     runs-on: ubuntu-22.04
     timeout-minutes: 50
     continue-on-error: true
@@ -1036,7 +987,7 @@ jobs:
   # shards, so neither ceiling grows. A Local shell in tmux, real X input from
   # xdotool under a window manager, tmux asked what it holds. Report-only.
   desktop-panes:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
@@ -1074,7 +1025,7 @@ jobs:
   # own beside the smoke shards. Real X input from xdotool under a window
   # manager. Report-only.
   desktop-strip:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
@@ -1109,7 +1060,7 @@ jobs:
         run: tools/e2e_desktop.sh linux
 
   desktop-close:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
@@ -1149,7 +1100,7 @@ jobs:
   # in ubuntu:20.04, where the same tarball must be refused with one
   # (tools/e2e_tarball.sh). Report-only. A hand run alone: only: linux-tarball.
   desktop-tarball:
-    if: ${{ inputs.only == 'linux-tarball' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
+    if: false
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     continue-on-error: true
@@ -1188,7 +1139,7 @@ jobs:
   # server, real X clicks under a window manager, tmux asked what it holds, and
   # the app started again for h5. Report-only.
   desktop-resume:
-    if: ${{ inputs.only == 'linux-resume' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true

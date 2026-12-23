@@ -1835,7 +1835,7 @@ class _SectionView extends StatelessWidget {
       from: range.start,
       to: to,
     );
-    return Listener(
+    final child = Listener(
       onPointerDown: (event) {
         final paragraph =
             _paragraph.currentContext?.findRenderObject() as RenderParagraph?;
@@ -1866,6 +1866,7 @@ class _SectionView extends StatelessWidget {
         ),
       ),
     );
+    return diagCull ? _Cull(child: child) : child;
   }
 }
 
@@ -2336,3 +2337,20 @@ String richMenuLabel(ContextMenuButtonType type) => switch (type) {
   ContextMenuButtonType.liveTextInput => 'Scan text',
   ContextMenuButtonType.custom => '',
 };
+
+/// Diagnostic only, never merged: sections off screen are not painted.
+bool diagCull = false;
+
+class _Cull extends SingleChildRenderObjectWidget {
+  const _Cull({required super.child});
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderCull();
+}
+
+class _RenderCull extends RenderProxyBox {
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (offset.dy + size.height < -300 || offset.dy > 1300) return;
+    super.paint(context, offset);
+  }
+}
