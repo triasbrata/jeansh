@@ -566,8 +566,9 @@ class PhoneTagRow extends StatelessWidget {
     final folded = '$count ${count == 1 ? 'tab' : 'tabs'}';
     return HeldMenu(
       menu: menu,
+      // No node of its own: it is the one the held press is on, so a screen
+      // reader can hold it for the tag's menu.
       child: Semantics(
-        container: true,
         button: true,
         label: 'Tag ${tag.name}, ${tag.collapsed ? 'folded, $folded' : 'open'}',
         excludeSemantics: true,

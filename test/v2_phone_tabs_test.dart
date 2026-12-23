@@ -431,6 +431,14 @@ void main() {
     expect(find.text('Rename tag…'), findsOneWidget);
     expect(find.text('Close all tabs in tag'), findsOneWidget);
     await _back(tester);
+    // A screen reader holds the same line.
+    final semantics = tester.ensureSemantics();
+    await _settle(tester);
+    tester.semantics.longPress(find.semantics.byLabel('Tag api, open'));
+    await _settle(tester);
+    expect(find.text('Rename tag…'), findsOneWidget);
+    await _back(tester);
+    semantics.dispose();
 
     await _hold(tester, _inPage('my box'));
     await _tap(tester, find.text('Add to tag…'));
