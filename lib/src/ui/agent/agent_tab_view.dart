@@ -35,6 +35,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'composer_row.dart';
 import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
@@ -1819,109 +1820,123 @@ class _AgentTabViewState extends State<AgentTabView> {
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: p.border)),
                 ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      key: const ValueKey('attach-button'),
-                      tooltip: 'Attach a file or picture',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
-                      onPressed: _pickFiles,
-                      icon: const Icon(Icons.add),
-                    ),
-                    if (MediaQuery.sizeOf(context).width < composerSheetBelow &&
-                        _prompts.isNotEmpty)
-                      Builder(
-                        builder: (anchor) => IconButton(
-                          key: const ValueKey('history-button'),
-                          tooltip: 'Prompt history',
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 20,
-                          onPressed: () => unawaited(_historyList(anchor)),
-                          icon: const Icon(Icons.history),
-                        ),
+                child: ComposerRow(
+                  lead: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const ValueKey('attach-button'),
+                        tooltip: 'Attach a file or picture',
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 20,
+                        onPressed: _pickFiles,
+                        icon: const Icon(Icons.add),
                       ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Focus(
-                        canRequestFocus: false,
-                        skipTraversal: true,
-                        onKeyEvent: _onMentionKey,
-                        child: Actions(
-                          actions: {
-                            PasteTextIntent: _PasteImageOrText(_pasteImage),
-                          },
-                          child: TuiInput(
-                            controller: _text,
-                            focusNode: _focus,
-                            hint: 'Message ${t.tab.name}…',
-                            maxLines: composerMaxLines,
-                            onSubmitted: (_) => _send(),
+                      if (MediaQuery.sizeOf(context).width <
+                              composerSheetBelow &&
+                          _prompts.isNotEmpty)
+                        Builder(
+                          builder: (anchor) => IconButton(
+                            key: const ValueKey('history-button'),
+                            tooltip: 'Prompt history',
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 20,
+                            onPressed: () => unawaited(_historyList(anchor)),
+                            icon: const Icon(Icons.history),
                           ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (chat.permission != null) ...[
-                      // Claude's mode, changed for every device: live, or for Bypass
-                      // by the relay starting Claude again with --resume.
-                      ModeChip(
-                        mode: chat.permission!,
-                        enabled: chat.canChange,
-                        disabledHint: 'Not attached to the agent.',
-                        onPick: (mode) async {
-                          if (mode == chat.permission) return;
-                          if (mode == ChatPermission.bypass &&
-                              !await confirmBypass(context, restarts: true)) {
-                            return;
-                          }
-                          if (!chat.setPermission(mode) && context.mounted) {
-                            showToast(
-                              context,
-                              'Not changed: not attached to the agent yet.',
-                              type: TuiToastType.warning,
-                            );
-                          }
-                        },
-                      ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
                     ],
-                    InfoChip(
-                      listenable: chat,
-                      onPickModel: (alias) => chat.setModel(alias),
-                      onPickEffort: (level) {
-                        if (level != null) chat.setEffort(level);
+                  ),
+                  field: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onMentionKey,
+                    child: Actions(
+                      actions: {
+                        PasteTextIntent: _PasteImageOrText(_pasteImage),
                       },
-                      info: () {
-                        final id = chat.modelId ?? t.tab.model;
-                        return ComposerInfo(
-                          modelId: id,
-                          modelName:
-                              ChatModel.shortName(id) ??
-                              ChatModel.shortName(chat.modelAlias),
-                          modelAlias: chat.modelAlias,
-                          effort: chat.effort,
-                          contextTokens: chat.context?.recounting ?? false
-                              ? null
-                              : chat.context?.tokens,
-                          contextWindow: chat.context?.window,
-                          tokensIn: chat.tokensIn,
-                          tokensOut: chat.tokensOut,
-                          costUsd: chat.costUsd,
-                          limits: chat.quota?.windows ?? const [],
-                          title: t.tab.name,
-                          canPickModel: chat.canChange,
-                          canPickEffort: chat.canChange,
-                        );
-                      },
+                      child: TuiInput(
+                        controller: _text,
+                        focusNode: _focus,
+                        hint: 'Message ${t.tab.name}…',
+                        maxLines: composerMaxLines,
+                        onSubmitted: (_) => _send(),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    TuiButton(
-                      label: 'Send',
-                      logName: 'Agent send',
-                      onPressed: _send,
-                    ),
-                  ],
+                  ),
+                  chips: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (chat.permission != null) ...[
+                        // Claude's mode, changed for every device: live, or for
+                        // Bypass by the relay starting Claude again with
+                        // --resume.
+                        Flexible(
+                          child: ModeChip(
+                            mode: chat.permission!,
+                            enabled: chat.canChange,
+                            disabledHint: 'Not attached to the agent.',
+                            onPick: (mode) async {
+                              if (mode == chat.permission) return;
+                              if (mode == ChatPermission.bypass &&
+                                  !await confirmBypass(
+                                    context,
+                                    restarts: true,
+                                  )) {
+                                return;
+                              }
+                              if (!chat.setPermission(mode) &&
+                                  context.mounted) {
+                                showToast(
+                                  context,
+                                  'Not changed: not attached to the agent yet.',
+                                  type: TuiToastType.warning,
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: ComposerRow.gap),
+                      ],
+                      Flexible(
+                        child: InfoChip(
+                          listenable: chat,
+                          onPickModel: (alias) => chat.setModel(alias),
+                          onPickEffort: (level) {
+                            if (level != null) chat.setEffort(level);
+                          },
+                          info: () {
+                            final id = chat.modelId ?? t.tab.model;
+                            return ComposerInfo(
+                              modelId: id,
+                              modelName:
+                                  ChatModel.shortName(id) ??
+                                  ChatModel.shortName(chat.modelAlias),
+                              modelAlias: chat.modelAlias,
+                              effort: chat.effort,
+                              contextTokens: chat.context?.recounting ?? false
+                                  ? null
+                                  : chat.context?.tokens,
+                              contextWindow: chat.context?.window,
+                              tokensIn: chat.tokensIn,
+                              tokensOut: chat.tokensOut,
+                              costUsd: chat.costUsd,
+                              limits: chat.quota?.windows ?? const [],
+                              title: t.tab.name,
+                              canPickModel: chat.canChange,
+                              canPickEffort: chat.canChange,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  send: TuiButton(
+                    label: 'Send',
+                    logName: 'Agent send',
+                    onPressed: _send,
+                  ),
                 ),
               ),
             ),

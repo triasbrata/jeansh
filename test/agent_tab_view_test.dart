@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/composer_row.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
@@ -1805,6 +1807,99 @@ void main() {
       await paste(tester);
       expect(text(tester), '[image1] ');
       expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('the composer in a narrow window', () {
+    Finder key(String k) => find.byKey(ValueKey(k));
+
+    Future<AgentChat> open(
+      WidgetTester tester,
+      double width, {
+      bool mode = true,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': 'claude-opus-5-5',
+        if (mode) 'permissionMode': 'auto',
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'model': 'claude-opus-5-5',
+          'content': [
+            {'type': 'text', 'text': 'done'},
+          ],
+          'usage': {'input_tokens': 72000, 'output_tokens': 10},
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byType(TuiInput),
+        'why does the export of a long video stop halfway through ' * 2,
+      );
+      await tester.pump();
+      return chat;
+    }
+
+    for (final (width, oneLine) in const [
+      (1400.0, true),
+      (900.0, true),
+      (650.0, false),
+      (420.0, false),
+      (320.0, false),
+    ]) {
+      testWidgets('at $width px the field has room and the chips sit '
+          '${oneLine ? 'beside' : 'under'} it', (tester) async {
+        final chat = await open(tester, width);
+        final field = tester.getRect(find.byType(TuiInput));
+        final mode = tester.getRect(key('mode-chip'));
+        final info = tester.getRect(key('info-chip'));
+        final send = tester.getRect(find.widgetWithText(TuiButton, 'SEND'));
+        final plus = tester.getRect(key('attach-button'));
+        final row = width - 32;
+        expect(field.width, greaterThanOrEqualTo(math.min(280, row * 0.6)));
+        expect(send.right, width - 16);
+        if (oneLine) {
+          expect(mode.left, greaterThan(field.right));
+          expect(info.left, greaterThan(mode.right));
+          expect(send.left, greaterThan(info.right));
+          expect(mode.center.dy, moreOrLessEquals(field.center.dy));
+        } else {
+          expect(field.right, width - 16);
+          expect(mode.top, greaterThanOrEqualTo(field.bottom));
+          expect(mode.left, plus.left);
+          expect(info.left, greaterThan(mode.right));
+          expect(send.left, greaterThanOrEqualTo(info.right));
+          expect(send.center.dy, moreOrLessEquals(info.center.dy));
+        }
+        // What the row would be is what it is.
+        final box = tester.renderObject<RenderBox>(find.byType(ComposerRow));
+        expect(box.getDryLayout(box.constraints), box.size);
+        // A chip is still pressed where it now is.
+        await tester.tap(key('mode-chip'));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(key('choice-plan'), findsOneWidget);
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
+    testWidgets('an agent that has said no mode has its model under the field '
+        'all the same', (tester) async {
+      final chat = await open(tester, 650, mode: false);
+      expect(key('mode-chip'), findsNothing);
+      final field = tester.getRect(find.byType(TuiInput));
+      expect(field.right, 634);
+      expect(tester.getRect(key('info-chip')).top, greaterThan(field.bottom));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });

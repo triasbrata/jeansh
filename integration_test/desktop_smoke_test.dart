@@ -6415,7 +6415,8 @@ touch '${done.path}'
         find.byKey(const ValueKey('attach-image1')),
         'the pasted picture on the composer',
       );
-      await adeSend(tester, '[Image #1] what is in it');
+      // With the picture's token: what replaces the box must keep it.
+      await adeSend(tester, '[image1] what is in it');
       await adeWait(
         tester,
         find.textContaining('[image image/png'),
@@ -8062,6 +8063,40 @@ touch '${done.path}'
           .position;
       expect(inner.axis, Axis.vertical);
       expect(inner.maxScrollExtent, greaterThan(0));
+    },
+  );
+
+  _test(
+    'agent mode: in a narrow window the message box keeps its width, the chips '
+    'under it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final chip = find.byKey(const ValueKey('info-chip'));
+      // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
+      // window is given. At 1000 the sidebar and the File and Git panel leave
+      // the conversation about 450.
+      tester.view.physicalSize = const Size(1000, 720);
+      await _until(
+        tester,
+        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        'the composer at 1000 px',
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        'why does the export of a long video stop halfway through ' * 3,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final field = tester.getRect(box);
+      debugPrint(
+        'composer at 1000 px: view ${tester.view.physicalSize}, '
+        'field $field, chip ${tester.getRect(chip)}',
+      );
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
     },
   );
 
