@@ -1185,7 +1185,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// Shows [restored], a tab brought back from an earlier run, and connects
   /// it in its sheet. False when the sheet was closed before it connected.
-  /// A file picked in the sidebar's Files mode: a tab beside [host]'s shell.
+  /// A file picked in the sidebar's Files mode: its own tab, and no shell's.
   Future<void> _openSidebarFile(
     AppWindow window,
     HostProfile host,
@@ -1201,6 +1201,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       line: line,
       highlight: highlight,
     );
+    // Still at its sign-in: that shows, and the file once it is through.
+    if (session.connecting && session.webTabs.isNotEmpty) {
+      window.sessions.openWeb(session.id, session.webTabs.last.url);
+    }
   }
 
   /// A change or a commit picked in the sidebar's Git mode, likewise.
@@ -1214,8 +1218,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// A connection to [host] for what the sidebar opens: a tab's that is up,
-  /// else one brought back from an earlier run, else a new one. Null when
-  /// none came up.
+  /// else one brought back from an earlier run, else one for the files alone,
+  /// which has no terminal tab. Null when none came up.
   Future<LiveSession?> _sidebarSession(
     AppWindow window,
     HostProfile host,
@@ -1233,12 +1237,30 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       } else {
         final context = window.navigator.currentContext;
         if (context == null || !context.mounted) return null;
+        // One whose connection dropped, or has yet to be made, is made again.
+        final idle = sessions
+            .sessionsFor(host.id)
+            .where((s) => s.filesOnly)
+            .lastOrNull;
+        if (idle != null) {
+          idle.takeAutoConnect();
+          final up =
+              idle.connecting ||
+              await connectInSheet(
+                context,
+                idle,
+                secrets: _secrets,
+                inTab: (url) => sessions.openWeb(idle.id, url),
+              );
+          return up ? idle : null;
+        }
         session = await openInSheet(
           context,
           sessions,
           host,
           secrets: _secrets,
           transport: widget.transport,
+          filesOnly: true,
         );
       }
       if (session == null) return null;
@@ -1280,7 +1302,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   ) async {
     if (LiveSession.hasControl(path)) return _refusePath(window);
     final sessions = window.sessions;
-    final up = sessions.sessionsFor(host.id).where((s) => s.isConnected);
+    // One with a shell: a files-only connection has nothing to type at.
+    final up = sessions
+        .sessionsFor(host.id)
+        .where((s) => s.isConnected && !s.filesOnly);
     final session =
         up.where((s) => s.id == sessions.activeId).firstOrNull ??
         up.lastOrNull ??

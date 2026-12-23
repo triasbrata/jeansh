@@ -355,6 +355,10 @@ class _TabsShellState extends State<TabsShell> {
   /// the page was built afresh, its web page reloaded, its editor read again.
   final Map<String, GlobalKey> _pageKeys = {};
 
+  /// Each file tab's page as last built over a connection, kept as it was
+  /// while there is none: a reconnect has no files to read until it is up.
+  final Map<String, Widget> _filePages = {};
+
   /// The tabs shown so far, by id. A web or database tab builds its page only
   /// once it has shown, so the tabs brought back from an earlier run do not
   /// all load their pages, or open their connections, as the app starts.
@@ -458,15 +462,11 @@ class _TabsShellState extends State<TabsShell> {
         for (final e in sessions.tabTags.entries)
           if (moving.contains(e.key) && whole.contains(e.value)) e.key: e.value,
       },
+      // A session goes whole, so any tab of it says it goes.
       sessionIds: [
         for (final session in widget.sessions.sessions)
-          if (ids.contains(
-            _idOf((
-              session: session,
-              kind: TabKind.terminal,
-              path: null,
-              web: null,
-            )),
+          if (tabs.any(
+            (tab) => tab.session == session && ids.contains(_idOf(tab)),
           ))
             session.id,
       ],
@@ -766,7 +766,27 @@ class _TabsShellState extends State<TabsShell> {
       onOpenDiff: (diff) => widget.sessions.openDiff(tab.session.id, diff),
       onSaveFileRoot: (root) => _saveFileRoot(tab.session.host.id, root),
     ),
-    TabKind.file => FileEditorPage(
+    // Never connected, as one brought back with no shell is: nothing to show
+    // but the way to.
+    TabKind.file when !tab.session.canBrowseFiles =>
+      _filePages[_idOf(tab)] ?? Center(
+        child: TuiButton(
+          label: tab.session.connecting ? 'Connecting…' : 'Connect',
+          logName: 'Connect',
+          onPressed: tab.session.connecting
+              ? null
+              : () => unawaited(
+                  connectInSheet(
+                    context,
+                    tab.session,
+                    secrets: widget.secrets,
+                    inTab: (url) =>
+                        widget.sessions.openWeb(tab.session.id, url),
+                  ),
+                ),
+        ),
+      ),
+    TabKind.file => _filePages[_idOf(tab)] = FileEditorPage(
       key: _pageKeys.putIfAbsent(_idOf(tab), GlobalKey.new),
       browser: tab.session.fileBrowser,
       path: tab.path!,
@@ -1128,6 +1148,7 @@ class _TabsShellState extends State<TabsShell> {
       for (final page in appPages) page.name,
     ];
     _pageKeys.removeWhere((id, _) => !ids.contains(id));
+    _filePages.removeWhere((id, _) => !ids.contains(id));
     _menuKeys.removeWhere((id, _) => !ids.contains(id));
     _groups.keepOnly(ids);
     final activeId = widget.sessions.activeId;
@@ -1194,7 +1215,9 @@ class _TabsShellState extends State<TabsShell> {
       final tab = tabs[activeIndex - 1];
       // A tab brought back from an earlier run connects the first time it
       // shows, in its sheet, as a new one does.
-      if (tab.kind == TabKind.terminal && tab.session.takeAutoConnect()) {
+      // A files-only session has no terminal: any tab of it does.
+      if ((tab.kind == TabKind.terminal || tab.session.filesOnly) &&
+          tab.session.takeAutoConnect()) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           unawaited(
@@ -1627,7 +1650,8 @@ List<ShellTab> shellTabs(SessionManager sessions) {
 /// Left to right: each session's shell, then what was opened from it.
 List<TabRef> _tabsOf(SessionManager sessions) => [
   for (final session in sessions.sessions) ...[
-    (session: session, kind: TabKind.terminal, path: null, web: null),
+    if (!session.filesOnly)
+      (session: session, kind: TabKind.terminal, path: null, web: null),
     if (session.chatOpen)
       (session: session, kind: TabKind.chat, path: null, web: null),
     if (session.gitOpen)

@@ -165,5 +165,5 @@ env:
           visible: "Files mode"
           timeout: 10000
       - assertVisible: "0-phone-shell.txt"
-      # The host's shell stays, which the file was opened beside.
-      - assertVisible: "Tabs, 2 open"
+      # No shell was opened for the file: only Hosts is left.
+      - assertVisible: "Tabs, 1 open"

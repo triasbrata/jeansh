@@ -108,6 +108,7 @@ class LiveSession extends ChangeNotifier {
     bool restored = false,
     bool pickTmux = false,
     this.agentWindow = false,
+    this.filesOnly = false,
   }) : _openRing = openRing ?? OpenSecretRing(),
        _tmuxName = tmuxName ?? _newTmuxName(),
        _autoConnect = restored,
@@ -340,6 +341,25 @@ class LiveSession extends ChangeNotifier {
   /// An Agent mode window's connection: it keeps no tmux session of the
   /// user's to resume, so it never says how many the host has.
   final bool agentWindow;
+
+  /// Connected for what the sidebar opens — a file, a diff, a page — and for
+  /// nothing else: it starts no shell and no tmux session, has no terminal
+  /// tab, and goes with the last tab opened from it.
+  final bool filesOnly;
+
+  /// The tab a [filesOnly] session is shown by, null once it has none.
+  ({TabKind kind, String? path, WebTab? web})? get _lastTab {
+    if (_openFiles.isNotEmpty) {
+      return (kind: TabKind.file, path: _openFiles.last, web: null);
+    }
+    if (_diffs.isNotEmpty) {
+      return (kind: TabKind.diff, path: _diffs.last.key, web: null);
+    }
+    if (_webTabs.isNotEmpty) {
+      return (kind: TabKind.web, path: null, web: _webTabs.last);
+    }
+    return null;
+  }
 
   /// The tmux sessions that count toward the "many sessions" reminder: the
   /// user's own, not the Agent mode window's terminals (`ade_`) or its relays
@@ -1060,6 +1080,7 @@ class LiveSession extends ChangeNotifier {
     bool current() => attempt == _attempt && !_disposed;
     _connecting = true;
     _holdingInput = true;
+    final tmuxTab = host.useTmux && !filesOnly;
     appLog.add(
       'connect: session $id start'
       '${isLocalHostId(host.id) ? ' local' : ' ssh'}${host.useTmux ? ' tmux' : ''}',
@@ -1170,8 +1191,8 @@ class LiveSession extends ChangeNotifier {
         );
       }
 
-      var session = await open(shell: !host.useTmux);
-      if (host.useTmux && _pickTmux) {
+      var session = await open(shell: !tmuxTab && !filesOnly);
+      if (tmuxTab && _pickTmux) {
         final picked = await _pick(session, pickTmux, current);
         if (picked == null) {
           await session.dispose();
@@ -1180,7 +1201,7 @@ class LiveSession extends ChangeNotifier {
         _tmuxName = picked;
         _pickTmux = false;
       }
-      if (host.useTmux && _checkTmux && await _tmuxMissing(session)) {
+      if (tmuxTab && _checkTmux && await _tmuxMissing(session)) {
         await session.dispose();
         if (current()) {
           _tmuxGone = true;
@@ -1191,8 +1212,8 @@ class LiveSession extends ChangeNotifier {
         }
         return;
       }
-      final tmux = host.useTmux ? await _attachTmux(session) : null;
-      if (host.useTmux && tmux == null) {
+      final tmux = tmuxTab ? await _attachTmux(session) : null;
+      if (tmuxTab && tmux == null) {
         // The plain shell the host would have had without the switch.
         await session.dispose();
         session = await open(shell: true);
@@ -1236,7 +1257,7 @@ class LiveSession extends ChangeNotifier {
         unawaited(_measureClock(session as CommandCapable));
       }
       appLog.add('connect: session $id connected');
-      if (host.useTmux && session is CommandCapable) {
+      if (tmuxTab && session is CommandCapable) {
         unawaited(_remindIfMany(session as CommandCapable));
       }
     } on SshSessionException catch (error) {
@@ -2370,7 +2391,7 @@ class SessionManager extends ChangeNotifier {
     final session = _sessions[id];
     if (session == null) return false;
     return switch (tab.kind) {
-      TabKind.terminal => true,
+      TabKind.terminal => !session.filesOnly,
       TabKind.chat => session.chatOpen,
       TabKind.git => session.gitOpen,
       TabKind.diff => session.diffs.any((diff) => diff.key == tab.path),
@@ -2501,6 +2522,18 @@ class SessionManager extends ChangeNotifier {
     DbTab? db,
     AppPage? page,
   }) {
+    // A files-only session has no terminal tab to show: one of its others.
+    if (id != null && kind == TabKind.terminal) {
+      final session = _sessions[id];
+      if (session != null && session.filesOnly) {
+        final tab = session._lastTab;
+        if (tab == null) {
+          id = null;
+        } else {
+          (kind, path, web) = (tab.kind, tab.path, tab.web);
+        }
+      }
+    }
     final showPage = id == null && db == null ? page : null;
     if (_activeId == id &&
         _activeKind == kind &&
@@ -2639,6 +2672,7 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed file tab on session $id');
     session.closeFile(path);
+    if (_dropIfEmpty(session)) return;
     if (_activeId == id && _activeKind == TabKind.file && _activePath == path) {
       if (!_landOnRecent()) select(id);
     }
@@ -2693,6 +2727,7 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed diff tab on session $id');
     session.closeDiff(key);
+    if (_dropIfEmpty(session)) return;
     if (_activeId == id && _activeKind == TabKind.diff && _activePath == key) {
       if (!_landOnRecent()) select(id);
     }
@@ -2733,7 +2768,15 @@ class SessionManager extends ChangeNotifier {
     if (session == null) return;
     appLog.add('tab: closed web tab on session $id');
     session.closeWeb(web);
+    if (_dropIfEmpty(session)) return;
     if (_activeWeb == web && !_landOnRecent()) select(id);
+  }
+
+  /// A files-only session is closed with the last tab opened from it.
+  bool _dropIfEmpty(LiveSession session) {
+    if (!session.filesOnly || session._lastTab != null) return false;
+    unawaited(close(session.id));
+    return true;
   }
 
   /// Passes a session's change on to the tabs. A web tab the session closed
@@ -2770,6 +2813,7 @@ class SessionManager extends ChangeNotifier {
     bool restored = false,
     bool pickTmux = false,
     bool agentWindow = false,
+    bool filesOnly = false,
   }) {
     late final LiveSession created;
     created = LiveSession(
@@ -2786,6 +2830,7 @@ class SessionManager extends ChangeNotifier {
       restored: restored,
       pickTmux: pickTmux,
       agentWindow: agentWindow,
+      filesOnly: filesOnly,
     );
     // A `jeansh <file>` typed in this session opens as the files drawer's
     // pick does. The session may have closed since: openFile checks.
@@ -2800,14 +2845,17 @@ class SessionManager extends ChangeNotifier {
   void add(LiveSession session) {
     session.addListener(_onSessionChanged);
     _sessions[session.id] = session;
-    _active = session;
-    _activeId = session.id;
-    _activeKind = TabKind.terminal;
-    _activePath = null;
-    _activeWeb = null;
-    _activeDb = null;
-    _activePage = null;
-    _remember();
+    // A files-only one is shown by what is opened from it next.
+    if (!session.filesOnly) {
+      _active = session;
+      _activeId = session.id;
+      _activeKind = TabKind.terminal;
+      _activePath = null;
+      _activeWeb = null;
+      _activeDb = null;
+      _activePage = null;
+      _remember();
+    }
     notifyListeners();
   }
 
@@ -2846,8 +2894,9 @@ class SessionManager extends ChangeNotifier {
   /// own, so a card's tap goes back only to one of the profile showing. A
   /// saved host is one profile's, whichever is showing.
   static bool _reachable(LiveSession session) =>
-      !isLocalHostId(session.host.id) ||
-      profileStore.shows(session.host.profileId);
+      !session.filesOnly &&
+      (!isLocalHostId(session.host.id) ||
+          profileStore.shows(session.host.profileId));
 
   /// Closes a tab and leaves its tmux session running on the host: Detach.
   ///
@@ -2873,7 +2922,7 @@ class SessionManager extends ChangeNotifier {
     // falling back to the host list — the same move every tabbed UI makes.
     if (_activeId == id) {
       _recent.removeWhere((tab) => tab.id == id);
-      _activeId = index > 0 ? ids[index - 1] : null;
+      _activeId = _terminalBefore(ids, index);
       _activeKind = TabKind.terminal;
       _activePath = null;
       _activeWeb = null;
@@ -2887,6 +2936,11 @@ class SessionManager extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// The nearest terminal tab left of [index] in [ids]; a files-only session
+  /// has none.
+  int? _terminalBefore(List<int> ids, int index) =>
+      ids.take(index).where((i) => !_sessions[i]!.filesOnly).lastOrNull;
 
   /// Takes the tab [id] out of this window for another, with its connection
   /// untouched: nothing is closed, disconnected or disposed, so the shell,
@@ -2902,7 +2956,7 @@ class SessionManager extends ChangeNotifier {
     session.removeListener(_onSessionChanged);
     _recent.removeWhere((tab) => tab.id == id);
     if (_activeId == id) {
-      _activeId = index > 0 ? ids[index - 1] : null;
+      _activeId = _terminalBefore(ids, index);
       _activeKind = TabKind.terminal;
       _activePath = null;
       _activeWeb = null;
@@ -3182,6 +3236,7 @@ class SessionManager extends ChangeNotifier {
             // The same for the git tab: which repositories there are, and
             // which was picked, are found again on the host it asks.
             if (session._gitOpen) 'git': true,
+            if (session.filesOnly) 'filesOnly': true,
             'files': [...session._restoredFiles, ...session._openFiles],
             'web': [
               for (final web in session._webTabs)
@@ -3268,17 +3323,24 @@ class SessionManager extends ChangeNotifier {
               ? tmux
               : null,
           restored: true,
+          filesOnly: tab['filesOnly'] == true,
         );
         session.tmuxForced = forced;
         session._chatOpen = tab['chat'] == true;
         session._gitOpen = tab['git'] == true;
-        session._restoredFiles.addAll(
-          (tab['files'] as List? ?? const []).whereType<String>(),
-        );
+        // A files-only session's show at once: its file's tab is what
+        // connects it, where a terminal's waits for the shell.
+        (session.filesOnly ? session._openFiles : session._restoredFiles)
+            .addAll((tab['files'] as List? ?? const []).whereType<String>());
         for (final url
             in (tab['web'] as List? ?? const []).whereType<String>()) {
           final uri = Uri.tryParse(url);
           if (uri != null && _savedUrl(uri) != null) session.openWeb(uri);
+        }
+        // Nothing of it was saved to show: a diff alone, say.
+        if (session.filesOnly && session._lastTab == null) {
+          session.dispose();
+          continue;
         }
         session.addListener(_onSessionChanged);
         _sessions[session.id] = session;
