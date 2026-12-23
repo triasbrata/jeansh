@@ -1768,6 +1768,17 @@ void main() {
       expect(git.reading, isFalse);
     });
 
+    test('lists the last 50 commits, as v1 does', () async {
+      for (var i = 1; i <= 52; i++) {
+        host.commit('api', 'n.txt', '$i\n');
+      }
+      final git = controller();
+
+      await git.refresh();
+
+      expect(git.log, hasLength(50));
+    });
+
     test('a change made while it is reading leaves nothing spinning', () async {
       final git = controller();
       await git.refresh();
