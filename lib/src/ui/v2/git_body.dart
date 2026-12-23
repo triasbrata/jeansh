@@ -6,12 +6,14 @@ import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
+import 'followed_shell.dart';
 import 'git_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
 
 /// Opens a diff of [host]'s repository in a tab.
 typedef OpenSidebarDiff = void Function(HostProfile host, GitDiff diff);
@@ -89,6 +91,11 @@ class GitModeBody extends SidebarModeBody {
       final project = store.project;
       final touch = ShellScope.phone(context);
       final waiting = _connecting(context, host);
+      // With no project, and so with no workspace either, the open terminal's
+      // folder is what Git looks at.
+      final shell = host == null || project != null || waiting
+          ? null
+          : followedShell(sessions, host);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,6 +113,7 @@ class GitModeBody extends SidebarModeBody {
           // Never read, and not reachable: what a project's own Git says.
           if (host != null &&
               workspace == null &&
+              shell == null &&
               !waiting &&
               !store.known &&
               !store.connected)
@@ -116,18 +124,32 @@ class GitModeBody extends SidebarModeBody {
             ),
           if (host != null &&
               workspace == null &&
+              shell == null &&
               !waiting &&
               (store.known || store.connected))
             touch
                 ? Expanded(child: NoWorkspace(store: store))
                 : NoWorkspace(store: store),
           if (host != null && workspace != null && project == null)
-            SidebarEmpty(
-              touch: touch,
-              detail: 'Git shows the repository of a project.',
-              action: 'New project',
-              onPressed: () => unawaited(store.addProject(context)),
-            ),
+            // Over a terminal's Git it is a row, not the screen.
+            shell == null
+                ? SidebarEmpty(
+                    touch: touch,
+                    detail: 'Git shows the repository of a project.',
+                    action: 'New project',
+                    onPressed: () => unawaited(store.addProject(context)),
+                  )
+                : SidebarRow(
+                    label: 'New project',
+                    icon: Icons.add,
+                    touch: touch,
+                    logName: 'New project',
+                    onTap: () => unawaited(store.addProject(context)),
+                  ),
+          if (shell != null) ...[
+            const SizedBox(height: 4),
+            Expanded(child: _followed(context, host!, shell)),
+          ],
           if (host != null && workspace != null && project != null) ...[
             const SizedBox(height: 4),
             Expanded(
@@ -168,15 +190,58 @@ class GitModeBody extends SidebarModeBody {
         if (context.mounted) await store.ensureConnected(context);
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
-      onOpenTerminal: onOpenTerminal == null
-          ? null
-          : (folder) => unawaited(() async {
-              final tab = await onOpenTerminal!(host, folder, _terminals[key]);
-              if (tab != null) _terminals[key] = tab;
-            }()),
+      onOpenTerminal: _terminal(host, key),
       activeKey: _shownDiff(host),
     );
   }
+
+  /// [GitMode] on the folder [shell] is in, one controller a host.
+  Widget _followed(BuildContext context, HostProfile host, LiveSession shell) {
+    final key = 'follow/${host.id}';
+    return ShellFolder(
+      key: ValueKey(key),
+      shell: shell,
+      onFolder: (folder) {
+        final controller = _controllers[key];
+        if (controller != null) return controller.moveTo(folder);
+        _controllers[key] = GitModeController(
+          run: _runShell(host),
+          folder: folder,
+        );
+      },
+      builder: (context, reread) => GitMode(
+        key: ObjectKey(_controllers[key]),
+        controller: _controllers[key]!,
+        title: null,
+        hostName: host.displayName,
+        // A shell that drops is no longer followed.
+        connected: true,
+        phone: ShellScope.phone(context),
+        canInit: false,
+        onRetry: () async {},
+        onRefresh: reread,
+        onOpenDiff: (diff) => onOpenDiff(host, diff),
+        onOpenTerminal: _terminal(host, key),
+        activeKey: _shownDiff(host),
+      ),
+    );
+  }
+
+  void Function(String folder)? _terminal(HostProfile host, String key) =>
+      onOpenTerminal == null
+      ? null
+      : (folder) => unawaited(() async {
+          final tab = await onOpenTerminal!(host, folder, _terminals[key]);
+          if (tab != null) _terminals[key] = tab;
+        }());
+
+  /// Over the followed shell's own connection, whichever shell that is when
+  /// the command runs.
+  GitRunner _runShell(HostProfile host) => (command) {
+    final run = followedShell(sessions, host)?.commands;
+    if (run == null) throw const GitException('Not connected.');
+    return run(command);
+  };
 
   /// Over whatever connection the sidebar has to [hostId] when the command
   /// runs, so a diff tab goes on working after a reconnect.

@@ -1,5 +1,6 @@
 # #449, last part: both tabs closed, as every flow leaves the device, on the
 # host list. A tag emptied by closing its last tab goes by itself.
+# Run on Open tabs, where the flow before left the device.
 appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"

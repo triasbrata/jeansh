@@ -45,9 +45,11 @@ env:
     timeout: 20000
 - takeScreenshot: "${SHOT}"
 
-# And no chat opened: a chat tab would read "<host> · Claude" on the strip.
-- assertNotVisible: "(?s).*· Claude.*"
+# And no chat opened: the bar would name it, and count two tabs.
+- runFlow: show_bar.yaml
+- assertVisible: "Open tabs, 1"
 
+- runFlow: show_bar.yaml
 # Close the session, as every flow does, so the next one relaunches into no
 # restored tab.
 - tapOn: "Close ${HOST_LABEL}.*"

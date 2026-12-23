@@ -105,7 +105,9 @@ env:
       - assertNotVisible: "(?s).*Trying again in.*"
       - assertNotVisible: "Retry"
       - takeScreenshot: chat-fixes-own-restarted
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- H2 -----------------------------------------------------------------
@@ -184,7 +186,9 @@ env:
       - assertVisible: "(?s).*kept for the session it was written for.*"
       - assertNotVisible: "(?i)Echo: ${MSG}"
       - takeScreenshot: chat-fixes-two-left
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # No switch: the message goes to the session it was written for.
@@ -197,7 +201,9 @@ env:
           timeout: 90000
       - assertNotVisible: "(?s).*you moved to another session before it went.*"
       - takeScreenshot: chat-fixes-two-stay
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- M3 -----------------------------------------------------------------
@@ -221,7 +227,9 @@ env:
       - assertNotVisible: "(?s).*Not started.*"
       - assertNotVisible: "Retry"
       - takeScreenshot: chat-fixes-new-started
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # `claude --bg` starts nothing: the message is failed, with Retry.
@@ -251,5 +259,7 @@ env:
           visible: "(?s).*Not started.*"
           timeout: 60000
       - takeScreenshot: chat-fixes-new-retried
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"

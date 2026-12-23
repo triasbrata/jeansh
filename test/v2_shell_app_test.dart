@@ -27,6 +27,7 @@ import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -465,6 +466,24 @@ void main() {
       expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: mac);
+
+    testWidgets('on a phone, ‹ under a diff goes back to the Git mode it '
+        'was opened from', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Git mode'));
+      await _settle(tester);
+      diff(tester);
+      await _settle(tester);
+      expect(find.byType(GitDiffPage), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Back to modes'));
+      await _settle(tester);
+      expect(find.byType(GitDiffPage), findsNothing);
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('a card tap or a typed path opens a shell of its own', (
       tester,

@@ -111,26 +111,25 @@ env:
     text: "Send"
     waitToSettleTimeoutMs: 500
 - takeScreenshot: chat-progress-before-hide
-# The shell's chip is off the strip's left edge while the chat is on show on a
-# phone: dragged back into view before it is tapped.
-- swipe:
-    start: 30%, 7%
-    end: 95%, 7%
-    duration: 400
-- tapOn: "${HOST_LABEL} tailnet"
+# To the shell by the count: a phone's Open tabs.
+- runFlow: show_bar.yaml
+- tapOn: "Open tabs, .*"
+- tapOn: "(?s)${HOST_LABEL} tailnet\n.*"
 - takeScreenshot: chat-progress-hidden
 # Fifteen seconds behind the terminal: a slow, tiny drag is the wait.
 - swipe:
     start: 50%, 40%
     end: 50%, 41%
     duration: 15000
-# Back to the chat as a user would on a phone, where its chip may be off the
-# strip: the key bar's chat button, which returns to the tab already open.
+# Back to the chat as a user would on a phone: the key bar's chat button, which
+# returns to the tab already open.
 - tapOn: "Chat with Claude"
 - extendedWaitUntil:
     visible: "(?s).*Long answer 6 end.*"
     timeout: 5000
 - takeScreenshot: chat-progress-followed
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

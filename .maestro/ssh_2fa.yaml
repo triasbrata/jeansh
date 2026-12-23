@@ -102,6 +102,7 @@ env:
     timeout: 30000
 - takeScreenshot: ssh_2fa_signed_in
 
+- runFlow: show_bar.yaml
 - tapOn:
     text: "(?s)Close .*"
     optional: true

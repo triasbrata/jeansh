@@ -8,6 +8,7 @@ class ShellScope extends InheritedWidget {
     super.key,
     required this.beside,
     this.showGit,
+    this.toModes,
     required super.child,
   });
 
@@ -17,6 +18,14 @@ class ShellScope extends InheritedWidget {
   /// Shows the sidebar's Git mode, where the sidebar is on [hostId] with a
   /// project; false leaves the caller to show Git itself.
   final bool Function(String hostId)? showGit;
+
+  /// Puts the mode screen in the tabs' place, on a phone.
+  final VoidCallback? toModes;
+
+  static void showModes(BuildContext context) => context
+      .getInheritedWidgetOfExactType<ShellScope>()
+      ?.toModes
+      ?.call();
 
   static bool showSidebarGit(BuildContext context, String hostId) =>
       context
@@ -40,4 +49,18 @@ class ShellScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(ShellScope old) => old.beside != beside;
+}
+
+/// Whether a phone's soft keyboard is up, said by what sees the insets before
+/// a [Scaffold] below takes them.
+class KeyboardUp extends InheritedWidget {
+  const KeyboardUp({super.key, required this.up, required super.child});
+
+  final bool up;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<KeyboardUp>()?.up ?? false;
+
+  @override
+  bool updateShouldNotify(KeyboardUp old) => old.up != up;
 }

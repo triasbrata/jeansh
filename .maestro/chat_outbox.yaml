@@ -135,9 +135,11 @@ env:
       - assertNotVisible: "(?s).*Not sent.*"
       - assertNotVisible: "(?s).*Not typed.*"
       - takeScreenshot: chat-outbox-delivered
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 2. Negative: a failure that is not transient never sends by itself.
@@ -238,9 +240,11 @@ env:
           timeout: 10000
       - assertNotVisible: "Retry"
       - takeScreenshot: chat-outbox-retried
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 3. No double send: typed, recorded late, Retry only marks it delivered.
@@ -298,9 +302,11 @@ env:
           timeout: 20000
       - assertNotVisible: "(?s).*Something is typed into.*"
       - takeScreenshot: chat-outbox-late-delivered
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 4. A prompt: Queued, nothing typed, and typed once after it is answered.
@@ -364,9 +370,11 @@ env:
           timeout: 10000
       - assertNotVisible: "(?s).*Not sent.*"
       - takeScreenshot: chat-outbox-prompt-answered
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 5. Identical texts are two messages.
@@ -506,9 +514,11 @@ env:
             - assertNotVisible: "Retry"
       - assertNotVisible: "(?s).*Something is typed into.*"
       - takeScreenshot: chat-outbox-same-retried
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 6. Disk: a store that cannot be written fails the message, typing nothing.
@@ -559,9 +569,11 @@ env:
       - takeScreenshot: chat-outbox-disk
       # Taken out, so it is not sent when the store can be written again.
       - tapOn: "Remove"
+      - runFlow: show_bar.yaml
       # No hideKeyboard: with none up it presses Back. The strip is reachable
       # either way.
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # --- 7 and 8. The connection drops under a waiting message (rc_*): the
@@ -661,7 +673,9 @@ env:
       - assertNotVisible: "(?s).*Not typed.*"
       - assertNotVisible: "Retry"
       - takeScreenshot: chat-outbox-delivered-after-reconnect
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 # The host restarted: what the chat followed is gone when the session is
@@ -690,5 +704,7 @@ env:
       - assertNotVisible: "(?i)Echo: ${MSG}"
       - assertNotVisible: "(?s).*Waiting for the connection.*"
       - takeScreenshot: chat-outbox-session-gone
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"

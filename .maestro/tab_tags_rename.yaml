@@ -7,5 +7,5 @@ appId: cloud.brata.terminal
 - hideKeyboard
 - tapOn: "Rename"
 - extendedWaitUntil:
-    visible: "${TITLE}"
+    visible: "(?s).*${TITLE}.*"
     timeout: 10000
