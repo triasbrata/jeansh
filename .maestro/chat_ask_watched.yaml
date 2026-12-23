@@ -117,14 +117,14 @@ env:
       - assertNotVisible: "Continuing after your answer\\."
       - assertVisible: "Send answers"
       - takeScreenshot: chat-ask-watched-multi-refused
+      # The refusal's toast lies over the field on a phone: a tap would land
+      # on it, no keyboard would come, and hideKeyboard would press Back.
+      - extendedWaitUntil:
+          notVisible: "Close"
+          timeout: 20000
       - tapOn: "(?s).*my own.*"
       - eraseText: 20
       - hideKeyboard
-      # The field kept the keyboard's scroll, the options above it.
-      - scrollUntilVisible:
-          element: "Blue"
-          direction: UP
-      - waitForAnimationToEnd
       - tapOn: "Blue"
       - assertNotVisible: "No photos or videos"
       - takeScreenshot: chat-ask-watched-picked-Blue
