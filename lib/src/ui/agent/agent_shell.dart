@@ -530,12 +530,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
     final agents = [
       for (final w in _ws.workspaces)
-        for (final t in w.allTabs)
-          (ref: (ws: w.id, tab: t.id), name: t.name),
+        for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
     ];
-    return [
-      for (final peer in chat.peers) _peerRow(peer, agents, own),
-    ];
+    return [for (final peer in chat.peers) _peerRow(peer, agents, own)];
   }
 
   PanelPeer _peerRow(
@@ -595,10 +592,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       key: ValueKey('panel-$key${fullPage ? '-page' : ''}'),
       browser: browser,
       root: sel.project.path,
-      changed: changedFiles(
-        chat?.entries ?? const [],
-        root: sel.project.path,
-      ),
+      changed: changedFiles(chat?.entries ?? const [], root: sel.project.path),
       files: sessionFiles(chat?.entries ?? const [], root: sel.project.path),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null
@@ -967,6 +961,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            prompts: _ws.cli.prompts,
             pictures: _ws.cli.picture,
             taskTail: _ws.cli.taskTail,
             subAgents: _ws.cli.subAgents,
@@ -1036,6 +1031,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
+      prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,
       subAgents: _ws.cli.subAgents,
@@ -2597,8 +2593,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           _TabStrip(
             entries: _entries(),
             selectedId: _activeFile == null && _activeSub == null
-                      ? _ws.selectedTabId
-                      : null,
+                ? _ws.selectedTabId
+                : null,
             showProject: _ws.selectedProjectId == null,
             statusOf: (e) => statusOf(ws.id, e.tab.id),
             noteOf: (e) => noteOf(ws.id, e.tab.id),

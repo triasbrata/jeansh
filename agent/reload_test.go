@@ -67,16 +67,6 @@ func (r *rig) meta() meta {
 	return *m
 }
 
-func (r *rig) listed() map[string]any {
-	out, _ := r.run(nil, "list")
-	var l struct{ Agents []map[string]any }
-	json.Unmarshal([]byte(out), &l)
-	if len(l.Agents) != 1 {
-		r.t.Fatalf("list: %s", out)
-	}
-	return l.Agents[0]
-}
-
 func (r *rig) idleReply(v string) (map[string]any, int) {
 	out, code := r.run(nil, "idle", "--ws", "w", "--tab", "t", "--set", v)
 	var j map[string]any

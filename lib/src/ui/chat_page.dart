@@ -2571,10 +2571,12 @@ Widget drawAgentEntry(
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
   Widget? Function(ChatToolRun run)? refused,
+  Widget? header,
   Widget? Function(ChatToolRun run)? ended,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
+    header: header,
     onTapLink: onTapLink,
     onRetry: () {},
     onRemove: () {},
@@ -2871,7 +2873,11 @@ class _Bubble extends StatelessWidget {
     required this.onRemove,
     this.onEdit,
     this.onChooseFolder,
+    this.header,
   });
+
+  /// Inside the bubble, above its words: Agent mode's picture tiles.
+  final Widget? header;
 
   /// Offered beside Retry when the start was refused in its folder.
   final VoidCallback? onChooseFolder;
@@ -2976,12 +2982,29 @@ class _Bubble extends StatelessWidget {
       null => null,
     },
     failureReason: said.why,
-    child: _ChatMarkdown(
-      text: said.text,
-      onTapLink: onTapLink,
-      ink: TuiChatBubble.bubbleTextStyle(context),
+    child: _withHeader(
+      _ChatMarkdown(
+        text: said.text,
+        onTapLink: onTapLink,
+        ink: TuiChatBubble.bubbleTextStyle(context),
+      ),
     ),
   );
+
+  Widget _withHeader(Widget words) => header == null
+      ? words
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Its names are not part of the message a drag copies.
+            SelectionContainer.disabled(child: header!),
+            if (said.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              words,
+            ],
+          ],
+        );
 }
 
 /// The builders every Markdown in a chat draws with, what was asked and
