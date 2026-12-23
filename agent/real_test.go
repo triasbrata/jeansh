@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,4 +237,161 @@ func TestRealClaudeSettings(t *testing.T) {
 		return e.typ() == "system" && e.Ev["subtype"] == "init" && e.Seq > first.Seq && e.Ev["permissionMode"] == "bypassPermissions"
 	})
 	t.Logf("init after restart: model=%v permissionMode=%v", init.Ev["model"], init.Ev["permissionMode"])
+}
+
+// TestRealClaudeJobs: the genuine Claude Code runs background commands under
+// the shell prefix; the agent sleeps with them running, wakes when one ends,
+// is told once, knows the other still runs and starts neither again.
+func TestRealClaudeJobs(t *testing.T) {
+	if os.Getenv("JEANSH_AGENT_REAL") != "1" {
+		t.Skip("set JEANSH_AGENT_REAL=1 to run against the real claude")
+	}
+	realHome, _ := os.UserHomeDir()
+	cwd, err := os.MkdirTemp("", "jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ = filepath.EvalSymlinks(cwd)
+	mangled := strings.NewReplacer("/", "-", ".", "-", "_", "-").Replace(cwd)
+	// The two files an agent writes in the data folder name this test's
+	// binary: what the host's own agent had there is put back.
+	for _, n := range []string{"claude-hooks.json", shellFile} {
+		p := filepath.Join(realHome, ".local", "share", "jeansh", n)
+		was, werr := os.ReadFile(p)
+		st, _ := os.Stat(p)
+		t.Cleanup(func() {
+			if werr != nil {
+				os.Remove(p)
+				return
+			}
+			os.WriteFile(p, was, st.Mode().Perm())
+		})
+	}
+	t.Cleanup(func() {
+		os.RemoveAll(cwd)
+		os.RemoveAll(filepath.Join(realHome, ".claude", "projects", mangled))
+		for _, root := range taskRoots() {
+			m, _ := filepath.Glob(filepath.Join(root, "claude-*", mangled))
+			for _, d := range m {
+				os.RemoveAll(d)
+			}
+		}
+	})
+	vars := []string{"JEANSH_AGENT_LINGER=300ms", "JEANSH_AGENT_VIA=direct", "JEANSH_AGENT_TEST_SLEEP=1"}
+	for _, kv := range os.Environ() {
+		// Not the claude session the test may itself be run from.
+		if k, _, _ := strings.Cut(kv, "="); k == "CLAUDE_CONFIG_DIR" || !strings.HasPrefix(k, "CLAUDE") {
+			vars = append(vars, kv)
+		}
+	}
+	r := &rig{t: t, home: realHome, env: vars}
+	ws, tab := "real-test-"+strings.ToLower(uuidV4()[:8]), "t1"
+	t.Cleanup(func() {
+		r.run(nil, "stop", "--ws", ws, "--tab", tab)
+		os.RemoveAll(filepath.Join(agentsRootFor(realHome), ws))
+	})
+	out, code := r.run(nil, "start", "--ws", ws, "--tab", tab, "--cwd", cwd, "--model", "haiku",
+		"--permission-mode", "default", "--", "--setting-sources", "project")
+	if code != 0 {
+		t.Fatalf("start: %s", out)
+	}
+	a := r.attachArgs([]string{"attach", "--ws", ws, "--tab", tab, "--label", "A"})
+	allowed := map[string]bool{}
+	allow := func() {
+		for _, e := range a.snapshot() {
+			if e.typ() != "control_request" || allowed[e.Ev["request_id"].(string)] {
+				continue
+			}
+			req := e.Ev["request"].(map[string]any)
+			rid := e.Ev["request_id"].(string)
+			allowed[rid] = true
+			t.Logf("allowing %v %v", req["tool_name"], req["input"])
+			a.send(map[string]any{"type": "control_response", "response": map[string]any{
+				"subtype": "success", "request_id": rid,
+				"response": map[string]any{"behavior": "allow", "updatedInput": req["input"]}}})
+		}
+	}
+	a.user("Make two Bash calls, each with run_in_background set to true: `sleep 30; echo jeansh-short-done` " +
+		"and `sleep 300; echo jeansh-long-done`. Then reply with only the word STARTED.")
+	jobs := func() []map[string]any {
+		out, _ := r.run(nil, "jobs", "list", "--ws", ws, "--tab", tab)
+		var l struct{ Jobs []map[string]any }
+		json.Unmarshal([]byte(out), &l)
+		return l.Jobs
+	}
+	waitFor(t, "two jobs", 90*time.Second, func() bool { allow(); return len(jobs()) == 2 })
+	a.mustWait("first result", func(e env) bool { return e.typ() == "result" })
+	var short, long map[string]any
+	for _, j := range jobs() {
+		t.Logf("job %v: %v (%v) log %v", j["id"], j["command"], j["state"], j["log"])
+		if strings.Contains(j["command"].(string), "short") {
+			short = j
+		} else {
+			long = j
+		}
+	}
+	if short == nil || long == nil {
+		t.Fatal("not the two commands")
+	}
+	longPid := int(long["pid"].(float64))
+	if out, code := r.run(nil, "sleep", "--ws", ws, "--tab", tab); code != 0 {
+		t.Fatalf("sleep with jobs running: %s", out)
+	}
+	a.mustWait("sleeping", func(e env) bool { return e.typ() == "relay:sleeping" })
+	if syscall.Kill(longPid, 0) != nil {
+		t.Fatal("the job went with claude")
+	}
+	var note string
+	waitFor(t, "told", 90*time.Second, func() bool {
+		if got := a.told(); len(got) > 0 {
+			note = got[0]
+			return true
+		}
+		return false
+	})
+	t.Logf("told: %s", note)
+	if !strings.HasPrefix(note, "[jeansh] job "+short["id"].(string)+" finished, exit 0, log ") {
+		t.Errorf("told %q", note)
+	}
+	if b, _ := os.ReadFile(short["log"].(string)); !strings.Contains(string(b), "jeansh-short-done") {
+		t.Errorf("log %q", b)
+	}
+	woke := a.mustWait("waking", func(e env) bool { return e.typ() == "relay:waking" })
+	// Resuming, Claude Code closes its own "stopped" notices with an empty
+	// result that asked the model nothing; the wake is the turn that answers.
+	answeredTurn := func(e env) bool {
+		text, _ := e.Ev["result"].(string)
+		return e.typ() == "result" && text != ""
+	}
+	res := a.mustWait("the wake turn", func(e env) bool { allow(); return answeredTurn(e) && e.Seq > woke.Seq })
+	t.Logf("wake turn: %v", res.Ev["result"])
+	time.Sleep(5 * time.Second)
+	turns := 0
+	for _, e := range a.snapshot() {
+		if e.Seq > woke.Seq && answeredTurn(e) {
+			turns++
+		}
+	}
+	if turns != 1 {
+		t.Errorf("%d turns after the wake, want one", turns)
+	}
+	a.user("Without running any tool: which of your background commands are still running? Answer in one line with their ids.")
+	ans := a.mustWait("answer", func(e env) bool { return e.typ() == "result" && e.Seq > res.Seq })
+	t.Logf("answer: %v", ans.Ev["result"])
+	if !strings.Contains(fmt.Sprint(ans.Ev["result"]), long["id"].(string)) {
+		t.Errorf("it does not know of %v", long["id"])
+	}
+	time.Sleep(3 * time.Second)
+	allow()
+	if l := jobs(); len(l) != 1 || l[0]["id"] != long["id"] || len(a.told()) != 1 {
+		t.Errorf("jobs %v, told %q", l, a.told())
+	}
+	b, _ := os.ReadFile(filepath.Join(agentsRootFor(realHome), ws, tab, "diag.log"))
+	if strings.Contains(string(b), "did not apply") {
+		t.Errorf("diag: %s", b)
+	}
+	if out, _ := r.run(nil, "stop", "--ws", ws, "--tab", tab); !strings.Contains(out, `"stopped":true`) {
+		t.Fatalf("stop: %s", out)
+	}
+	waitFor(t, "the long job stopped", 10*time.Second, func() bool { return syscall.Kill(longPid, 0) != nil })
 }
