@@ -50,4 +50,5 @@ env:
 - assertNotVisible: "Copy"
 - assertNotVisible: "Select all"
 
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

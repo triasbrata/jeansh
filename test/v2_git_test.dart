@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +24,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
@@ -60,6 +62,13 @@ class _Host extends ChangeNotifier {
 
   /// The same, for a read of the status.
   Completer<void>? holdStatus;
+
+  /// The folder a terminal's shell says it is in, by terminal; none where the
+  /// host cannot say.
+  final cwd = <_Term, String>{};
+
+  /// Keeps a shell from saying where it is until it is completed.
+  Completer<void>? holdCwd;
 
   Stream<String> lines(String command) async* {
     asked.add(command);
@@ -179,7 +188,17 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
   Stream<String> get output => const Stream.empty();
 
   @override
-  Stream<String> run(String command, {bool pty = false}) => host.lines(command);
+  Stream<String> run(String command, {bool pty = false}) async* {
+    // The script asking a shell where it is, which wants a /proc.
+    if (command.contains('SSH_CONNECTION')) {
+      await host.holdCwd?.future;
+      if (host.cwd[this] case final folder?) {
+        yield 'sshbox\t1\t1\tzsh\t$folder';
+      }
+      return;
+    }
+    yield* host.lines(command);
+  }
 
   @override
   Future<void> dispose() async {}
@@ -892,10 +911,7 @@ void main() {
     // The host's own workspace, read when the mode is shown: nothing to ask
     // for.
     rig = await _open(tester, before: _changes, connect: false);
-    expect(
-      _in('A workspace holds projects, agents and terminals.'),
-      findsNothing,
-    );
+    expect(_in('No workspace yet'), findsNothing);
     expect(_row('limiter.go'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -1726,6 +1742,28 @@ void main() {
       expect(git.branch, 'main');
     });
 
+    test(
+      'moved to another folder mid-read, keeps only the new folder’s',
+      () async {
+        host.repository('web');
+        final git = controller();
+        host.holdStatus = Completer<void>();
+        final first = git.refresh();
+        while (!host.asked.any((c) => c.contains("'status'"))) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        git.moveTo(host.path('web'));
+        host.holdStatus!.complete();
+        await first;
+        while (git.reading) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(git.repo!.name, 'web');
+        expect(git.status, isEmpty);
+        expect(git.readError, isNull);
+      },
+    );
+
     test('a switch git refuses says why, and an init that fails too', () async {
       var fail = false;
       final git = controller(
@@ -1750,5 +1788,309 @@ void main() {
       expect(git.readError, 'read-only file system');
       expect(git.acting, isFalse);
     });
+  });
+
+  group('with no workspace, an open terminal', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final noWorkspace = find.text('No workspace yet');
+
+    /// A terminal of the host's, in [folder] under the sandbox.
+    Future<(LiveSession, _Term)> shell(
+      WidgetTester tester,
+      _Rig rig,
+      String? folder,
+    ) async {
+      final term = _Term(rig.host);
+      if (folder != null) rig.host.cwd[term] = rig.host.path(folder);
+      final session = rig.sessions.open(mine, transport: (_, _) => term);
+      await tester.runAsync(() => session.connect(secrets: rig.secrets));
+      await _settle(tester);
+      return (session, term);
+    }
+
+    /// Two repositories with a change each, and no workspace.
+    void two(_Host host) {
+      for (final name in ['api', 'web']) {
+        host.repository(name);
+        host.write('$name/limiter.go', 'changed in $name\n');
+      }
+      host.write('api/sub/.keep', '');
+    }
+
+    testWidgets('is where Git looks: its repository, as v1 did, and the next '
+        'one after a cd and Refresh', (tester) async {
+      final rig = await _open(tester, before: two, connect: false);
+      expect(noWorkspace, findsOneWidget);
+      final (session, term) = await shell(tester, rig, 'api/sub');
+
+      expect(noWorkspace, findsNothing);
+      expect(_in('Git · api'), findsOneWidget);
+      expect(_row('limiter.go'), findsOneWidget);
+      await _tap(tester, _action('Open in terminal'));
+      expect(rig.terminals, [('mine', rig.host.path('api'), null)]);
+      await _tap(tester, _row('limiter.go'));
+      expect(await _read(tester, rig.opened.single), contains('in api'));
+
+      await tester.enterText(find.byType(TextField), 'half a message');
+      rig.host.cwd[term] = rig.host.path('web');
+      await _settle(tester);
+      // Nothing tells of a cd: Refresh asks.
+      expect(_in('Git · api'), findsOneWidget);
+      await _tap(tester, _action('Refresh'));
+      expect(_in('Git · web'), findsOneWidget);
+      expect(find.text('half a message'), findsOneWidget);
+      await _tap(tester, _action('Open in terminal'));
+      expect(rig.terminals.last, ('mine', rig.host.path('web'), 7));
+
+      // A phone's tab has the screen to itself: Hosts has the bar of modes.
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, _named('Git mode'));
+      expect(_in('CHANGES (1)'), findsOneWidget);
+
+      // Closed, there is nothing to follow, and a diff has no way to the
+      // host.
+      final diff = rig.opened.single;
+      rig.sessions.close(session.id);
+      await _settle(tester);
+      await _tap(tester, _named('Git mode'));
+      expect(noWorkspace, findsOneWidget);
+      expect(await _read(tester, diff), 'Not connected.');
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is the one showing, and no files-only connection', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: two, connect: false);
+      final (first, _) = await shell(tester, rig, 'api');
+      final (second, _) = await shell(tester, rig, 'web');
+      expect(_in('Git · web'), findsOneWidget);
+      rig.sessions.select(first.id);
+      await _settle(tester);
+      expect(_in('Git · api'), findsOneWidget);
+
+      final files = rig.sessions.create(
+        mine,
+        transport: (_, _) => _Term(rig.host),
+        filesOnly: true,
+      );
+      await tester.runAsync(() => files.connect(secrets: rig.secrets));
+      rig.sessions.add(files);
+      // Another host's shell showing: the newest of this one's is followed.
+      rig.sessions.open(
+        mine.copyWith(id: 'theirs'),
+        transport: (_, _) => _Term(rig.host),
+      );
+      await _settle(tester);
+      expect(followedShell(rig.sessions, mine), second);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is followed where the sidebar cannot reach the host, and '
+        'where the shell cannot say where it is, from home, late as it may '
+        'be', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.holdCwd = Completer<void>();
+        },
+        connect: false,
+        reachable: false,
+      );
+      await shell(tester, rig, null);
+      expect(find.byType(GitHostCard), findsNothing);
+      expect(_in('Git · api'), findsNothing);
+      // The host is given three seconds to say.
+      await tester.pump(const Duration(seconds: 4));
+      await _settle(tester);
+      expect(_in('Git · api'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is followed too where the workspace has no project, New '
+        'project kept as a row over it', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          two(host);
+          host.workspace(project: false);
+        },
+      );
+      final whole = find.text('Git shows the repository of a project.');
+      expect(whole, findsOneWidget);
+      await shell(tester, rig, 'api');
+
+      expect(whole, findsNothing);
+      expect(_in('Git · api'), findsOneWidget);
+      await _tap(tester, _row('New project'));
+      expect(find.text('NEW PROJECT'), findsWidgets);
+      await _tap(tester, _dialogButton('Cancel'));
+
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, _named('Git mode'));
+      expect(_height(tester, _row('New project')), greaterThanOrEqualTo(44));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('in no repository says so, offering none', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) => host.write('notes/a.txt', 'a'),
+        connect: false,
+      );
+      await shell(tester, rig, 'notes');
+      expect(find.text('Not a Git repository'), findsOneWidget);
+      expect(find.text('notes is not under version control.'), findsOneWidget);
+      expect(_button('Initialize'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+  });
+
+  group('with a host and no workspace', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final title = find.text('No workspace yet');
+    final detail = find.text('Create a workspace on my box.');
+
+    /// The button asks for the workspace's name, in the setup card.
+    Future<void> asks(WidgetTester tester) async {
+      await _tap(tester, _button('Create a workspace'));
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Cancel'),
+      );
+      expect(find.text('Name your workspace'), findsNothing);
+    }
+
+    testWidgets('the sidebar says so in Home, Files and Git, its switcher '
+        'naming the host', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      // Database needs no workspace: its connections, and no switcher.
+      await _tap(tester, _named('Database').first);
+      expect(_row('No workspace · my box'), findsNothing);
+      expect(_row('my box'), findsNothing);
+      expect(title, findsNothing);
+      expect(_action('Add connection'), findsOneWidget);
+      for (final mode in ['Git', 'Files', 'Home']) {
+        await _tap(tester, _named(mode).first);
+        expect(_row('No workspace · my box'), findsOneWidget, reason: mode);
+        expect(title, findsOneWidget, reason: mode);
+        expect(detail, findsOneWidget, reason: mode);
+        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+        await asks(tester);
+      }
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a phone says it in the middle of Files and Git, and in '
+        'Home\'s list, the switcher saying No workspace alone', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      await _phone(tester);
+      for (final mode in ['Git mode', 'Files mode', 'Home mode']) {
+        await _tap(tester, _named(mode));
+        expect(_row('No workspace'), findsOneWidget, reason: mode);
+        expect(title, findsOneWidget, reason: mode);
+        expect(detail, findsOneWidget, reason: mode);
+        expect(
+          _height(tester, _button('Create a workspace')),
+          greaterThanOrEqualTo(44),
+          reason: mode,
+        );
+        if (mode == 'Home mode') {
+          expect(tester.getTopLeft(title).dx, lessThan(40));
+        } else {
+          expect(tester.getCenter(title).dx, closeTo(200, 1), reason: mode);
+          expect(
+            tester.getCenter(_button('Create a workspace')).dx,
+            closeTo(200, 1),
+            reason: mode,
+          );
+          // In the middle of the room under the switcher, not at its head.
+          expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
+        }
+        await asks(tester);
+      }
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a long host name is cut before the chevron, No workspace '
+        'left whole', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      const name = 'the-build-machine-in-the-other-office';
+      await rig.repository.upsert(mine.copyWith(label: name));
+      await _settle(tester);
+      await _tap(tester, _named('Files').first);
+      final row = _row('No workspace · $name');
+      // The label's own paragraph: an icon is a RichText too.
+      final words = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().startsWith('No work'),
+        ),
+      );
+      final text = tester.renderObject<RenderParagraph>(words);
+      final chevron = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.keyboard_arrow_down),
+      );
+      expect(text.didExceedMaxLines, isTrue);
+      expect(
+        tester.getTopRight(words).dx,
+        lessThanOrEqualTo(tester.getTopLeft(chevron).dx),
+      );
+      final whole = text.getOffsetForCaret(
+        const TextPosition(offset: 'No workspace'.length),
+        Rect.zero,
+      );
+      expect(whole.dx, inExclusiveRange(0, text.size.width - 1));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a host that was never read is not said to have none', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        connect: false,
+        reachable: false,
+      );
+      await _tap(tester, _named('Files').first);
+      expect(_row('my box'), findsOneWidget);
+      expect(title, findsNothing);
+      expect(detail, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('with no host, Files and Git offer to add one: in the middle '
+        'of a phone, at the sidebar\'s left elsewhere', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        hosts: false,
+        connect: false,
+      );
+      final add = find.text('Add a host, then create a workspace on it.');
+      for (final mode in ['Git', 'Files']) {
+        await _tap(tester, _named(mode).first);
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+      }
+      await _phone(tester);
+      for (final mode in ['Git mode', 'Files mode']) {
+        await _tap(tester, _named(mode));
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getCenter(title).dx, closeTo(200, 1), reason: mode);
+        expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
+      }
+      await _tap(tester, _button('Add host'));
+      expect(find.byType(HostEditPage), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
   });
 }

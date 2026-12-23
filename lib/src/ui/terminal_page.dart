@@ -558,6 +558,37 @@ class _TerminalPageState extends State<TerminalPage> {
 
   @override
   Widget build(BuildContext context) {
+    final phone = !isDesktop && ShellScope.phone(context);
+    final typing = KeyboardUp.of(context);
+    final chatButton = IconButton(
+      tooltip: 'Chat with Claude',
+      onPressed: (_session.isConnected && _session.canChat && !_checkingClaude)
+          ? _openChat
+          : null,
+      icon: const Icon(Icons.forum_outlined),
+    );
+    final gitButton = IconButton(
+      tooltip: 'Git',
+      onPressed: (_session.isConnected && _session.canGit) ? _openGit : null,
+      icon: const Icon(Icons.account_tree_outlined),
+    );
+    final filesButton = IconButton(
+      tooltip: 'Browse files',
+      onPressed: (_session.isConnected && _session.canBrowseFiles)
+          ? _openFiles
+          : null,
+      icon: const Icon(Icons.folder_outlined),
+    );
+    final uploadButton = IconButton(
+      tooltip: 'Upload a file to /tmp',
+      onPressed:
+          (_session.isConnected &&
+              _session.canUploadFiles &&
+              _panes.sending == null)
+          ? _panes.attachFile
+          : null,
+      icon: const Icon(Icons.attach_file),
+    );
     return Scaffold(
       key: _scaffoldKey,
       endDrawer: _gitDrawer ? _buildGitDrawer() : _buildFilesDrawer(),
@@ -587,44 +618,26 @@ class _TerminalPageState extends State<TerminalPage> {
       bottomNavigationBar: _panes.keyBarWidget(
         showKeys: _session.isConnected && !isDesktop,
         leading: [
-          IconButton(
-            tooltip: 'Chat with Claude',
-            onPressed:
-                (_session.isConnected && _session.canChat && !_checkingClaude)
-                ? _openChat
-                : null,
-            icon: const Icon(Icons.forum_outlined),
-          ),
-          IconButton(
-            tooltip: 'Git',
-            onPressed: (_session.isConnected && _session.canGit)
-                ? _openGit
-                : null,
-            icon: const Icon(Icons.account_tree_outlined),
-          ),
-          IconButton(
-            tooltip: 'Browse files',
-            onPressed: (_session.isConnected && _session.canBrowseFiles)
-                ? _openFiles
-                : null,
-            icon: const Icon(Icons.folder_outlined),
-          ),
-          IconButton(
-            tooltip: 'Upload a file to /tmp',
-            onPressed:
-                (_session.isConnected &&
-                    _session.canUploadFiles &&
-                    _panes.sending == null)
-                ? _panes.attachFile
-                : null,
-            icon: const Icon(Icons.attach_file),
-          ),
+          // A phone's order, as its design has them.
+          if (phone) ...[
+            filesButton,
+            uploadButton,
+            gitButton,
+            chatButton,
+          ] else ...[
+            chatButton,
+            gitButton,
+            filesButton,
+            uploadButton,
+          ],
           // The only way back to the soft keyboard once a hardware key has
           // shut it: a tap on the terminal cannot reopen it without making
           // the next key arrive twice. Always here, so a tablet out of its
           // keyboard case is never left without one — but a desktop has
           // no soft keyboard for it to bring back.
-          if (!isDesktop)
+          // Nor on a phone while the soft keyboard is up: there is nothing to
+          // bring back, and the bar's second row puts it away.
+          if (!isDesktop && !typing)
             IconButton(
               tooltip: 'Show the keyboard',
               onPressed: _panes.showKeyboard,

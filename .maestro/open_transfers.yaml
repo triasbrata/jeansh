@@ -1,0 +1,9 @@
+# A subflow, run on a shell's page: the Transfers tab, which joins the tabs as
+# a transfer starts without taking the screen, opened from Open tabs.
+appId: cloud.brata.terminal
+---
+- runFlow: show_bar.yaml
+- tapOn: "Open tabs, .*"
+- tapOn:
+    text: "(?s)Transfers.*This device.*"
+    waitToSettleTimeoutMs: 500

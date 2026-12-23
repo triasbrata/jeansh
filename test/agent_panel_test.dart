@@ -15,6 +15,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -148,8 +149,12 @@ class _Wire {
   }
 
   /// An Agent call that runs as a task, saying [line].
-  void subAgent(String id, String type, String line) {
-    call(id, 'Agent', {'subagent_type': type, 'description': 'd'}, result: null);
+  void subAgent(String id, String type, String line, {bool waits = false}) {
+    call(id, 'Agent', {
+      'subagent_type': type,
+      'description': 'd',
+      'prompt': 'Look for $type',
+    }, result: null);
     ev({
       'type': 'system',
       'subtype': 'task_started',
@@ -157,6 +162,7 @@ class _Wire {
       'tool_use_id': id,
       'task_type': 'local_agent',
       'description': 'd',
+      if (waits) 'is_backgrounded': false,
     });
     ev({
       'type': 'assistant',
@@ -168,6 +174,38 @@ class _Wire {
       },
     });
   }
+
+  /// A Bash call that runs in the background as task [task].
+  void background(
+    String id,
+    String task,
+    String command, {
+    bool waits = false,
+  }) {
+    call(id, 'Bash', {
+      'command': command,
+      'run_in_background': !waits,
+    }, result: waits ? null : 'Command running in background with ID: $task');
+    ev({
+      'type': 'system',
+      'subtype': 'task_started',
+      'task_id': task,
+      'tool_use_id': id,
+      'task_type': 'local_bash',
+      'description': 'd',
+      'is_backgrounded': !waits,
+    });
+  }
+
+  void updated(String task, String status) => ev({
+    'type': 'system',
+    'subtype': 'task_updated',
+    'task_id': task,
+    'patch': {'status': status},
+  });
+
+  void jobs(List<Map<String, dynamic>> rows) =>
+      ev({'relay': 'jobs', 'jobs': rows});
 
   void taskEnded(String id, String status) => ev({
     'type': 'system',
@@ -199,6 +237,9 @@ class _Harness {
   String gitProbe = 'NOGIT\n';
   String diffText = '';
   String listText = '';
+
+  /// What `tasktail` prints of a background task.
+  String taskOutput = '';
   final recent = <String>[];
   late final AgentWorkspaces ws;
   late final LiveSession session;
@@ -251,6 +292,7 @@ class _Harness {
         device: 'test',
         sessionId: sid,
         reconnectDelay: const Duration(days: 1),
+        taskTail: (session, task) async => taskOutput,
       ),
     ),
   );
@@ -1280,6 +1322,288 @@ void main() {
       await tester.tap(_k('panel-reopen'));
       await tester.pumpAndSettle();
       expect(_k('peek-file'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a click on a sub-agent peeks at its conversation read only, '
+        'and back returns', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+      await _frames(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(_k('sub-view'), findsOneWidget);
+      expect(inRow('sub-prompt', 'Look for Explore'), findsOneWidget);
+      expect(find.textContaining('Looking at the tests'), findsWidgets);
+      expect(find.textContaining('Read-only · 0 tools'), findsOneWidget);
+      // Nothing to type into but the agent's own composer.
+      expect(
+        find.descendant(
+          of: _k('agent-panel'),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
+      await tester.tap(_k('sub-back'));
+      await _frames(tester);
+      expect(_k('sub-view'), findsNothing);
+      expect(_k('sub-a1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('Open gives the sub-agent a tab of its own with where it is, '
+        'nested ones add a level, and it is never a sidebar agent', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      // It starts one of its own.
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'a2',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Search', 'prompt': 'deeper'},
+            },
+          ],
+        },
+      });
+      await _frames(tester);
+      // Only the agent's own are rows.
+      expect(_k('sub-a2'), findsNothing);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      await tester.tap(_k('sub-open'));
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'main'), findsOneWidget);
+      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
+      expect(
+        tester.widget<TuiText>(_k('sub-status')).data,
+        startsWith('running · 1 tool'),
+      );
+      expect(_k('sub-tab-blur/svc-main/a1'), findsOneWidget);
+      expect(h.ws.workspaces.single.allTabs, hasLength(1));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SubAgentTabView),
+          matching: _k('sub-open-a2'),
+        ),
+      );
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'Search'), findsOneWidget);
+      await tester.tap(_k('sub-crumb-0'));
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'Search'), findsNothing);
+      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
+      // The agent's crumb goes back to its conversation; the tab stays.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsNothing);
+      await tester.tap(_k('sub-tab-blur/svc-main/a1'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsOneWidget);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(
+        tester.widget<TuiText>(_k('sub-status')).data,
+        startsWith('done · 1 tool'),
+      );
+      await tester.tap(_k('sub-close'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsNothing);
+      expect(_k('sub-tab-blur/svc-main/a1'), findsNothing);
+      await _end(tester);
+    });
+
+    for (final (waits, words) in [
+      (false, 'main keeps running and gets no result from it.'),
+      (true, "main's turn stops too and waits for you."),
+    ]) {
+      testWidgets('Stop on a ${waits ? 'foreground' : 'background'} sub-agent '
+          'asks first, saying what becomes of the agent', (tester) async {
+        final h = _Harness();
+        await _pump(tester, h);
+        h.wire.subAgent('a1', 'Explore', 'Looking', waits: waits);
+        await _frames(tester);
+        bool asked() => h.wire.written.any((w) => w.contains('stop_task'));
+        await tester.tap(_k('sub-stop-a1'));
+        await _frames(tester, 8);
+        expect(find.text('STOP THE EXPLORE SUB-AGENT?'), findsOneWidget);
+        expect(find.text(words), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('Cancel'));
+        await _frames(tester, 8);
+        expect(asked(), isFalse);
+        await tester.tap(_k('sub-stop-a1'));
+        await _frames(tester, 8);
+        await tester.tap(find.bySemanticsLabel('Stop').last);
+        await _frames(tester);
+        expect(asked(), isTrue);
+        expect(h.wire.written.join(), contains('"task_id":"t-a1"'));
+        expect(inRow('sub-a1', 'stopping…'), findsOneWidget);
+        expect(_k('sub-stop-a1'), findsNothing);
+        h.wire.taskEnded('a1', 'stopped');
+        await _frames(tester);
+        expect(inRow('sub-a1', 'stopped'), findsOneWidget);
+        await _end(tester);
+      });
+    }
+  });
+
+  group('the processes of an agent', () {
+    String outcome(WidgetTester tester) =>
+        tester.widget<TuiText>(_k('process-outcome')).data;
+    Color dot(WidgetTester tester, String id) =>
+        (tester.widget<Container>(_k('process-dot-$id')).decoration!
+                as BoxDecoration)
+            .color!;
+    Finder inside(String key, String text) =>
+        find.descendant(of: _k(key), matching: find.textContaining(text));
+
+    testWidgets('a background command is a read-only tab after the terminals, '
+        'and Stop process ends it as stopped by you', (tester) async {
+      final h = _Harness()..taskOutput = 'ready on :3000\n';
+      await _pump(tester, h);
+      expect(_k('processes-of'), findsNothing);
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      // One that the turn waits for is no process.
+      h.wire.background('f1', 'fg1', 'sleep 30', waits: true);
+      await _frames(tester);
+      expect(inside('processes-of', 'Processes of main'), findsOneWidget);
+      expect(inside('process-tab-bg1', 'npm run dev'), findsOneWidget);
+      expect(_k('process-tab-fg1'), findsNothing);
+      expect(dot(tester, 'bg1'), TermulPalette.paper.green);
+      expect(_k('process-close-bg1'), findsNothing);
+      // Nothing ends in the row of a command that still runs.
+      expect(_k('outcome-b1'), findsNothing);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      expect(inside('process-output', 'ready on :3000'), findsOneWidget);
+      expect(outcome(tester), startsWith('running'));
+      expect(
+        find.descendant(
+          of: _k('process-output'),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
+      await tester.tap(_k('process-stop'));
+      await _frames(tester);
+      expect(h.wire.written.join(), contains('"task_id":"bg1"'));
+      expect(outcome(tester), startsWith('stopping…'));
+      h.wire.updated('bg1', 'killed');
+      await _frames(tester);
+      expect(outcome(tester), startsWith('stopped by you'));
+      expect(_k('process-stop'), findsNothing);
+      expect(dot(tester, 'bg1'), TermulPalette.paper.muted);
+      expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
+      // It keeps its last output, until its ×.
+      expect(inside('process-output', 'ready on :3000'), findsOneWidget);
+      await tester.tap(_k('process-close-bg1'));
+      await _frames(tester);
+      expect(_k('process-tab-bg1'), findsNothing);
+      expect(_k('process-output'), findsNothing);
+      expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('one that failed is red and says its exit code', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'make');
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': 'bg1',
+        'tool_use_id': 'b1',
+        'status': 'failed',
+        'summary': 'Background command "d" failed with exit code 3',
+      });
+      await _frames(tester);
+      expect(dot(tester, 'bg1'), TermulPalette.paper.red);
+      expect(inside('outcome-b1', 'exit 3'), findsOneWidget);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      expect(outcome(tester), startsWith('exit 3'));
+      await _end(tester);
+    });
+
+    testWidgets('a jeansh job is read and stopped through the host', (
+      tester,
+    ) async {
+      final h = _Harness()..host.jobOutput = 'tick 1\ntick 2\n';
+      await _pump(tester, h);
+      h.wire.jobs([
+        {'id': 'j1', 'state': 'running', 'command': './watch.sh'},
+      ]);
+      await _frames(tester);
+      await tester.tap(_k('process-tab-j1'));
+      await _frames(tester);
+      expect(inside('process-output', 'tick 2'), findsOneWidget);
+      await tester.tap(_k('process-stop'));
+      await _frames(tester);
+      expect(
+        h.host.commands.where((c) => c.contains(' jobs stop ')),
+        hasLength(1),
+      );
+      h.wire.jobs([
+        {
+          'id': 'j1',
+          'state': 'stopped',
+          'command': './watch.sh',
+          'exit': 143,
+          'by': 'user',
+        },
+      ]);
+      await _frames(tester);
+      expect(outcome(tester), startsWith('stopped by you'));
+      expect(inside('process-output', 'tick 2'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('they belong to their agent: another shows none of them, the '
+        'row counts them and Remove says they stop', (tester) async {
+      final h = _Harness();
+      h.host.files['blur'] = _ws()
+        ..['projects'][0]['tabs'] = [
+          {'id': 'svc-main', 'name': 'main', 'session': 's1'},
+          {'id': 'svc-other', 'name': 'other', 'session': 's2'},
+        ];
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      h.wire.jobs([
+        {'id': 'j1', 'state': 'running', 'command': './watch.sh'},
+      ]);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      // Two processes and a background sub-agent, which has no tab down here.
+      expect(find.textContaining('Idle · 3 running'), findsOneWidget);
+      expect(_k('process-tab-t-a1'), findsNothing);
+      await tester.tap(find.text('svc · other'));
+      await _frames(tester);
+      expect(_k('processes-of'), findsNothing);
+      await tester.tap(find.text('svc · main'));
+      await _frames(tester);
+      expect(_k('process-tab-bg1'), findsOneWidget);
+      await tester.longPress(find.text('svc · main'));
+      await _frames(tester, 8);
+      await tester.tap(find.text('Remove agent…'));
+      await _frames(tester, 8);
+      expect(
+        find.text(
+          'Its conversation leaves this list. 3 running jobs will stop.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await _frames(tester, 8);
       await _end(tester);
     });
   });

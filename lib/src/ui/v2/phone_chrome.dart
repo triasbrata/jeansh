@@ -4,6 +4,7 @@ import '../../data/profile_store.dart';
 import '../../update/updater.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_sheet.dart';
+import 'phone_tabs.dart' show TabCount;
 import 'profile_bar.dart';
 import 'sidebar_mode.dart';
 
@@ -13,14 +14,18 @@ class PhoneHeader extends StatelessWidget {
     super.key,
     required this.field,
     required this.tabs,
+    this.needsYou = false,
     required this.onProfiles,
     required this.onTabs,
   });
 
   final Widget field;
 
-  /// How many tabs are open, Hosts among them.
+  /// How many tabs are open, as the bar under a tab counts them.
   final int tabs;
+
+  /// An agent in a tab not showing asks for the user.
+  final bool needsYou;
 
   /// The avatar is tapped, with its own context for what opens by it.
   final void Function(BuildContext avatar) onProfiles;
@@ -74,7 +79,7 @@ class PhoneHeader extends StatelessWidget {
             Semantics(
               container: true,
               button: true,
-              label: 'Tabs, $tabs open',
+              label: 'Tabs, $tabs open${needsYou ? ', one needs you' : ''}',
               excludeSemantics: true,
               child: Material(
                 color: p.surface,
@@ -87,20 +92,7 @@ class PhoneHeader extends StatelessWidget {
                       horizontal: 10,
                       vertical: 9,
                     ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.layers_outlined, size: 16, color: p.muted),
-                        const SizedBox(width: 6),
-                        Text(
-                          '$tabs',
-                          style: text.copyWith(
-                            color: p.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: TabCount(count: tabs, needsYou: needsYou),
                   ),
                 ),
               ),
@@ -188,6 +180,7 @@ Future<void> showProfileSheet(
   required bool Function(String id) waiting,
   required Future<void> Function(String id) onDelete,
   required VoidCallback onUpdates,
+  required VoidCallback onReport,
   required VoidCallback onSettings,
 }) => showTuiSheet<void>(
   context,
@@ -248,6 +241,15 @@ Future<void> showProfileSheet(
               leading: Icon(Icons.settings_outlined, size: 16, color: p.muted),
               label: 'Settings',
               onTap: () => then(onSettings),
+            ),
+            _SheetRow(
+              leading: Icon(
+                Icons.bug_report_outlined,
+                size: 16,
+                color: p.muted,
+              ),
+              label: 'Report a bug',
+              onTap: () => then(onReport),
             ),
           ],
         ),

@@ -68,11 +68,13 @@ env:
       - assertNotVisible: "(?s).*not loaded.*"
       - assertNotVisible: "Save to host"
       - takeScreenshot: html-site-page
+      - runFlow: show_bar.yaml
       # Whatever of the tabs is left: each step starts with the app stopped, so
       # a close that finds nothing is not a failure.
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -133,6 +135,7 @@ env:
       - tapOn:
           text: "Close files"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -182,11 +185,13 @@ env:
       # Neither the script nor the fetch got it.
       - assertNotVisible: "(?s).*SECRET-TOKEN.*"
       - takeScreenshot: html-site-evil
+      - runFlow: show_bar.yaml
       # Whatever of the tabs is left: each step starts with the app stopped, so
       # a close that finds nothing is not a failure.
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -229,11 +234,13 @@ env:
           timeout: 40000
       - assertNotVisible: "Save to host"
       - takeScreenshot: html-site-big
+      - runFlow: show_bar.yaml
       # Whatever of the tabs is left: each step starts with the app stopped, so
       # a close that finds nothing is not a failure.
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -280,11 +287,13 @@ env:
       # on screen.
       - assertNotVisible: "(?s).*${LEAK}.*"
       - takeScreenshot: html-site-link
+      - runFlow: show_bar.yaml
       # Whatever of the tabs is left: each step starts with the app stopped, so
       # a close that finds nothing is not a failure.
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -331,11 +340,13 @@ env:
       - takeScreenshot: html-site-gate
       - assertVisible: "gate page"
       - assertVisible: "Reload"
+      - runFlow: show_bar.yaml
       # Whatever of the tabs is left: each step starts with the app stopped, so
       # a close that finds nothing is not a failure.
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -384,9 +395,11 @@ env:
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: html-site-svgcsp
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -439,9 +452,11 @@ env:
           visible: "(?s).*form post blocked by csp.*"
           timeout: 15000
       - takeScreenshot: html-site-httpscsp
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -501,9 +516,11 @@ env:
       - assertVisible: "(?s).*stay read STAY-CSS.*"
       - assertNotVisible: "(?s).*SECRET-TOKEN.*"
       - takeScreenshot: html-site-swap
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true

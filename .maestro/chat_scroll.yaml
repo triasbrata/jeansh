@@ -75,5 +75,7 @@ env:
     condition: ${output.place == maestro.copiedText}
     label: "back at ${output.place}, not at the last message"
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

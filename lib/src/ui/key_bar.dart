@@ -492,9 +492,15 @@ class TerminalKeyBar extends StatelessWidget {
     this.compact = false,
     this.keys = terminalKeyBarDefault,
     this.customKeys = const {},
+    this.twoRows = false,
   });
 
   final KeyBarController controller;
+
+  /// Two rows, as a phone's soft keyboard has them over it: the session's
+  /// buttons and the first three keys, then the rest, with a button that puts
+  /// the keyboard away held at the end. Each row scrolls by itself.
+  final bool twoRows;
 
   /// Read at tap time so cursor keys follow the application's current mode.
   final Terminal terminal;
@@ -528,12 +534,14 @@ class TerminalKeyBar extends StatelessWidget {
   Widget _key(String id) => switch (id) {
     keyBarDivider => const _KeyDivider(),
     'ctrl' => KeyButton(
-      label: 'CTRL', logName: 'CTRL',
+      label: 'CTRL',
+      logName: 'CTRL',
       active: controller.ctrl,
       onTap: controller.toggleCtrl,
     ),
     'alt' => KeyButton(
-      label: 'ALT', logName: 'ALT',
+      label: 'ALT',
+      logName: 'ALT',
       active: controller.alt,
       onTap: controller.toggleAlt,
     ),
@@ -575,33 +583,78 @@ class TerminalKeyBar extends StatelessWidget {
     }
     if (shown.lastOrNull == keyBarDivider) shown.removeLast();
 
+    // Where the second row starts: after the third key.
+    var split = shown.length;
+    if (twoRows && showKeys) {
+      var count = 0;
+      for (final (i, id) in shown.indexed) {
+        if (id != keyBarDivider && ++count == 3) {
+          split = i + 1;
+          break;
+        }
+      }
+    }
+    final rest = shown.sublist(split);
+    if (rest.firstOrNull == keyBarDivider) rest.removeAt(0);
+
     final p = TermulThemeData.of(context).palette;
+    Widget row(List<Widget> Function() children) => SizedBox(
+      // A thumb's key is 48 tall; a pointer's does not need to be.
+      height: compact ? 34 : 48,
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          children: children(),
+        ),
+      ),
+    );
+    final first = row(
+      () => [
+        for (final button in leading) _IconKey(button, compact: compact),
+        if (showKeys && shown.isNotEmpty) ...[
+          const _KeyDivider(),
+          for (final id in shown.take(split)) _key(id),
+        ],
+      ],
+    );
     return Material(
       color: p.sidebar,
       shape: Border(top: BorderSide(color: p.border)),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          // A thumb's key is 48 tall; a pointer's does not need to be.
-          height: compact ? 34 : 48,
-          child: ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) {
-              return ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+        // One row is the bar itself: a window shorter than it shrinks it
+        // rather than overflows.
+        child: !twoRows
+            ? first
+            : Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final button in leading)
-                    _IconKey(button, compact: compact),
-                  if (showKeys && shown.isNotEmpty) ...[
-                    const _KeyDivider(),
-                    for (final id in shown) _key(id),
-                  ],
+                  first,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: row(
+                          () => [
+                            if (showKeys)
+                              for (final id in rest) _key(id),
+                          ],
+                        ),
+                      ),
+                      _IconKey(
+                        IconButton(
+                          tooltip: 'Hide the keyboard',
+                          onPressed: () => SystemChannels.textInput
+                              .invokeMethod('TextInput.hide'),
+                          icon: const Icon(Icons.keyboard_hide_outlined),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ),
                 ],
-              );
-            },
-          ),
-        ),
+              ),
       ),
     );
   }
@@ -679,12 +732,17 @@ class EditorKeyBar extends StatelessWidget {
                 ),
                 const _KeyDivider(),
                 KeyButton(
-                  label: 'TAB', logName: 'TAB',
+                  label: 'TAB',
+                  logName: 'TAB',
                   onTap: useTabs
                       ? () => controller.replaceSelection('\t')
                       : controller.applyIndent,
                 ),
-                KeyButton(label: '⇤', logName: '⇤', onTap: controller.applyOutdent),
+                KeyButton(
+                  label: '⇤',
+                  logName: '⇤',
+                  onTap: controller.applyOutdent,
+                ),
                 const _KeyDivider(),
                 arrow('←', 'D'),
                 arrow('↓', 'B'),
@@ -696,10 +754,15 @@ class EditorKeyBar extends StatelessWidget {
                 ),
                 const _KeyDivider(),
                 KeyButton(
-                  label: 'HOME', logName: 'HOME',
+                  label: 'HOME',
+                  logName: 'HOME',
                   onTap: controller.moveCursorToLineStart,
                 ),
-                KeyButton(label: 'END', logName: 'END', onTap: controller.moveCursorToLineEnd),
+                KeyButton(
+                  label: 'END',
+                  logName: 'END',
+                  onTap: controller.moveCursorToLineEnd,
+                ),
                 const _KeyDivider(),
                 for (final symbol in _symbols)
                   KeyButton(

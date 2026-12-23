@@ -80,4 +80,5 @@ env:
 - tapOn:
     text: "Close files"
     optional: true
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

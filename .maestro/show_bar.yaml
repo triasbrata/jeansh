@@ -1,0 +1,16 @@
+# A subflow, run on a tab's page: makes sure the phone's tab bar is there to
+# tap or to long-press. The bar is hidden while the keyboard is up, and a shell
+# or a chat raises it as it opens. Only on a tab's page: with no keyboard up
+# and no bar, hideKeyboard presses Back.
+appId: cloud.brata.terminal
+---
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      notVisible: "Back to modes"
+    commands:
+      - hideKeyboard
+- extendedWaitUntil:
+    visible: "Back to modes"
+    timeout: 10000

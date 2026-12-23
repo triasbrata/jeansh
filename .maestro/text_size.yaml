@@ -66,6 +66,7 @@ env:
 - assertVisible: "Upload a file to /tmp"
 - takeScreenshot: text-size-terminal-largest
 
+- runFlow: show_bar.yaml
 # Close the session, so a run after this one relaunches into no tab.
 - tapOn:
     text: "Close ${HOST_LABEL}.*"

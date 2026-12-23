@@ -47,6 +47,7 @@ import 'ui/settings_page.dart';
 import 'ui/agent_window.dart';
 import 'ui/tabs_shell.dart';
 import 'git/git_diff.dart';
+import 'ui/v2/followed_shell.dart';
 import 'ui/v2/home_store.dart';
 import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
@@ -1359,20 +1360,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   ) async {
     if (LiveSession.hasControl(path)) return _refusePath(window);
     final session =
-        _shellOf(window.sessions, host) ?? await _newTerminal(window, host);
+        followedShell(window.sessions, host) ?? await _newTerminal(window, host);
     if (session == null) return;
     window.sessions.select(session.id);
     session.sendRaw('${LiveSession.shellQuote(path)} ');
-  }
-
-  /// The shell of [host]'s showing, else its newest. A files-only connection
-  /// is none: it has nothing to type at.
-  LiveSession? _shellOf(SessionManager sessions, HostProfile host) {
-    final up = sessions
-        .sessionsFor(host.id)
-        .where((s) => s.isConnected && !s.filesOnly);
-    return up.where((s) => s.id == sessions.activeId).firstOrNull ??
-        up.lastOrNull;
   }
 
   /// Files' Follow: that shell goes to [folder] where it is at its prompt, as
@@ -1382,7 +1373,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     HostProfile host,
     String folder,
   ) async {
-    final why = await _shellOf(window.sessions, host)?.changeDirectory(folder);
+    final why = await followedShell(window.sessions, host)?.changeDirectory(folder);
     final context = window.navigator.currentContext;
     if (why == null || context == null || !context.mounted) return;
     showToast(context, why, type: TuiToastType.warning);

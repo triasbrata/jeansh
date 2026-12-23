@@ -2571,6 +2571,7 @@ Widget drawAgentEntry(
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
   Widget? Function(ChatToolRun run)? refused,
+  Widget? Function(ChatToolRun run)? ended,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2581,7 +2582,7 @@ Widget drawAgentEntry(
   ChatSaid(:final text) => _Answer(text: text, onTapLink: onTapLink),
   final ChatToolRun run => _ToolRow(
     run: run,
-    action: run.denied ? refused?.call(run) : null,
+    action: run.denied ? refused?.call(run) : ended?.call(run),
   ),
   final ChatNotice notice => _Notice(notice: notice),
   final ChatCommand command => _CommandRow(command: command),

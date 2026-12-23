@@ -10,10 +10,12 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_background.dart' show SubAgentState;
+import '../../agent/agent_chat.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_working.dart';
 import '../../files/file_browser.dart';
 import '../tui.dart';
+import 'sub_agent_view.dart';
 
 /// Asks the panel to peek at a file, from a path tapped in the conversation.
 class PeekRequest {
@@ -68,6 +70,10 @@ class AgentRightPanel extends StatefulWidget {
     this.peers = const [],
     this.onOpenAgent,
     this.onClose,
+    this.chat,
+    this.onTapLink,
+    this.onOpenSubTab,
+    this.onStopSub,
     required this.onOpenFull,
     required this.onPeeked,
     this.git,
@@ -95,6 +101,18 @@ class AgentRightPanel extends StatefulWidget {
 
   /// The panel was closed with its ×.
   final VoidCallback? onClose;
+
+  /// The agent's conversation, which a sub-agent's peek reads.
+  final AgentChat? chat;
+
+  /// A link in a sub-agent's conversation.
+  final void Function(String text, String? href, String title)? onTapLink;
+
+  /// "Open" on a sub-agent's peek: the sub-agents down to it, for a tab.
+  final void Function(List<String> chain)? onOpenSubTab;
+
+  /// "Stop" on a running sub-agent.
+  final void Function(PanelSubAgent sub)? onStopSub;
   final AgentGit? git;
   final PeekRequest? request;
 
@@ -123,6 +141,9 @@ class AgentRightPanel extends StatefulWidget {
 class _AgentRightPanelState extends State<AgentRightPanel> {
   final List<_Peek> _peeks = [];
   String? _current;
+
+  /// The sub-agent peeked at, under the ones it was reached through.
+  final List<String> _subs = [];
   int _handled = 0;
 
   /// The file row last clicked, until a second click can no longer follow: a
@@ -274,7 +295,19 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   void _show(_Peek peek) {
-    setState(() => _current = peek.id);
+    setState(() {
+      _subs.clear();
+      _current = peek.id;
+    });
+    _bringBack();
+  }
+
+  void _openSub(String id) {
+    setState(() => _subs.add(id));
+    _bringBack();
+  }
+
+  void _bringBack() {
     // From the rail the panel comes back at its normal width.
     if (agentLayout.panel == AgentPanelState.minimized && !widget.fullPage) {
       unawaited(agentLayout.setPanel(AgentPanelState.normal));
@@ -301,7 +334,9 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         (widget.folded || state == AgentPanelState.minimized)) {
       return _rail(p);
     }
-    final peeking = _peek != null;
+    final chat = widget.chat;
+    final subbed = _subs.isNotEmpty && chat != null;
+    final peeking = subbed || _peek != null;
     final screen = MediaQuery.sizeOf(context).width;
     final width = widget.fullPage
         ? null
@@ -322,8 +357,21 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       ),
       child: Column(
         children: [
-          _header(p, peeking),
-          Expanded(child: peeking ? _peekBody(p) : _sections(p)),
+          _header(p, peeking && !subbed, subbed ? chat : null),
+          Expanded(
+            child: subbed
+                ? SubAgentView(
+                    key: ValueKey('sub-peek-${_subs.last}'),
+                    chat: chat,
+                    id: _subs.last,
+                    footer: true,
+                    onTapLink: widget.onTapLink ?? (_, _, _) {},
+                    onOpenSub: _openSub,
+                  )
+                : peeking
+                ? _peekBody(p)
+                : _sections(p),
+          ),
         ],
       ),
     );
@@ -459,7 +507,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   // ---- header ---------------------------------------------------------------
 
-  Widget _header(TermulPalette p, bool peeking) {
+  Widget _header(TermulPalette p, bool peeking, AgentChat? sub) {
     final expanded = agentLayout.panel == AgentPanelState.expanded;
     return Container(
       height: 36,
@@ -468,8 +516,23 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       ),
       child: Row(
         children: [
+          if (sub != null)
+            IconButton(
+              key: const ValueKey('sub-back'),
+              tooltip: 'Back',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.arrow_back, size: 16),
+              onPressed: () => setState(_subs.removeLast),
+            ),
           Expanded(
-            child: peeking
+            child: sub != null
+                ? TuiText(
+                    subNameOf(sub, _subs.last),
+                    size: 12,
+                    bold: true,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                : peeking
                 ? ListView(
                     scrollDirection: Axis.horizontal,
                     children: [for (final peek in _peeks) _peekTab(p, peek)],
@@ -487,6 +550,14 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                     ),
                   ),
           ),
+          if (sub != null && widget.onOpenSubTab != null)
+            TuiButton(
+              key: const ValueKey('sub-open'),
+              label: 'Open',
+              variant: TuiButtonVariant.ghost,
+              logName: 'Agent open sub-agent tab',
+              onPressed: () => widget.onOpenSubTab!(List.of(_subs)),
+            ),
           if (peeking)
             IconButton(
               tooltip: 'Back to the list',
@@ -701,13 +772,29 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         key: ValueKey('sub-${a.id}'),
         name: a.name,
         kind: 'sub-agent',
-        status: a.state.name,
+        status: a.stopping && a.state == SubAgentState.running
+            ? 'stopping…'
+            : a.state.name,
         tone: switch (a.state) {
           SubAgentState.running => TuiTextTone.green,
           SubAgentState.failed => TuiTextTone.red,
           SubAgentState.done || SubAgentState.stopped => TuiTextTone.muted,
         },
         line: a.line,
+        onTap: widget.chat == null ? null : () => _openSub(a.id),
+        action:
+            a.state == SubAgentState.running &&
+                a.taskId != null &&
+                !a.stopping &&
+                widget.onStopSub != null
+            ? TuiButton(
+                key: ValueKey('sub-stop-${a.id}'),
+                label: 'Stop',
+                variant: TuiButtonVariant.ghost,
+                logName: 'Agent stop sub-agent',
+                onPressed: () => widget.onStopSub!(a),
+              )
+            : null,
       ),
     for (final s in widget.peers)
       _agentRow(
@@ -733,6 +820,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     required String line,
     bool link = false,
     VoidCallback? onTap,
+    Widget? action,
   }) => InkWell(
     key: key,
     onTap: onTap,
@@ -765,6 +853,8 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
+          if (action != null)
+            Align(alignment: Alignment.centerLeft, child: action),
         ],
       ),
     ),

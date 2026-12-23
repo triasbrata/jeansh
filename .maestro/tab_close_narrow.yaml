@@ -52,6 +52,7 @@ env:
     visible: "Jeansh narrow heading"
     timeout: 20000
 - assertVisible: "Reload"
+- runFlow: show_bar.yaml
 
 # rename: the short name first, then the long one the script gives it.
 - runFlow:

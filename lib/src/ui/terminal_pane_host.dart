@@ -24,6 +24,7 @@ import 'terminal_pane.dart';
 import 'terminal_paste.dart';
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/shell_scope.dart';
 
 /// Sends a file on this device to the host and answers its path there. The
 /// session's own upload: a [LiveSession.uploadToTmp] with the file's name and
@@ -568,6 +569,7 @@ class TerminalPaneController {
   }) => ValueListenableBuilder(
     valueListenable: keyBarSettings,
     builder: (context, _, _) => TerminalKeyBar(
+      twoRows: KeyboardUp.of(context),
       controller: keyBar,
       terminal: pasteTerminal(),
       onEmit: send,

@@ -16,8 +16,8 @@ env:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
 
-# The restored tab is on the strip; one tap on the card reconnects it.
-- assertVisible: "(?s)Close .*"
+# The restored tab is there (Hosts and it); one tap on the card reconnects it.
+- assertVisible: "Tabs, 1 open"
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
     text: "Trust"
@@ -29,21 +29,25 @@ env:
     text: "never-shown-pause"
     optional: true
 
+# Inside the terminal: from lower down the swipe starts on the soft keyboard,
+# which types what it takes the slide for.
 - swipe:
-    start: 50%, 70%
-    end: 50%, 35%
+    start: 50%, 45%
+    end: 50%, 20%
     duration: 400
 - swipe:
-    start: 50%, 35%
-    end: 50%, 70%
+    start: 50%, 20%
+    end: 50%, 45%
     duration: 400
 - tapOn:
     text: "never-shown-pause"
     optional: true
 - takeScreenshot: tmux-mouse-after-${MODE}
 
+- runFlow: show_bar.yaml
 # Closing the tab ends its tmux session, and the program with it.
-- tapOn: "Close ${HOST_LABEL}.*"
+# The one tab there is: in tmux it is named after the program it runs.
+- tapOn: "(?s)Close .*"
 
 # The host as it was: tmux off.
 - tapOn: "Show menu"

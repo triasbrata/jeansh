@@ -7493,6 +7493,48 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: a background command is a read-only tab in the dock, with its '
+    'output, and Stop process stops it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'BG 600 watcher');
+      await adeAnswer(tester, 'started watcher');
+      Finder keyed(String start) => find.byWidgetPredicate(
+        (w) => '${w.key}'.startsWith("[<'$start"),
+      );
+      final tab = keyed('process-tab-');
+      await adeWait(tester, tab, 'the process tab');
+      expect(_textHas('Processes of main'), findsWidgets);
+      await tester.tap(tab);
+      final output = find.byKey(const ValueKey('process-output'));
+      Finder said(String words) =>
+          find.descendant(of: output, matching: _textHas(words));
+      // Read from the file Claude keeps it in, on the host.
+      await adeWait(tester, said('watcher line 30'), 'its output');
+      final outcome = find.byKey(const ValueKey('process-outcome'));
+      Finder stands(String words) =>
+          find.descendant(of: outcome, matching: _textHas(words));
+      expect(stands('running'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('process-stop')));
+      await adeWait(tester, stands('stopped by you'), 'stopped');
+      await adeWait(tester, said('watcher stopped'), 'its last output');
+      expect(
+        find.descendant(
+          of: keyed('outcome-'),
+          matching: _textHas('stopped by you'),
+        ),
+        findsWidgets,
+        reason: 'the call says how it ended',
+      );
+      await tester.tap(keyed('process-close-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tab, findsNothing);
+      expect(output, findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: the panel lists a sub-agent the agent started, closes with its '
     '× and comes back from the header',
     skip: adeSkip,
@@ -7510,6 +7552,39 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('agent-panel-rail')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('panel-reopen')));
       await adeWait(tester, inPanel('inner says hi'), 'the panel back');
+      // Peeked read only, then in a tab of its own with where it is.
+      await tester.tap(inPanel('general-purpose'));
+      final view = find.byKey(const ValueKey('sub-view'));
+      await adeWait(tester, view, 'the sub-agent peek');
+      expect(inPanel('do reviewer'), findsOneWidget, reason: 'the prompt');
+      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      final crumbs = find.byKey(const ValueKey('sub-crumbs'));
+      await adeWait(tester, crumbs, 'the sub-agent tab');
+      expect(
+        find.descendant(of: crumbs, matching: find.text('main')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: crumbs, matching: find.text('general-purpose')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('sub-close')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(crumbs, findsNothing);
+      // Stop asks first, and the sub-agent ends stopped.
+      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      final stop = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains("'sub-stop-"),
+      );
+      await adeWait(tester, stop, 'Stop on the running sub-agent');
+      await tester.tap(stop);
+      await adeWait(
+        tester,
+        _textHas('keeps running and gets no result from it.'),
+        'the question',
+      );
+      await tester.tap(_label('Stop').last);
+      await adeWait(tester, inPanel('stopped'), 'the sub-agent stopped');
     },
   );
 
@@ -7774,6 +7849,190 @@ touch '${done.path}'
         tester,
         inBody(find.textContaining('Search runs across')),
         'the content search',
+      );
+    },
+  );
+
+  // A host whose jeansh-agent holds no workspace: the sidebar says so, wide
+  // and narrow, and its button makes the first one on the host.
+  _test(
+    'agent mode: the sidebar says a host has no workspace and makes one, in a '
+    'wide window and a narrow one',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // The agent stays installed; what it kept goes.
+      await adeSh(
+        'pkill -x jeansh-agent; pkill -x claude; sleep 0.3; '
+        'rm -rf $adeWsDir $adeHome/.local/state/jeansh; true',
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder header(String label) =>
+          inBody(find.widgetWithText(SidebarRow, label));
+      final title = inBody(find.text('No workspace yet'));
+      final detail = inBody(find.text('Create a workspace on $adeLabel.'));
+      final create = inBody(_label('Create a workspace'));
+
+      // The mode does not connect by itself where it knows of no workspace:
+      // the button does, and asks for one. Asked once, and cancelled.
+      var asked = false;
+      var shown = false;
+      await tester.tap(find.byTooltip('Files'));
+      await _until(
+        tester,
+        () async {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            await tester.tap(trust.first);
+            return false;
+          }
+          if (find.byType(TuiDialog).evaluate().isNotEmpty) {
+            shown = true;
+            await tester.tap(_label('Cancel').last);
+            await tester.pump(const Duration(milliseconds: 600));
+            return false;
+          }
+          if (!asked && create.hitTestable().evaluate().isNotEmpty) {
+            asked = true;
+            await tester.tap(create.first);
+            return false;
+          }
+          return shown && title.evaluate().isNotEmpty;
+        },
+        'the sidebar Files saying the host has no workspace',
+        timeout: const Duration(seconds: 70),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(header('No workspace · $adeLabel'), findsOneWidget);
+      expect(detail, findsOneWidget);
+      expect(
+        tester.getTopLeft(title).dx,
+        lessThan(40),
+        reason: 'a wide window says it at the sidebar\'s left',
+      );
+
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await adeWait(tester, title, 'the phone Files');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(header('No workspace'), findsOneWidget);
+      expect(header('No workspace · $adeLabel'), findsNothing);
+      expect(
+        tester.getCenter(title).dx,
+        closeTo(210, 2),
+        reason: 'a narrow window says it in the middle',
+      );
+      // The button's own box: the label inside it is only its text's height.
+      final button = inBody(
+        find.byWidgetPredicate(
+          (w) => w is TuiButton && w.label == 'Create a workspace',
+        ),
+      );
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+
+      await tester.tap(create);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeFill(tester, 'beta', '$adeHome/other/beta');
+      await tester.tap(_label('Create'));
+      await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
+      expect(title, findsNothing);
+      expect(
+        await adeSh('cat $adeWsDir/*.json'),
+        contains('beta'),
+        reason: 'the workspace is not on the host',
+      );
+    },
+  );
+
+  // With no workspace, the sidebar's Git looks where the open terminal is, as
+  // v1 did, on a host that has no jeansh-agent and is not to get one.
+  _test(
+    'agent mode: the sidebar Git follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed && cd $adeHome/work/followed && '
+        'git init -q -b main && '
+        'git -c user.name=e2e -c user.email=e2e@example.com '
+        'commit -q --allow-empty -m first && echo one > followed.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('git-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      // The key bar has a Git button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Git'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Git').evaluate().contains(e),
+        ),
+      );
+      await _until(
+        tester,
+        () async {
+          // The sidebar's own connection asks to install its helper: no.
+          final no = _label('Not now').hitTestable();
+          if (no.evaluate().isNotEmpty) {
+            await tester.tap(no.first);
+            return false;
+          }
+          // Read before the cd had run, so asked again.
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (inBody(find.text('followed.txt')).evaluate().isEmpty &&
+              refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return inBody(find.text('followed.txt')).evaluate().isNotEmpty;
+        },
+        "the terminal's repository in the sidebar",
+        timeout: const Duration(seconds: 70),
+      );
+      expect(inBody(find.textContaining('Git · followed')), findsOneWidget);
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
       );
     },
   );

@@ -16,6 +16,7 @@ import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:xterm2/xterm.dart';
@@ -121,9 +122,17 @@ Finder _dashboard() {
   return hosts.evaluate().isEmpty ? find.byTooltip('Home') : hosts;
 }
 
+/// To Hosts from wherever this is. A phone has no strip: its bar's + goes
+/// there from a tab, and there is nothing to tap on Hosts itself.
+Future<void> _toDashboard(WidgetTester tester) async {
+  if (_dashboard().evaluate().isNotEmpty) return tester.tap(_dashboard());
+  final plus = find.bySemanticsLabel('New tab');
+  if (plus.evaluate().isNotEmpty) await tester.tap(plus);
+}
+
 /// A shell on the host, from Home's card.
 Future<void> _open(WidgetTester tester) async {
-  await tester.tap(_dashboard());
+  await _toDashboard(tester);
   await tester.pump();
   await tester.tap(find.text('me@127.0.0.1:1'));
   await _settle(tester);
@@ -299,7 +308,17 @@ void main() {
       }
       expect(find.byType(TerminalKeyBar), findsOneWidget);
 
-      await tester.tap(_dashboard());
+      // A phone's strip is its bar, and the list its count opens.
+      final count = find.bySemanticsLabel('Open tabs, 4');
+      if (count.evaluate().isNotEmpty) {
+        await tester.tap(count);
+        await _settle(tester);
+        expect(find.byType(PhoneOpenTabs), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('Done'));
+        await _settle(tester);
+      }
+
+      await _toDashboard(tester);
       await _settle(tester);
       unawaitedDialog(tester);
       await _settle(tester);

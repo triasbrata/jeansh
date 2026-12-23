@@ -58,6 +58,7 @@ env:
 # Across an app restart: still shown. The tab is closed first, so the relaunch
 # brings back no restored tab to trip over.
 - tapOn: "Close files"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
 - stopApp
 - launchApp:
@@ -86,4 +87,5 @@ env:
 - tapOn: "Hide dotfiles"
 - assertNotVisible: '(?s).*\.bashrc.*'
 - tapOn: "Close files"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

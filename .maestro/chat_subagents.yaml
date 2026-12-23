@@ -85,5 +85,7 @@ env:
     timeout: 10000
 - assertNotVisible: "(?s).*Digging in the nested one.*"
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

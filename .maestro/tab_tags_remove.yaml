@@ -3,6 +3,7 @@
 # so its label $TAG goes from the strip.
 appId: cloud.brata.terminal
 ---
+- tapOn: "Add to tag…"
 - assertVisible: "Remove from tag"
 - tapOn: "Remove from tag"
 - extendedWaitUntil:
