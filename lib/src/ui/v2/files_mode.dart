@@ -899,15 +899,18 @@ class _FilesModeState extends State<FilesMode> {
           _note('The file names could not be read.'),
       ]);
     }
-    if (found.count == 0) {
+    final (:rows, :count, :folders) = found;
+    if (count + folders == 0) {
       return _list([_note("No files match '$needle' in $projectName")]);
     }
-    final count = found.count == 1
-        ? '1 file matches'
-        : '${found.count} files match';
+    final said = [
+      if (count > 0) '$count ${count == 1 ? 'file' : 'files'}',
+      if (folders > 0) '$folders ${folders == 1 ? 'folder' : 'folders'}',
+    ].join(' and ');
+    final verb = count + folders == 1 ? 'matches' : 'match';
     return _lines([
-      ..._treeRows(found.rows, filtering: true),
-      _note("$count '$needle' in $projectName"),
+      ..._treeRows(rows, filtering: true),
+      _note("$said $verb '$needle' in $projectName"),
     ]);
   }
 

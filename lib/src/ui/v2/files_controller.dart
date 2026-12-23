@@ -790,6 +790,7 @@ class FilesModeController extends ChangeNotifier {
       // hangs.
       final root = _roots[project.id];
       for (final file in _files[root] ?? const <String>[]) {
+        if (file.endsWith('/')) continue;
         final slash = file.lastIndexOf('/');
         yield (
           project: project,
@@ -800,23 +801,49 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  /// The tree narrowed to the files whose name holds what is typed, under the
-  /// folders leading to them, and how many there are. Null while the names
-  /// are not read.
-  ({List<FilesRow> rows, int count})? filtered({required bool dotfiles}) {
+  /// What the open folders inside .git and node_modules hold: the walk for
+  /// names stays out of them, and the filter looks where the tree is open.
+  Iterable<String> _openSkipped(
+    String folder, [
+    String relative = '',
+    bool inside = false,
+  ]) sync* {
+    for (final entry in _listings[folder] ?? const <RemoteEntry>[]) {
+      final path = relative.isEmpty ? entry.name : '$relative/${entry.name}';
+      final isFolder = entry.isTraversable;
+      if (inside) yield isFolder ? '$path/' : path;
+      if (isFolder && isExpanded(entry.path)) {
+        yield* _openSkipped(
+          entry.path,
+          path,
+          inside || projectSkip.contains(entry.name),
+        );
+      }
+    }
+  }
+
+  /// The tree narrowed to the files and folders whose name holds what is typed,
+  /// under the folders leading to them, and how many there are of each. Null
+  /// while the names are not read.
+  ({List<FilesRow> rows, int count, int folders})? filtered({
+    required bool dotfiles,
+  }) {
     final root = this.root;
     final files = _files[root];
     if (files == null || root == null) return null;
     final needle = nameText.text.toLowerCase();
-    final matches = <List<String>>[
-      for (final file in files)
-        if (file.split('/') case final parts
-            when parts.last.toLowerCase().contains(needle) &&
-                (dotfiles || !parts.any((part) => part.startsWith('.'))))
-          parts,
-    ];
+    final matches = <({List<String> parts, bool isFolder})>[];
+    for (final line in files.followedBy(_openSkipped(root))) {
+      final isFolder = line.endsWith('/');
+      final parts = (isFolder ? line.substring(0, line.length - 1) : line)
+          .split('/');
+      if (parts.last.toLowerCase().contains(needle) &&
+          (dotfiles || !parts.any((part) => part.startsWith('.')))) {
+        matches.add((parts: parts, isFolder: isFolder));
+      }
+    }
     final tree = <String, Object>{};
-    for (final parts in matches) {
+    for (final (:parts, :isFolder) in matches) {
       var folder = tree;
       for (final part in parts.take(parts.length - 1)) {
         folder = folder.putIfAbsent(
@@ -824,7 +851,11 @@ class FilesModeController extends ChangeNotifier {
           () => <String, Object>{},
         ) as Map<String, Object>;
       }
-      folder[parts.last] = true;
+      if (isFolder) {
+        folder.putIfAbsent(parts.last, () => <String, Object>{});
+      } else {
+        folder[parts.last] = true;
+      }
     }
     final rows = <FilesRow>[];
     void walk(Map<String, Object> folder, String path, int depth) {
@@ -853,7 +884,8 @@ class FilesModeController extends ChangeNotifier {
     }
 
     walk(tree, root, 0);
-    return (rows: rows, count: matches.length);
+    final folders = matches.where((match) => match.isFolder).length;
+    return (rows: rows, count: matches.length - folders, folders: folders);
   }
 
   // --- content search -------------------------------------------------
