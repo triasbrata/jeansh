@@ -34,7 +34,7 @@
          since its Keystore key never leaves the old device. allowBackup off
          covers Android 11 and older; from 12 the extraction rules decide. -->
     <application
-        android:label="Jeansh"
+        android:label="Wren"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
