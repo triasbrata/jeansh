@@ -2400,14 +2400,23 @@ class SessionManager extends ChangeNotifier {
     };
   }
 
-  /// With the host list showing, brings back the tab shown most recently
-  /// that is still open, any tab when none was shown. False when no tab is
-  /// open at all.
+  /// Whether [tab] is the showing profile's to go to: the app's own tabs
+  /// are every profile's.
+  bool _ofProfile(_Landing tab) {
+    if (tab.db case final db?) return profileStore.shows(db.db.profileId);
+    final session = _sessions[tab.id];
+    return session == null || profileStore.shows(session.host.profileId);
+  }
+
+  /// With the host list showing, brings back the tab of the showing profile
+  /// shown most recently that is still open, any of its tabs when none was
+  /// shown. False when it has none.
   bool showRecentTab() {
     final tab = _recent.reversed
         .where(
           (tab) =>
               _stillOpen(tab) &&
+              _ofProfile(tab) &&
               (tab.id != null || tab.db != null || tab.page != null),
         )
         .firstOrNull;
@@ -2415,12 +2424,16 @@ class SessionManager extends ChangeNotifier {
       _go(tab);
       return true;
     }
-    final session = _sessions.values.firstOrNull;
+    final session = _sessions.values
+        .where((session) => profileStore.shows(session.host.profileId))
+        .firstOrNull;
     if (session != null) {
       select(session.id);
       return true;
     }
-    final db = _dbTabs.firstOrNull;
+    final db = _dbTabs
+        .where((tab) => profileStore.shows(tab.db.profileId))
+        .firstOrNull;
     if (db != null) {
       select(null, db: db);
       return true;

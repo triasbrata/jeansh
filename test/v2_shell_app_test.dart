@@ -24,6 +24,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
+import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -272,6 +273,42 @@ void main() {
       expect(_palette, findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'in Rich text the link chord is the editor\'s, and ⌘P still the palette\'s',
+    (tester) async {
+      // A store of this test's own: the shared one remembers a future of the
+      // test before, which never completes under this one's clock.
+      DraftStore.shared = DraftStore(InMemorySecretStore());
+      final shell = _FilesShell();
+      shell.files.contents['/home/me/README.md'] = 'read me\n';
+      await _start(tester, shell);
+      await _openTerminal(tester);
+      final sessions = _sessions(tester);
+      sessions.openFile(sessions.sessions.single.id, '/home/me/README.md');
+      await _settle(tester);
+      final rich = find.descendant(
+        of: find.byType(MarkdownRichEditor),
+        matching: find.byType(EditableText),
+      );
+      await tester.showKeyboard(rich);
+      tester.widget<EditableText>(rich).controller.selection =
+          const TextSelection(baseOffset: 0, extentOffset: 4);
+      await _settle(tester);
+
+      await _chord(tester, LogicalKeyboardKey.keyK);
+      expect(_palette, findsNothing);
+      expect(find.byType(TuiDialog), findsOneWidget, reason: 'the link');
+      await _escape(tester);
+      await tester.showKeyboard(rich);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
   );
 
   testWidgets(

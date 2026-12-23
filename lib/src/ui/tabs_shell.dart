@@ -950,6 +950,9 @@ class _TabsShellState extends State<TabsShell> {
       // the chord brings back the one shown last, and the window goes only
       // once none is left.
       if (widget.sessions.showRecentTab()) return;
+      // Another profile's tabs stay out of sight, and their window with
+      // them: closing it would end their shells unasked.
+      if (_tabs().isNotEmpty || widget.sessions.dbTabs.isNotEmpty) return;
       return widget.onCloseWindow?.call();
     }
     final always = askBeforeClosing.value;
