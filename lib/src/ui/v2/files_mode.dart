@@ -349,8 +349,8 @@ class _FilesModeState extends State<FilesMode> {
 
   /// The project's name, which switches project; ‹ while the tree was moved;
   /// and the folder it hangs from, which opens everything about that folder.
-  /// The tree's toolbar is under it on a desktop. A phone has none: Type path
-  /// and Refresh stay in this row there.
+  /// The tree's toolbar is under it on a desktop. A phone has none: ⋮ in this
+  /// row opens the same in a sheet.
   Widget _header() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
@@ -451,8 +451,22 @@ class _FilesModeState extends State<FilesMode> {
                   ),
                 ),
               ),
-              if (widget.phone && widget.onTypePath != null) _typePathButton(),
-              if (widget.phone) _refreshButton(),
+              if (widget.phone) ...[
+                if (_files.reading)
+                  const Padding(
+                    padding: EdgeInsets.all(5),
+                    child: SidebarSpinner(),
+                  ),
+                Builder(
+                  builder: (button) => _iconButton(
+                    Icons.more_vert,
+                    'Tree actions',
+                    _files.root == null
+                        ? null
+                        : () => unawaited(_treeMenu(button, project.name)),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -460,29 +474,6 @@ class _FilesModeState extends State<FilesMode> {
       ],
     );
   }
-
-  /// The row last touched, else the tree's folder.
-  Widget _typePathButton() {
-    final path = _files.focused ?? _files.root;
-    return _iconButton(
-      Icons.keyboard_outlined,
-      'Type path in terminal',
-      path == null
-          ? null
-          : () {
-              appLog.add('action files type path');
-              widget.onTypePath!(path);
-            },
-    );
-  }
-
-  Widget _refreshButton() => _files.reading
-      ? const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
-      : _iconButton(
-          Icons.refresh,
-          'Refresh',
-          () => unawaited(_files.refresh()),
-        );
 
   /// [path], its front given way where [width] has no room for all of it: the
   /// folder's own name is what tells one root from another.
@@ -509,17 +500,21 @@ class _FilesModeState extends State<FilesMode> {
     return parts.isEmpty ? path : '…/${parts.last}';
   }
 
-  /// What is done to the tree's folder, and to the tree.
-  Widget _toolbar() {
-    final root = _files.root;
-    final html = widget.onOpenHtml;
+  /// The HTML file last touched, the one the browser button is for.
+  String? get _page {
     final at = _files.focused;
-    final page =
-        at != null &&
+    return at != null &&
             isHtmlFile(at) &&
             !(_files.entryAt(at)?.isTraversable ?? false)
         ? at
         : null;
+  }
+
+  /// What is done to the tree's folder, and to the tree.
+  Widget _toolbar() {
+    final root = _files.root;
+    final html = widget.onOpenHtml;
+    final page = _page;
     final dotfiles = showDotfiles.value;
     return Row(
       children: [
@@ -552,12 +547,53 @@ class _FilesModeState extends State<FilesMode> {
             'Open in browser tab',
             page == null ? null : () => html(page),
           ),
-        _refreshButton(),
+        if (_files.reading)
+          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
+        else
+          _iconButton(
+            Icons.refresh,
+            'Refresh',
+            () => unawaited(_files.refresh()),
+          ),
         _iconButton(Icons.unfold_less, 'Collapse all', _files.collapseAll),
         const Spacer(),
         _dotfilesToggle(dotfiles),
       ],
     );
+  }
+
+  /// The phone's toolbar, as a sheet.
+  Future<void> _treeMenu(BuildContext button, String project) async {
+    final root = _files.root!;
+    final html = widget.onOpenHtml;
+    final page = _page;
+    final dotfiles = showDotfiles.value;
+    logTap(context, 'Tree actions', 'button');
+    await _menu(Offset.zero, title: project, [
+      ..._newEntries(root),
+      if (html != null)
+        _item(
+          Icons.open_in_browser,
+          'Open in browser tab',
+          () => html(page!),
+          enabled: page != null,
+        ),
+      _item(
+        Icons.refresh,
+        'Refresh',
+        () => unawaited(_files.refresh()),
+        enabled: !_files.reading,
+      ),
+      _item(Icons.unfold_less, 'Collapse all', _files.collapseAll),
+      TuiMenuItem(
+        value: () => unawaited(showDotfiles.choose(!dotfiles)),
+        label: 'Show dotfiles',
+        logName: 'Show dotfiles',
+        leading: Icon(Icons.visibility_outlined, size: 14, color: _p.muted),
+        shortcut: dotfiles ? '✓' : null,
+        checked: dotfiles,
+      ),
+    ]);
   }
 
   Widget _dotfilesToggle(bool on) => Tooltip(
@@ -637,7 +673,7 @@ class _FilesModeState extends State<FilesMode> {
     final save = widget.onSaveRoot;
     final follow = widget.follow;
     final above = RemotePath.crumbs(root).reversed.skip(1).toList();
-    await _menu(at, [
+    await _menu(at, title: _files.said(root), [
       for (final crumb in above)
         TuiMenuItem(
           value: () => unawaited(_setRoot(crumb.path)),
@@ -920,21 +956,30 @@ class _FilesModeState extends State<FilesMode> {
   TuiMenuItem<VoidCallback> _item(
     IconData icon,
     String label,
-    VoidCallback action,
-  ) => TuiMenuItem(
+    VoidCallback action, {
+    bool enabled = true,
+    bool destructive = false,
+  }) => TuiMenuItem(
     value: action,
     label: label,
     logName: label,
-    leading: Icon(icon, size: 14, color: _p.muted),
+    enabled: enabled,
+    destructive: destructive,
+    leading: Icon(icon, size: 14, color: destructive ? _p.red : _p.muted),
   );
 
-  /// A menu at the pointer, or on a phone a sheet.
+  /// A menu at the pointer, or on a phone a sheet headed [title].
   Future<void> _menu(
     Offset at,
-    List<TuiMenuEntry<VoidCallback>> entries,
-  ) async {
+    List<TuiMenuEntry<VoidCallback>> entries, {
+    String? title,
+  }) async {
     if (widget.phone) {
-      (await showMenuSheet<VoidCallback>(context, entries))?.call();
+      (await showMenuSheet<VoidCallback>(
+        context,
+        entries,
+        title: title,
+      ))?.call();
     } else {
       await showActionsAt(context, at, entries);
     }
@@ -964,7 +1009,10 @@ class _FilesModeState extends State<FilesMode> {
   Future<void> _rootMenu(Offset at) async {
     final root = _files.root;
     if (root == null) return;
-    await _menu(at, [..._newEntries(root), ..._shellEntries(root)]);
+    await _menu(at, title: _files.said(root), [
+      ..._newEntries(root),
+      ..._shellEntries(root),
+    ]);
   }
 
   /// What takes [path] to a shell.
@@ -978,7 +1026,7 @@ class _FilesModeState extends State<FilesMode> {
       if (folder && terminal != null)
         _item(Icons.terminal, 'Open in terminal', () => terminal(path)),
       if (type != null)
-        _item(Icons.keyboard_outlined, 'Type path in terminal', () {
+        _item(Icons.edit_outlined, 'Type path in terminal', () {
           appLog.add('action files type path');
           type(path);
         }),
@@ -1011,6 +1059,8 @@ class _FilesModeState extends State<FilesMode> {
       Icons.delete_outline,
       'Delete…',
       () => unawaited(_delete(entry)),
+      // Red in the phone's sheet; the desktop's menu keeps it plain.
+      destructive: widget.phone,
     );
     void download({bool? zip}) => unawaited(
       runDownload(
@@ -1028,7 +1078,7 @@ class _FilesModeState extends State<FilesMode> {
           'Download as zip',
           () => download(zip: true),
         ),
-      if (folder && desktopDownloads)
+      if (folder && desktopDownloads && !widget.phone)
         _item(
           Icons.download_outlined,
           'Download folder',
@@ -1036,7 +1086,7 @@ class _FilesModeState extends State<FilesMode> {
         ),
     ];
 
-    await _menu(at, [
+    await _menu(at, title: entry.name, [
       if (folder) ...[
         ..._newEntries(entry.path),
         _item(

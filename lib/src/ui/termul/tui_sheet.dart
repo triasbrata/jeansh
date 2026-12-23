@@ -188,6 +188,8 @@ class TuiSheetOption extends StatelessWidget {
     this.onTap,
     this.leading,
     this.minHeight = 0,
+    this.mark = '▸',
+    this.destructive = false,
   });
 
   final String label;
@@ -202,10 +204,20 @@ class TuiSheetOption extends StatelessWidget {
   /// Jeansh: the least height of the row, for a finger.
   final double minHeight;
 
+  /// Jeansh: what marks the [selected] row, such as a menu's tick.
+  final String mark;
+
+  /// Jeansh: a row that removes something, in danger ink.
+  final bool destructive;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final fg = enabled ? p.text : p.dim;
+    final fg = !enabled
+        ? p.dim
+        : destructive
+        ? p.red
+        : p.text;
 
     return Material(
       color: selected ? p.selection : Colors.transparent,
@@ -249,7 +261,7 @@ class TuiSheetOption extends StatelessWidget {
               ),
               if (selected)
                 Text(
-                  '▸',
+                  mark,
                   style: TextStyle(
                     fontFamily: TermulFonts.mono,
                     color: p.accent,
