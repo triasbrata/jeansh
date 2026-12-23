@@ -7366,9 +7366,11 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('SESSION'), findsNothing);
 
-      // The model and the effort, from the model chip.
+      // The model from its chip, the effort from the card's Effort row.
       await choose(modelChip, 'haiku');
-      await choose(modelChip, 'high');
+      await tester.tap(ring);
+      await tester.pump(const Duration(milliseconds: 500));
+      await choose(find.byKey(const ValueKey('detail-Effort')), 'high');
       await _until(
         tester,
         () => find.text('high').evaluate().isNotEmpty,

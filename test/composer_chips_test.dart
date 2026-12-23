@@ -172,21 +172,28 @@ void main() {
 
     setUp(picks.clear);
 
-    testWidgets('no percentage is printed, and the model chip picks the model '
-        'or the effort', (tester) async {
+    testWidgets('no percentage is printed; the model chip picks the model, and '
+        "the card's Effort row the effort", (tester) async {
       await tester.pumpWidget(chip(info()));
       expect(find.textContaining('%'), findsNothing);
       expect(find.text('high'), findsOneWidget);
       expect(find.byType(ContextGauge), findsOneWidget);
       await open(tester, 'model-chip');
       expect(find.text('5-hour limit'), findsNothing, reason: 'not the card');
+      expect(find.byKey(const ValueKey('choice-max')), findsNothing);
+      expect(find.text('Applies to the next message · /model'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-haiku')));
       await tester.pumpAndSettle();
-      await open(tester, 'model-chip');
-      await tester.ensureVisible(find.byKey(const ValueKey('choice-max')));
-      await tester.tap(find.byKey(const ValueKey('choice-max')));
-      await tester.pumpAndSettle();
-      expect(picks, ['model haiku', 'effort max']);
+      for (final id in ['max', 'default']) {
+        await open(tester, 'info-chip');
+        await tester.tap(find.byKey(const ValueKey('detail-Effort')));
+        await tester.pumpAndSettle();
+        expect(find.text('Xhigh'), findsOneWidget);
+        await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
+        await tester.tap(find.byKey(ValueKey('choice-$id')));
+        await tester.pumpAndSettle();
+      }
+      expect(picks, ['model haiku', 'effort max', 'effort Default']);
     });
 
     testWidgets('the ring opens the SESSION card: the weekly limit says the '

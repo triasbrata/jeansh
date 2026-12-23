@@ -885,11 +885,20 @@ void main() {
       'permissionMode': 'default',
     });
     await tester.pump(const Duration(milliseconds: 100));
-    // The model chip lists both: one tap, one pick.
-    Future<void> pick(String id) async {
-      await tester.tap(find.byKey(const ValueKey('model-chip')));
+    Future<void> tap(String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    // The model from its chip, the effort from the card's row.
+    Future<void> pick(String id, {bool effort = false}) async {
+      if (effort) {
+        await tap('info-chip');
+        await tap('detail-Effort');
+      } else {
+        await tap('model-chip');
+      }
       await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
       await tester.tap(find.byKey(ValueKey('choice-$id')));
       await tester.pump();
@@ -897,7 +906,7 @@ void main() {
     }
 
     await pick('haiku');
-    await pick('high');
+    await pick('high', effort: true);
     expect(wire.written.map((l) => (l['request'] as Map)['subtype']), [
       'set_model',
       'apply_flag_settings',
@@ -905,6 +914,15 @@ void main() {
     wire.relay('settings_changed', {'model': 'haiku', 'effort': 'high'});
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('high'), findsOneWidget);
+    // Default takes the pick back.
+    await pick('default', effort: true);
+    expect((wire.written.last['request'] as Map)['settings'], {
+      'effortLevel': null,
+    });
+    wire.relay('settings_changed', {'effort': ''});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('high'), findsNothing);
+    expect(chat.effort, isNull);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });

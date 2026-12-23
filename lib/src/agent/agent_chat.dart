@@ -769,9 +769,10 @@ class AgentChat extends ChangeNotifier {
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 
+  /// [ChatEffort.defaultLabel] takes a pick back: Claude's own again.
   bool setEffort(String level) {
     final known = ChatEffort.known(level);
-    if (known == null) return false;
+    if (known == null && level != ChatEffort.defaultLabel) return false;
     return _change('effort', {
       'subtype': 'apply_flag_settings',
       'settings': {'effortLevel': known},
@@ -1129,7 +1130,8 @@ class AgentChat extends ChangeNotifier {
         final model = ev['model'];
         if (model is String) _modelAlias = model;
         final level = ev['effort'];
-        if (level is String) _effort = level;
+        // Empty: the pick was taken back.
+        if (level is String) _effort = level.isEmpty ? null : level;
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.

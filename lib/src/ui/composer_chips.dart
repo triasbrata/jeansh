@@ -550,7 +550,7 @@ class InfoChip extends StatelessWidget {
         : limit >= 90
         ? p.red
         : p.yellow;
-    final canPick = i.canPickModel || i.canPickEffort;
+    final canPick = split ? i.canPickModel : i.canPickModel || i.canPickEffort;
     final context_ = [
       if (percent != null) 'context $percent% used',
       if (i.contextRecounting) 'context compacted, counted at the next reply',
@@ -599,11 +599,9 @@ class InfoChip extends StatelessWidget {
             key: const ValueKey('model-chip'),
             label: 'Model ${[?i.modelName, ?effort].join(', ')}',
             tip: canPick
-                ? i.modelId ?? 'Model and effort'
+                ? i.modelId ?? 'Model'
                 : i.pickHint ?? 'Not attached to the agent.',
-            onTap: canPick
-                ? (anchor) => _pickModelAndEffort(context, anchor)
-                : null,
+            onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
             children: [
               TuiText(name, size: 12),
               if (effort != null) ...[
@@ -803,50 +801,6 @@ class InfoChip extends StatelessWidget {
     if (picked != null) onPickModel?.call(picked);
   }
 
-  /// The model and the effort in one list, each with its heading.
-  Future<void> _pickModelAndEffort(
-    BuildContext context,
-    BuildContext anchor,
-  ) async {
-    final i = info();
-    final picked = await showComposerPopup<(bool, String)>(
-      context,
-      anchor: anchor,
-      builder: (ctx, close) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (i.canPickModel)
-            ..._choiceList(
-              ctx,
-              'Model',
-              _modelChoices(i),
-              (alias) => close((true, alias)),
-            ),
-          if (i.canPickModel && i.canPickEffort) const SizedBox(height: 10),
-          if (i.canPickEffort)
-            ..._choiceList(
-              ctx,
-              'Effort',
-              _effortChoices(i),
-              (level) => close((false, level)),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(top: 8, left: 10),
-            child: TuiText(
-              'Applies to the next message · /model · /effort',
-              size: 11,
-              tone: TuiTextTone.dim,
-            ),
-          ),
-        ],
-      ),
-    );
-    if (picked == null) return;
-    final (model, value) = picked;
-    (model ? onPickModel : onPickEffort)?.call(value);
-  }
-
   static List<ComposerChoice<String>> _modelChoices(ComposerInfo i) {
     // Where the picker puts the model's version, only the one in use is
     // known; the others show the alias's own name.
@@ -890,12 +844,17 @@ class InfoChip extends StatelessWidget {
       anchor: anchor,
       title: 'Effort',
       footer: 'Applies to the next message · /effort',
-      choices: _effortChoices(info()),
+      choices: _effortChoices(info(), withDefault: split),
     );
     if (picked != null) onPickEffort?.call(picked);
   }
 
-  static List<ComposerChoice<String>> _effortChoices(ComposerInfo i) {
+  /// [withDefault] is Agent mode's picker: a Default row, which takes a pick
+  /// back, and the levels capitalised.
+  static List<ComposerChoice<String>> _effortChoices(
+    ComposerInfo i, {
+    bool withDefault = false,
+  }) {
     const lines = {
       'low': ('Quick answers', null),
       'medium': ('Default balance', null),
@@ -904,11 +863,21 @@ class InfoChip extends StatelessWidget {
       'max': ('Deepest thinking', 'slowest · most tokens'),
     };
     return [
+      if (withDefault)
+        ComposerChoice(
+          id: 'default',
+          value: ChatEffort.defaultLabel,
+          label: ChatEffort.defaultLabel,
+          line: "The model's own",
+          checked: i.effort == null,
+        ),
       for (final level in ChatEffort.levels)
         ComposerChoice(
           id: level,
           value: level,
-          label: level,
+          label: withDefault
+              ? '${level[0].toUpperCase()}${level.substring(1)}'
+              : level,
           line: lines[level]!.$1,
           badge: lines[level]!.$2,
           checked: i.effort == level,
