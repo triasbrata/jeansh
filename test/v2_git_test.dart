@@ -280,6 +280,12 @@ Finder _in(String text) => find.descendant(
 
 Finder _named(Pattern label) => find.bySemanticsLabel(label);
 
+/// A button of the dialog open over the page.
+Finder _dialogButton(String label) => find.descendant(
+  of: find.byType(TuiDialog),
+  matching: find.bySemanticsLabel(label),
+);
+
 Finder _row(String label) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.label == label,
   description: 'row $label',
@@ -600,8 +606,9 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('the branch menu switches a clean checkout, refuses one with '
-      'changes, and makes a new branch', (tester) async {
+  testWidgets('the branch menu asks before it switches a clean checkout, '
+      'refuses one with changes in the repository\'s words, and makes a new '
+      'branch', (tester) async {
     final rig = await _open(
       tester,
       before: (host) {
@@ -616,7 +623,20 @@ void main() {
     expect(find.text('BRANCHES'), findsOneWidget);
     expect(find.text('✓'), findsOneWidget);
     await _tap(tester, find.text('other'));
-    const refused = 'Cannot switch: you have uncommitted changes';
+    // Asked first, naming both branches; Cancel changes nothing.
+    expect(find.text('Switch from main to other?'), findsOneWidget);
+    await _tap(tester, _dialogButton('Cancel'));
+    expect(find.text('Switch from main to other?'), findsNothing);
+    expect(_named('Branch main'), findsOneWidget);
+    expect(rig.host.asked.where((c) => c.contains("'switch'")), isEmpty);
+    // Confirmed, the repository refuses with the changes counted, as v1's
+    // toast said it.
+    await _tap(tester, _named('Branch main'));
+    await _tap(tester, find.text('other'));
+    await _tap(tester, _dialogButton('Switch'));
+    const refused =
+        'Cannot switch: 1 uncommitted change — commit or discard it before '
+        'switching branches.';
     expect(_in(refused), findsOneWidget);
     expect(_named('Branch main'), findsOneWidget);
 
@@ -657,8 +677,39 @@ void main() {
     await _tap(tester, _named('Refresh'));
     await _tap(tester, _named('Branch feature/x'));
     await _tap(tester, find.text('other'));
+    expect(_named('Branch feature/x'), findsOneWidget, reason: 'not yet asked');
+    await _tap(tester, _dialogButton('Switch'));
     expect(_named('Branch other'), findsOneWidget);
     expect(_in(refused), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a switch is refused, once confirmed, while a merge is half '
+      'done', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.git('api', ['branch', 'other']);
+        // What git leaves behind for a merge not finished.
+        host.write(
+          'api/.git/MERGE_HEAD',
+          '${host.git('api', ['rev-parse', 'HEAD']).trim()}\n',
+        );
+        host.workspace();
+      },
+    );
+    await _tap(tester, _named('Branch main'));
+    await _tap(tester, find.text('other'));
+    await _tap(tester, _dialogButton('Switch'));
+    expect(
+      _in(
+        'Cannot switch: A merge is in progress — finish or abort it before '
+        'switching branches.',
+      ),
+      findsOneWidget,
+    );
+    expect(_named('Branch main'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -1054,6 +1105,8 @@ void main() {
           .selected;
       expect([marked('main'), marked('other')], [true, false]);
       await _tap(tester, _inSheet('other'));
+      expect(find.text('Switch from main to other?'), findsOneWidget);
+      await _tap(tester, _dialogButton('Switch'));
       expect(rig.host.git('api', ['branch', '--show-current']), 'other');
 
       await _tap(tester, _named('Branch other'));
