@@ -321,7 +321,7 @@ void main() {
       final h = _Harness();
       h.host.states['blur/media-tests'] = 'running';
       h.host.oldRelays.add('blur/media-tests');
-      h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1};
+      h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1, 'jobs': 1};
       await _pump(tester, h);
       expect(find.text('Update needed'), findsWidgets);
       final before = stopsAndStarts(h).length;
@@ -334,6 +334,7 @@ void main() {
       );
       // What the reload stops is listed before anything is stopped.
       expect(find.text('What will stop:'), findsOneWidget);
+      expect(find.text('• 1 running job'), findsOneWidget);
       expect(find.text('• 2 background tasks'), findsOneWidget);
       expect(find.text('• 1 scheduled job'), findsOneWidget);
       expect(stopsAndStarts(h), hasLength(before));
