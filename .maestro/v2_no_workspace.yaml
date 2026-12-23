@@ -9,8 +9,9 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Home mode"
     timeout: 15000
-- tapOn: "Files mode"
-# The host is asked first, and its key may not be trusted yet.
+- tapOn: "Git mode"
+# Git asks the host, whose key may not be trusted yet; Files does not, so it
+# comes second, or it would not yet say "No workspace yet".
 - extendedWaitUntil:
     visible: "Trust|No workspace yet"
     timeout: 60000
@@ -21,17 +22,17 @@ appId: cloud.brata.terminal
     visible: "No workspace yet"
     timeout: 60000
 - assertVisible: "(?s)Create a workspace on .*"
-- takeScreenshot: v2-no-workspace-files
+- takeScreenshot: v2-no-workspace-git
 - tapOn: "Database mode"
 - extendedWaitUntil:
     notVisible: "No workspace yet"
     timeout: 20000
-- tapOn: "Git mode"
+- tapOn: "Files mode"
 - extendedWaitUntil:
     visible: "No workspace yet"
     timeout: 30000
 - assertVisible: "(?s)Create a workspace on .*"
-- takeScreenshot: v2-no-workspace-git
+- takeScreenshot: v2-no-workspace-files
 - runFlow:
     file: v2_new_workspace.yaml
     env:
