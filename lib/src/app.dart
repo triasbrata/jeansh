@@ -1607,6 +1607,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (active != null && _sessions.activeKind == TabKind.chat) {
       active.queueChatShares(_pendingShares);
       _pendingShares.clear();
+      // A phone's mode screen may be over it: asked for again, it comes over.
+      _sessions.select(active.id, kind: TabKind.chat);
       return;
     }
 
