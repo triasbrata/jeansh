@@ -23,6 +23,7 @@ import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/chat_page.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
@@ -1042,6 +1043,42 @@ void main() {
     expect(shell.shells, [false, true]);
     expect(_sessions(tester).activeKind, TabKind.terminal);
     expect(shell.sent.join(), contains('shared words'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a share into a chat under a phone\'s mode screen brings the '
+      'chat over it', (tester) async {
+    SharedPreferences.setMockInitialValues(_prefs(active: work));
+    DraftStore.shared = DraftStore(InMemorySecretStore());
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('sshbox/share'),
+      (_) async => null,
+    );
+    await _start(tester, _Shell());
+    tester.view.physicalSize = const Size(400, 800);
+    tester.widget<V2Shell>(find.byType(V2Shell)).fileActions!.openTerminal(
+      theirs,
+      '/tmp',
+    );
+    await _settle(tester);
+    _sessions(tester).openChat(_sessions(tester).activeId!);
+    await _settle(tester);
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.byType(ChatPage).hitTestable(), findsNothing);
+
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'sshbox/share',
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('shared', [
+          {'text': 'shared words'},
+        ]),
+      ),
+      (_) {},
+    );
+    await _settle(tester);
+    expect(find.byType(ChatPage).hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
