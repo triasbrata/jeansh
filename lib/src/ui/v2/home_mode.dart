@@ -67,12 +67,7 @@ class HomeMode extends StatelessWidget {
             icon: Icons.layers_outlined,
             bold: true,
           ),
-          SidebarEmpty(
-            title: 'No workspace yet',
-            detail: 'Add a host, then create a workspace on it.',
-            action: 'Add host',
-            onPressed: onAddHost,
-          ),
+          NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
         ],
         if (host != null) HostHeader(store: store),
         SidebarRow(

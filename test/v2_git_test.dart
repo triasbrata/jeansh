@@ -1760,6 +1760,12 @@ void main() {
     testWidgets('the sidebar says so in Home, Files and Git, its switcher '
         'naming the host', (tester) async {
       final rig = await _open(tester, before: (_) {}, connect: false);
+      // Database needs no workspace: its connections, and no switcher.
+      await _tap(tester, _named('Database').first);
+      expect(_row('No workspace · my box'), findsNothing);
+      expect(_row('my box'), findsNothing);
+      expect(title, findsNothing);
+      expect(_action('Add connection'), findsOneWidget);
       for (final mode in ['Git', 'Files', 'Home']) {
         await _tap(tester, _named(mode).first);
         expect(_row('No workspace · my box'), findsOneWidget, reason: mode);
@@ -1815,6 +1821,32 @@ void main() {
       expect(_row('my box'), findsOneWidget);
       expect(title, findsNothing);
       expect(detail, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('with no host, Files and Git offer to add one: in the middle '
+        'of a phone, at the sidebar\'s left elsewhere', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        hosts: false,
+        connect: false,
+      );
+      final add = find.text('Add a host, then create a workspace on it.');
+      for (final mode in ['Git', 'Files']) {
+        await _tap(tester, _named(mode).first);
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+      }
+      await _phone(tester);
+      for (final mode in ['Git mode', 'Files mode']) {
+        await _tap(tester, _named(mode));
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getCenter(title).dx, closeTo(200, 1), reason: mode);
+        expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
+      }
+      await _tap(tester, _button('Add host'));
+      expect(find.byType(HostEditPage), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
   });

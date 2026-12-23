@@ -95,13 +95,11 @@ class GitModeBody extends SidebarModeBody {
         children: [
           const SizedBox(height: 8),
           if (noHosts())
-            SidebarEmpty(
-              touch: touch,
-              title: 'No workspace yet',
-              detail: 'Add a host, then create a workspace on it.',
-              action: 'Add host',
-              onPressed: onAddHost,
-            ),
+            touch
+                ? Expanded(
+                    child: NoWorkspace(store: store, onAddHost: onAddHost),
+                  )
+                : NoWorkspace(store: store, onAddHost: onAddHost),
           if (host != null) HostHeader(store: store, quiet: true, touch: touch),
           if (host != null && waiting)
             GitHostCard.connecting(hostName: host.displayName),

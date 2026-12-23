@@ -13,12 +13,21 @@ import 'shell_scope.dart';
 Future<void> createWorkspaceFor(BuildContext context, HomeStore store) =>
     store.newWorkspace(context, onlyIfNone: true);
 
-/// What a mode that reads [HomeStore.host] shows where that host has no
-/// workspace: a screen of its own on a phone, rows of the sidebar elsewhere.
+/// What a mode that reads [HomeStore.host] shows where there is no workspace
+/// to read, for want of one or of a host: a screen of its own on a phone, rows
+/// of the sidebar elsewhere.
 class NoWorkspace extends StatelessWidget {
-  const NoWorkspace({super.key, required this.store, this.inList = false});
+  const NoWorkspace({
+    super.key,
+    required this.store,
+    this.onAddHost,
+    this.inList = false,
+  });
 
   final HomeStore store;
+
+  /// Set where there is no host yet: the button adds one.
+  final VoidCallback? onAddHost;
 
   /// A piece of a list that shows more below, so never a phone's whole screen.
   final bool inList;
@@ -26,18 +35,21 @@ class NoWorkspace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final touch = ShellScope.phone(context);
+    final add = onAddHost;
     // Until the host has been asked, there may be one.
-    final title = store.known ? 'No workspace yet' : null;
-    final detail = 'Create a workspace on ${store.host!.displayName}.';
-    const action = 'Create a workspace';
-    void create() => unawaited(createWorkspaceFor(context, store));
+    final title = add != null || store.known ? 'No workspace yet' : null;
+    final detail = add != null
+        ? 'Add a host, then create a workspace on it.'
+        : 'Create a workspace on ${store.host!.displayName}.';
+    final action = add != null ? 'Add host' : 'Create a workspace';
+    final press = add ?? () => unawaited(createWorkspaceFor(context, store));
     if (!touch || inList) {
       return SidebarEmpty(
         touch: touch,
         title: title,
         detail: detail,
         action: action,
-        onPressed: create,
+        onPressed: press,
       );
     }
     final p = TermulThemeData.of(context).palette;
@@ -63,7 +75,7 @@ class NoWorkspace extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             forFinger(
-              TuiButton(label: action, logName: action, onPressed: create),
+              TuiButton(label: action, logName: action, onPressed: press),
               touch: true,
             ),
           ],

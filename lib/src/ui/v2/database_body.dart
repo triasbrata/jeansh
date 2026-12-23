@@ -79,7 +79,11 @@ class DatabaseModeBody extends SidebarModeBody {
                 onPressed: onAddHost,
                 touch: touch,
               ),
-            if (host != null) HostHeader(store: store, touch: touch),
+            // A connection needs no workspace: a wide window whose host has
+            // none shows the connections alone.
+            if (host != null &&
+                (touch || !store.known || store.workspace != null))
+              HostHeader(store: store, touch: touch),
             if (!noHosts() && model.databases != null)
               Expanded(child: _list(context, model)),
           ],
