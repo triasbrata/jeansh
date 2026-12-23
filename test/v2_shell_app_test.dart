@@ -27,6 +27,7 @@ import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -1225,6 +1226,60 @@ void main() {
       expect(find.byType(TerminalView), findsOneWidget);
       await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
       expect(_sessions(tester).sessions, isEmpty);
+    }, variant: desk);
+
+    testWidgets('a pane chord moves no pane under a narrow window\'s mode '
+        'screen', (tester) async {
+      await _start(tester, _Shell());
+      await _openTerminal(tester);
+      final first = _sessions(tester).activeId!;
+      _sessions(tester).select(null);
+      await _settle(tester);
+      // The first shell's chip says the same name.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('Local shell'),
+        ),
+      );
+      await _settle(tester);
+      final second = _sessions(tester).activeId!;
+      final groups = tester.widget<TabsShell>(find.byType(TabsShell)).groups!;
+      groups.join('terminal:$second:', 'terminal:$first:');
+      _sessions(tester).select(first);
+      await _settle(tester);
+      final ids = [...groups.of('terminal:$first:')!.ids];
+
+      // Ctrl+Shift+Right, ⌘⇧ on a Mac: whether anything took it.
+      final modifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      Future<bool> move() async {
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        final taken = await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.arrowRight,
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(modifier);
+        await _settle(tester);
+        return taken;
+      }
+
+      tester.view.physicalSize = const Size(700, 800);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+      expect(find.byType(TerminalView), findsNothing);
+      expect(await move(), isFalse);
+      expect(groups.of('terminal:$first:')!.ids, ids);
+
+      _sessions(tester).select(null);
+      await _settle(tester);
+      _sessions(tester).select(first);
+      await _settle(tester);
+      expect(await move(), isTrue);
+      expect(groups.of('terminal:$first:')!.ids, ids.reversed);
     }, variant: desk);
 
     testWidgets('with a page over the tabs, and in a narrow window, it is a '
