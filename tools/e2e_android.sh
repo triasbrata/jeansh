@@ -5001,6 +5001,10 @@ v2_phone_git() {
     g init -q -b main 0-v2-repo
     g init -q --bare "$1"
     cd 0-v2-repo
+    # The job's XDG_CONFIG_HOME reaches this user's ssh session, and git's
+    # warnings about it would stand over the diff.
+    git config core.excludesFile /dev/null
+    git config core.attributesFile /dev/null
     seq -s " " 1 80 >long.txt
     g add long.txt
     g commit -qm "first e2e commit"
@@ -5020,8 +5024,9 @@ v2_phone_git() {
   adb exec-out screencap >/tmp/v2-git-after.raw
   adb exec-out screencap -p >"$EVIDENCE/v2-git-diff-swiped.png"
   moved=$(python3 tools/e2e_band_shift.py /tmp/v2-git-before.raw \
-    /tmp/v2-git-after.raw $((h * 40 / 100)) 35 | cut -d' ' -f3)
-  if awk -v d="${moved:-0}" 'BEGIN { exit !(d > 1) }'; then
+    /tmp/v2-git-after.raw $((h / 2)) $((h / 4)) | cut -d' ' -f3)
+  # A still screen reads 0.00; only the two long lines move.
+  if awk -v d="${moved:-0}" 'BEGIN { exit !(d > 0.3) }'; then
     echo "ok: the diff scrolled sideways (the band differs by $moved)"
   else
     echo "::error::v2_phone_git: a swipe did not move the diff (the band differs by $moved)"
