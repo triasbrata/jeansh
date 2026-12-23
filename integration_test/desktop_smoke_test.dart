@@ -8192,6 +8192,86 @@ touch '${done.path}'
     },
   );
 
+  // This computer in the sidebar: a Local shell brings it up, its folder is
+  // what Files and Git show, and nothing is connected or installed for it.
+  _test(
+    'agent mode: the sidebar shows This machine for a Local shell, with its '
+    'folder in Files and Git and no workspace yet',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      final dir = _shortScratch();
+      File('${dir.path}/here.txt').writeAsStringSync('one\n');
+      for (final args in [
+        ['init', '-q', '-b', 'main'],
+        [
+          '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', //
+          'commit', '-q', '--allow-empty', '-m', 'first',
+        ],
+      ]) {
+        final done = await Process.run('git', args, workingDirectory: dir.path);
+        expect(done.exitCode, 0, reason: '${done.stderr}');
+      }
+      await adeLaunch(tester);
+      final view = await _localShell(tester);
+      _run(view, 'cd ${dir.path}');
+
+      await tester.tap(find.byTooltip('Home').hitTestable().first);
+      await _until(
+        tester,
+        () => find.text(dir.path).evaluate().isNotEmpty,
+        "the Local shell's row saying its folder",
+      );
+      expect(find.text('This machine'), findsWidgets);
+      expect(find.text('TERMINALS'), findsOneWidget);
+      expect(find.text('No workspace yet'), findsOneWidget);
+      expect(
+        find.text('Create a workspace on this machine.'),
+        findsOneWidget,
+      );
+
+      final files = find.byKey(const ValueKey('files-body'));
+      await tester.tap(find.byTooltip('Files').hitTestable().first);
+      await _until(
+        tester,
+        () => find
+            .descendant(of: files, matching: find.text('here.txt'))
+            .evaluate()
+            .isNotEmpty,
+        "the Local shell's folder in Files",
+      );
+
+      final git = find.byKey(const ValueKey('git-body'));
+      // The key bar has a Git button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Git'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Git').evaluate().contains(e),
+        ),
+      );
+      await _until(
+        tester,
+        () => find
+            .descendant(of: git, matching: find.text('here.txt'))
+            .evaluate()
+            .isNotEmpty,
+        "the folder's repository in Git",
+        timeout: const Duration(seconds: 40),
+      );
+      expect(find.byType(TuiDialog), findsNothing);
+      await _closeTabs(tester);
+    },
+  );
+
   // The v2 sidebar's Database mode adds a connection from a dialog over the
   // window, edits it in the same one and deletes it after a question. The
   // connection is a SQLite file on the job's host: saving one needs no server.

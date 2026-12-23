@@ -15,6 +15,7 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
@@ -1295,6 +1296,8 @@ void main() {
       bool cancel = false,
       bool signIn = false,
       bool full = false,
+      HostProfile host = mine,
+      TransportMaker? Function()? machine,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final sessions = SessionManager();
@@ -1323,7 +1326,8 @@ void main() {
                 }
               }),
         ensure: (_, _) async => install,
-      )(context, mine);
+        machine: machine,
+      )(context, host);
       await _settle(tester);
       // The sheet put away while it is still connecting.
       if (cancel) {
@@ -1365,6 +1369,35 @@ void main() {
       expect(await link.commands!('echo').toList(), ['echo']);
       link.close();
       await _settle(tester);
+    });
+
+    testWidgets('to this computer goes over its own transport, with no sheet, '
+        'and says why when its shell cannot start', (tester) async {
+      final link = await connect(
+        tester,
+        const AgentInstall.installed(path: '/a', version: '1'),
+        host: localAgentHost(),
+        machine: () =>
+            (_, _) => _FileShell(),
+      );
+      // The stand-in for SSH has no files to read.
+      expect(link!.browser, isA<FakeFileBrowser>());
+      link.close();
+      await _settle(tester);
+
+      final sessions = SessionManager();
+      addTearDown(sessions.closeAll);
+      final refused = homeConnect(
+        () => sessions,
+        InMemorySecretStore(),
+        machine: () =>
+            (_, _) => const RefusedTransport('No shell here.'),
+      )(tester.element(find.byType(Scaffold)), localAgentHost());
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(await refused, isNull);
+      expect(find.text('No shell here.'), findsOneWidget);
+      expect(sessions.sessions, isEmpty);
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('is nothing when the sheet is closed first', (tester) async {

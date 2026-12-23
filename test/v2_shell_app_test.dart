@@ -21,12 +21,14 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -383,9 +385,8 @@ void main() {
     setUp(() => SharedPreferences.setMockInitialValues(_prefs(active: work)));
     setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
 
-    V2Shell window(WidgetTester tester) => tester.widget<V2Shell>(
-      find.byType(V2Shell, skipOffstage: false),
-    );
+    V2Shell window(WidgetTester tester) =>
+        tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false));
     void pick(WidgetTester tester, String path) =>
         window(tester).onOpenFile(theirs, path);
     void diff(WidgetTester tester) => window(tester).onOpenDiff(
@@ -412,12 +413,9 @@ void main() {
       FileEditorPage page() =>
           tester.widget<FileEditorPage>(find.byType(FileEditorPage));
 
-      window(tester).onOpenFile(
-        theirs,
-        '/home/me/notes.txt',
-        line: 2,
-        highlight: 'second',
-      );
+      window(
+        tester,
+      ).onOpenFile(theirs, '/home/me/notes.txt', line: 2, highlight: 'second');
       await _settle(tester);
       expect(page().path, '/home/me/notes.txt');
       expect(page().line, 2);
@@ -538,10 +536,7 @@ void main() {
 
       await actions.saveRoot(theirs, '/srv/api');
 
-      expect(
-        _sessions(tester).sessions.single.host.fileRoot,
-        '/srv/api',
-      );
+      expect(_sessions(tester).sessions.single.host.fileRoot, '/srv/api');
       final saved = (await HostRepository(InMemorySecretStore()).load()).single;
       expect(saved.fileRoot, '/srv/api');
       expect(saved.label, theirs.label);
@@ -706,6 +701,80 @@ void main() {
       }
       await end(tester);
     }, variant: mac);
+  });
+
+  group('this computer in the sidebar', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    setUp(() => SharedPreferences.setMockInitialValues(_prefs(active: work)));
+
+    V2Shell window(WidgetTester tester) =>
+        tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false));
+    List<String> hosts(WidgetTester tester) => [
+      for (final session in _sessions(tester).sessions) session.host.id,
+    ];
+    Future<void> end(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('shows once its shell is opened, and what the sidebar opens '
+        'there goes to a shell of its own, not over SSH', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      expect(window(tester).home.host!.id, theirs.id);
+      await _openTerminal(tester);
+      final home = window(tester).home;
+      expect(home.host!.id, localHostId);
+      expect(home.host!.label, 'This machine');
+      expect(find.text('This machine'), findsWidgets);
+
+      // A host asked for takes the sidebar back, and Resume session… on the
+      // Local shell's card brings this computer again.
+      home.opened(theirs.id);
+      await _settle(tester);
+      expect(home.host!.id, theirs.id);
+      final page = tester.widget<HostsPage>(
+        find.byType(HostsPage, skipOffstage: false),
+      );
+      unawaited(page.onResumeLocal!());
+      await _settle(tester);
+      expect(home.host!.id, localHostId);
+      _navigator(tester).pop();
+      await _settle(tester);
+      home.opened(theirs.id);
+      final mine = home.machine!(localHostId)!;
+
+      for (final session in [..._sessions(tester).sessions]) {
+        _sessions(tester).close(session.id);
+      }
+      await _settle(tester);
+      window(tester).onOpenFile(mine, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(hosts(tester), [localHostId]);
+      expect(shell.shells.last, isTrue);
+
+      final tab = await window(tester)
+          .onOpenGitTerminal!(mine, '/srv/api', null);
+      await _settle(tester);
+      expect(tab, isNotNull);
+      expect(hosts(tester), [localHostId, localHostId]);
+      expect(shell.sent.last, contains('/srv/api'));
+
+      // jeansh-agent cannot be looked for over this stand-in: no link, and
+      // no sheet on the way.
+      final made = home.connect(tester.element(find.byType(V2Shell)), mine);
+      await _settle(tester);
+      expect(await made, isNull);
+      expect(home.machine!('wsl:Ubuntu')!.label, 'Ubuntu');
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('is not there on a phone', (tester) async {
+      await _start(tester, _Shell());
+      expect(window(tester).home.machine!(localHostId), isNull);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
   group("Files' menus", () {
@@ -1022,10 +1091,9 @@ void main() {
     );
     final shell = _Noting();
     await _start(tester, shell);
-    tester.widget<V2Shell>(find.byType(V2Shell)).onOpenFile(
-      agent,
-      '/home/me/notes.txt',
-    );
+    tester
+        .widget<V2Shell>(find.byType(V2Shell))
+        .onOpenFile(agent, '/home/me/notes.txt');
     await _settle(tester);
     expect(shell.shells, [false], reason: 'the file opened no shell');
 
