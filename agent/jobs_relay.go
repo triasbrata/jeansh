@@ -19,10 +19,16 @@ import (
 const (
 	shellFile  = "claude-shell.sh"
 	wakeupFile = "wakeup.json"
-	// How long a background task may have no job folder before it is called
-	// one claude runs itself.
-	unwrappedAfter = 5 * time.Second
 )
+
+// unwrappedAfter is how long a background task may have no job folder before
+// it is called one claude runs itself.
+func unwrappedAfter() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_UNWRAPPED_AFTER")); err == nil && d > 0 {
+		return d
+	}
+	return 5 * time.Second
+}
 
 func jobsOn() bool { return jobsSupported && os.Getenv("JEANSH_AGENT_JOBS") != "off" }
 
@@ -200,7 +206,7 @@ func (s *server) jobsSyncLocked() (write []byte) {
 				}
 			}
 			if !r.wrapped {
-				if !r.unwrapped && time.Since(r.seen) > unwrappedAfter {
+				if !r.unwrapped && time.Since(r.seen) > unwrappedAfter() {
 					r.unwrapped = true
 					hookLog(s.meta.Ws, s.meta.Tab, "background task "+r.ID+" has no job: the shell prefix did not apply")
 				}
@@ -374,6 +380,8 @@ func (s *server) holdWakeupLocked() {
 	if w, j := s.liveWakeupLocked(); w != nil {
 		s.held = w
 		s.sched.retire(j.id, j, "ended", "claude exited; jeansh-agent sends it when it is due")
+		// Written now: the relay may be stopped before its next tick.
+		s.saveWakeupLocked(w)
 	}
 }
 
@@ -399,6 +407,12 @@ func (s *server) wakeupSyncLocked() (write []byte) {
 	if save == nil {
 		save = live
 	}
+	s.saveWakeupLocked(save)
+	return write
+}
+
+// saveWakeupLocked keeps wakeup.json saying what is pending, nil for nothing.
+func (s *server) saveWakeupLocked(save *heldWakeup) {
 	b := ""
 	if save != nil {
 		raw, _ := json.Marshal(save)
@@ -412,7 +426,6 @@ func (s *server) wakeupSyncLocked() (write []byte) {
 			writeFileAtomic(filepath.Join(s.dir, wakeupFile), []byte(b))
 		}
 	}
-	return write
 }
 
 // ---- the version -------------------------------------------------------------

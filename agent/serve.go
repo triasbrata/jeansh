@@ -501,6 +501,7 @@ func (s *server) startChild(resume bool) error {
 		s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
 		if !s.stopping.Load() {
 			s.adoptJobsLocked()
+			s.saveJobsLocked()
 			s.holdWakeupLocked()
 		}
 		s.sched.reset()

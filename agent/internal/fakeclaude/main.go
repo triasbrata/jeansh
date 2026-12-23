@@ -20,6 +20,8 @@
 //	              rule, with no ask, and asks the next time. A message that
 //	              reads "The user now allows `Bash(cmd)` ..." is a retry: RUN cmd.
 //	BG secs name, SUB secs desc, SUBSUB secs desc   background work, see bg.go
+//	JOB ms name [code], FG ms name [code]   a Bash call run for real under
+//	              CLAUDE_CODE_SHELL_PREFIX, see jobs_unix.go
 //	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
 //	NOLOGIN       answer as a claude that is not signed in does, unless
 //	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
@@ -82,6 +84,10 @@ func main() {
 	}
 	for _, a := range args {
 		if a == "--version" {
+			if b, err := os.ReadFile(os.Getenv("FAKE_CLAUDE_VERSION_FILE")); err == nil {
+				fmt.Println(strings.TrimSpace(string(b)))
+				return
+			}
 			fmt.Println("9.9.9 (fake)")
 			return
 		}
@@ -184,7 +190,7 @@ func main() {
 			}
 			ok(nil)
 		case "stop_task":
-			if bgStop(c.Request.TaskID) {
+			if bgStop(c.Request.TaskID) || jobStop(c.Request.TaskID) {
 				ok(map[string]any{})
 			} else {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
@@ -306,6 +312,11 @@ func main() {
 		defer startPeer(reg, state)()
 	}
 
+	if resuming {
+		resumed(args, state)
+	}
+	defer killJobs()
+
 	r := bufio.NewReaderSize(os.Stdin, 1<<20)
 	started := false
 	for {
@@ -385,7 +396,7 @@ func absIn(rel string) string {
 
 func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
 	f := strings.Fields(text)
-	if handleBG(f, result) || handleCron(f, result) {
+	if handleBG(f, result) || handleCron(f, result) || handleJob(f, result) {
 		return
 	}
 	switch {
