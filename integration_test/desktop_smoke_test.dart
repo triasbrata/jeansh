@@ -7242,6 +7242,157 @@ touch '${done.path}'
     },
   );
 
+  // The v2 sidebar's Git mode on a project of the job's host: the branch
+  // switch asks first and refuses in the repository's words, and a change
+  // opens its diff split on a wide page. Behind the agent window, which is
+  // what the helpers above drive: the app is started again to be at Hosts,
+  // with its sidebar.
+  _test(
+    'agent mode: the sidebar Git switches branch after a question, refuses '
+    'with changes, and a change opens its diff split',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'cd $adeAlpha && git init -q -b main && '
+            "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
+            'git add base.txt && '
+            'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init && '
+            'git branch e2e-other',
+      );
+      await adeSh(
+        "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('git-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      await tester.tap(find.byTooltip('Git'));
+      await _until(
+        tester,
+        () {
+          // The sidebar's own connection: a host key to trust the first
+          // time, then the card that connects it when it is not up.
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final retry = inBody(_label('Retry'));
+          if (retry.evaluate().isNotEmpty) {
+            tester.tap(retry.first);
+            return false;
+          }
+          return find.bySemanticsLabel('Branch main').evaluate().isNotEmpty;
+        },
+        'the sidebar Git on the host, its branch main',
+        timeout: const Duration(seconds: 70),
+      );
+
+      // The changed file opens its diff, the old line level with the new on
+      // the left: the page beside the sidebar is past 900 dp.
+      await _until(
+        tester,
+        () => inBody(find.text('base.txt')).evaluate().isNotEmpty,
+        'base.txt under Changes',
+      );
+      await tester.tap(inBody(find.text('base.txt')).first);
+      final before = find.textContaining('before-e2e', findRichText: true);
+      final after = find.textContaining('after-e2e', findRichText: true);
+      await _until(
+        tester,
+        () => before.evaluate().isNotEmpty && after.evaluate().isNotEmpty,
+        'the diff in a tab',
+      );
+      expect(
+        tester.getSize(find.byType(GitDiffPage)).width,
+        greaterThanOrEqualTo(900),
+        reason: 'the page beside the sidebar is not a wide one',
+      );
+      expect(
+        find.byTooltip('Unified view'),
+        findsOneWidget,
+        reason: 'a wide page did not open split',
+      );
+      expect(
+        tester.getCenter(before.first).dy,
+        closeTo(tester.getCenter(after.first).dy, 1),
+        reason: 'the changed line is not level with what replaced it',
+      );
+      expect(
+        tester.getCenter(before.first).dx,
+        lessThan(tester.getCenter(after.first).dx),
+        reason: 'the old line is not on the left',
+      );
+
+      Future<void> pickOther() async {
+        await tester.tap(find.bySemanticsLabel('Branch main'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.text('e2e-other'));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      Finder dialog(String button) => find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.bySemanticsLabel(button),
+      );
+      Future<String> branchNow() async =>
+          (await adeSh('cd $adeAlpha && git branch --show-current')).trim();
+
+      // Asked first, naming both; Cancel leaves the checkout alone.
+      await pickOther();
+      await _until(
+        tester,
+        () => find.text('Switch from main to e2e-other?').evaluate().isNotEmpty,
+        'the question naming both branches',
+      );
+      await tester.tap(dialog('Cancel'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Switch from main to e2e-other?'), findsNothing);
+      expect(await branchNow(), 'main');
+      expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
+
+      // Confirmed with a change in the tree, the repository refuses.
+      await pickOther();
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question again',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => inBody(
+          find.textContaining('Cannot switch: 1 uncommitted change'),
+        ).evaluate().isNotEmpty,
+        "the repository's refusal under the branch",
+      );
+      expect(await branchNow(), 'main');
+
+      // Clean, a confirmed switch goes through.
+      await adeSh('cd $adeAlpha && git checkout -- base.txt');
+      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _until(
+        tester,
+        () => inBody(find.text('base.txt')).evaluate().isEmpty,
+        'the change gone from Changes',
+      );
+      await pickOther();
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question for the clean tree',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => find.bySemanticsLabel('Branch e2e-other').evaluate().isNotEmpty,
+        'the header naming the branch switched to',
+      );
+      expect(await branchNow(), 'e2e-other');
+    },
+  );
+
   _test(
     'agent mode: a git project shows its branch, a changed and a new file, a '
     'click opens the diff, and a folder that is no repository has no Git '
