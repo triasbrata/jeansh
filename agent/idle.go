@@ -195,8 +195,7 @@ func cmdIdle(args []string) int {
 	if agentRunning(dir) {
 		r := helloCmdValue(*ws, *tab, "idle", val)
 		if ok, _ := r["ok"].(bool); !ok {
-			er, _ := r["error"].(string)
-			return fail(1, "idle: %s", er)
+			return failReply("idle", r)
 		}
 		return printJSON(r)
 	}

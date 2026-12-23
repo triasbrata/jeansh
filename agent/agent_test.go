@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 
 // rig is one throwaway HOME with a fake claude on PATH.
 type rig struct {
+	bin   string // the helper this rig runs, else the built one
 	t     *testing.T
 	home  string
 	state string // FAKE_CLAUDE_STATE
@@ -88,7 +89,11 @@ func newRig(t *testing.T, extra ...string) *rig {
 }
 
 func (r *rig) cmd(args ...string) *exec.Cmd {
-	c := exec.Command(agentBin, args...)
+	bin := agentBin
+	if r.bin != "" {
+		bin = r.bin
+	}
+	c := exec.Command(bin, args...)
 	c.Env = r.env
 	return c
 }

@@ -200,8 +200,12 @@ class _Wire {
 }
 
 class _Harness {
-  _Harness({_Tmux? tmux, this.files, this.control}) : tmux = tmux ?? _Tmux() {
+  _Harness({_Tmux? tmux, this.files, this.control, String? path})
+    : tmux = tmux ?? _Tmux() {
     host.files['blur'] = _ws();
+    if (path != null) {
+      ((host.files['blur']!['projects'] as List).first as Map)['path'] = path;
+    }
     ws = AgentWorkspaces(AgentCli(host.run));
     session = SessionManager().create(_host);
   }
@@ -793,6 +797,67 @@ void main() {
       await tester.tap(_k('terminal-fold'));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
+      await _end(tester);
+    });
+
+    for (final width in [1100.0, 1400.0, 1700.0, 2100.0]) {
+      testWidgets('at $width wide the folder and the buttons hug the bar\'s '
+          'right end, and the empty part still folds', (tester) async {
+        final h = _Harness();
+        await _pump(tester, h, size: Size(width, 800));
+        final dock = tester.getRect(_k('terminal-dock-blur-svc'));
+        final folder = tester.getRect(
+          find.descendant(
+            of: _k('terminal-dock-blur-svc'),
+            matching: find.text('/srv/svc'),
+          ),
+        );
+        final split = tester.getRect(_k('terminal-split-right'));
+        expect(
+          tester.getRect(_k('terminal-maximize')).right,
+          moreOrLessEquals(dock.right, epsilon: 1),
+        );
+        expect(folder.right, moreOrLessEquals(split.left, epsilon: 1));
+        await tester.tapAt(Offset(folder.left - 8, folder.center.dy));
+        await _frames(tester);
+        expect(agentLayout.terminal, AgentTerminalSize.folded);
+        await _end(tester);
+      });
+    }
+
+    testWidgets('a folder too long for the bar is cut short, before a tab is', (
+      tester,
+    ) async {
+      final path = '/srv/${'a-very-long-folder-name/' * 8}svc';
+      final h = _Harness(path: path);
+      await _pump(tester, h, size: const Size(1450, 800));
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(_k('terminal-add'));
+        await _frames(tester, 10);
+      }
+      final folder = tester.getRect(
+        find.descendant(
+          of: _k('terminal-dock-blur-svc'),
+          matching: find.text(path),
+        ),
+      );
+      final add = tester.getRect(_k('terminal-add'));
+      // Narrower than the 260 it may have, and no tab gave way for it.
+      expect(folder.width, lessThan(260));
+      expect(folder.left, greaterThanOrEqualTo(add.right));
+      expect(add.width, greaterThan(0));
+      expect(
+        tester.getRect(_k('terminal-tab-3')).right,
+        lessThan(add.left + 1),
+      );
+      // With the tabs wanting all of it, some empty part is still there.
+      _size(tester, const Size(1100, 800));
+      await _frames(tester);
+      final split = tester.getRect(_k('terminal-split-right'));
+      await tester.tapAt(split.centerLeft - const Offset(8, 0));
+      await _frames(tester);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      expect(tester.takeException(), isNull);
       await _end(tester);
     });
 

@@ -232,11 +232,14 @@ func cmdList(args []string) int {
 		Cron           int    `json:"cron,omitempty"`
 		SleepAt        int64  `json:"sleep_at,omitempty"`
 		RestartPending string `json:"restart_pending,omitempty"`
-		Cwd            string `json:"cwd"`
-		Name           string `json:"name,omitempty"`
-		Started        string `json:"started"`
-		Exited         bool   `json:"exited"`
-		ExitCode       *int   `json:"exit_code,omitempty"`
+		// A running relay from before relays reload themselves: only a stop
+		// and a start bring it up to the helper on disk.
+		NeedsReload bool   `json:"needs_reload,omitempty"`
+		Cwd         string `json:"cwd"`
+		Name        string `json:"name,omitempty"`
+		Started     string `json:"started"`
+		Exited      bool   `json:"exited"`
+		ExitCode    *int   `json:"exit_code,omitempty"`
 	}
 	rows := []row{}
 	wss, _ := os.ReadDir(agentsRoot())
@@ -261,6 +264,7 @@ func cmdList(args []string) int {
 			r.IdleSecs, r.IdleSet = idleSecs(effectiveIdle(m.IdleOverride)), m.IdleOverride
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
+				r.NeedsReload = m.HelperVersion == ""
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
 			} else if m.State != "sleeping" {
 				r.State = "exited" // the relay is gone, so claude is
