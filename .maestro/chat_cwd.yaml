@@ -37,8 +37,10 @@ env:
 - extendedWaitUntil:
     visible: "Start the chat in"
     timeout: 10000
+# The path box, the only text in the dialog that starts with a slash.
 - tapOn:
-    point: 50%, 24%
+    text: "/.*"
+    below: "Start the chat in"
 # The caret goes where the tap landed, and erasing only goes backwards: to the end first.
 - repeat:
     times: 40
@@ -92,8 +94,10 @@ env:
 # Negative: a start that fails for another reason has no way to choose
 # another folder offered.
 - tapOn: "Folder.*"
+# The path box, the only text in the dialog that starts with a slash.
 - tapOn:
-    point: 50%, 24%
+    text: "/.*"
+    below: "Start the chat in"
 # The caret goes where the tap landed, and erasing only goes backwards: to the end first.
 - repeat:
     times: 40
@@ -115,8 +119,10 @@ env:
 # Recovery: the untrusted folder is refused, the failed bubble offers Retry,
 # Remove and Choose another folder; a good folder and Retry start the chat.
 - tapOn: "Folder.*"
+# The path box, the only text in the dialog that starts with a slash.
 - tapOn:
-    point: 50%, 24%
+    text: "/.*"
+    below: "Start the chat in"
 # The caret goes where the tap landed, and erasing only goes backwards: to the end first.
 - repeat:
     times: 40
@@ -137,8 +143,10 @@ env:
 - assertVisible: "(?i)choose another folder"
 - takeScreenshot: chat-cwd-refused
 - tapOn: "(?i)choose another folder"
+# The path box, the only text in the dialog that starts with a slash.
 - tapOn:
-    point: 50%, 24%
+    text: "/.*"
+    below: "Start the chat in"
 # The caret goes where the tap landed, and erasing only goes backwards: to the end first.
 - repeat:
     times: 40

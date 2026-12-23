@@ -200,10 +200,14 @@ type meta struct {
 	ClaudeVersion string `json:"claude_version,omitempty"`
 	ClaudePath    string `json:"claude_path,omitempty"`
 	ClaudeSource  string `json:"claude_source,omitempty"`
-	Pid           int    `json:"pid,omitempty"`
-	ClaudePid     int    `json:"claude_pid,omitempty"`
-	State         string `json:"state,omitempty"` // running | sleeping | waking | exited
-	Idle          string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
+	// Commands running under a supervisor.
+	Jobs int `json:"jobs,omitempty"`
+	// The installed claude, when it is no longer the running one.
+	ClaudeInstalled string `json:"claude_installed,omitempty"`
+	Pid             int    `json:"pid,omitempty"`
+	ClaudePid       int    `json:"claude_pid,omitempty"`
+	State           string `json:"state,omitempty"` // running | sleeping | waking | exited
+	Idle            string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
 	// This agent's own "sleep when idle for": "" follows the host's, "0s" is never.
 	IdleOverride string `json:"idle_override,omitempty"`
 	// What keeps it awake and when it sleeps, kept current by the relay for `list`.

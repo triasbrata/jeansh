@@ -63,6 +63,7 @@ class AgentInfo {
     this.turn,
     this.asking = 0,
     this.needsReload = false,
+    this.jobs = 0,
   });
   final String ws;
   final String tab;
@@ -94,6 +95,10 @@ class AgentInfo {
   /// Its relay runs a helper too old to take the one on the host's disk by
   /// itself: stopping and starting it does.
   final bool needsReload;
+
+  /// Commands running under the host's supervisor, which stopping the agent
+  /// stops.
+  final int jobs;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -453,6 +458,7 @@ class AgentCli {
               cron: a['cron'] is int ? a['cron'] as int : 0,
               sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
               needsReload: a['needs_reload'] == true,
+              jobs: a['jobs'] is int ? a['jobs'] as int : 0,
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',

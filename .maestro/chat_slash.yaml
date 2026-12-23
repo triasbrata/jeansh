@@ -116,9 +116,17 @@ env:
 - tapOn:
     text: "Send"
     waitToSettleTimeoutMs: 500
+# What a command printed is folded behind its "output" toggle.
+- extendedWaitUntil:
+    visible: "(?s).*/context.*output.*"
+    timeout: 20000
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/context.*output.*"
+    point: "8%,50%"
 - extendedWaitUntil:
     visible: "(?s).*Context Usage: 12k/200k tokens \\(6%\\) from /context.*"
-    timeout: 20000
+    timeout: 10000
 - assertVisible: "(?s)/context.*"
 - takeScreenshot: chat-slash-command
 # Recognised as the message sent: no "Not delivered" once its 30 s are up.
@@ -142,9 +150,17 @@ env:
     visible: "(?s)\\W*E2E live session.*"
     timeout: 20000
 - tapOn: "(?s)\\W*E2E live session.*"
+# What a command printed is folded behind its "output" toggle.
+- extendedWaitUntil:
+    visible: "(?s).*/context.*output.*"
+    timeout: 20000
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/context.*output.*"
+    point: "8%,50%"
 - extendedWaitUntil:
     visible: "(?s).*Context Usage: 12k/200k tokens \\(6%\\) from /context.*"
-    timeout: 20000
+    timeout: 10000
 - assertVisible: "(?s)/context.*"
 - takeScreenshot: chat-slash-history
 
