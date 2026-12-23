@@ -1001,8 +1001,10 @@ void main() {
     });
 
     testWidgets(
-      'a long press on a folder has its menu, with no Download folder',
+      'a long press on a folder has its menu, with Download folder in a narrow '
+      'desktop window',
       (tester) async {
+        final dialog = useFakeSaveDialog(null);
         await _pump(tester, phone: screen);
 
         await _menu(tester, 'dev');
@@ -1013,6 +1015,7 @@ void main() {
           'Upload here…',
           'Set as root',
           'Download as zip',
+          'Download folder',
           'Open in terminal',
           'Type path in terminal',
           'Copy path',
@@ -1024,9 +1027,21 @@ void main() {
           tester.widget<TuiSheetOption>(option('Delete…')).destructive,
           isTrue,
         );
+        await _tap(tester, option('Download folder'));
+        expect(dialog.directoryAsked, 1);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
+
+    // There is no folder on a phone to put one in.
+    testWidgets('a phone has no Download folder', (tester) async {
+      await _pump(tester, phone: screen);
+
+      await _menu(tester, 'dev');
+
+      expect(option('Download as zip'), findsOneWidget);
+      expect(option('Download folder'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('rows and buttons are sized for a finger', (tester) async {
       await _pump(tester, phone: screen);

@@ -214,6 +214,10 @@ class FilesModeBody extends SidebarModeBody {
     () => TerminalLink(
       typePath: (path) => actions!.typePath(host, path),
       changeDirectory: (folder) => actions!.follow(host, folder),
+      missing: () => followedShell(sessions, host) == null
+          ? 'No terminal is open on ${host.displayName}. Open one to have it '
+                'follow.'
+          : null,
     ),
   );
 

@@ -8,7 +8,15 @@ import 'package:flutter/foundation.dart';
 /// moment it went away; owning this in the terminal page fixes that without
 /// another pair of parameters.
 class TerminalLink extends ChangeNotifier {
-  TerminalLink({required this.typePath, required this.changeDirectory});
+  TerminalLink({
+    required this.typePath,
+    required this.changeDirectory,
+    this.missing,
+  });
+
+  /// Why there is no shell to take along, or null where there is one. Unset
+  /// where there always is, as in a terminal's own drawer.
+  final String? Function()? missing;
 
   /// Puts a path at the prompt, ready to be built into a command. Runs
   /// nothing.
