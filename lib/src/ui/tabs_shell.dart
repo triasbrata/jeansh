@@ -941,6 +941,9 @@ class _TabsShellState extends State<TabsShell> {
 
   Future<void> _closeStep() async {
     final id = _activeTabId();
+    // A narrow window's mode screen is over the tabs: the one under it is not
+    // closed unseen.
+    if (id != null && !Visibility.of(context)) return;
     if (id == null) {
       // Home is a place to be, not a thing to close: with tabs still open
       // the chord brings back the one shown last, and the window goes only
@@ -1360,13 +1363,12 @@ class _TabsShellState extends State<TabsShell> {
     // screens have neither, their header's count being the way to the tabs.
     final phone = !isDesktop && ShellScope.phone(context);
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-    // A shell or chat whose connection is gone keeps the bar over the
-    // keyboard: Reconnect is on it, and there is nothing to type into.
+    // A tab that offers Reconnect keeps the bar over the keyboard: it is on
+    // it, and there is nothing to type into.
     final lost =
         activeIndex > 0 &&
         activeIndex <= tabs.length &&
-        (activeKind == TabKind.terminal || activeKind == TabKind.chat) &&
-        tabs[activeIndex - 1].session.ended;
+        _lost(tabs[activeIndex - 1]);
     final bar = phone && showing >= 0 && (!typing || lost);
     final shell = Scaffold(
       body: SafeArea(
@@ -1716,6 +1718,15 @@ List<TabRef> _tabsOf(SessionManager sessions) => [
       (session: session, kind: TabKind.web, path: null, web: web),
   ],
 ];
+
+/// Whether [tab]'s close button has become Reconnect: a shell or a chat whose
+/// connection is gone, or a file tab whose session has no shell tab to offer
+/// it, as one opened from the sidebar.
+bool _lost(TabRef tab) =>
+    tab.session.ended &&
+    (tab.kind == TabKind.terminal ||
+        tab.kind == TabKind.chat ||
+        tab.kind == TabKind.file && tab.session.filesOnly);
 
 IconData _iconOf(TabRef tab) => switch (tab.kind) {
   TabKind.chat => Icons.forum_outlined,
@@ -3272,18 +3283,14 @@ class _TabStripState extends State<TabStrip> {
         expand: single,
         onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
-        // A chat tab too: its messages wait for the connection, and with only
-        // the chat showing there would be no way to bring it back.
-        onReconnect:
-            (tab.kind == TabKind.terminal || tab.kind == TabKind.chat) &&
-                tab.session.ended
+        onReconnect: _lost(tab)
             ? () => widget.onReconnect(tab.session)
             : null,
         menu: menus[id] = [
           if (tab.kind == TabKind.terminal) ..._menuFor(tab),
-          // The chat's close button has become Reconnect: closing it is
-          // offered here instead, as for a shell.
-          if (tab.kind == TabKind.chat && tab.session.ended)
+          // The close button has become Reconnect: closing it is offered
+          // here instead, as for a shell.
+          if (tab.kind != TabKind.terminal && _lost(tab))
             ('Close tab', () => widget.onClose(tab)),
           ..._paneMenu(ops),
           ...grouping(id),
@@ -3311,9 +3318,7 @@ class _TabStripState extends State<TabStrip> {
         menu: menus[id]!,
         onTap: select,
         onClose: () => widget.onClose(tab),
-        onReconnect:
-            (tab.kind == TabKind.terminal || tab.kind == TabKind.chat) &&
-                tab.session.ended
+        onReconnect: _lost(tab)
             ? () => widget.onReconnect(tab.session)
             : null,
       );

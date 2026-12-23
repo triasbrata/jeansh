@@ -203,11 +203,13 @@ class AgentWorkspaces extends ChangeNotifier {
   }
 
   /// A new workspace with its first project, named after the folder, and
-  /// that project's first agent tab, "main"; selected.
+  /// that project's first agent tab, "main", unless [firstAgent] is false
+  /// and the project starts with none; selected.
   Future<Workspace?> create({
     required String name,
     required String path,
     String? projectName,
+    bool firstAgent = true,
   }) async {
     final id = uniqueAgentId(
       agentIdFrom(name, fallback: 'workspace'),
@@ -226,13 +228,15 @@ class AgentWorkspaces extends ChangeNotifier {
       id: newAgentTabId(base, base.projects.first, 'main'),
       name: 'main',
     );
-    final ws = base.withProject(base.projects.first.copyWith(tabs: [first]));
+    final ws = firstAgent
+        ? base.withProject(base.projects.first.copyWith(tabs: [first]))
+        : base;
     try {
       final stored = await cli.put(ws, ifUpdated: 'new');
       _workspaces = [..._workspaces, stored];
       _selected = id;
       _selectedProject = pid;
-      _selectedTab = first.id;
+      _selectedTab = firstAgent ? first.id : null;
       _changed();
       return stored;
     } on WorkspaceConflict {
