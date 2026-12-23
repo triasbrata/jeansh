@@ -1027,6 +1027,7 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
   adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
   sleep 3
   adb exec-out screencap >/tmp/md-rich-speed-end.raw
+  echo "DIAG log:"; adb logcat -d -v time | grep -E "DIAG(K)?.*(code (123|113)|End|Control|after)" | tail -20 | cut -c1-200
   # The far section's words are in the accessibility text wherever the page
   # is, so whether it got there is read off the screen: the editor's band is
   # other text now. Report-only while Ctrl+End does not move the page.

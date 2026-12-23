@@ -66,6 +66,7 @@ class MainActivity : FlutterFragmentActivity() {
         trace("frame around ${view.javaClass.simpleName}")
         val frame = object : FrameLayout(this) {
             override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+                android.util.Log.d("DIAGK", "pre ${event.action} code ${event.keyCode} meta ${event.metaState}")
                 val taken = saveChord.take(event.action, event.keyCode, event.metaState)
                 trace(event, "pre-IME", taken)
                 if (taken) {
@@ -93,6 +94,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     // After the IME: what reached the window at all.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        android.util.Log.d("DIAGK", "post ${event.action} code ${event.keyCode} meta ${event.metaState}")
         trace(event, "post-IME", null)
         return super.dispatchKeyEvent(event)
     }

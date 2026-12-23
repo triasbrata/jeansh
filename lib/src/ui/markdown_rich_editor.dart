@@ -518,6 +518,7 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
   void initState() {
     super.initState();
     widget.controller?._state = this;
+    HardwareKeyboard.instance.addHandler(_diagKey);
     _text.addListener(_onText);
     SemanticsBinding.instance.addSemanticsEnabledListener(_onSemantics);
     _focus.addListener(() {
@@ -528,6 +529,15 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
       widget.controller?._changed();
       _placeBar();
     });
+  }
+
+  bool _diagKey(KeyEvent e) {
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.end || k == LogicalKeyboardKey.controlLeft) {
+      print('DIAG ${e.runtimeType} ${k.keyLabel} ctrl ${HardwareKeyboard.instance.isControlPressed} focus ${_focus.hasFocus} caret ${_text.selection.extentOffset}');
+      Future.delayed(const Duration(seconds: 2), () => print('DIAG after: caret ${_text.selection.extentOffset} of ${_text.text.length} scroll ${_scroll.hasClients ? _scroll.position.pixels : -1}'));
+    }
+    return false;
   }
 
   @override
