@@ -21,6 +21,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# On CI, the whole run again with its output kept, and what failed written to
+# the run's summary page (tools/e2e_summary.sh). Through a process
+# substitution, not a pipe: a process left running would hold a pipe open.
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -z "${E2E_SUMMARISING:-}" ]; then
+  log=$(mktemp)
+  rc=0
+  E2E_SUMMARISING=1 bash "$ROOT/tools/e2e_desktop.sh" "$@" > >(tee "$log") 2>&1 || rc=$?
+  sleep 2
+  bash "$ROOT/tools/e2e_summary.sh" "${GITHUB_JOB:-desktop}" "$rc" "$log" || true
+  exit "$rc"
+fi
+
 target="${1:-}"
 if [ -z "$target" ]; then
   case "$(uname -s)" in
