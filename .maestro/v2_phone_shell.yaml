@@ -1,0 +1,169 @@
+# The v2 shell at phone width (#617, #614): the header, the four modes of the
+# bottom bar, a shell tab coming over them and back, and a Files long press
+# opening its sheet.
+#
+# STEP comes from -e alone (see chat_images.yaml): `modes` needs seed_host's
+# host and nothing else; `files` needs jeansh-agent on the host and
+# 0-phone-shell.txt in its home, which u_v2_phone_shell puts there.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- runFlow:
+    when:
+      true: ${STEP == 'modes'}
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible: '(?s).*${HOST_LABEL}.*\n.*'
+          timeout: 15000
+      # The header and the bar, over the host list.
+      - assertVisible: "Profile Personal"
+      - assertVisible: "(?s)Search, Personal . Hosts"
+      - assertVisible: "Tabs, 1 open"
+      - assertVisible: "Home mode"
+      - assertVisible: "Files mode"
+      - assertVisible: "Database mode"
+      - assertVisible: "Git mode"
+      # Each mode takes the screen.
+      - tapOn: "Home mode"
+      - extendedWaitUntil:
+          visible: "(?s)Create a workspace on .*"
+          timeout: 10000
+      - assertNotVisible: '(?s).*${HOST_LABEL}.*\n.*'
+      - tapOn: "Files mode"
+      - extendedWaitUntil:
+          visible: "(?s)A workspace holds .*"
+          timeout: 10000
+      - tapOn: "Database mode"
+      - extendedWaitUntil:
+          visible: "(?s)Connections"
+          timeout: 10000
+      - tapOn: "Git mode"
+      - extendedWaitUntil:
+          visible: "(?s)A workspace holds .*"
+          timeout: 10000
+      # The tab count is the way to the tabs, which Home lists.
+      - tapOn: "Tabs, 1 open"
+      - extendedWaitUntil:
+          visible: "(?s)Create a workspace on .*"
+          timeout: 10000
+      # The avatar's sheet.
+      - tapOn: "Profile Personal"
+      - extendedWaitUntil:
+          visible: "New profile"
+          timeout: 10000
+      - assertVisible: "Updates"
+      - assertVisible: "Settings"
+      - pressKey: Back
+      - extendedWaitUntil:
+          notVisible: "New profile"
+          timeout: 10000
+      # Home's Hosts row, and a shell from its card: the screen is the tab's,
+      # with neither the header over it nor the bar under it.
+      - tapOn: "Hosts"
+      - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
+      - tapOn:
+          text: "Trust"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Upload a file to /tmp"
+          timeout: 30000
+      - assertNotVisible: "Git mode"
+      - assertNotVisible: "Profile Personal"
+      # Back returns to Home, which lists the shell. Twice where the first
+      # takes the keyboard down.
+      - hideKeyboard
+      - runFlow:
+          when:
+            notVisible: "Git mode"
+          commands:
+            - pressKey: Back
+      - extendedWaitUntil:
+          visible: "Open tabs"
+          timeout: 10000
+      - assertVisible: "Tabs, 2 open"
+      - takeScreenshot: v2-phone-home
+      - tapOn:
+          text: "(?s)${HOST_LABEL}.*"
+          below: "Open tabs"
+      - extendedWaitUntil:
+          visible: "Upload a file to /tmp"
+          timeout: 10000
+      - takeScreenshot: v2-phone-shell-tab
+      - hideKeyboard
+      - runFlow:
+          when:
+            notVisible: "Git mode"
+          commands:
+            - pressKey: Back
+      - extendedWaitUntil:
+          visible: "Open tabs"
+          timeout: 10000
+      - tapOn: "(?s)Close ${HOST_LABEL}.*"
+      - extendedWaitUntil:
+          visible: "Tabs, 1 open"
+          timeout: 10000
+- runFlow:
+    when:
+      true: ${STEP == 'files'}
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible: "Home mode"
+          timeout: 15000
+      - tapOn: "Home mode"
+      - tapOn: "Create a workspace"
+      - tapOn:
+          text: "Trust"
+          optional: true
+      - extendedWaitUntil:
+          visible: "(?s)Workspace name.*"
+          timeout: 40000
+      - tapOn: "(?s)Workspace name.*"
+      - inputText: "e2ews"
+      - tapOn: "Create"
+      - extendedWaitUntil:
+          visible: "(?s)e2ews .*"
+          timeout: 30000
+      - tapOn: "Files mode"
+      # Folders come first, and an earlier unit may have left some.
+      - scrollUntilVisible:
+          element:
+            text: "0-phone-shell.txt"
+          direction: DOWN
+          timeout: 40000
+      - takeScreenshot: v2-phone-files
+      # A long press is a sheet of what can be done with the file.
+      - longPressOn: "0-phone-shell.txt"
+      - extendedWaitUntil:
+          visible: "(?s)Rename.*"
+          timeout: 10000
+      - assertVisible: "Copy content"
+      - takeScreenshot: v2-phone-files-sheet
+      - pressKey: Back
+      - extendedWaitUntil:
+          notVisible: "(?s)Rename.*"
+          timeout: 10000
+      # A tap opens it over the screen; back closes it and uncovers Files.
+      - tapOn: "0-phone-shell.txt"
+      - extendedWaitUntil:
+          notVisible: "Files mode"
+          timeout: 20000
+      - assertNotVisible: "Profile Personal"
+      - hideKeyboard
+      - runFlow:
+          when:
+            notVisible: "Files mode"
+          commands:
+            - pressKey: Back
+      - extendedWaitUntil:
+          visible: "Files mode"
+          timeout: 10000
+      - assertVisible: "0-phone-shell.txt"
+      # The host's shell stays, which the file was opened beside.
+      - assertVisible: "Tabs, 2 open"
