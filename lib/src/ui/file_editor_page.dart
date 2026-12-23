@@ -629,11 +629,12 @@ class _TextFileTabState extends State<_TextFileTab> {
     }
     final before = text.substring(0, at);
     final line = '\n'.allMatches(before).length;
+    final lineStart = before.lastIndexOf('\n') + 1;
     final value = CodeLineEditingValue(
-      codeLines: CodeLines.fromText(text),
+      codeLines: _linesAfter(_controller.codeLines, old, text, at, line),
       selection: CodeLineSelection.collapsed(
         index: line,
-        offset: at - (before.lastIndexOf('\n') + 1),
+        offset: at - lineStart,
       ),
     );
     if (coalesce) {
@@ -641,6 +642,40 @@ class _TextFileTabState extends State<_TextFileTab> {
     } else {
       _controller.runRevocableOp(() => _controller.value = value);
     }
+  }
+
+  /// [lines], which read [was], as they read [text]: only the lines the edit
+  /// touched are made again, those around it shared. The two differ first at
+  /// [at], on line [line]. CodeLines.fromText makes every line of the file,
+  /// too slow to do on each key in a long one (#683).
+  static CodeLines _linesAfter(
+    CodeLines lines,
+    String was,
+    String text,
+    int at,
+    int line,
+  ) {
+    // A block folded in Source holds several lines of the text in one of
+    // [lines], so they cannot be counted by line breaks.
+    if (lines.lineCount != lines.length) return CodeLines.fromText(text);
+    var same = 0;
+    final most = math.min(was.length, text.length) - at;
+    while (same < most &&
+        was.codeUnitAt(was.length - 1 - same) ==
+            text.codeUnitAt(text.length - 1 - same)) {
+      same++;
+    }
+    final last =
+        line + '\n'.allMatches(was.substring(at, was.length - same)).length;
+    final start = at == 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
+    var end = text.indexOf('\n', text.length - same);
+    if (end < 0) end = text.length;
+    return CodeLines.of(const [])
+      ..addFrom(lines, 0, line)
+      ..addAll([
+        for (final l in text.substring(start, end).split('\n')) CodeLine(l),
+      ])
+      ..addFrom(lines, last + 1);
   }
 
   /// Opens a link from the rich text, which takes Ctrl or ⌘ and a click, or
