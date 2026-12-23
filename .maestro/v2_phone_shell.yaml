@@ -118,15 +118,38 @@ env:
           timeout: 15000
       - tapOn: "Home mode"
       - tapOn: "Create a workspace"
+      # The setup sheet: the host has the agent or not, and the host key may
+      # be asked on the way.
+      - tapOn:
+          text: "Set up"
+          optional: true
+      - tapOn:
+          text: "Continue"
+          optional: true
+      - extendedWaitUntil:
+          visible: "(?s)Trust|Install jeansh-agent.*|Name your workspace"
+          timeout: 40000
       - tapOn:
           text: "Trust"
           optional: true
       - extendedWaitUntil:
-          visible: "(?s)Workspace name.*"
+          visible: "(?s)Install jeansh-agent.*|Name your workspace"
           timeout: 40000
+      - tapOn:
+          text: "Install"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Name your workspace"
+          timeout: 90000
       - tapOn: "(?s)Workspace name.*"
+      - eraseText: 60
       - inputText: "e2ews"
-      - tapOn: "Create"
+      - hideKeyboard
+      - tapOn: "Continue"
+      - extendedWaitUntil:
+          visible: "Create your first project"
+          timeout: 20000
+      - tapOn: "Create project"
       - extendedWaitUntil:
           visible: "(?s)e2ews .*"
           timeout: 30000
