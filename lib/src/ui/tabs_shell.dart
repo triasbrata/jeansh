@@ -1358,7 +1358,6 @@ class _TabsShellState extends State<TabsShell> {
     // A phone has no strip on top (S8): a bar under the tab showing, gone
     // while the keyboard is up so the tab keeps its rows. Hosts and the mode
     // screens have neither, their header's count being the way to the tabs.
-    final phone = !isDesktop && ShellScope.phone(context);
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // A shell or chat whose connection is gone keeps the bar over the
     // keyboard: Reconnect is on it, and there is nothing to type into.
@@ -1367,7 +1366,6 @@ class _TabsShellState extends State<TabsShell> {
         activeIndex <= tabs.length &&
         (activeKind == TabKind.terminal || activeKind == TabKind.chat) &&
         tabs[activeIndex - 1].session.ended;
-    final bar = phone && showing >= 0 && (!typing || lost);
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
@@ -1375,7 +1373,8 @@ class _TabsShellState extends State<TabsShell> {
           valueListenable: tabPosition,
           builder: (context, position, _) => LayoutBuilder(
             builder: (context, box) {
-              if (phone) {
+              if (_phoneTabs(context)) {
+                final bar = showing >= 0 && (!typing || lost);
                 return Column(
                   children: [
                     Expanded(
@@ -1448,6 +1447,14 @@ class _TabsShellState extends State<TabsShell> {
         : shell;
   }
 }
+
+/// Whether the tabs are a phone's, a bar under the tab showing: not on a
+/// desktop, nor in a window wide enough that has them down a side, as chosen.
+bool _phoneTabs(BuildContext context) =>
+    !isDesktop &&
+    ShellScope.phone(context) &&
+    (tabPosition.value == TabPosition.top ||
+        MediaQuery.sizeOf(context).width < TabPositionSetting.narrowBelow);
 
 /// Public only so a test can lay the strip out without the pages under it.
 @visibleForTesting
@@ -1812,7 +1819,7 @@ class _TabStripState extends State<TabStrip> {
   // ---- A phone (S8): the strip is the bar under the tab showing, and Open
   // tabs, a page over everything, stands in for the strip itself.
 
-  bool get _phone => !isDesktop && ShellScope.phone(context);
+  bool get _phone => _phoneTabs(context);
 
   Route<void>? _openRoute;
 
