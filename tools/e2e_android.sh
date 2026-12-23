@@ -4528,6 +4528,9 @@ ob_drop_ssh() {
   sudo systemctl stop ssh
   sudo pkill -f "sshd: $SSH_USER" || true
   echo "sshd stopped; connections of $SSH_USER left: $(pgrep -fc "sshd: $SSH_USER" || true)"
+  echo "DIAG units: $(systemctl is-active ssh ssh.socket 2>&1 | tr '\n' ' ')"
+  echo "DIAG ssh processes:"; ps -eo pid,user,args | grep -i '[s]sh'
+  echo "DIAG ports:"; sudo ss -tnp | grep -i ssh
 }
 # The host back, answering.
 ob_restore_ssh() {
