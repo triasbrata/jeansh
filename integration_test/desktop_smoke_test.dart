@@ -7719,7 +7719,10 @@ touch '${done.path}'
         '${was.height.round()}',
       ]);
       tester.view.reset();
+      // A tab has a phone's screen to itself: Hosts has the bar of modes.
       final mode = find.bySemanticsLabel('Git mode');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byTooltip('Hosts'));
       await _until(tester, () => mode.evaluate().isNotEmpty, "a phone's bar");
       await tester.tap(mode);
       await tester.pump(const Duration(milliseconds: 600));
