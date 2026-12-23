@@ -8412,6 +8412,28 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       expect(find.byType(TuiDialog), findsNothing);
+
+      // S14: a right-click on the shell's row in Home is its tab's menu.
+      await tester.tap(find.byTooltip('Home').hitTestable().first);
+      final rows = find.byWidgetPredicate(
+        (w) => switch (w.key) {
+          ValueKey(value: final String key) => key.startsWith('held:terminal:'),
+          _ => false,
+        },
+      );
+      await adeWait(tester, rows, "the shell's row in Home");
+      await tester.pump(const Duration(milliseconds: 600));
+      final before = rows.evaluate().length;
+      await tester.tap(rows.last, buttons: kSecondaryButton);
+      await adeWait(tester, find.text('Duplicate session'), "the row's menu");
+      // This machine is not a saved host.
+      expect(find.text('Edit session…'), findsNothing);
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => rows.evaluate().length == before + 1,
+        'a second shell under Terminals',
+      );
       await _closeTabs(tester);
     },
   );

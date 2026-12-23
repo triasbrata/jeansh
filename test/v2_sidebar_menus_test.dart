@@ -122,6 +122,16 @@ Future<_Rig> _open(
       'profiles': [Profile.personal.toJson()],
     }),
     'sshbox.telemetry.notice': true,
+    HomeStore.key: jsonEncode({
+      'picked': <String, String>{},
+      'hosts': {
+        host.id: {
+          'open': <String, String>{},
+          'prefs': <String, Object>{},
+          'cache': [for (final w in workspaces) w.toJson()],
+        },
+      },
+    }),
   });
   profileStore.reset();
   await profileStore.load();
@@ -212,7 +222,11 @@ void main() {
   testWidgets('every shell of the host is under Terminals with its folder, one '
       'outside every project too', (tester) async {
     final rig = await _open(tester);
-    expect(_listed(tester).take(4), ['my box', '~/api/lib', 'my box', '/tmp']);
+    final heading = find.text('TERMINALS · SVC');
+    expect(heading, findsOneWidget, reason: 'a project is open');
+    expect(find.text('TERMINALS'), findsNothing);
+    // After the project's own line, which says the workspace is not reached.
+    expect(_listed(tester).skip(1), ['my box', '~/api/lib', 'my box', '/tmp']);
     await _end(tester, rig);
   }, variant: desk);
 
@@ -226,6 +240,7 @@ void main() {
       host: _host.copyWith(username: 'root'),
     );
     // Root's home is not under /home.
+    expect(find.text('TERMINALS'), findsOneWidget);
     expect(_listed(tester).take(2), ['my box', '~/app']);
     await _end(tester, rig);
   }, variant: desk);

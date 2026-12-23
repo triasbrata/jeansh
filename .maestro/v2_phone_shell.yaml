@@ -92,8 +92,8 @@ env:
           timeout: 10000
       - takeScreenshot: v2-phone-open-tabs
       - tapOn: "Done"
-      # Back returns to Home, which lists the shell. Twice where the first
-      # takes the keyboard down.
+      # Back returns to Home, which lists the shell under Terminals. Twice
+      # where the first takes the keyboard down.
       - hideKeyboard
       - runFlow:
           when:
@@ -101,13 +101,13 @@ env:
           commands:
             - pressKey: Back
       - extendedWaitUntil:
-          visible: "Open tabs"
+          visible: "(?i)terminals"
           timeout: 10000
       - assertVisible: "Tabs, 1 open"
       - takeScreenshot: v2-phone-home
       - tapOn:
           text: "(?s)${HOST_LABEL}.*"
-          below: "Open tabs"
+          below: "(?i)terminals"
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
           timeout: 10000
@@ -119,7 +119,35 @@ env:
           commands:
             - pressKey: Back
       - extendedWaitUntil:
-          visible: "Open tabs"
+          visible: "(?i)terminals"
+          timeout: 10000
+      # Held, the row is its tab's menu as a sheet (S14p), with no pane items.
+      - longPressOn:
+          text: "(?s)${HOST_LABEL}.*"
+          below: "(?i)terminals"
+      - extendedWaitUntil:
+          visible: "Duplicate session"
+          timeout: 10000
+      - assertVisible: "Rename tab…"
+      - takeScreenshot: v2-phone-tab-menu
+      - tapOn: "Duplicate session"
+      - extendedWaitUntil:
+          visible: "Upload a file to /tmp"
+          timeout: 30000
+      - runFlow: show_bar.yaml
+      - assertVisible: "Open tabs, 2"
+      - hideKeyboard
+      - runFlow:
+          when:
+            notVisible: "Git mode"
+          commands:
+            - pressKey: Back
+      - extendedWaitUntil:
+          visible: "(?i)terminals"
+          timeout: 10000
+      - tapOn: "(?s)Close ${HOST_LABEL}.*"
+      - extendedWaitUntil:
+          visible: "Tabs, 1 open"
           timeout: 10000
       - tapOn: "(?s)Close ${HOST_LABEL}.*"
       - extendedWaitUntil:
