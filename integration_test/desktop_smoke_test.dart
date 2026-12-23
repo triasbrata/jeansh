@@ -6589,6 +6589,11 @@ touch '${done.path}'
       );
       await adeWait(tester, thumb, 'the thumbnail in the sent prompt');
       expect(
+        find.descendant(of: find.byType(TuiChatBubble), matching: thumb),
+        findsOneWidget,
+        reason: 'the tile is in the bubble',
+      );
+      expect(
         (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l')).trim(),
         '1',
       );

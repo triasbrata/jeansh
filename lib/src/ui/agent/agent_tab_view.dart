@@ -1754,7 +1754,20 @@ class _AgentTabViewState extends State<AgentTabView> {
           ..why = e.why)
       : e;
 
-  /// A message the user sent, its attachments as chips above its bubble.
+  /// The pictures of a message the user sent, as tiles in its bubble.
+  Widget? _sentTiles(ChatEntry e) {
+    if (e is! ChatSaid || !e.mine || e.pictures.isEmpty) return null;
+    return AttachStrip(
+      items: () => [
+        for (final (i, pic) in e.pictures.indexed)
+          _sentPicture(e.pictures, i, 'image${i + 1}', pic),
+      ],
+      widthFactor: 1,
+      padding: EdgeInsets.zero,
+    );
+  }
+
+  /// A message the user sent, the files it names as chips above its bubble.
   Widget _withSent(ChatEntry e, Widget bubble) {
     if (e is! ChatSaid || !e.mine) return bubble;
     final items = _sentItems(e);
@@ -1767,16 +1780,14 @@ class _AgentTabViewState extends State<AgentTabView> {
           alignment: Alignment.centerRight,
           padding: const EdgeInsets.only(top: 8, bottom: 6, left: 48),
         ),
-        if (e.text.trim().isNotEmpty) bubble,
+        if (e.text.trim().isNotEmpty || e.pictures.isNotEmpty) bubble,
       ],
     );
   }
 
-  /// What a sent message carried, as chips: its pictures and each file it
-  /// names by `@.jeansh/uploads/…`, opened as the composer's own.
+  /// Each file a sent message names by `@.jeansh/uploads/…`, opened as the
+  /// composer's own.
   List<AttachItem> _sentItems(ChatSaid said) => [
-    for (final (i, pic) in said.pictures.indexed)
-      _sentPicture('image${i + 1}', pic),
     for (final path in uploadMentions(said.text))
       AttachItem(
         name: path.split('/').last,
@@ -1787,7 +1798,12 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// A sent picture's chip: its bytes from the message, else from the host,
   /// which is asked when the chip is first built.
-  AttachItem _sentPicture(String name, ChatPicture pic) {
+  AttachItem _sentPicture(
+    List<ChatPicture> all,
+    int i,
+    String name,
+    ChatPicture pic,
+  ) {
     final ref = pic.ref;
     final kept = pic.bytes == null && ref != null
         ? widget.tabContext.chat?.pictureOf(ref)
@@ -1804,7 +1820,9 @@ class _AgentTabViewState extends State<AgentTabView> {
       thumb: bytes,
       loading: bytes == null && !gone,
       onOpen: () {
-        if (bytes != null) {
+        if (bytes != null && all.length > 1) {
+          _openGallery(all, i);
+        } else if (bytes != null) {
           unawaited(
             showAttachmentPreview(
               context,
@@ -1832,6 +1850,27 @@ class _AgentTabViewState extends State<AgentTabView> {
           );
         }
       },
+    );
+  }
+
+  /// One message's pictures, opened at its [first]; the ones still on the
+  /// host are asked for as they are come to.
+  void _openGallery(List<ChatPicture> all, int first) {
+    final chat = widget.tabContext.chat;
+    if (chat == null) return;
+    unawaited(
+      showPictureGallery(
+        context,
+        count: all.length,
+        first: first,
+        name: (i) => 'image${i + 1}',
+        bytes: (i) {
+          final ref = all[i].ref;
+          return all[i].bytes ??
+              (ref == null ? null : chat.pictureOf(ref).bytes);
+        },
+        changes: chat,
+      ),
     );
   }
 
@@ -2044,6 +2083,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                                     entries[i],
                                     drawAgentEntry(
                                       _linked(_withoutPictures(entries[i])),
+                                      header: _sentTiles(entries[i]),
                                       onTapLink: _link,
                                       question: (q) => ChatAskCard(
                                         key: ObjectKey(q.ask),
