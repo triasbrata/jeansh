@@ -129,6 +129,98 @@ void main() {
     });
   });
 
+  group("Agent mode's model chip and context ring", () {
+    final picks = <String>[];
+    Widget chip(ComposerInfo info, {bool split = true}) => _app(
+      InfoChip(
+        split: split,
+        listenable: ValueNotifier(0),
+        info: () => info,
+        onPickModel: (m) => picks.add('model $m'),
+        onPickEffort: (e) => picks.add('effort $e'),
+      ),
+    );
+    // A Monday, 09:00 where the test runs.
+    final monday = DateTime(2030, 1, 7, 9);
+    ComposerInfo info({int tokens = 160000, double weekly = 90}) =>
+        ComposerInfo(
+          modelId: 'claude-opus-5-5',
+          modelName: 'Opus 5.5',
+          effort: 'high',
+          contextTokens: tokens,
+          contextWindow: 200000,
+          canPickModel: true,
+          canPickEffort: true,
+          limits: [
+            _window(
+              'Session (5 h)',
+              12,
+              resets: DateTime.now().add(
+                const Duration(minutes: 72, seconds: 30),
+              ),
+            ),
+            _window('Weekly', weekly, resets: monday),
+          ],
+        );
+    Future<void> open(WidgetTester tester, String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    Color? colour(WidgetTester tester, String text) =>
+        tester.widget<Text>(find.text(text)).style!.color;
+
+    setUp(picks.clear);
+
+    testWidgets('no percentage is printed, and the model chip picks the model '
+        'or the effort', (tester) async {
+      await tester.pumpWidget(chip(info()));
+      expect(find.textContaining('%'), findsNothing);
+      expect(find.text('high'), findsOneWidget);
+      expect(find.byType(ContextGauge), findsOneWidget);
+      await open(tester, 'model-chip');
+      expect(find.text('5-hour limit'), findsNothing, reason: 'not the card');
+      await tester.tap(find.byKey(const ValueKey('choice-haiku')));
+      await tester.pumpAndSettle();
+      await open(tester, 'model-chip');
+      await tester.ensureVisible(find.byKey(const ValueKey('choice-max')));
+      await tester.tap(find.byKey(const ValueKey('choice-max')));
+      await tester.pumpAndSettle();
+      expect(picks, ['model haiku', 'effort max']);
+    });
+
+    testWidgets('the ring opens the SESSION card: the weekly limit says the '
+        'day, and 80% of the context and 90% of a limit are red', (
+      tester,
+    ) async {
+      await tester.pumpWidget(chip(info()));
+      await open(tester, 'info-chip');
+      expect(find.text('SESSION'), findsOneWidget);
+      expect(find.text('resets in 1h 12m'), findsOneWidget);
+      expect(find.text('resets Mon 09:00'), findsOneWidget);
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+          .palette;
+      expect(colour(tester, '160k of 200k'), p.red);
+      expect(colour(tester, 'resets Mon 09:00'), p.red);
+      expect(colour(tester, 'resets in 1h 12m'), isNot(p.red));
+    });
+
+    testWidgets('below 80% and 90% nothing is red', (tester) async {
+      await tester.pumpWidget(chip(info(tokens: 158000, weekly: 89)));
+      await open(tester, 'info-chip');
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+          .palette;
+      expect(colour(tester, '158k of 200k'), isNot(p.red));
+      expect(colour(tester, 'resets Mon 09:00'), isNot(p.red));
+    });
+
+    testWidgets("the chat tab's chip is as it was", (tester) async {
+      await tester.pumpWidget(chip(info(), split: false));
+      expect(find.text('80%'), findsOneWidget);
+      expect(find.byKey(const ValueKey('model-chip')), findsNothing);
+    });
+  });
+
   group('the info chip', () {
     Widget chip(ComposerInfo info, {VoidCallback? onCompact}) => _app(
       InfoChip(

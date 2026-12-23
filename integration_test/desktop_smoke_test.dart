@@ -7324,7 +7324,8 @@ touch '${done.path}'
       await adeSend(tester, 'remember pineapple');
       await adeAnswer(tester, 'echo: remember pineapple');
       final modeChip = find.byKey(const ValueKey('mode-chip'));
-      final infoChip = find.byKey(const ValueKey('info-chip'));
+      final modelChip = find.byKey(const ValueKey('model-chip'));
+      final ring = find.byKey(const ValueKey('info-chip'));
       String mode() => tester
           .widget<Text>(
             find.descendant(of: modeChip, matching: find.byType(Text)),
@@ -7334,13 +7335,11 @@ touch '${done.path}'
           adeSh('cat $adeHome/.local/state/jeansh/agents/*/*/meta.json');
       Future<String> controls() =>
           adeSh('cat $adeState/controls.log 2>/dev/null; true');
-      Future<void> choose(Finder chip, String id, {String? row}) async {
+      Future<void> choose(Finder chip, String id) async {
         await tester.tap(chip);
         await tester.pump(const Duration(milliseconds: 500));
-        if (row != null) {
-          await tester.tap(find.byKey(ValueKey('detail-$row')));
-          await tester.pump(const Duration(milliseconds: 500));
-        }
+        await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(find.byKey(ValueKey('choice-$id')));
         await tester.pump(const Duration(milliseconds: 500));
       }
@@ -7358,9 +7357,18 @@ touch '${done.path}'
       expect(await controls(), contains('"mode":"plan"'));
       expect(await meta(), matches(RegExp(r'"permission_mode":\s*"plan"')));
 
-      // The model and the effort, from the info chip's details.
-      await choose(infoChip, 'haiku', row: 'Model');
-      await choose(infoChip, 'high', row: 'Effort');
+      // The context ring opens the SESSION card, and a click outside shuts it.
+      await tester.tap(ring);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('SESSION'), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-Model')), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('SESSION'), findsNothing);
+
+      // The model and the effort, from the model chip.
+      await choose(modelChip, 'haiku');
+      await choose(modelChip, 'high');
       await _until(
         tester,
         () => find.text('high').evaluate().isNotEmpty,

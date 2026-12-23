@@ -885,20 +885,19 @@ void main() {
       'permissionMode': 'default',
     });
     await tester.pump(const Duration(milliseconds: 100));
-    Future<void> pick(String row, String id) async {
-      await tester.tap(find.byKey(const ValueKey('info-chip')));
+    // The model chip lists both: one tap, one pick.
+    Future<void> pick(String id) async {
+      await tester.tap(find.byKey(const ValueKey('model-chip')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byKey(ValueKey('detail-$row')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
       await tester.tap(find.byKey(ValueKey('choice-$id')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    await pick('Model', 'haiku');
-    await pick('Effort', 'high');
+    await pick('haiku');
+    await pick('high');
     expect(wire.written.map((l) => (l['request'] as Map)['subtype']), [
       'set_model',
       'apply_flag_settings',
@@ -2170,11 +2169,11 @@ void main() {
 
     testWidgets('an agent that has said no mode has its model under the field '
         'all the same', (tester) async {
-      final chat = await open(tester, 650, mode: false);
+      final chat = await open(tester, 600, mode: false);
       expect(key('mode-chip'), findsNothing);
       final field = tester.getRect(find.byType(TuiInput));
-      expect(field.right, 634);
-      expect(tester.getRect(key('info-chip')).top, greaterThan(field.bottom));
+      expect(field.right, 584);
+      expect(tester.getRect(key('model-chip')).top, greaterThan(field.bottom));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
