@@ -202,6 +202,9 @@ class _Rig {
   final sessions = SessionManager();
   final tabs = TabsShellController();
   final opened = <GitDiff>[];
+
+  /// What Git's terminal button asked for, and the tab answered with.
+  final terminals = <(String host, String folder, int? tab)>[];
   bool reachable = true;
   int connects = 0;
 
@@ -237,6 +240,10 @@ class _Rig {
         home: home,
         onOpenFile: (_, _, {line, highlight}) {},
         onOpenDiff: (_, diff) => opened.add(diff),
+        onOpenGitTerminal: (host, folder, tab) async {
+          terminals.add((host.id, folder, tab));
+          return tab ?? terminals.length * 7;
+        },
         onOpenAgent: (_, _) {},
         child: TabsShell(
           controller: tabs,
@@ -340,6 +347,8 @@ Future<_Rig> _open(
   required void Function(_Host host) before,
   bool connect = true,
   bool hosts = true,
+  bool holdConnect = false,
+  bool reachable = true,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -357,6 +366,8 @@ Future<_Rig> _open(
   final rig = _Rig(host);
   addTearDown(rig.sessions.closeAll);
   if (hosts) await rig.repository.upsert(mine);
+  if (holdConnect) rig.holdConnect = Completer<void>();
+  rig.reachable = reachable;
   await rig.show(tester);
   await _settle(tester, 5);
   if (connect) {
@@ -421,9 +432,10 @@ void main() {
     expect(await _read(tester, rig.opened.last), contains('+two'));
 
     // A section shuts and opens.
-    await _tap(tester, _row('Changes (1)'));
+    // By its name: Stage All has the right of the row.
+    await _tap(tester, _in('Changes (1)'));
     expect(_row('limiter.go'), findsNothing);
-    await _tap(tester, _row('Changes (1)'));
+    await _tap(tester, _in('Changes (1)'));
     expect(_row('limiter.go'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -873,9 +885,268 @@ void main() {
     expect(find.byType(HostEditPage), findsOneWidget);
     await _end(tester, rig);
 
+    // The host's own workspace, read when the mode is shown: nothing to ask
+    // for.
     rig = await _open(tester, before: _changes, connect: false);
-    await _tap(tester, _named('Create a workspace'));
+    expect(
+      _in('A workspace holds projects, agents and terminals.'),
+      findsNothing,
+    );
     expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('opened right after a start, with the host not connected yet, '
+      'says it is connecting, then shows the project, and never offers a '
+      'workspace the host has', (tester) async {
+    final rig = await _open(
+      tester,
+      before: _changes,
+      connect: false,
+      holdConnect: true,
+    );
+    expect(rig.connects, 1);
+    expect(_in('Connecting to my box…'), findsOneWidget);
+    expect(_in('Git status loads once the host is connected.'), findsOneWidget);
+    expect(_in('Create a workspace'), findsNothing);
+    expect(_in('Could not read Git status'), findsNothing);
+
+    rig.holdConnect!.complete();
+    await _settle(tester);
+    expect(_in('Connecting to my box…'), findsNothing);
+    expect(_named('Branch main'), findsOneWidget);
+    expect(_row('limiter.go'), findsOneWidget);
+    // Once: a later build does not connect again.
+    expect(rig.connects, 1);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('opened right after a start with the host out of reach, says '
+      'Git could not be read and Retry connects it, not offering a workspace', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      before: _changes,
+      connect: false,
+      reachable: false,
+    );
+    expect(rig.connects, 1);
+    expect(_in('Could not read Git status'), findsOneWidget);
+    expect(
+      _in(
+        'my box is not connected. Retry reconnects, then reads the status '
+        'again.',
+      ),
+      findsOneWidget,
+    );
+    expect(_in('Create a workspace'), findsNothing);
+    expect(_in('Connecting to my box…'), findsNothing);
+
+    rig.reachable = true;
+    await _tap(tester, _named('Retry'));
+    expect(rig.connects, 2);
+    expect(_in('Could not read Git status'), findsNothing);
+    expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('Stage All stages every change', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/limiter.go', 'edited\n');
+        host.write('api/new.txt', 'new\n');
+        host.workspace();
+      },
+    );
+    expect(_row('Changes (2)'), findsOneWidget);
+    await _tap(tester, _named('Stage All'));
+    expect(_row('Staged (2)'), findsOneWidget);
+    expect(_row('Changes (2)'), findsNothing);
+    expect(_action('Stage All'), findsNothing);
+    final staged = await tester.runAsync(
+      () async => rig.host.git('api', ['diff', '--cached', '--name-only']),
+    );
+    expect(staged, 'limiter.go\nnew.txt');
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('the header’s terminal button asks for the repository picked, '
+      'and again for the tab it got', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('mono/one');
+        host.repository('mono/two');
+        host.workspace(folder: host.path('mono'));
+      },
+    );
+    await _tap(tester, _named('Open in terminal'));
+    await _tap(tester, _named(RegExp('^Repository')));
+    await _tap(tester, find.text('two'));
+    await _tap(tester, _named('Open in terminal'));
+    expect(rig.terminals, [
+      ('mine', rig.host.path('mono/one'), null),
+      ('mine', rig.host.path('mono/two'), 7),
+    ]);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  /// A clone whose remote has a branch, `release/1.4`, it has no copy of.
+  void released(_Host host) {
+    host.cloned();
+    host.git('theirs', ['switch', '--quiet', '-c', 'release/1.4']);
+    host.commit('theirs', 'release.txt', '1.4\n');
+    host.git('theirs', ['push', '--quiet', '-u', 'origin', 'release/1.4']);
+    host.git('api', ['fetch', '--quiet']);
+    host.workspace();
+  }
+
+  testWidgets('the branch menu lists the remote’s branches, and one picked is '
+      'checked out as a local branch tracking it', (tester) async {
+    final rig = await _open(tester, before: released);
+    await _tap(tester, _named('Branch main'));
+    expect(find.text('BRANCHES'), findsOneWidget);
+    expect(find.text('REMOTE'), findsOneWidget);
+    shownToasts.clear();
+    await _tap(tester, find.text('origin/release/1.4'));
+    expect(
+      find.text('Switch from main to origin/release/1.4?'),
+      findsOneWidget,
+    );
+    await _tap(tester, _dialogButton('Switch'));
+
+    expect(_named('Branch release/1.4'), findsOneWidget);
+    expect(shownToasts, ['Switched to release/1.4']);
+    expect(_row('edit release.txt'), findsOneWidget);
+    final upstream = await tester.runAsync(
+      () async => rig.host.git('api', ['rev-parse', '--abbrev-ref', '@{u}']),
+    );
+    expect(upstream, 'origin/release/1.4');
+
+    // Refused with a change not committed, and no toast says otherwise.
+    await tester.runAsync(
+      () async => rig.host.write('api/limiter.go', 'edited\n'),
+    );
+    await _tap(tester, _named('Refresh'));
+    shownToasts.clear();
+    await _tap(tester, _named('Branch release/1.4'));
+    await _tap(tester, find.text('main'));
+    await _tap(tester, _dialogButton('Switch'));
+    expect(find.textContaining('Cannot switch: 1 uncommitted'), findsOneWidget);
+    expect(_named('Branch release/1.4'), findsOneWidget);
+    expect(shownToasts, isEmpty);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('History lists another branch without switching to it, offers '
+      'what it changed, and switches to it once asked', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        released(host);
+        host.git('api', ['switch', '--quiet', '-c', 'other']);
+        host.commit('api', 'other.txt', 'o\n');
+        host.git('api', ['switch', '--quiet', 'main']);
+      },
+    );
+    expect(_named('History of main'), findsOneWidget);
+    expect(_row('edit other.txt'), findsNothing);
+    expect(_row('Switch to main'), findsNothing);
+
+    await _tap(tester, _named('History of main'));
+    expect(find.text('REMOTE'), findsOneWidget);
+    await _tap(tester, find.text('other'));
+    expect(_named('History of other'), findsOneWidget);
+    expect(_named('Branch main'), findsOneWidget);
+    expect(_row('edit other.txt'), findsOneWidget);
+    expect(_in('since it parted from main'), findsOneWidget);
+    expect(rig.host.asked.where((c) => c.contains("'switch'")), isEmpty);
+    // A refresh keeps looking at it.
+    await _tap(tester, _named('Refresh'));
+    expect(_row('edit other.txt'), findsOneWidget);
+
+    await _tap(tester, _row('Changes on other'));
+    final diff = rig.opened.last;
+    expect(diff.title, 'other · diff');
+    expect(diff.subtitle, 'since it parted from main');
+    expect(diff.key, '${rig.host.path('api')}:HEAD...refs/heads/other');
+    expect(await _read(tester, diff), contains('other.txt'));
+    expect(
+      tester.widget<SidebarRow>(_row('Changes on other')).selected,
+      isFalse,
+    );
+    final session = rig.sessions.open(mine, transport: (_, _) => _Up());
+    rig.sessions.openDiff(session.id, diff);
+    await _settle(tester);
+    expect(
+      tester.widget<SidebarRow>(_row('Changes on other')).selected,
+      isTrue,
+    );
+
+    // Back to the checkout's own.
+    await _tap(tester, _named('History of other'));
+    // The branch row says main too.
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>),
+        matching: find.text('main'),
+      ),
+    );
+    expect(_row('Changes on other'), findsNothing);
+    expect(_row('edit other.txt'), findsNothing);
+
+    // A remote branch's too, and one deleted since is no longer looked at.
+    await _tap(tester, _named('History of main'));
+    await _tap(tester, find.text('origin/release/1.4'));
+    expect(_row('edit release.txt'), findsOneWidget);
+    await tester.runAsync(
+      () async => rig.host.git('api', [
+        'update-ref',
+        '-d',
+        'refs/remotes/origin/release/1.4',
+      ]),
+    );
+    await _tap(tester, _named('Refresh'));
+    expect(_named('History of main'), findsOneWidget);
+    expect(_row('edit release.txt'), findsNothing);
+
+    await _tap(tester, _named('History of main'));
+    await _tap(tester, find.text('other'));
+    await _tap(tester, _row('Switch to other'));
+    expect(find.text('Switch from main to other?'), findsOneWidget);
+    await _tap(tester, _dialogButton('Switch'));
+    expect(_named('Branch other'), findsOneWidget);
+    expect(_named('History of other'), findsOneWidget);
+    expect(_row('Switch to other'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('on a phone the history picker and its rows take a thumb', (
+    tester,
+  ) async {
+    final rig = await _open(tester, before: released);
+    await _phone(tester);
+    expect(
+      tester.getSize(_named('History of main')).height,
+      greaterThanOrEqualTo(44),
+    );
+    await _tap(tester, _named('History of main'));
+    await _tap(tester, _inSheet('origin/release/1.4'));
+    for (final label in [
+      'Changes on origin/release/1.4',
+      'Switch to origin/release/1.4',
+    ]) {
+      expect(
+        tester.getSize(_row(label)).height,
+        greaterThanOrEqualTo(44),
+        reason: label,
+      );
+    }
+    expect(tester.getSize(_action('Open in terminal')), const Size(44, 44));
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

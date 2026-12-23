@@ -32,6 +32,7 @@ class GitMode extends StatefulWidget {
     this.connecting = false,
     required this.onRetry,
     required this.onOpenDiff,
+    this.onOpenTerminal,
     this.activeKey,
     this.phone = false,
   });
@@ -49,6 +50,9 @@ class GitMode extends StatefulWidget {
   /// Connects the host again.
   final Future<void> Function() onRetry;
   final void Function(GitDiff diff) onOpenDiff;
+
+  /// Takes a terminal to the repository's folder; null leaves the button out.
+  final void Function(String folder)? onOpenTerminal;
 
   /// The key of the diff tab showing, whose row is marked.
   final String? activeKey;
@@ -116,7 +120,7 @@ class _GitModeState extends State<GitMode> {
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(),
+        if (widget.connected || !widget.connecting) _header(),
         Expanded(
           child: ListView(
             controller: _scroll,
@@ -167,6 +171,17 @@ class _GitModeState extends State<GitMode> {
                     ),
                   ),
           ),
+          if ((widget.onOpenTerminal, _git.repo) case (
+            final open?,
+            final repo?,
+          ))
+            SidebarAction(
+              icon: Icons.terminal,
+              tooltip: 'Open in terminal',
+              logName: 'Git open in terminal',
+              touch: widget.phone,
+              onPressed: widget.connected ? () => open(repo.root) : null,
+            ),
           if (_git.reading)
             SizedBox.square(
               dimension: widget.phone ? SidebarRow.touchHeight : 24,
@@ -206,7 +221,9 @@ class _GitModeState extends State<GitMode> {
   }
 
   List<Widget> _body() {
-    if (!widget.connected && widget.connecting) return const [];
+    if (!widget.connected && widget.connecting) {
+      return [GitHostCard.connecting(hostName: widget.hostName)];
+    }
     if (!widget.connected || _git.readError != null) {
       return [
         _Card(
@@ -276,37 +293,54 @@ class _GitModeState extends State<GitMode> {
     child: Text(text, style: _small.copyWith(color: _p.red)),
   );
 
-  Widget _branchRow() => Builder(
+  /// A box naming a branch, which opens [pick]'s menu under it.
+  Widget _picker({
+    required String text,
+    required String label,
+    required Future<void> Function(BuildContext anchor) pick,
+    bool bordered = false,
+  }) => Builder(
     builder: (anchor) {
-      final pick = _git.acting ? null : () => unawaited(_pickBranch(anchor));
+      final open = _git.acting ? null : () => unawaited(pick(anchor));
+      final radius = BorderRadius.circular(8);
       return Semantics(
         container: true,
         button: true,
-        label: 'Branch ${_git.branch}',
+        label: label,
         excludeSemantics: true,
-        onTap: pick,
+        onTap: open,
         child: Material(
-          color: _p.surface.withValues(alpha: 0.7),
-          borderRadius: BorderRadius.circular(8),
+          color: bordered
+              ? Colors.transparent
+              : _p.surface.withValues(alpha: 0.7),
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: bordered ? BorderSide(color: _p.border) : BorderSide.none,
+          ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: pick,
+            borderRadius: radius,
+            onTap: open,
             child: Container(
               constraints: BoxConstraints(
                 minHeight: widget.phone ? SidebarRow.touchHeight : 0,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              padding: EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: bordered ? 6 : 9,
+              ),
               child: Row(
                 children: [
                   Icon(Icons.account_tree_outlined, size: 15, color: _p.dim),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _git.branch,
+                      text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium!
-                          .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                        fontSize: bordered ? 12 : 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   Icon(Icons.keyboard_arrow_down, size: 14, color: _p.dim),
@@ -319,20 +353,51 @@ class _GitModeState extends State<GitMode> {
     },
   );
 
+  Widget _branchRow() => _picker(
+    text: _git.branch,
+    label: 'Branch ${_git.branch}',
+    pick: _pickBranch,
+  );
+
+  /// The branches, local then remote, [chosen]'s marked.
+  List<TuiMenuEntry<VoidCallback>> _branchEntries(
+    void Function(GitBranch branch) pick, {
+    required bool Function(GitBranch branch) chosen,
+    required String logName,
+  }) {
+    final icon = Icon(Icons.account_tree_outlined, size: 14, color: _p.dim);
+    final remote = [
+      for (final branch in _git.branches)
+        if (branch.ref.startsWith('refs/remotes/')) branch,
+    ];
+    final local = [
+      for (final branch in _git.branches)
+        if (!branch.ref.startsWith('refs/remotes/')) branch,
+    ];
+    TuiMenuItem<VoidCallback> item(GitBranch branch) => TuiMenuItem(
+      value: () => pick(branch),
+      label: branch.name,
+      leading: icon,
+      shortcut: chosen(branch) ? '✓' : null,
+      checked: chosen(branch),
+      logName: logName,
+    );
+    return [
+      const TuiMenuHeader('Branches'),
+      ...local.map(item),
+      if (remote.isNotEmpty) const TuiMenuHeader('Remote'),
+      ...remote.map(item),
+    ];
+  }
+
   Future<void> _pickBranch(BuildContext anchor) async {
     logTap(context, 'Branch', 'row');
-    final icon = Icon(Icons.account_tree_outlined, size: 14, color: _p.dim);
     final picked = await _choose<VoidCallback>(anchor, [
-      const TuiMenuHeader('Branches'),
-      for (final branch in _git.branches)
-        TuiMenuItem(
-          value: () => unawaited(_confirmSwitch(branch)),
-          label: branch.name,
-          leading: icon,
-          shortcut: branch.current ? '✓' : null,
-          checked: branch.current,
-          logName: 'Switch branch',
-        ),
+      ..._branchEntries(
+        (branch) => unawaited(_confirmSwitch(branch)),
+        chosen: (branch) => branch.current,
+        logName: 'Switch branch',
+      ),
       const TuiMenuDivider(),
       TuiMenuItem(
         value: _git.startBranch,
@@ -341,6 +406,22 @@ class _GitModeState extends State<GitMode> {
         logName: 'New branch',
       ),
     ]);
+    picked?.call();
+  }
+
+  /// Whose history is listed: any branch, without switching to it.
+  Future<void> _pickHistory(BuildContext anchor) async {
+    logTap(context, 'History branch', 'row');
+    final viewed = _git.viewed;
+    final picked = await _choose<VoidCallback>(
+      anchor,
+      _branchEntries(
+        (branch) => unawaited(_git.view(branch)),
+        chosen: (branch) =>
+            viewed == null ? branch.current : branch.ref == viewed.ref,
+        logName: 'View branch',
+      ),
+    );
     picked?.call();
   }
 
@@ -360,7 +441,13 @@ class _GitModeState extends State<GitMode> {
       confirmVariant: TuiButtonVariant.primary,
     );
     if (!confirmed || !mounted) return;
-    await _git.switchTo(target);
+    if (await _git.switchTo(target) && mounted) {
+      showToast(
+        context,
+        'Switched to ${_git.branch}',
+        type: TuiToastType.success,
+      );
+    }
   }
 
   /// The branch row turned into a field, for a branch made from HEAD.
@@ -501,6 +588,18 @@ class _GitModeState extends State<GitMode> {
         onTap: () => setState(() {
           if (!_git.shut.remove(title)) _git.shut.add(title);
         }),
+        trailing: staged
+            ? null
+            : SidebarAction(
+                icon: Icons.add,
+                words: true,
+                tooltip: 'Stage All',
+                logName: 'Stage All',
+                touch: widget.phone,
+                onPressed: _git.acting
+                    ? null
+                    : () => unawaited(_say(_git.stageAll())),
+              ),
       ),
       if (open)
         for (final entry in entries)
@@ -676,7 +775,40 @@ class _GitModeState extends State<GitMode> {
         ),
       ),
     ),
-    if (_git.log.isEmpty) _note('No commits yet'),
+    if (_git.branches.isNotEmpty)
+      _picker(
+        text: 'History of ${_git.viewed?.name ?? _git.branch}',
+        label: 'History of ${_git.viewed?.name ?? _git.branch}',
+        pick: _pickHistory,
+        bordered: true,
+      ),
+    if (_git.viewed case final other?) ...[
+      SidebarRow(
+        label: 'Changes on ${other.name}',
+        icon: Icons.difference_outlined,
+        iconColor: _p.accent,
+        selected:
+            widget.activeKey == GitModeController.compareKey(repo, other.ref),
+        logName: 'Branch changes',
+        touch: widget.phone,
+        subtitle: Text(
+          'since it parted from ${_git.branch}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _small.copyWith(fontSize: 11, color: _p.dim),
+        ),
+        onTap: () => widget.onOpenDiff(_git.compareDiff(repo, other)),
+      ),
+      SidebarRow(
+        label: 'Switch to ${other.name}',
+        icon: Icons.account_tree_outlined,
+        logName: 'Switch branch',
+        touch: widget.phone,
+        onTap: _git.acting ? null : () => unawaited(_confirmSwitch(other)),
+      ),
+    ],
+    // Empty only until its read is back, when a branch was just picked.
+    if (_git.log.isEmpty && !_git.reading) _note('No commits yet'),
     for (final commit in _git.log) _commitRow(repo, commit),
   ];
 
@@ -776,21 +908,61 @@ class _Lines extends StatelessWidget {
 }
 
 /// A state that stands where the lists would, and what can be done about it.
+/// What Git mode says of a host that is not connected, where there is no
+/// project to read yet: it is being connected, or could not be.
+class GitHostCard extends StatelessWidget {
+  const GitHostCard.connecting({super.key, required this.hostName})
+    : onRetry = null,
+      phone = false;
+
+  const GitHostCard.failed({
+    super.key,
+    required this.hostName,
+    required VoidCallback this.onRetry,
+    this.phone = false,
+  });
+
+  final String hostName;
+  final VoidCallback? onRetry;
+  final bool phone;
+
+  @override
+  Widget build(BuildContext context) => onRetry == null
+      ? _Card(
+          title: 'Connecting to $hostName…',
+          detail: 'Git status loads once the host is connected.',
+        )
+      : _Card(
+          icon: Icons.warning_amber_rounded,
+          title: 'Could not read Git status',
+          detail:
+              '$hostName is not connected. Retry reconnects, then reads the '
+              'status again.',
+          action: 'Retry',
+          alarm: true,
+          phone: phone,
+          onPressed: onRetry,
+        );
+}
+
 class _Card extends StatelessWidget {
   const _Card({
-    required this.icon,
+    this.icon,
     required this.title,
     this.detail,
-    required this.action,
-    required this.onPressed,
+    this.action,
+    this.onPressed,
     this.alarm = false,
     this.phone = false,
   });
 
-  final IconData icon;
+  /// Null for the spinner of a card that is waiting.
+  final IconData? icon;
   final String title;
   final String? detail;
-  final String action;
+
+  /// Null for a card with no button.
+  final String? action;
   final VoidCallback? onPressed;
 
   /// Something failed: its edge and icon are red.
@@ -817,7 +989,13 @@ class _Card extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 16, color: alarm ? p.red : p.dim),
+              if (icon case final icon?)
+                Icon(icon, size: 16, color: alarm ? p.red : p.dim)
+              else
+                const SizedBox.square(
+                  dimension: 16,
+                  child: Center(child: SidebarSpinner(size: 14)),
+                ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -834,18 +1012,20 @@ class _Card extends StatelessWidget {
             const SizedBox(height: 8),
             Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
           ],
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: phone ? SidebarRow.touchHeight : 0,
+          if (action case final action?) ...[
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: phone ? SidebarRow.touchHeight : 0,
+              ),
+              child: TuiButton(
+                label: action,
+                logName: action,
+                variant: TuiButtonVariant.ghost,
+                onPressed: onPressed,
+              ),
             ),
-            child: TuiButton(
-              label: action,
-              logName: action,
-              variant: TuiButtonVariant.ghost,
-              onPressed: onPressed,
-            ),
-          ),
+          ],
         ],
       ),
     );

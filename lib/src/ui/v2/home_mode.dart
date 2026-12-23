@@ -399,7 +399,8 @@ class HostHeader extends StatelessWidget {
   /// Set where a mode found the connection gone: a red dot on the row.
   final ValueListenable<bool>? dropped;
 
-  /// Set by a mode that says for itself that the host is disconnected.
+  /// Set by a mode that says for itself that the host is connecting or
+  /// disconnected.
   final bool quiet;
 
   @override
@@ -417,7 +418,7 @@ class HostHeader extends StatelessWidget {
                 builder: (context, gone, _) =>
                     _switcher(context, host, gone: gone),
               ),
-        if (store.connecting)
+        if (store.connecting && !quiet)
           _Line('Connecting to ${host.displayName}…', color: p.dim)
         else if (!store.connected && store.known && !quiet)
           _Line(
