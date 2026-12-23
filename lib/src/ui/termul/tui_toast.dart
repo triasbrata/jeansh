@@ -15,6 +15,7 @@
 //
 // A card's Semantics is its own node too, for the same reason.
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -85,9 +86,15 @@ class TuiToastHost extends StatefulWidget {
     this.controller,
     this.alignment = Alignment.topCenter,
     this.margin = const EdgeInsets.only(top: 12),
+    this.leftInset,
   });
 
   final Widget child;
+
+  /// How much of the left edge a page of its own covers, a sidebar for one:
+  /// the stack is centred, and sized, in what is left of the width. Zero
+  /// where null.
+  final ValueListenable<double>? leftInset;
 
   /// The stack this host paints; its own when null.
   final TuiToastController? controller;
@@ -121,17 +128,22 @@ class _TuiToastHostState extends State<TuiToastHost> {
           // Align expands, but only the column's box receives hits — taps
           // beside / between cards go through to [child].
           ListenableBuilder(
-            listenable: _controller,
+            listenable: Listenable.merge([_controller, ?widget.leftInset]),
             builder: (context, _) {
               if (_controller._entries.isEmpty) {
                 return const SizedBox.shrink();
               }
-              final maxW = MediaQuery.sizeOf(context).width * 0.8;
+              final inset = widget.leftInset?.value ?? 0;
+              final maxW =
+                  (MediaQuery.sizeOf(context).width - inset).clamp(0.0, 1e5) *
+                  0.8;
               return SafeArea(
                 child: Align(
                   alignment: widget.alignment,
                   child: Padding(
-                    padding: widget.margin,
+                    padding: widget.margin.copyWith(
+                      left: widget.margin.left + inset,
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: maxW),
                       child: SizedBox(
