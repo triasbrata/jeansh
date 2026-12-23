@@ -20,6 +20,15 @@ run pass 0 '🎉 54 tests passed.'
 has 'a green run' summary '✅ job: 54 passed, 0 failed'
 if [ -s "$tmp/out" ]; then echo 'FAIL: a green run annotated'; fails=1; else echo 'ok: no annotation when green'; fi
 
+run grouped 0 '::group::✅ Passing tests
+✅ agent mode: one
+✅ agent mode: two
+::endgroup::
+::group::✅ agent mode: three
+::endgroup::
+🎉 1 test passed.'
+has 'the Passing tests group is counted too' summary '✅ job: 3 passed, 0 failed'
+
 run red 1 '::group::❌ agent mode: one (failed)
 ::endgroup::
 ::group::❌ agent mode: two (failed)
