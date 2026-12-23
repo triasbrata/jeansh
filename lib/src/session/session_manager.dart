@@ -304,6 +304,12 @@ class LiveSession extends ChangeNotifier {
   /// back from an earlier run, until it has connected.
   bool _checkTmux;
 
+  /// Whether this tab last ran a plain shell, and whether it ever had a tmux
+  /// session: one that only ran plain is saved as such, so a later run has no
+  /// session to go looking for under [tmuxName].
+  bool _ranPlain = false;
+  bool _hadTmux = false;
+
   /// Whether this tab joins a tmux session that was already running — what
   /// Attach opens — rather than making one of its own. It attaches and never
   /// creates, so a session gone since it was picked is said out loud instead
@@ -1158,6 +1164,7 @@ class LiveSession extends ChangeNotifier {
         }
         _tmuxName = picked;
         _pickTmux = false;
+        _hadTmux = true;
       }
       if (host.useTmux && _checkTmux && await _tmuxMissing(session)) {
         await session.dispose();
@@ -1174,7 +1181,13 @@ class LiveSession extends ChangeNotifier {
       }
       final tmux = host.useTmux ? await _attachTmux(session) : null;
       if (host.useTmux && tmux == null) {
-        // The plain shell the host would have had without the switch.
+        // The plain shell the host would have had without the switch. Why
+        // goes in the app log: in full for this machine's own, while what a
+        // host says is left on screen.
+        appLog.add(
+          'tmux: not used, plain shell'
+          '${isLocalHostId(host.id) ? ': $_tmuxProblem' : ''}',
+        );
         await session.dispose();
         session = await open(shell: true);
       }
@@ -1191,6 +1204,8 @@ class LiveSession extends ChangeNotifier {
       }
 
       _tmux = tmux;
+      _ranPlain = tmux == null;
+      _hadTmux = _hadTmux || tmux != null;
       // A tab that only ever attaches keeps asking: the session is somebody
       // else's, and it can be gone by the next reconnect.
       _checkTmux = _attachTmuxOnly;
@@ -2998,7 +3013,9 @@ class SessionManager extends ChangeNotifier {
         for (final session in _sessions.values)
           {
             'hostId': session.host.id,
+            // Kept for a plain tab too: its place, tag and title are under it.
             'tmux': session.tmuxName,
+            if (session._ranPlain && !session._hadTmux) 'plain': true,
             if (session.tmuxForced) 'tmuxForced': true,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
@@ -3091,6 +3108,13 @@ class SessionManager extends ChangeNotifier {
           restored: true,
         );
         session.tmuxForced = forced;
+        // A tab that only ran plain has no session to miss: it starts one.
+        if (tab['plain'] == true) {
+          session._ranPlain = true;
+          session._checkTmux = false;
+        } else {
+          session._hadTmux = tmux is String;
+        }
         session._chatOpen = tab['chat'] == true;
         session._gitOpen = tab['git'] == true;
         session._restoredFiles.addAll(

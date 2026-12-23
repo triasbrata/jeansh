@@ -15,6 +15,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/system_fonts.dart';
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -614,6 +615,32 @@ void main() {
     );
     expect(sockets, isEmpty);
   }, skip: hasTmux ? false : 'tmux is not installed here');
+
+  testWidgets('a tab that only ran plain starts a session after a relaunch, '
+      'with none to miss', (tester) async {
+    SharedPreferences.setMockInitialValues(_saved([]));
+    _quietPlatform(tester);
+    await _start(tester, over: _Machine());
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
+      ),
+    );
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 10));
+    expect(appLog.current, contains('tmux: not used, plain shell: tmux'));
+
+    // Relaunched, tmux working now and holding no session of that name.
+    final machine = _Machine(tmuxThere: false);
+    await _start(tester, over: machine);
+    await tester.tap(_onStrip(find.text('Local shell')));
+    await _settle(tester);
+    expect(find.textContaining('has ended'), findsNothing);
+    expect(machine.checked, isEmpty);
+    expect(machine.attached, hasLength(1));
+    await tester.pump(const Duration(seconds: 10));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Local shell asks for tmux, and where it gets none says so '
       'once, each shell after it opening plain straight away', (tester) async {
