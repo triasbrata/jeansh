@@ -59,6 +59,7 @@ type server struct {
 	prevFirst uint64 // first seq in log.1, 0 when none
 	clients   map[*client]struct{}
 	pending   map[string]struct{}
+	dbAsks    map[string]bool // database cards mcp-db has up (#548)
 
 	claude string   // path of the claude binary
 	extra  []string // extra claude args from `start -- ...`
@@ -227,6 +228,7 @@ func cmdServe(args []string) int {
 	}
 
 	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]struct{}{},
+		dbAsks: map[string]bool{},
 		maxLog: defaultLogMax, claude: claude, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
 	if v, err := strconv.ParseInt(os.Getenv("JEANSH_AGENT_LOG_MAX"), 10, 64); err == nil && v > 0 {
 		s.maxLog = v
@@ -476,6 +478,13 @@ func (s *server) startChild(resume bool) error {
 	if m.Effort != "" {
 		cargs = append(cargs, "--effort", m.Effort)
 	}
+	// The databases the app holds, as tools (#548). Allowed up front: the app
+	// asks for what needs asking, on the device.
+	if os.Getenv("JEANSH_AGENT_DB") != "off" {
+		if f, err := dbMCPFile(s.dir, m.Ws, m.Tab); err == nil {
+			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
+		}
+	}
 	// The hooks that wake a sleeping agent for another session's message.
 	if f, err := agentHooksFile(); err == nil && !hasFlag(s.extra, "--settings") {
 		cargs = append(cargs, "--settings", f)
@@ -564,6 +573,7 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
+		s.dropDBAsksLocked()
 		// Its tasks and scheduled jobs go with the process, but the commands
 		// under a supervisor, and the wakeup the relay keeps.
 		s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
@@ -1006,7 +1016,8 @@ func clientLabel(l string) string {
 func (s *server) handleConn(conn net.Conn) {
 	br := bufio.NewReaderSize(conn, 64<<10)
 	conn.SetReadDeadline(time.Now().Add(helloTimeout))
-	first, err := readLine(br, 4096)
+	// A database card (db_event) carries its statement.
+	first, err := readLine(br, 64<<10)
 	if err != nil {
 		conn.Close()
 		return
@@ -1030,6 +1041,12 @@ func (s *server) handleConn(conn net.Conn) {
 	}
 	if h.Cmd == "wake" {
 		b, _ := json.Marshal(s.tryWake())
+		conn.Write(append(b, '\n'))
+		conn.Close()
+		return
+	}
+	if h.Cmd == "db_event" {
+		b, _ := json.Marshal(map[string]any{"ok": s.dbEvent(h.Value)})
 		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
@@ -1568,7 +1585,7 @@ func (s *server) statusLocked(force bool) {
 	if s.restartPend != nil {
 		pend = s.restartPend.perm
 	}
-	turn, asking := s.turnActive, len(s.pending)
+	turn, asking := s.turnActive, len(s.pending)+len(s.dbAsks)
 	next := s.sched.nextRun()
 	sig := fmt.Sprintf("%d %d %d %s %t %d %d %d", bg, cron, sleepAt, pend, turn, asking, jobs, next)
 	if sig == s.statusSig && !force {
@@ -1585,7 +1602,7 @@ func (s *server) sleepable() string {
 	switch {
 	case s.state != "running" || !s.childAlive:
 		return "not running"
-	case len(s.pending) > 0:
+	case len(s.pending) > 0 || len(s.dbAsks) > 0:
 		return "a permission ask is pending"
 	case s.turnActive:
 		return "a turn is in progress"

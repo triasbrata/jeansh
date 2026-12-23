@@ -332,12 +332,45 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	// The host stamps the time, so a later put always differs from an earlier one.
 	d.Updated = time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 	b, _ := json.Marshal(d)
+	gone := removedTabs(id, d)
 	if err := writeFileAtomic(wsPath(id), append(b, '\n')); err != nil {
+		return fail(1, "ws put: %v", err)
+	}
+	if err := removeDBAgents(id, gone); err != nil {
 		return fail(1, "ws put: %v", err)
 	}
 	os.Stdout.Write(b)
 	fmt.Println()
 	return 0
+}
+
+// removedTabs are the agents the stored workspace has and d no longer does:
+// their database grants go with them. One the file never listed is left alone.
+func removedTabs(id string, d *wsDoc) []string {
+	cur, err := readFileRetry(wsPath(id))
+	if err != nil {
+		return nil
+	}
+	b, ok := upgradeStored(cur)
+	var old wsDoc
+	if !ok || json.Unmarshal(b, &old) != nil {
+		return nil
+	}
+	kept := map[string]bool{}
+	for _, p := range d.Projects {
+		for _, t := range p.Tabs {
+			kept[t.ID] = true
+		}
+	}
+	var gone []string
+	for _, p := range old.Projects {
+		for _, t := range p.Tabs {
+			if !kept[t.ID] {
+				gone = append(gone, t.ID)
+			}
+		}
+	}
+	return gone
 }
 
 func conflict(stored string) int {
@@ -357,6 +390,9 @@ func wsDelete(id string) int {
 		return fail(1, "ws delete: %v", removed)
 	}
 	if err := forgetPrefs(id); err != nil {
+		return fail(1, "ws delete: %v", err)
+	}
+	if err := forgetDB(id); err != nil {
 		return fail(1, "ws delete: %v", err)
 	}
 	return printJSON(map[string]any{"deleted": removed == nil})
