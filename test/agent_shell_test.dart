@@ -349,6 +349,32 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('a Stop an old helper refused offers the same reload', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.view = (context, t) => TextButton(
+        onPressed: t.onStopUnsupported,
+        child: Text('refused ${t.tab.name}'),
+      );
+      await _pump(tester, h);
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('refused tests'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Update needed: this agent runs an older helper. Reload agent.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      expect(stopsAndStarts(h).where((c) => c == 'stop'), hasLength(1));
+      await _end(tester);
+    });
+
     testWidgets('Cancel on Update needed stops nothing, and the menu offers '
         'the reload only for such an agent', (tester) async {
       final h = _Harness();
@@ -369,9 +395,7 @@ void main() {
       await tester.tap(find.text('Reload agent…'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Nothing listed. An older helper may not report everything.',
-        ),
+        find.text('Nothing listed. An older helper may not report everything.'),
         findsOneWidget,
       );
       await tester.tap(find.text('CANCEL'));

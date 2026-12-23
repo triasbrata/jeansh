@@ -60,6 +60,9 @@ class BackgroundTask {
 
   /// Started by a sub-agent rather than by the conversation itself.
   bool ownedBySubagent = false;
+
+  /// Runs as part of the turn rather than in the background.
+  bool foreground = false;
   BgStatus status = BgStatus.running;
   DateTime? startedAt;
   DateTime? endedAt;
@@ -237,6 +240,7 @@ class BackgroundTasks {
     final parent = _id(ev['parent_task_id']);
     if (parent != null) t.parentTaskId = parent;
     if (ev['owned_by_subagent'] == true) t.ownedBySubagent = true;
+    if (ev['is_backgrounded'] == false) t.foreground = true;
     t.startedAt ??= _ms(ev['start_time']);
   }
 
@@ -286,6 +290,7 @@ class BackgroundTasks {
       t.status = _statusOf(status);
     }
     t.endedAt ??= _ms(patch['end_time']);
+    if (patch['is_backgrounded'] == true) t.foreground = false;
   }
 
   BackgroundTask? _notified(Map<String, dynamic> ev) {

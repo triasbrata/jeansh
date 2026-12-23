@@ -144,6 +144,38 @@ class AgentChat extends ChangeNotifier {
   bool get working => _working;
   bool _working = false;
 
+  /// A Stop this device asked for, until the relay says how it went.
+  String? _stopAsk;
+  bool get stopping => _stopAsk != null;
+
+  /// How many Stops the relay refused because it is from before Stop: the tab
+  /// offers to reload the agent.
+  int get stopUnsupported => _stopUnsupported;
+  int _stopUnsupported = 0;
+
+  /// The sub-agents working in the background, which a Stop ends with the turn
+  /// (background shells, jobs, schedules and wakeups go on).
+  List<BackgroundTask> get runningHelpers => [
+    for (final t in _bg.running)
+      if (t.isSubAgent && !t.foreground) t,
+  ];
+
+  /// Stops the turn that is running, as Esc does in Claude Code's terminal.
+  /// False when there is no turn or no live attach.
+  bool interrupt() {
+    if (!_working) return false;
+    final id = 'jeansh-$device-interrupt-${++_changeCount}';
+    final sent = _write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {'subtype': 'interrupt'},
+    });
+    if (!sent) return false;
+    _stopAsk = id;
+    notifyListeners();
+    return true;
+  }
+
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
   String? _sleep;
@@ -924,6 +956,8 @@ class AgentChat extends ChangeNotifier {
       case 'attached':
         _link = AgentLink.live;
         _replaying = true;
+        // A Stop asked over the old attach is not answered on this one.
+        _stopAsk = null;
       case 'gap':
         _onGap(ev);
       case 'live':
@@ -980,6 +1014,19 @@ class AgentChat extends ChangeNotifier {
         }
         _sleep = null;
         _working = false;
+        _stopAsk = null;
+      case 'interrupted':
+        _working = false;
+        _stopAsk = null;
+        _entries.add(ChatNotice(_interrupted));
+      case 'interrupt_failed':
+        _stopAsk = null;
+        _entries.add(
+          ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true),
+        );
+      case 'interrupt_idle':
+        _working = false;
+        _stopAsk = null;
       case 'answered':
         _onAnswered(ev);
       case 'dropped_answer':
@@ -999,6 +1046,7 @@ class AgentChat extends ChangeNotifier {
         );
       case 'exited':
         _working = false;
+        _stopAsk = null;
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
@@ -1008,6 +1056,12 @@ class AgentChat extends ChangeNotifier {
         _entries.add(ChatNotice(_exitedText(ev), failed: ev['code'] != 0));
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
+        // Only a relay from before Stop refuses one this way.
+        if (_stopAsk != null && ev['request_id'] == _stopAsk) {
+          _stopAsk = null;
+          _stopUnsupported++;
+          break;
+        }
         _entries.add(
           ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true),
         );
@@ -1382,6 +1436,7 @@ class AgentChat extends ChangeNotifier {
         }
       case 'result':
         _working = false;
+        _stopAsk = null;
         // A turn another Claude session started by messaging this agent.
         final origin = ev['origin'];
         if (origin is Map && origin['kind'] == 'peer') {
@@ -1419,6 +1474,8 @@ class AgentChat extends ChangeNotifier {
       return;
     }
     if (content is! List) return;
+    // Claude is speaking again: what was refused before this stays so.
+    if (ev['parent_tool_use_id'] == null) _justRefused.clear();
     for (final block in content) {
       if (block is! Map<String, dynamic>) continue;
       switch (block['type']) {
@@ -1497,8 +1554,10 @@ class AgentChat extends ChangeNotifier {
     if (message is! Map<String, dynamic>) return;
     final content = message['content'];
     if (content is String) {
+      _notRefused(content);
       if (fromRelay || transcript) {
         if (transcript && _transcriptNotice(content)) return;
+        if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
         if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
@@ -1537,7 +1596,9 @@ class AgentChat extends ChangeNotifier {
       switch (block['type']) {
         case 'text':
           final t = block['text'];
+          if (t is String) _notRefused(t);
           if (t is String && transcript && _transcriptNotice(t)) continue;
+          if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
           if (t is String && t.trim().isNotEmpty && mine) {
             _entries.add(
@@ -1568,6 +1629,9 @@ class AgentChat extends ChangeNotifier {
             run.denied =
                 run.failed &&
                 (_deniedCalls.contains(id) || looksDenied(result));
+            if (run.denied && !_deniedCalls.contains(id)) {
+              _justRefused.add(run);
+            }
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {
@@ -1594,6 +1658,31 @@ class AgentChat extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  static const _interrupted = 'Interrupted';
+  static const _interruptMark = '[Request interrupted by user';
+
+  /// Calls marked refused by their result's words alone since Claude last
+  /// spoke: a stopped turn's results read like a refusal and are none.
+  final List<ChatToolRun> _justRefused = [];
+
+  /// Claude Code's line after a stopped turn's results: nothing there was
+  /// refused, so nothing there is offered to "Allow and retry".
+  void _notRefused(String text) {
+    if (!text.startsWith(_interruptMark)) return;
+    for (final run in _justRefused) {
+      run.denied = false;
+    }
+    _justRefused.clear();
+  }
+
+  /// The line a transcript keeps where a turn was stopped: the note the
+  /// relay's `interrupted` makes, not something the user said.
+  bool _interruptedLine(String text) {
+    if (!text.startsWith(_interruptMark)) return false;
+    _entries.add(ChatNotice(_interrupted));
+    return true;
   }
 
   /// What Claude Code records for a command run in its own terminal is not a

@@ -139,6 +139,38 @@ class _NameAndFolderDialogState extends State<_NameAndFolderDialog> {
   );
 }
 
+/// Asked before a Stop that also ends background sub-agents: true to stop.
+Future<bool> confirmStop(BuildContext context, List<String> helpers) async {
+  final n = helpers.length;
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => TuiDialog(
+      title: 'Stop the agent?',
+      child: TuiText(
+        'Stopping also ends $n background ${n == 1 ? 'helper' : 'helpers'}: '
+        '${helpers.join(', ')}. Background shells, jobs, schedules and '
+        'wakeups keep running.',
+        size: 12,
+      ),
+      actions: [
+        TuiButton(
+          label: 'Cancel',
+          variant: TuiButtonVariant.ghost,
+          logName: 'Agent dialog cancel',
+          onPressed: () => Navigator.pop(ctx, false),
+        ),
+        TuiButton(
+          label: 'Stop anyway',
+          variant: TuiButtonVariant.danger,
+          logName: 'Agent dialog confirm',
+          onPressed: () => Navigator.pop(ctx, true),
+        ),
+      ],
+    ),
+  );
+  return yes ?? false;
+}
+
 /// One line of text, for renaming.
 Future<String?> askText(
   BuildContext context, {

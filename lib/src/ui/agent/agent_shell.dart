@@ -1366,7 +1366,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context: context,
       builder: (ctx) => TuiDialog(
         title: 'Update needed',
-        message: 'Update needed: this agent runs an older helper. Reload agent.',
+        message:
+            'Update needed: this agent runs an older helper. Reload agent.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2017,6 +2018,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 ),
                 onTypeInTerminal: (text) =>
                     _typeInTerminal(ws.id, sel.project.id, text),
+                onStopUnsupported: () =>
+                    unawaited(_reloadDialog(ws.id, sel.tab.id)),
               ),
             ),
           );
@@ -2349,8 +2352,7 @@ class _TabNaming {
     const TuiMenuItem(value: 'rename', label: 'Rename…'),
     const TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
     const TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
-    if (outdated(e))
-      const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
+    if (outdated(e)) const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
     const TuiMenuItem(
       value: 'remove',
       label: 'Remove agent…',
