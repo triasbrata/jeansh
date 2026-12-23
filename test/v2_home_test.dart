@@ -517,6 +517,29 @@ void main() {
     await rig.end(tester);
   });
 
+  testWidgets('a project with no agent has a full-width New agent button on a '
+      'phone alone', (tester) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('web'));
+    expect(_in('No agents yet'), findsOneWidget);
+    Finder button() => find.byWidgetPredicate(
+      (w) => w is TuiButton && w.label == 'New agent',
+    );
+    expect(button(), findsNothing, reason: 'a window has the page for it');
+
+    tester.view.physicalSize = const Size(400, 800);
+    await _settle(tester);
+    await _tap(tester, _named('Home mode'));
+    expect(_in('No agents yet'), findsOneWidget);
+    expect(button(), findsOneWidget);
+    expect(tester.getSize(button()).width, greaterThan(300));
+    await _tap(tester, button());
+    expect(rig.opened.last.focus.project, 'web');
+    expect(rig.opened.last.focus.newAgent, isTrue);
+    await rig.end(tester);
+  });
+
   testWidgets("a project's menu opens it, renames it, makes it the default, "
       'archives it and brings it back; the picks outlive the app', (
     tester,
