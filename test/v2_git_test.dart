@@ -1424,14 +1424,32 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before with no project picked', (
-      tester,
-    ) async {
+    testWidgets('opens the panel as before with no project picked, in the '
+        'tab Settings asks for', (tester) async {
       final rig = await terminal(tester, project: false);
 
       await press(tester);
 
       expect(find.byType(GitPage), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+      expect(rig.sessions.activeKind, TabKind.git);
+      expect(find.byKey(GitModeBody.bodyKey), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('opens it in a drawer with no project picked, where Settings '
+        'asks for one', (tester) async {
+      final rig = await terminal(tester, project: false);
+      gitInDrawer.value = true;
+      addTearDown(() => gitInDrawer.value = false);
+
+      await press(tester);
+
+      expect(
+        find.descendant(of: find.byType(Drawer), matching: find.byType(GitPage)),
+        findsOneWidget,
+      );
+      expect(rig.sessions.activeKind, TabKind.terminal);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       await _end(tester, rig);
     }, variant: mac);

@@ -2927,6 +2927,10 @@ class _GitSection extends StatelessWidget {
                 'drawer slides over the terminal and goes when you tap away. '
                 'A git tab already open stays a tab.',
               ),
+              const _Note(
+                'Not used where the sidebar shows the host\'s project: its '
+                'Git mode opens instead.',
+              ),
             ],
           ),
         ),
