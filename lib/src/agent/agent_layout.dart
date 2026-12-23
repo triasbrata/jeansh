@@ -22,6 +22,9 @@ enum AgentPanelState {
 
   /// Wide, about half the window, for reading lists and diffs.
   expanded,
+
+  /// Off the window altogether, its button left at the top right.
+  closed,
 }
 
 /// How big the project's terminal is.
@@ -70,6 +73,7 @@ class AgentLayoutSetting extends ChangeNotifier {
   static const _panelSplitKey = 'sshbox.agent.panel.split';
   static const _fileCollapsedKey = 'sshbox.agent.panel.fileCollapsed';
   static const _gitCollapsedKey = 'sshbox.agent.panel.gitCollapsed';
+  static const _agentsCollapsedKey = 'sshbox.agent.panel.agentsCollapsed';
 
   static const minWidth = 240.0;
   static const maxWidth = 520.0;
@@ -86,6 +90,8 @@ class AgentLayoutSetting extends ChangeNotifier {
   bool get fileCollapsed => _fileCollapsed;
   bool _gitCollapsed = false;
   bool get gitCollapsed => _gitCollapsed;
+  bool _agentsCollapsed = false;
+  bool get agentsCollapsed => _agentsCollapsed;
 
   Future<void> _put(Future<void> Function(SharedPreferences p) w) async {
     try {
@@ -120,6 +126,12 @@ class AgentLayoutSetting extends ChangeNotifier {
     _fileCollapsed = v;
     notifyListeners();
     await _put((p) => p.setBool(_fileCollapsedKey, v));
+  }
+
+  Future<void> setAgentsCollapsed(bool v) async {
+    _agentsCollapsed = v;
+    notifyListeners();
+    await _put((p) => p.setBool(_agentsCollapsedKey, v));
   }
 
   Future<void> setGitCollapsed(bool v) async {
@@ -185,6 +197,7 @@ class AgentLayoutSetting extends ChangeNotifier {
       );
       _fileCollapsed = prefs.getBool(_fileCollapsedKey) ?? false;
       _gitCollapsed = prefs.getBool(_gitCollapsedKey) ?? false;
+      _agentsCollapsed = prefs.getBool(_agentsCollapsedKey) ?? false;
       notifyListeners();
     } catch (_) {
       // Defaults stand.
@@ -218,6 +231,7 @@ class AgentLayoutSetting extends ChangeNotifier {
     _panelSplit = 0.5;
     _fileCollapsed = false;
     _gitCollapsed = false;
+    _agentsCollapsed = false;
     _terminal = AgentTerminalSize.normal;
     _terminalHeight = 190;
     _terminalChosen = false;

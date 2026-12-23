@@ -35,6 +35,8 @@ class AgentPeer {
     required this.count,
     required this.lastPreview,
     this.uuid,
+    this.ws,
+    this.tab,
   });
 
   /// The session's name, as it signs its messages.
@@ -51,6 +53,11 @@ class AgentPeer {
   /// The transcript line of that newest message.
   final String? uuid;
 
+  /// The agent of this host it is, when the helper could tell; an older helper
+  /// never says.
+  final String? ws;
+  final String? tab;
+
   static AgentPeer? parse(Object? v) {
     if (v is! Map) return null;
     final name = BackgroundTask.text(v['name'], 100);
@@ -59,6 +66,8 @@ class AgentPeer {
     final at = v['last_at'];
     final count = v['count'];
     final uuid = BackgroundTask.text(v['uuid'], 100);
+    final ws = BackgroundTask.text(v['ws'], 100);
+    final tab = BackgroundTask.text(v['tab'], 100);
     return AgentPeer(
       name: name,
       direction: direction,
@@ -68,6 +77,8 @@ class AgentPeer {
       count: count is num && count > 0 ? count.toInt() : 1,
       lastPreview: BackgroundTask.text(v['last_preview'], 200),
       uuid: uuid.isEmpty ? null : uuid,
+      ws: ws.isEmpty ? null : ws,
+      tab: tab.isEmpty ? null : tab,
     );
   }
 

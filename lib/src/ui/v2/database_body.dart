@@ -762,11 +762,12 @@ class _Model extends ChangeNotifier {
     BuildContext context,
     String row,
     Offset at,
-    List<TuiMenuEntry<VoidCallback>> entries,
-  ) async {
+    List<TuiMenuEntry<VoidCallback>> entries, {
+    String? title,
+  }) async {
     _menuFor = row;
     _tell();
-    await showModeActions(context, at, entries, sheet: touch);
+    await showModeActions(context, at, entries, sheet: touch, title: title);
     _menuFor = null;
     _tell();
   }
@@ -779,7 +780,7 @@ class _Model extends ChangeNotifier {
     final up =
         _links.of(db.id).state == DbLinkState.on ||
         _links.of(db.id).state == DbLinkState.connecting;
-    return _rowMenu(context, db.id, at, [
+    return _rowMenu(context, db.id, at, title: _title(db), [
       TuiMenuItem(
         value: () => db.kind.isSql ? _query(db) : _browseAll(db),
         label: db.kind.isSql ? 'New query' : 'Open',
@@ -822,10 +823,19 @@ class _Model extends ChangeNotifier {
   Future<List<HostProfile>> _profileHosts() =>
       body.repository.inProfile(profileStore.activeId);
 
+  /// The editor over a desktop window, a page of its own on a phone.
+  DbEditorStyle get _style =>
+      touch ? DbEditorStyle.phone : DbEditorStyle.dialog;
+
   Future<void> add(BuildContext context) async {
     final hosts = await _profileHosts();
     if (!context.mounted) return;
-    await editDatabase(context, hosts: hosts, secrets: body.secrets);
+    await editDatabase(
+      context,
+      hosts: hosts,
+      secrets: body.secrets,
+      style: _style,
+    );
   }
 
   Future<void> _edit(BuildContext context, DbConnection db) async {
@@ -836,6 +846,7 @@ class _Model extends ChangeNotifier {
       hosts: hosts,
       secrets: body.secrets,
       existing: db,
+      style: _style,
     );
     // What it connects to may have changed.
     if (saved) _links.disconnect(db.id);
