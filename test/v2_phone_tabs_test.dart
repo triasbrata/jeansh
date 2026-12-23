@@ -563,6 +563,33 @@ void main() {
     );
   });
 
+  testWidgets('a lost connection keeps the bar, and its Reconnect, over the '
+      'keyboard of a chat or a shell', (tester) async {
+    final rig = await _open(tester);
+    final session = await rig.shell(mine);
+    final reconnect = find.descendant(
+      of: _bar,
+      matching: find.byType(TuiButton),
+    );
+    for (final kind in [TabKind.terminal, TabKind.chat]) {
+      if (kind == TabKind.chat) rig.sessions.openChat(session.id);
+      await _settle(tester);
+      expect(rig.sessions.activeKind, kind);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await _settle(tester);
+      expect(_bar, findsNothing);
+      rig.shells['mine']!.status.value = SessionStatus.closed;
+      await _settle(tester);
+      // Over the keyboard, not under it.
+      expect(tester.getBottomLeft(_bar).dy, lessThanOrEqualTo(500));
+      await _tap(tester, reconnect);
+      expect(session.ended, isFalse);
+      expect(_bar, findsNothing, reason: 'connected, the rows are back');
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await _settle(tester);
+    }
+  });
+
   testWidgets('a duplicate from Open tabs comes to the front, and a window '
       'made wide has its strip back', (tester) async {
     final rig = await _open(tester);
