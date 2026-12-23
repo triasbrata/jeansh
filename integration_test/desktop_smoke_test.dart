@@ -7992,6 +7992,40 @@ touch '${done.path}'
     },
   );
 
+  _test(
+    'agent mode: in a narrow window the message box keeps its width, the chips '
+    'under it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final chip = find.byKey(const ValueKey('info-chip'));
+      // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
+      // window is given. At 1000 the sidebar and the File and Git panel leave
+      // the conversation about 450.
+      tester.view.physicalSize = const Size(1000, 720);
+      await _until(
+        tester,
+        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        'the composer at 1000 px',
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        'why does the export of a long video stop halfway through ' * 3,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final field = tester.getRect(box);
+      debugPrint(
+        'composer at 1000 px: view ${tester.view.physicalSize}, '
+        'field $field, chip ${tester.getRect(chip)}',
+      );
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
+    },
+  );
+
   // Typing with nothing focused goes into the composer, the first character
   // included; a shortcut and a focused terminal are left alone.
   _test(
