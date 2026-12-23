@@ -509,7 +509,34 @@ class DbNoticeCard extends StatelessWidget {
     this.icon = Icons.shield_outlined,
     this.action,
     this.onAction,
+    this.other,
+    this.onOther,
+    this.actionLog = 'Choose databases',
   });
+
+  /// No connected device has the connection [label] stands for; [onSetUp]
+  /// adds it here, the password typed on this device.
+  DbNoticeCard.notHere({
+    Key? key,
+    required DbGrant granted,
+    required VoidCallback onSetUp,
+    required VoidCallback onNotNow,
+  }) : this(
+         key: key,
+         title:
+             "Not available: this database's settings aren't on this device.",
+         text:
+             '${granted.label}: ${granted.database} on ${granted.host}'
+             '${granted.port == null ? '' : ':${granted.port}'}'
+             '${granted.user.isEmpty ? '' : ' as ${granted.user}'}. '
+             'No connected device has it either.',
+         icon: Icons.storage_outlined,
+         action: 'Set up now',
+         onAction: onSetUp,
+         other: 'Not now',
+         onOther: onNotNow,
+         actionLog: 'Database set up',
+       );
 
   /// The user has not allowed it; [onChoose] opens the picker again.
   const DbNoticeCard.notAllowed({
@@ -539,6 +566,9 @@ class DbNoticeCard extends StatelessWidget {
   final IconData icon;
   final String? action;
   final VoidCallback? onAction;
+  final String? other;
+  final VoidCallback? onOther;
+  final String actionLog;
 
   @override
   Widget build(BuildContext context) {
@@ -570,15 +600,161 @@ class DbNoticeCard extends StatelessWidget {
                 Text(text, style: TextStyle(color: p.muted, fontSize: 12)),
                 if (action case final action?) ...[
                   const SizedBox(height: 10),
-                  TuiButton(
-                    label: action,
-                    logName: 'Choose databases',
-                    variant: TuiButtonVariant.ghost,
-                    onPressed: onAction,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      TuiButton(
+                        label: action,
+                        logName: actionLog,
+                        variant: other == null
+                            ? TuiButtonVariant.ghost
+                            : TuiButtonVariant.primary,
+                        onPressed: onAction,
+                      ),
+                      if (other case final second?)
+                        TuiButton(
+                          label: second,
+                          logName: 'Database not now',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: onOther,
+                        ),
+                    ],
                   ),
                 ],
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The workspace allows a database of this name that is set up differently
+/// from this device's: what differs, and whether to allow this one too.
+class DbDiffersCard extends StatelessWidget {
+  const DbDiffersCard({
+    super.key,
+    required this.workspace,
+    required this.host,
+    required this.granted,
+    required this.here,
+    required this.onAllow,
+    required this.onNotNow,
+  });
+
+  final String workspace;
+
+  /// The host the workspace's list is saved on.
+  final String host;
+  final DbGrant granted;
+  final DbGrant here;
+  final VoidCallback onAllow;
+  final VoidCallback onNotNow;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final fields = [
+      ('Host', granted.host, here.host),
+      ('Port', '${granted.port ?? ''}', '${here.port ?? ''}'),
+      ('Database', granted.database, here.database),
+      ('User', granted.user, here.user),
+      ('Engine', granted.engine, here.engine),
+    ];
+    final differ = [
+      for (final f in fields)
+        if (f.$2 != f.$3) f,
+    ];
+    final same = [
+      for (final f in fields)
+        if (f.$2 == f.$3) f.$1.toLowerCase(),
+    ];
+    final muted = TextStyle(color: p.muted, fontSize: 11);
+    final mono = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 11,
+      color: p.text,
+    );
+    TableRow row(String a, String b, String c, TextStyle style) => TableRow(
+      children: [
+        for (final text in [a, b, c])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(text, style: style),
+          ),
+      ],
+    );
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.shield_outlined, size: 16, color: p.yellow),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  "This device's ${here.label} is different",
+                  style: TextStyle(
+                    color: p.text,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (differ.isEmpty)
+            Text('It is reached through a different SSH host.', style: muted)
+          else
+            ColoredBox(
+              color: p.bg,
+              child: Table(
+                columnWidths: const {0: FlexColumnWidth(0.6)},
+                children: [
+                  row('', 'Allowed for $workspace', 'On this device', muted),
+                  for (final (field, allowed, ours) in differ)
+                    row(field, allowed, ours, mono),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          if (differ.isNotEmpty && same.length > 1)
+            Text(
+              '${same.sublist(0, same.length - 1).join(', ')} and '
+                      '${same.last} match.'
+                  .replaceFirstMapped(RegExp('^.'), (m) => m[0]!.toUpperCase()),
+              style: muted,
+            ),
+          const SizedBox(height: 6),
+          DbStorageNote(host: host),
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TuiButton(
+                label: 'Not now',
+                logName: 'Database not now',
+                variant: TuiButtonVariant.ghost,
+                onPressed: onNotNow,
+              ),
+              TuiButton(
+                label: 'Allow this one',
+                logName: 'Database allow this one',
+                onPressed: onAllow,
+              ),
+            ],
           ),
         ],
       ),

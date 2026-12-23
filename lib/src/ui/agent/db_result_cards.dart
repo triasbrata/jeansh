@@ -1,6 +1,7 @@
-/// An agent's query and what came of it, in the chat (#548, ADBrp): a compact
-/// card, a sheet with the rows, and the card that asks before a write. They
-/// take their data and say what was tapped.
+/// An agent's query and what came of it, in the chat (#548): on a phone a
+/// compact card and a sheet with the rows (ADBrp), on a desktop the rows in
+/// the chat itself (ADBr), and the card that asks before a write. They take
+/// their data and say what was tapped.
 library;
 
 import 'dart:convert';
@@ -18,6 +19,14 @@ import 'db_access_cards.dart';
 
 /// The rows a device shows of what Claude got.
 const dbShownRows = 50;
+
+/// And how many a desktop card shows before "Show all".
+const dbFoldedRows = 9;
+
+/// What a grid's header and each of its rows take.
+const _headerHeight = 34.0, _rowHeight = 31.0;
+
+const _sentNote = 'Results are sent to Anthropic with this conversation.';
 
 /// `PostgreSQL` for `postgres`.
 String _engineLabel(String engine) =>
@@ -51,13 +60,16 @@ class _Badges extends StatelessWidget {
   }
 }
 
-/// The card's frame, with whose query it is.
+/// The card's frame, with whose query it is. A desktop's header is one line,
+/// with [status] at its end.
 class _Card extends StatelessWidget {
   const _Card({
     required this.name,
     required this.engine,
     required this.env,
     required this.children,
+    this.wide = false,
+    this.status = '',
     this.warn = false,
   });
 
@@ -65,11 +77,23 @@ class _Card extends StatelessWidget {
   final String engine;
   final DbEnvironment env;
   final List<Widget> children;
+  final bool wide;
+  final String status;
   final bool warn;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final title = Text(
+      '$name · $engine',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: p.text,
+        fontWeight: FontWeight.w700,
+        fontSize: 13,
+      ),
+    );
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -84,22 +108,17 @@ class _Card extends StatelessWidget {
             children: [
               Icon(Icons.storage_outlined, size: 16, color: p.accent),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '$name · $engine',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.text,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
+              if (wide) ...[
+                Flexible(child: title),
+                const SizedBox(width: 10),
+                _Badges(engine, env),
+                const Spacer(),
+                Text(status, style: TextStyle(color: p.muted, fontSize: 11)),
+              ] else
+                Expanded(child: title),
             ],
           ),
-          const SizedBox(height: 6),
-          _Badges(engine, env),
+          if (!wide) ...[const SizedBox(height: 6), _Badges(engine, env)],
           const SizedBox(height: 8),
           ...children,
         ],
@@ -213,8 +232,10 @@ class DbFailedCard extends StatelessWidget {
     required this.statement,
     required this.error,
     required this.onOpen,
+    this.wide = false,
   });
 
+  final bool wide;
   final String name;
   final String engine;
   final DbEnvironment env;
@@ -227,6 +248,8 @@ class DbFailedCard extends StatelessWidget {
     name: name,
     engine: engine,
     env: env,
+    wide: wide,
+    status: 'failed',
     children: [
       DbStatement(statement: statement, engine: engine),
       const SizedBox(height: 8),
@@ -301,8 +324,88 @@ Widget _grid(List<String> columns, List<List<Object?>> rows) {
   );
 }
 
-/// The whole of a read: the query, the first rows, and the way to the
-/// Database tab. It fills the height it is given.
+/// What the grid of [r] shows, `(columns, rows)`; null where the answer is a
+/// tree or one value.
+(List<String>, List<List<Object?>>)? _table(DbAiResult r) {
+  if (r.docs != null || r.schema != null) return null;
+  if (r.columns case final columns?) {
+    return ([for (final (name, _) in columns) name], r.rows);
+  }
+  final value = r.value;
+  if (value is Map) {
+    return (
+      ['field', 'value'],
+      [
+        for (final e in value.entries) ['${e.key}', e.value],
+      ],
+    );
+  }
+  if (value is! List) return null;
+  // One reply a line: a hash's fields, and the other replies by their command.
+  final lines = [
+    for (final line in r.statement.split('\n'))
+      if (line.trim().isNotEmpty) line.trim(),
+  ];
+  if (lines.length > 1 && lines.length == value.length) {
+    return (
+      ['field', 'value'],
+      [
+        for (var i = 0; i < lines.length; i++)
+          if (value[i] case final Map map)
+            for (final e in map.entries) ['${e.key}', e.value]
+          else
+            [
+              lines[i].toUpperCase().startsWith('TTL ')
+                  ? 'ttl (seconds)'
+                  : lines[i],
+              value[i],
+            ],
+      ],
+    );
+  }
+  return (
+    ['#', 'value'],
+    [
+      for (var i = 0; i < value.length; i++) [i, value[i]],
+    ],
+  );
+}
+
+/// The answer that is not a grid: documents, a schema, or one value.
+Widget _other(BuildContext context, DbAiResult r) {
+  final p = TermulThemeData.of(context).palette;
+  final Object? value =
+      r.docs?.take(dbShownRows).toList() ?? r.schema ?? r.value;
+  return SingleChildScrollView(
+    child: value is Map || value is List
+        ? TuiJsonTree(value: value, foldStrings: true)
+        : SelectableText(
+            _cell(value) ?? '(nil)',
+            style: TextStyle(
+              fontFamily: TermulFonts.mono,
+              fontSize: 12,
+              color: p.text,
+            ),
+          ),
+  );
+}
+
+/// How much of the answer is on show, when not all of it.
+String? _partly(DbAiResult r) {
+  final total = r.rowCount;
+  final got = r.docs?.length ?? r.rows.length;
+  final shown = got < dbShownRows ? got : dbShownRows;
+  if (total <= shown) return null;
+  return 'First $shown of ${thousands(total)} rows · Claude got '
+      '${got < total ? 'the first ${thousands(got)}' : 'them all'}, long '
+      'values cut';
+}
+
+bool _ranElsewhere(DbAiResult r, String device) =>
+    r.ranOn.isNotEmpty && r.ranOn != device;
+
+/// The whole of a read on a phone: the query, the first rows, and the way to
+/// the Database tab. It fills the height it is given.
 class DbResultSheet extends StatelessWidget {
   const DbResultSheet({
     super.key,
@@ -316,60 +419,6 @@ class DbResultSheet extends StatelessWidget {
   /// This device's id, to say when another one ran it.
   final String device;
   final VoidCallback onOpen;
-
-  Widget _body(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final r = result;
-    if (r.docs case final docs?) {
-      return SingleChildScrollView(
-        child: TuiJsonTree(
-          value: docs.take(dbShownRows).toList(),
-          foldStrings: true,
-        ),
-      );
-    }
-    if (r.columns case final columns?) {
-      return _grid([
-        for (final (name, _) in columns) name,
-      ], r.rows.take(dbShownRows).toList());
-    }
-    return switch (r.schema ?? r.value) {
-      final Map map when r.schema == null => _grid(
-        ['field', 'value'],
-        [
-          for (final e in map.entries.take(dbShownRows)) ['${e.key}', e.value],
-        ],
-      ),
-      final List list when r.schema == null => _grid(
-        ['#', 'value'],
-        [
-          for (var i = 0; i < list.length && i < dbShownRows; i++) [i, list[i]],
-        ],
-      ),
-      final Object? other => SingleChildScrollView(
-        child: other is Map || other is List
-            ? TuiJsonTree(value: other, foldStrings: true)
-            : SelectableText(
-                _cell(other) ?? '(nil)',
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 12,
-                  color: p.text,
-                ),
-              ),
-      ),
-    };
-  }
-
-  /// How much of the answer is on show, when not all of it.
-  String? get _partly {
-    final total = result.rowCount;
-    final got = result.docs?.length ?? result.rows.length;
-    final shown = got < dbShownRows ? got : dbShownRows;
-    if (total <= shown) return null;
-    return 'First $shown of ${thousands(total)} rows · Claude got '
-        '${got < total ? 'the first ${thousands(got)}' : 'them all'}';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -406,30 +455,161 @@ class DbResultSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          Expanded(child: _body(context)),
+          Expanded(
+            child: switch (_table(result)) {
+              (final columns, final rows) => _grid(
+                columns,
+                rows.take(dbShownRows).toList(),
+              ),
+              null => _other(context, result),
+            },
+          ),
           const SizedBox(height: 8),
-          if (_partly case final partly?) Text(partly, style: muted),
-          if (result.ranOn.isNotEmpty && result.ranOn != device)
+          if (_partly(result) case final partly?) Text(partly, style: muted),
+          if (_ranElsewhere(result, device))
             Text('Ran on another connected device', style: muted),
           const SizedBox(height: 8),
           _wide('Open in Database tab', 'Open database result', onOpen),
           const SizedBox(height: 8),
-          Text(
-            'Results are sent to Anthropic with this conversation.',
-            style: muted,
-          ),
+          Text(_sentNote, style: muted),
         ],
       ),
     );
   }
 }
 
-/// Where a write stands.
-enum DbWriteState { asking, running, done, denied, elsewhere, gone, failed }
+/// The way to the Database tab and where the rows go, as a desktop card ends.
+class _OpenLine extends StatelessWidget {
+  const _OpenLine(this.onOpen);
 
-/// A statement that changes data, which the user allows or not.
-class DbWriteCard extends StatelessWidget {
-  const DbWriteCard({
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Row(
+      children: [
+        _small(
+          'Open in Database tab',
+          'Open database result',
+          TuiButtonVariant.ghost,
+          onOpen,
+        ),
+        const SizedBox(width: 14),
+        Icon(Icons.shield_outlined, size: 13, color: p.muted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            _sentNote,
+            style: TextStyle(color: p.muted, fontSize: 11),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Widget _small(
+  String label,
+  String logName,
+  TuiButtonVariant variant,
+  VoidCallback? onPressed,
+) => SizedBox(
+  height: 34,
+  child: TuiButton(
+    label: label,
+    logName: logName,
+    variant: variant,
+    centered: true,
+    onPressed: onPressed,
+  ),
+);
+
+/// A read on a desktop, in the chat itself: the first few rows, and the rest
+/// of what a device shows at a press.
+class DbResultPanel extends StatefulWidget {
+  const DbResultPanel({
+    super.key,
+    required this.result,
+    required this.device,
+    required this.onOpen,
+  });
+
+  final DbAiResult result;
+
+  /// This device's id, to say when another one ran it.
+  final String device;
+  final VoidCallback onOpen;
+
+  @override
+  State<DbResultPanel> createState() => _DbResultPanelState();
+}
+
+class _DbResultPanelState extends State<DbResultPanel> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final muted = TextStyle(color: p.muted, fontSize: 11, height: 1.5);
+    final result = widget.result;
+    final table = _table(result);
+    final most = table == null ? 0 : table.$2.length.clamp(0, dbShownRows);
+    final on = _all || most < dbFoldedRows ? most : dbFoldedRows;
+    final partly = _partly(result);
+    return _Card(
+      name: result.name,
+      engine: result.engine,
+      env: result.env,
+      wide: true,
+      status: '${dbSize(result)} · ${took(result.ms)}',
+      children: [
+        DbStatement(statement: result.statement, engine: result.engine),
+        const SizedBox(height: 10),
+        if (table case (final columns, final rows))
+          SizedBox(
+            height: _headerHeight + on * _rowHeight,
+            child: _grid(columns, rows.take(on).toList()),
+          )
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320),
+            child: _other(context, result),
+          ),
+        if (partly != null || most > on)
+          Row(
+            children: [
+              Expanded(child: Text(partly ?? '', style: muted)),
+              if (most > on)
+                TextButton(
+                  onPressed: () => setState(() => _all = true),
+                  child: Text(
+                    'Show all $most',
+                    style: TextStyle(
+                      color: p.accent,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        if (_ranElsewhere(result, widget.device))
+          Text('Ran on another connected device', style: muted),
+        const SizedBox(height: 10),
+        _OpenLine(widget.onOpen),
+      ],
+    );
+  }
+}
+
+/// Where a question to the user stands.
+enum DbAskState { asking, running, done, denied, elsewhere, gone, failed }
+
+/// A statement that waits for the user: a write, which is asked every time, or
+/// with [read] the one question safe mode asks before an agent session reads.
+class DbAskCard extends StatelessWidget {
+  const DbAskCard({
     super.key,
     required this.name,
     required this.engine,
@@ -440,9 +620,12 @@ class DbWriteCard extends StatelessWidget {
     required this.onDeny,
     required this.onCancel,
     required this.onOpen,
+    this.read = false,
+    this.wide = false,
     this.impact = '',
     this.here = true,
     this.result,
+    this.deniedElsewhere = false,
     this.error = '',
   });
 
@@ -450,126 +633,219 @@ class DbWriteCard extends StatelessWidget {
   final String engine;
   final DbEnvironment env;
   final String statement;
-  final DbWriteState state;
+  final DbAskState state;
   final VoidCallback onAllow;
   final VoidCallback onDeny;
   final VoidCallback onCancel;
 
-  /// Fills the Database tab with the statement, without running it.
+  /// Fills the Database tab with the statement, without running a write.
   final VoidCallback onOpen;
+  final bool read;
 
-  /// This device's estimate, as `≈412 rows in orders`.
+  /// A desktop's layout.
+  final bool wide;
+
+  /// This device's estimate, as `About 412 rows in orders`.
   final String impact;
 
   /// False where this device has no such connection: it can only deny.
   final bool here;
+
+  /// What the write did, once it has run, here or on another device.
   final DbAiResult? result;
+
+  /// Another device said no.
+  final bool deniedElsewhere;
   final String error;
+
+  String get _status => switch (state) {
+    DbAskState.asking => 'waiting for you',
+    DbAskState.running => 'running',
+    DbAskState.done => switch (result) {
+      final result? => 'done · ${took(result.ms)}',
+      null => 'done',
+    },
+    DbAskState.denied => 'denied',
+    DbAskState.elsewhere => 'answered',
+    DbAskState.gone => '',
+    DbAskState.failed => 'failed',
+  };
+
+  /// A mark and a sentence: how it ended.
+  Widget _said(BuildContext context, bool? good, String words) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          if (good != null) ...[
+            Icon(
+              good ? Icons.check : Icons.close,
+              size: 16,
+              color: good ? p.green : p.red,
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(
+              words,
+              style: TextStyle(
+                color: p.text,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _asking(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final muted = TextStyle(color: p.muted, fontSize: 12);
+    final question = read
+        ? 'Safe mode: allow reading for this agent session?'
+        : 'Writes always ask, even in Auto or Bypass.';
+    final allow = read ? TuiButtonVariant.primary : TuiButtonVariant.danger;
+    final title = wide
+        ? [
+            'Changes data',
+            if (impact.isNotEmpty)
+              '${impact[0].toLowerCase()}${impact.substring(1)}',
+          ].join(' · ')
+        : impact;
+    Widget deny(double height) => SizedBox(
+      height: height,
+      child: TuiButton(
+        label: 'Deny',
+        logName: 'Database deny',
+        variant: TuiButtonVariant.ghost,
+        centered: true,
+        onPressed: onDeny,
+      ),
+    );
+    Widget yes(double height) => SizedBox(
+      height: height,
+      child: TuiButton(
+        label: 'Allow',
+        logName: 'Database allow',
+        variant: allow,
+        centered: true,
+        onPressed: here ? onAllow : null,
+      ),
+    );
+    return [
+      if (!read && title.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.all(10),
+          margin: const EdgeInsets.only(bottom: 8),
+          color: p.red.withValues(alpha: 0.14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(color: p.red, fontWeight: FontWeight.w700),
+              ),
+              if (impact.isNotEmpty)
+                Text(
+                  wide
+                      ? 'Estimated by the database before running; the real '
+                            'count can differ.'
+                      : 'Estimated; the real count can differ.',
+                  style: muted,
+                ),
+            ],
+          ),
+        ),
+      if (!here)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            "This database's settings aren't on this device. Answer on "
+            'another device.',
+            style: muted,
+          ),
+        ),
+      if (wide)
+        Row(
+          children: [
+            Expanded(child: Text(question, style: muted)),
+            SizedBox(width: 96, child: deny(34)),
+            const SizedBox(width: 8),
+            SizedBox(width: 96, child: yes(34)),
+          ],
+        )
+      else ...[
+        Text(question, style: muted),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(child: deny(48)),
+            const SizedBox(width: 8),
+            Expanded(child: yes(48)),
+          ],
+        ),
+      ],
+      if (read) ...[const SizedBox(height: 8), Text(_sentNote, style: muted)],
+    ];
+  }
+
+  Widget get _open => wide
+      ? Align(
+          alignment: Alignment.centerLeft,
+          child: _small(
+            'Open in Database tab',
+            'Open database result',
+            TuiButtonVariant.ghost,
+            onOpen,
+          ),
+        )
+      : _wide('Open in Database tab', 'Open database result', onOpen);
 
   List<Widget> _end(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final muted = TextStyle(color: p.muted, fontSize: 12);
-    Widget button(
-      String label,
-      String logName,
-      TuiButtonVariant variant,
-      VoidCallback? onPressed,
-    ) => SizedBox(
-      height: 48,
-      child: TuiButton(
-        label: label,
-        logName: logName,
-        variant: variant,
-        onPressed: onPressed,
-      ),
-    );
+    final done = switch (result) {
+      final result? => '${dbAffected(result)} · ${took(result.ms)}',
+      null => 'Done',
+    };
     return switch (state) {
-      DbWriteState.asking => [
-        if (impact.isNotEmpty)
-          Container(
-            padding: const EdgeInsets.all(10),
-            margin: const EdgeInsets.only(bottom: 8),
-            color: p.red.withValues(alpha: 0.14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  impact,
-                  style: TextStyle(color: p.red, fontWeight: FontWeight.w700),
-                ),
-                Text('Estimated; the real count can differ.', style: muted),
-              ],
-            ),
-          ),
-        if (!here)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              "This database's settings aren't on this device. Answer on "
-              'another device.',
-              style: muted,
-            ),
-          ),
-        Row(
-          children: [
-            Expanded(
-              child: button(
-                'Deny',
-                'Database write deny',
-                TuiButtonVariant.ghost,
-                onDeny,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: button(
-                'Allow',
-                'Database write allow',
-                TuiButtonVariant.danger,
-                here ? onAllow : null,
-              ),
-            ),
-          ],
-        ),
-      ],
-      DbWriteState.running => [
+      DbAskState.asking => _asking(context),
+      DbAskState.running => [
         Text('Running…', style: muted),
         const SizedBox(height: 8),
-        button(
-          'Cancel',
-          'Database write cancel',
-          TuiButtonVariant.ghost,
-          onCancel,
+        _wide('Cancel', 'Database write cancel', onCancel),
+      ],
+      DbAskState.done => [
+        _said(context, true, done),
+        if (wide) _OpenLine(onOpen) else _open,
+      ],
+      DbAskState.failed => [_Error(error), const SizedBox(height: 8), _open],
+      DbAskState.denied => [
+        _said(
+          context,
+          false,
+          read
+              ? 'You denied reading. Nothing was sent.'
+              : 'You denied this. Nothing was changed.',
         ),
+        if (!read) _open,
       ],
-      DbWriteState.done => [
-        if (result case final r?) ...[
-          Row(
-            children: [
-              Icon(Icons.check, size: 16, color: p.green),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${dbAffected(r)} · ${took(r.ms)}',
-                  style: TextStyle(color: p.text, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-        ],
-        _wide('Open in Database tab', 'Open database result', onOpen),
+      DbAskState.elsewhere => [
+        if (result case final result?)
+          _said(
+            context,
+            true,
+            'Answered on another device: allowed · ${dbAffected(result)}',
+          )
+        else if (deniedElsewhere)
+          _said(context, false, 'Answered on another device: denied')
+        else
+          _said(context, null, 'Answered on another device.'),
       ],
-      DbWriteState.failed => [
-        _Error(error),
-        const SizedBox(height: 8),
-        _wide('Open in Database tab', 'Open database result', onOpen),
-      ],
-      DbWriteState.denied => [Text('Denied. Nothing was run.', style: muted)],
-      DbWriteState.elsewhere => [
-        Text('Answered on another device.', style: muted),
-      ],
-      DbWriteState.gone => [Text('No longer needed.', style: muted)],
+      DbAskState.gone => [Text('No longer needed.', style: muted)],
     };
   }
 
@@ -578,7 +854,9 @@ class DbWriteCard extends StatelessWidget {
     name: name,
     engine: engine,
     env: env,
-    warn: state == DbWriteState.asking,
+    wide: wide,
+    status: _status,
+    warn: state == DbAskState.asking && !wide,
     children: [
       DbStatement(statement: statement, engine: engine),
       const SizedBox(height: 8),
