@@ -54,6 +54,7 @@ class AttachItem {
     this.thumb,
     this.onRemove,
     this.uploading = false,
+    this.loading = false,
   });
 
   final String name;
@@ -66,6 +67,9 @@ class AttachItem {
   /// Null in a sent message, which cannot be taken back.
   final VoidCallback? onRemove;
   final bool uploading;
+
+  /// A sent picture on its way from the host.
+  final bool loading;
 }
 
 /// The most chips a strip shows; the rest are behind "+N more".
@@ -358,7 +362,7 @@ class _Thumb extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: item.uploading
+      child: item.uploading || item.loading
           ? const Center(
               child: SizedBox(width: 14, height: 14, child: TuiSpinner()),
             )

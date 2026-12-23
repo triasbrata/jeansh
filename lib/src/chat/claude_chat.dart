@@ -53,10 +53,21 @@ enum Delivery {
 /// A picture in a message: the copy of the app's own one sent from here was
 /// taken into ([path]), or the bytes a transcript holds ([bytes]).
 class ChatPicture {
-  const ChatPicture({this.path, this.bytes, this.name = '', this.number = 0});
+  const ChatPicture({
+    this.path,
+    this.bytes,
+    this.ref,
+    this.name = '',
+    this.number = 0,
+  });
 
   final String? path;
   final Uint8List? bytes;
+
+  /// The name the host keeps its bytes under, for jeansh-agent's `picture`,
+  /// where a message was too big to hold them. With none of the three, the
+  /// picture is lost.
+  final String? ref;
   final String name;
 
   /// The `[Image #N]` in the message's text that stands for it.
@@ -6135,7 +6146,12 @@ class ClaudeChat extends ChangeNotifier {
     if (agent == null || !canAnswerAtTerminal(ask)) {
       return fail('this chat is not watching a session waiting on it.');
     }
-    final answers = answersFor(ask, picks);
+    // The dialog takes one line: what is typed, and so what gets recorded.
+    final flat = <AskPick>[
+      for (final pick in picks)
+        (options: pick.options, other: AskText(pick.other).clean),
+    ];
+    final answers = answersFor(ask, flat);
     if (answers == null) {
       return fail('each question needs one answer, or for a question that '
           'takes several, at least one.');
@@ -6167,7 +6183,7 @@ class ClaudeChat extends ChangeNotifier {
           '${now.waitingText == null ? '' : ' but for ${now.waitingText}'}, '
           'so nothing was typed.');
     }
-    final steps = askKeys(ask, picks);
+    final steps = askKeys(ask, flat);
     if (steps == null || steps.isEmpty) {
       return fail('Jeansh cannot type this answer into Claude Code\'s '
           'question dialog — words of your own beside several choices — so '

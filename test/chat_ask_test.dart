@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SemanticsNode;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/chat_ask.dart';
 import 'package:sshbox/src/ui/chat_ask_card.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show chatEnterSends;
 
 /// A question input as 2.1.287 sent it, measured against a real claude -p.
 Map<String, dynamic> _input() => {
@@ -259,6 +262,146 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Send answers'));
       await tester.pump();
       expect(sent.single['Which colours?'], 'Blue, teal');
+    });
+
+    group('a field of one\'s own takes several lines', () {
+      Map<String, dynamic> one() => {
+        'questions': [
+          {
+            'question': 'Which size?',
+            'header': 'Size',
+            'multiSelect': false,
+            'options': [
+              {'label': 'Small', 'description': ''},
+              {'label': 'Large', 'description': ''},
+            ],
+          },
+        ],
+      };
+      Finder field() => find.byType(TextField);
+      String text(WidgetTester tester) =>
+          tester.widget<TextField>(field()).controller!.text;
+      Future<void> press(WidgetTester tester, [LogicalKeyboardKey? with_]) async {
+        if (with_ != null) await tester.sendKeyDownEvent(with_);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        if (with_ != null) await tester.sendKeyUpEvent(with_);
+        await tester.pump();
+      }
+
+      LogicalKeyboardKey chord() =>
+          defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+
+      testWidgets('it wraps and grows to six lines, then scrolls', (
+        tester,
+      ) async {
+        await pump(tester, _ask(one()));
+        Future<double> heightOf(String words) async {
+          await tester.enterText(field(), words);
+          await tester.pumpAndSettle();
+          return tester.getSize(field()).height;
+        }
+
+        final single = await heightOf('short');
+        expect(await heightOf('a long answer ' * 12), greaterThan(single));
+        final six = await heightOf('line\n' * 5 + 'line');
+        expect(six, greaterThan(single * 3));
+        expect(await heightOf('line\n' * 20), six);
+      });
+
+      testWidgets(
+        'Enter makes a new line at the caret, and ⌘/Ctrl+Enter sends the '
+        'answer with its lines',
+        (tester) async {
+          final sent = await pump(tester, _ask(one()));
+          await tester.enterText(field(), 'first');
+          await press(tester);
+          expect(text(tester), 'first\n');
+          await press(tester, LogicalKeyboardKey.shiftLeft);
+          expect(text(tester), 'first\n\n');
+          expect(sent, isEmpty);
+          // Over a selection, as typing is.
+          final controller = tester.widget<TextField>(field()).controller!;
+          controller.value = const TextEditingValue(
+            text: 'first second',
+            selection: TextSelection(baseOffset: 5, extentOffset: 6),
+          );
+          await press(tester);
+          expect(text(tester), 'first\nsecond');
+          await press(tester, chord());
+          expect(sent.single, {'Which size?': 'first\nsecond'});
+        },
+        variant: const TargetPlatformVariant({
+          TargetPlatform.linux,
+          TargetPlatform.macOS,
+        }),
+      );
+
+      testWidgets('⌘/Ctrl+Enter with nothing to send sends nothing', (
+        tester,
+      ) async {
+        final sent = await pump(tester, _ask(one()));
+        await tester.tap(field());
+        await tester.pump();
+        await press(tester, chord());
+        expect(sent, isEmpty);
+        expect(text(tester), isEmpty);
+      });
+
+      testWidgets('with "Enter sends" on, Enter sends and Shift+Enter makes '
+          'the new line', (tester) async {
+        chatEnterSends.value = true;
+        addTearDown(() => chatEnterSends.value = false);
+        final sent = await pump(tester, _ask(one()));
+        await tester.enterText(field(), 'first');
+        await press(tester, LogicalKeyboardKey.shiftLeft);
+        expect(text(tester), 'first\n');
+        expect(sent, isEmpty);
+        await tester.enterText(field(), 'first\nsecond');
+        await press(tester);
+        expect(sent.single, {'Which size?': 'first\nsecond'});
+      });
+
+      testWidgets('the soft keyboard\'s key is a new line, or Send when Enter '
+          'is what sends', (tester) async {
+        final sent = await pump(tester, _ask(one()));
+        TextField widget() => tester.widget<TextField>(field());
+        expect(widget().keyboardType, TextInputType.multiline);
+        expect(widget().textInputAction, TextInputAction.newline);
+        chatEnterSends.value = true;
+        addTearDown(() => chatEnterSends.value = false);
+        final answered = await pump(tester, _ask(one()));
+        expect(widget().textInputAction, TextInputAction.send);
+        await tester.enterText(field(), 'typed\non a phone');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        expect(answered.single, {'Which size?': 'typed\non a phone'});
+        expect(sent, isEmpty);
+      });
+
+      testWidgets('an answer typed at a session\'s terminal says it goes as '
+          'one line', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ChatAskCard(
+                ask: _ask(one(), null),
+                onAnswer: (_, _) => true,
+                onDecline: (_) => true,
+                onAnswerAtTerminal: (_, _) async => null,
+              ),
+            ),
+          ),
+        );
+        const note = 'Typed into the session’s terminal as one line.';
+        await tester.enterText(field(), 'one line');
+        await tester.pump();
+        expect(find.text(note), findsNothing);
+        await tester.enterText(field(), 'two\nlines');
+        await tester.pump();
+        expect(find.text(note), findsOneWidget);
+      });
     });
 
     testWidgets('once answered it shows what was given, as given, and no '

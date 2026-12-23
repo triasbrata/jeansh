@@ -19,6 +19,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -71,6 +72,7 @@ import 'package:sshbox/src/ui/key_bar.dart'
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart' show normaliseMac;
+import 'package:sshbox/src/ui/chat_ask_card.dart';
 import 'package:sshbox/src/ui/chat_page.dart'
     show ChatPage, ContextGauge, FolderPicker;
 import 'package:sshbox/src/files/transfers.dart'
@@ -4843,10 +4845,17 @@ touch '${done.path}'
       "the agent's message box",
       timeout: const Duration(seconds: 40),
     );
+    // An empty box has Stop in Send's place while a turn runs, which the last
+    // one still may be when its answer shows; typed into, it is Send again.
+    final button = find
+        .byWidgetPredicate(
+          (w) =>
+              w is TuiButton &&
+              (w.logName == 'Agent send' || w.logName == 'Agent stop'),
+        )
+        .last;
     final send = _label('Send').last;
-    final row = find
-        .ancestor(of: send, matching: find.byType(ComposerRow))
-        .first;
+    final row = find.ancestor(of: button, matching: find.byType(ComposerRow));
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
@@ -5318,6 +5327,62 @@ touch '${done.path}'
         await adeSh('grep -c . $adeState/responses.log'),
         '1',
         reason: 'exactly one answer reached claude',
+      );
+    },
+  );
+
+  _test(
+    "agent mode: the question card's Other box takes several lines: a real "
+    'Enter is a new line, a paste keeps its lines, and Ctrl+Enter sends them',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'QUESTION');
+      final field = find.descendant(
+        of: find.byType(ChatAskCard),
+        matching: find.byType(TextField),
+      );
+      await _until(
+        tester,
+        () => field.hitTestable().evaluate().isNotEmpty,
+        'the question card',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(field);
+      await tester.pump(const Duration(milliseconds: 300));
+      String typed() => tester.widget<TextField>(field).controller!.text;
+      Future<void> has(String text) => _until(
+        tester,
+        () => typed() == text,
+        'the box to hold ${jsonEncode(text)}, not ${jsonEncode(typed())}',
+      );
+
+      await _xType(tester, 'first', enter: false);
+      await has('first');
+      await _xdo(['key', 'Return']);
+      await has('first\n');
+      await _xType(tester, 'second', enter: false);
+      await has('first\nsecond');
+      await _xdo(['key', 'shift+Return']);
+      await has('first\nsecond\n');
+      final put = await Process.run('sh', [
+        '-c',
+        r'printf %s "$1" | xclip -selection clipboard -i >/dev/null 2>&1',
+        'sh',
+        'third\nfourth',
+      ]);
+      expect(put.exitCode, 0);
+      await _xdo(['key', 'ctrl+v']);
+      const answer = 'first\nsecond\nthird\nfourth';
+      await has(answer);
+      expect(await adeSh('cat $adeState/responses.log 2>/dev/null; true'), '');
+
+      await _xdo(['key', 'ctrl+Return']);
+      await adeAnswer(tester, 'answered');
+      final sent = jsonDecode(await adeSh('cat $adeState/responses.log')) as Map;
+      expect(
+        ((sent['response'] as Map)['response'] as Map)['updatedInput'],
+        containsPair('answers', {'What should change?': answer}),
       );
     },
   );
@@ -6414,10 +6479,6 @@ touch '${done.path}'
           }
           await _xdo(['mouseup', '1']);
           await tester.pump(const Duration(milliseconds: 400));
-          // Away from where the "Copied" toast comes, or it waits for the
-          // pointer.
-          await _xdo(moveTo(const Offset(5, 500)));
-          await tester.pump(const Duration(milliseconds: 200));
         });
         await _until(
           tester,
@@ -6500,6 +6561,79 @@ touch '${done.path}'
       expect(find.text('/release-notes'), findsOneWidget);
       expect(find.text('/model'), findsNothing);
       expect(find.text('/login'), findsNothing);
+    },
+  );
+
+  // A picture too big for the helper to echo: the host keeps it, and the sent
+  // prompt asks for it by name and shows it.
+  _test(
+    'agent mode: a sent picture is a thumbnail in the prompt, fetched from the '
+    'host, and opens large',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // Noise, which no PNG makes small: well over what an echo carries.
+      final random = Random(7);
+      final pixels = Uint8List.fromList(
+        List.generate(400 * 400 * 4, (i) => i % 4 == 3 ? 255 : random.nextInt(256)),
+      );
+      final decoded = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        400,
+        400,
+        ui.PixelFormat.rgba8888,
+        decoded.complete,
+      );
+      final png = await (await decoded.future).toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      final dir = Directory.systemTemp.createTempSync('jeansh_sent');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/noise.png')
+        ..writeAsBytesSync(png!.buffer.asUint8List());
+      expect(file.lengthSync(), greaterThan(256 * 1024));
+      await _putPicture(file.path);
+
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      await tester.tap(box);
+      await tester.pump(const Duration(milliseconds: 300));
+      await adeKeys(tester, LogicalKeyboardKey.keyV);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-image1')),
+        'the pasted picture on the composer',
+      );
+      // With the picture's token: what replaces the box must keep it.
+      await adeSend(tester, '[image1] what is in it');
+      await adeWait(
+        tester,
+        find.textContaining('[image image/png'),
+        'the agent to have got the picture',
+      );
+      final thumb = find.descendant(
+        of: find.byKey(const ValueKey('attach-image1')),
+        matching: find.byType(Image),
+      );
+      await adeWait(tester, thumb, 'the thumbnail in the sent prompt');
+      expect(
+        (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l')).trim(),
+        '1',
+      );
+      await tester.tap(thumb);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('picture-viewer')),
+        'the picture to open large',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('picture-viewer')).evaluate().isEmpty,
+        'Escape to close it',
+      );
     },
   );
 
@@ -9873,6 +10007,90 @@ touch '${done.path}'
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
       expect(await ladeAgents(), hasLength(1), reason: 'no second agent');
+    },
+  );
+
+  // Stop: the turn ends where it is, and the agent takes the next message.
+  // With a sub-agent working in the background it asks first.
+  _test(
+    'local ade: Stop and Esc end a running turn, a background sub-agent is '
+    'warned about, and the next message is answered',
+    skip: ladeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+
+      final stop = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.logName == 'Agent stop',
+      );
+      // The command row is what says claude is inside the turn: a Stop sent
+      // before that could reach it first. Each names its own.
+      Future<void> hang(String name) async {
+        await adeSend(tester, 'HANG $name');
+        await adeWait(tester, stop, 'Stop while the turn runs');
+        await adeWait(tester, _textHas('sleep 600 $name'), 'the command');
+      }
+
+      Future<void> stopped() async {
+        await _until(
+          tester,
+          () => stop.evaluate().isEmpty,
+          'the turn to end',
+          timeout: const Duration(seconds: 30),
+        );
+        // Selectable, so find.text; the note follows the result that ends the
+        // turn.
+        await adeWait(tester, find.text('Interrupted'), 'the note');
+        expect(_label('Allow and retry'), findsNothing);
+      }
+
+      // The button.
+      await hang('button');
+      await tester.tap(stop);
+      await stopped();
+      await adeSend(tester, 'after stop');
+      await adeAnswer(tester, 'echo: after stop');
+
+      // Esc, from the empty box the send left the cursor in.
+      await hang('escape');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await stopped();
+      await adeSend(tester, 'after esc');
+      await adeAnswer(tester, 'echo: after esc');
+
+      // A sub-agent in the background ends with the turn: asked first.
+      await adeSend(tester, 'SUB 600 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await hang('helper');
+      await tester.tap(stop);
+      const question = 'Stopping also ends 1 background helper: reviewer.';
+      await adeWait(tester, _textHas(question), 'the warning');
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(stop, findsOneWidget, reason: 'nothing was stopped');
+      await tester.tap(stop);
+      await adeWait(tester, _textHas(question), 'the warning again');
+      await tester.tap(_label('Stop anyway'));
+      await stopped();
+      await adeSend(tester, 'after the helper');
+      await adeAnswer(tester, 'echo: after the helper');
+      expect(await ladeAgents(), hasLength(1), reason: 'the agent stayed');
     },
   );
 

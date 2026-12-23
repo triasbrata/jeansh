@@ -55,6 +55,9 @@ class BackgroundHold {
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
 
+/// A picture's bytes by the name the host keeps it under.
+typedef AgentPictures = Future<Uint8List> Function(String ref);
+
 /// The last lines of a background task's output, by session and task id.
 typedef AgentTaskTail = Future<String> Function(String session, String task);
 
@@ -88,6 +91,7 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.pictures,
     this.taskTail,
     this.subAgents,
     this.subAgentLines,
@@ -120,6 +124,54 @@ class AgentChat extends ChangeNotifier {
   final String device;
   final AgentHistory? history;
 
+  /// What reads a picture a message was too big to carry.
+  final AgentPictures? pictures;
+
+  /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
+  /// oldest dropped; those on their way; and those that could not be had,
+  /// true where the helper is too old to hand one out.
+  static const _pictureCacheLimit = 48 * 1024 * 1024;
+  final Map<String, Uint8List> _pictureCache = {};
+  final Set<String> _pictureFetches = {};
+  final Map<String, bool> _picturesGone = {};
+
+  /// What there is of the picture [ref], asking the host for it on first
+  /// use: its bytes, or gone, or neither while it is on the way.
+  ({Uint8List? bytes, bool gone, bool tooOld}) pictureOf(String ref) {
+    final bytes = _pictureCache[ref];
+    final tooOld = _picturesGone[ref];
+    final read = pictures;
+    if (bytes == null && tooOld == null && read != null) {
+      if (_pictureFetches.add(ref)) unawaited(_fetchPicture(ref, read));
+    }
+    return (
+      bytes: bytes,
+      gone: bytes == null && (tooOld != null || read == null),
+      tooOld: tooOld ?? false,
+    );
+  }
+
+  /// Asks again for one that could not be had.
+  void retryPicture(String ref) {
+    if (_picturesGone.remove(ref) != null) notifyListeners();
+  }
+
+  Future<void> _fetchPicture(String ref, AgentPictures read) async {
+    try {
+      final bytes = await read(ref);
+      _pictureCache[ref] = bytes;
+      var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
+      while (held > _pictureCacheLimit && _pictureCache.length > 1) {
+        held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
+      }
+    } catch (e) {
+      _picturesGone[ref] =
+          e is AgentCliException && e.code == AgentCliException.helperTooOld;
+    }
+    _pictureFetches.remove(ref);
+    if (!_disposed) notifyListeners();
+  }
+
   /// What reads, from the host, what the event stream does not carry: a
   /// background task's last output lines, and a sub-agent's transcript after
   /// a gap in the relay's log.
@@ -143,6 +195,38 @@ class AgentChat extends ChangeNotifier {
   /// A turn is in progress.
   bool get working => _working;
   bool _working = false;
+
+  /// A Stop this device asked for, until the relay says how it went.
+  String? _stopAsk;
+  bool get stopping => _stopAsk != null;
+
+  /// How many Stops the relay refused because it is from before Stop: the tab
+  /// offers to reload the agent.
+  int get stopUnsupported => _stopUnsupported;
+  int _stopUnsupported = 0;
+
+  /// The sub-agents working in the background, which a Stop ends with the turn
+  /// (background shells, jobs, schedules and wakeups go on).
+  List<BackgroundTask> get runningHelpers => [
+    for (final t in _bg.running)
+      if (t.isSubAgent && !t.foreground) t,
+  ];
+
+  /// Stops the turn that is running, as Esc does in Claude Code's terminal.
+  /// False when there is no turn or no live attach.
+  bool interrupt() {
+    if (!_working) return false;
+    final id = 'jeansh-$device-interrupt-${++_changeCount}';
+    final sent = _write({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {'subtype': 'interrupt'},
+    });
+    if (!sent) return false;
+    _stopAsk = id;
+    notifyListeners();
+    return true;
+  }
 
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
@@ -924,6 +1008,8 @@ class AgentChat extends ChangeNotifier {
       case 'attached':
         _link = AgentLink.live;
         _replaying = true;
+        // A Stop asked over the old attach is not answered on this one.
+        _stopAsk = null;
       case 'gap':
         _onGap(ev);
       case 'live':
@@ -980,6 +1066,19 @@ class AgentChat extends ChangeNotifier {
         }
         _sleep = null;
         _working = false;
+        _stopAsk = null;
+      case 'interrupted':
+        _working = false;
+        _stopAsk = null;
+        _entries.add(ChatNotice(_interrupted));
+      case 'interrupt_failed':
+        _stopAsk = null;
+        _entries.add(
+          ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true),
+        );
+      case 'interrupt_idle':
+        _working = false;
+        _stopAsk = null;
       case 'answered':
         _onAnswered(ev);
       case 'dropped_answer':
@@ -999,6 +1098,7 @@ class AgentChat extends ChangeNotifier {
         );
       case 'exited':
         _working = false;
+        _stopAsk = null;
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
@@ -1008,6 +1108,12 @@ class AgentChat extends ChangeNotifier {
         _entries.add(ChatNotice(_exitedText(ev), failed: ev['code'] != 0));
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
+        // Only a relay from before Stop refuses one this way.
+        if (_stopAsk != null && ev['request_id'] == _stopAsk) {
+          _stopAsk = null;
+          _stopUnsupported++;
+          break;
+        }
         _entries.add(
           ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true),
         );
@@ -1382,6 +1488,7 @@ class AgentChat extends ChangeNotifier {
         }
       case 'result':
         _working = false;
+        _stopAsk = null;
         // A turn another Claude session started by messaging this agent.
         final origin = ev['origin'];
         if (origin is Map && origin['kind'] == 'peer') {
@@ -1419,6 +1526,8 @@ class AgentChat extends ChangeNotifier {
       return;
     }
     if (content is! List) return;
+    // Claude is speaking again: what was refused before this stays so.
+    if (ev['parent_tool_use_id'] == null) _justRefused.clear();
     for (final block in content) {
       if (block is! Map<String, dynamic>) continue;
       switch (block['type']) {
@@ -1497,8 +1606,10 @@ class AgentChat extends ChangeNotifier {
     if (message is! Map<String, dynamic>) return;
     final content = message['content'];
     if (content is String) {
+      _notRefused(content);
       if (fromRelay || transcript) {
         if (transcript && _transcriptNotice(content)) return;
+        if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
         if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
@@ -1507,29 +1618,30 @@ class AgentChat extends ChangeNotifier {
       return;
     }
     if (content is! List) return;
-    // The pictures of a message the user wrote go with its text; the relay
-    // leaves a picture's bytes out of a message too big to echo whole.
+    // The pictures of a message the user wrote go with its text. A message
+    // too big to hold their bytes names each instead, for [pictureOf].
     var pictures = <ChatPicture>[];
-    var omitted = 0;
     for (final block in content) {
       if (block is! Map<String, dynamic> || block['type'] != 'image') continue;
       final source = block['source'];
       final data = source is Map ? source['data'] : null;
+      final ref = source is Map ? source['ref'] : null;
+      Uint8List? bytes;
       if (data is String && data.isNotEmpty) {
         try {
-          pictures.add(
-            ChatPicture(
-              bytes: base64Decode(data),
-              name: 'picture ${pictures.length + 1}',
-              number: pictures.length + 1,
-            ),
-          );
-          continue;
+          bytes = base64Decode(data);
         } on FormatException {
-          // Counted as left out.
+          // Not to be had.
         }
       }
-      omitted++;
+      pictures.add(
+        ChatPicture(
+          bytes: bytes,
+          ref: ref is String ? ref : null,
+          name: 'picture ${pictures.length + 1}',
+          number: pictures.length + 1,
+        ),
+      );
     }
     final mine = fromRelay || transcript;
     for (final block in content) {
@@ -1537,18 +1649,13 @@ class AgentChat extends ChangeNotifier {
       switch (block['type']) {
         case 'text':
           final t = block['text'];
+          if (t is String) _notRefused(t);
           if (t is String && transcript && _transcriptNotice(t)) continue;
+          if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
           if (t is String && t.trim().isNotEmpty && mine) {
-            _entries.add(
-              ChatSaid(
-                omitted > 0 ? '$t\n\n${_omittedNote(omitted)}' : t,
-                mine: true,
-                pictures: pictures,
-              ),
-            );
+            _entries.add(ChatSaid(t, mine: true, pictures: pictures));
             pictures = const [];
-            omitted = 0;
           }
         case 'tool_result':
           final id = block['tool_use_id'];
@@ -1568,6 +1675,9 @@ class AgentChat extends ChangeNotifier {
             run.denied =
                 run.failed &&
                 (_deniedCalls.contains(id) || looksDenied(result));
+            if (run.denied && !_deniedCalls.contains(id)) {
+              _justRefused.add(run);
+            }
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {
@@ -1585,15 +1695,34 @@ class AgentChat extends ChangeNotifier {
           }
       }
     }
-    if (mine && (pictures.isNotEmpty || omitted > 0)) {
-      _entries.add(
-        ChatSaid(
-          omitted > 0 ? _omittedNote(omitted) : '',
-          mine: true,
-          pictures: pictures,
-        ),
-      );
+    if (mine && pictures.isNotEmpty) {
+      _entries.add(ChatSaid('', mine: true, pictures: pictures));
     }
+  }
+
+  static const _interrupted = 'Interrupted';
+  static const _interruptMark = '[Request interrupted by user';
+
+  /// Calls marked refused by their result's words alone since Claude last
+  /// spoke: a stopped turn's results read like a refusal and are none.
+  final List<ChatToolRun> _justRefused = [];
+
+  /// Claude Code's line after a stopped turn's results: nothing there was
+  /// refused, so nothing there is offered to "Allow and retry".
+  void _notRefused(String text) {
+    if (!text.startsWith(_interruptMark)) return;
+    for (final run in _justRefused) {
+      run.denied = false;
+    }
+    _justRefused.clear();
+  }
+
+  /// The line a transcript keeps where a turn was stopped: the note the
+  /// relay's `interrupted` makes, not something the user said.
+  bool _interruptedLine(String text) {
+    if (!text.startsWith(_interruptMark)) return false;
+    _entries.add(ChatNotice(_interrupted));
+    return true;
   }
 
   /// What Claude Code records for a command run in its own terminal is not a
@@ -1618,9 +1747,6 @@ class AgentChat extends ChangeNotifier {
     }
     return false;
   }
-
-  static String _omittedNote(int n) =>
-      '[${n == 1 ? 'a picture' : '$n pictures'} sent, not shown here]';
 
   static String _resultText(Object? content) => toolResultText(content);
 

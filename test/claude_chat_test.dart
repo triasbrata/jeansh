@@ -10933,6 +10933,19 @@ void main() {
       expect(ask.sending, isFalse);
     });
 
+    test('words of several lines are typed as one, and count as that', () async {
+      final (chat, host, ask) = await watch();
+      final going = chat.answerAtTerminal(ask, const [
+        (options: [0, 1], other: ''),
+        (options: [], other: 'Medium,\nplease'),
+      ]);
+      await Future<void>.delayed(typing);
+      expect(host.terminals.single.typed, keys);
+      host.adds(recorded(picked));
+      expect(await going, isNull);
+      expect(ask.failure, isNull);
+    });
+
     test('not waiting for an answer, it types nothing and says what it '
         'waits for', () async {
       final (chat, host, ask) = await watch(waitingFor: 'permission prompt');
