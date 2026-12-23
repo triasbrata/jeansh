@@ -10,18 +10,23 @@ import 'termul_theme.dart';
 class TuiEngineTile extends StatelessWidget {
   const TuiEngineTile({
     super.key,
-    required this.mark,
+    this.mark,
     required this.name,
     this.subtitle = 'via SSH host',
     this.selected = false,
+    this.selectedColor,
     this.onTap,
   });
 
-  /// The engine's tile, as the brand badge draws it.
-  final Widget mark;
+  /// The engine's tile, as the brand badge draws it; a tile with none is the
+  /// name and what it connects through alone.
+  final Widget? mark;
   final String name;
   final String subtitle;
   final bool selected;
+
+  /// The border of a selected tile; the green when left out.
+  final Color? selectedColor;
   final VoidCallback? onTap;
 
   @override
@@ -37,17 +42,20 @@ class TuiEngineTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: mark == null
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+              : const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: p.panel,
-            border: Border.all(color: selected ? p.green : p.border),
+            border: Border.all(
+              color: selected ? selectedColor ?? p.green : p.border,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              mark,
-              const SizedBox(height: 10),
+              if (mark case final mark?) ...[mark, const SizedBox(height: 10)],
               Text(
                 name,
                 maxLines: 1,
