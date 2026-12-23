@@ -102,6 +102,9 @@ type server struct {
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
+
+	// A Stop that waits for the turn's end (interrupt.go).
+	intr *interruption
 }
 
 type pendingRestart struct{ perm, by string }
@@ -537,6 +540,7 @@ func (s *server) startChild(resume bool) error {
 		s.bgRunning, s.bgRaw = 0, nil
 		s.sched.reset()
 		s.restartPend = nil
+		s.endInterruptLocked()
 		s.childAlive = false
 		if s.sleepReq && !s.stopping.Load() {
 			// closed on purpose: the relay keeps the agent's place
@@ -596,6 +600,7 @@ type evProbe struct {
 	Response struct {
 		Subtype   string `json:"subtype"`
 		RequestID string `json:"request_id"`
+		Error     string `json:"error"`
 	} `json:"response"`
 }
 
@@ -632,6 +637,20 @@ func (s *server) onClaudeLine(line []byte) {
 	}
 	s.sched.observe(line, time.Now())
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
+	if s.intr != nil {
+		switch {
+		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && p.Response.Subtype != "success":
+			s.emitLocked(line)
+			s.interruptRefusedLocked(p.Response.Error)
+			s.mu.Unlock()
+			return
+		case p.Type == "result":
+			s.emitLocked(line)
+			s.interruptedLocked(p.Subtype)
+			s.mu.Unlock()
+			return
+		}
+	}
 	switch p.Type {
 	case "control_response":
 		// Claude's answer to a change a device asked for: on success the
@@ -1219,6 +1238,10 @@ func (s *server) handleInput(c *client, line []byte) {
 		s.userInput(c, line)
 		return
 	case "control_request":
+		if p.Request.Subtype == "interrupt" {
+			s.interrupt(c, p.RequestID)
+			return
+		}
 		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":

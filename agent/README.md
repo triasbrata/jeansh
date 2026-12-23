@@ -125,6 +125,18 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
 
+Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
+which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's
+`result` is no success the relay logs `{"relay":"interrupted","by":label}` for every device,
+withdrawing any ask still open (`answered`, `cancelled`). A turn that had finished first says
+nothing. Claude is never killed for a Stop: with no end within 5 s
+(`JEANSH_AGENT_INTERRUPT_WAIT`), or an error answer, every device gets
+`interrupt_failed` with `request_id` and `reason`, and another Stop asks again. With no turn
+running the sender alone gets `interrupt_idle`. A relay from before Stop answers `rejected`
+with the `request_id`, which a current relay never does for a Stop. Measured on 2.1.357: a
+Stop ends the foreground command and the background sub-agents; background shells, jobs,
+scheduled jobs and wakeups go on; a message sent during the turn runs next.
+
 Background work (#574). Claude prints `system` events for what it runs in the background
 (`task_started`, `task_progress`, `task_updated`, `task_notification`, and
 `background_tasks_changed` with the whole list of what still runs); a sub-agent's own

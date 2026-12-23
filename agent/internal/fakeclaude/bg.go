@@ -176,6 +176,21 @@ func bgStop(id string) bool {
 	return bgEnd(hit, "killed", hit.desc)
 }
 
+// bgStopAgents ends every background sub-agent, as a Stop does.
+func bgStopAgents() {
+	bgMu.Lock()
+	var hit []*bgTask
+	for _, t := range bgTasks {
+		if t.kind == "local_agent" {
+			hit = append(hit, t)
+		}
+	}
+	bgMu.Unlock()
+	for _, t := range hit {
+		bgEnd(t, "killed", t.desc)
+	}
+}
+
 func secs(f []string) (time.Duration, string) {
 	if len(f) < 3 {
 		return time.Second, "task"
