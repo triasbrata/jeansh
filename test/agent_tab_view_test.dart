@@ -86,7 +86,10 @@ class _Wire {
   );
 }
 
-Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
+Future<(AgentChat, _Wire)> _chat({
+  AgentPictures? pictures,
+  Future<List<String>> Function(String ws, String tab)? prompts,
+}) async {
   final wire = _Wire();
   final chat = AgentChat(
     open: (_) async => wire.channel,
@@ -95,6 +98,7 @@ Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
     device: 'mac',
     reconnectDelay: const Duration(days: 1),
     pictures: pictures,
+    prompts: prompts,
   );
   await chat.connect();
   wire.relay('attached');
@@ -2659,6 +2663,59 @@ void main() {
         'first prompt, edited',
       );
       expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('↑ goes on into the agent\'s earlier sessions, what both hold '
+        'once, and Esc brings the draft back', (tester) async {
+      _big(tester);
+      final asked = <String>[];
+      final (chat, wire) = await _chat(
+        prompts: (ws, tab) async {
+          asked.add('$ws/$tab');
+          return ['long ago', 'first prompt', 'second prompt'];
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, 'second prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(asked, ['w/p-main']);
+      await tester.tap(find.byType(EditableText).first);
+      await tester.enterText(find.byType(EditableText).first, 'my draft');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'my draft',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      for (final want in ['second prompt', 'first prompt', 'long ago']) {
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        expect(text(tester), want);
+      }
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'long ago', reason: 'the oldest is the end');
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), 'my draft');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a helper that cannot say earlier prompts leaves this '
+        'session\'s', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat(
+        prompts: (_, _) async => throw StateError('older helper'),
+      );
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'only prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'only prompt');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });

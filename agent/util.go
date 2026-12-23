@@ -218,6 +218,8 @@ type meta struct {
 	RestartPending string `json:"restart_pending,omitempty"` // a permission mode waiting for the tasks to finish
 	Exited         bool   `json:"exited,omitempty"`
 	ExitCode       *int   `json:"exit_code,omitempty"`
+	// The agent's sessions before this one, oldest first, for `prompts`.
+	Past []string `json:"past_sessions,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read
@@ -246,6 +248,9 @@ func readMeta(dir string) (*meta, error) {
 }
 
 func writeMeta(dir string, m *meta) error {
+	if old, err := readMeta(dir); err == nil {
+		keepPast(old, m)
+	}
 	b, _ := json.MarshalIndent(m, "", " ")
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
 }

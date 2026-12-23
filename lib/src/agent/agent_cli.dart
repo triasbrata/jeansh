@@ -154,6 +154,9 @@ class AgentCommands {
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
 
+  static String prompts(String ws, String tab) =>
+      '$program prompts --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
   /// A picture a message carried, too big to be echoed, by its `ref`.
   static String picture(String ref) =>
       '$program picture --ref ${agentQuote(ref)}';
@@ -365,6 +368,13 @@ class AgentCli {
   Future<List<String>> transcript(String session) async {
     final out = await _run(AgentCommands.transcript(session));
     return const LineSplitter().convert(out);
+  }
+
+  /// What was typed to the agent in its sessions before the current one,
+  /// oldest first; throws for a helper without the command.
+  Future<List<String>> prompts(String ws, String tab) async {
+    final list = _json(await _run(AgentCommands.prompts(ws, tab)))['prompts'];
+    return list is List ? [...list.whereType<String>()] : const [];
   }
 
   /// The bytes of the picture the host keeps as [ref]. A helper that has no
