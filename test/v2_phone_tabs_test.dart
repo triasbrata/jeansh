@@ -11,6 +11,7 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -25,6 +26,8 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+
+import 'fake_file_browser.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -104,6 +107,18 @@ class _Shell implements SessionTransport, TerminalSession, ChannelCapable {
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
+
+/// A shell on a host with files: one picture, which the tab draws.
+class _Files extends _Shell implements FileBrowseCapable {
+  @override
+  FileBrowser openFileBrowser() =>
+      FakeFileBrowser()..putBinary('/srv/shot.png', _png);
+}
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQAB'
+  'h6FO1AAAAABJRU5ErkJggg==',
+);
 
 /// A watched session stopped at a permission prompt.
 const _asking = ClaudeAgent(
@@ -588,6 +603,33 @@ void main() {
       tester.view.viewInsets = FakeViewPadding.zero;
       await _settle(tester);
     }
+  });
+
+  testWidgets('Back closes an image file tab, and one still asking to '
+      'connect, and neither from the mode screen', (tester) async {
+    final rig = await _open(tester);
+    // Never connected: the tab is the way to.
+    final waiting = rig.sessions.open(mine, transport: (_, _) => _Shell());
+    rig.sessions.openFile(waiting.id, '/srv/notes.txt');
+    await _settle(tester);
+    expect(find.text('CONNECT'), findsOneWidget);
+    // Over the mode screen back is not the tab's.
+    await _tap(tester, _named('Back to modes'));
+    await _back(tester);
+    expect(waiting.openFiles, ['/srv/notes.txt']);
+    rig.sessions.select(waiting.id, kind: TabKind.file, path: '/srv/notes.txt');
+    await _settle(tester);
+    await _back(tester);
+    expect(waiting.openFiles, isEmpty);
+
+    final session = rig.sessions.open(other, transport: (_, _) => _Files());
+    await session.connect(secrets: rig.secrets);
+    rig.sessions.openFile(session.id, '/srv/shot.png');
+    await _settle(tester);
+    expect(session.openFiles, ['/srv/shot.png']);
+    await _back(tester);
+    expect(session.openFiles, isEmpty);
+    expect(rig.sessions.activeKind, TabKind.terminal);
   });
 
   testWidgets('a duplicate from Open tabs comes to the front, and a window '

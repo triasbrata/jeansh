@@ -765,23 +765,28 @@ class _TabsShellState extends State<TabsShell> {
     // Never connected, as one brought back with no shell is: nothing to show
     // but the way to.
     TabKind.file when !tab.session.canBrowseFiles =>
-      _filePages[_idOf(tab)] ?? Center(
-        child: TuiButton(
-          label: tab.session.connecting ? 'Connecting…' : 'Connect',
-          logName: 'Connect',
-          onPressed: tab.session.connecting
-              ? null
-              : () => unawaited(
-                  connectInSheet(
-                    context,
-                    tab.session,
-                    secrets: widget.secrets,
-                    inTab: (url) =>
-                        widget.sessions.openWeb(tab.session.id, url),
-                  ),
-                ),
-        ),
-      ),
+      _filePages[_idOf(tab)] ??
+          BackCloses(
+            onBack: () =>
+                widget.sessions.closeFile(tab.session.id, tab.path!),
+            child: Center(
+              child: TuiButton(
+                label: tab.session.connecting ? 'Connecting…' : 'Connect',
+                logName: 'Connect',
+                onPressed: tab.session.connecting
+                    ? null
+                    : () => unawaited(
+                        connectInSheet(
+                          context,
+                          tab.session,
+                          secrets: widget.secrets,
+                          inTab: (url) =>
+                              widget.sessions.openWeb(tab.session.id, url),
+                        ),
+                      ),
+              ),
+            ),
+          ),
     TabKind.file => _filePages[_idOf(tab)] = FileEditorPage(
       key: _pageKeys.putIfAbsent(_idOf(tab), GlobalKey.new),
       browser: tab.session.fileBrowser,
