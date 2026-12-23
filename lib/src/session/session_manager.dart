@@ -310,6 +310,15 @@ class LiveSession extends ChangeNotifier {
   bool _ranPlain = false;
   bool _hadTmux = false;
 
+  /// A shell of this machine's that fell back to plain: its reconnects stay
+  /// plain, until the tmux setting is changed, rather than moving into tmux
+  /// under the user.
+  bool get staysPlain => _staysPlain;
+  bool _staysPlain = false;
+
+  /// The tmux setting was changed: the next connect asks for tmux again.
+  void tryTmuxAgain() => _staysPlain = false;
+
   /// Whether this tab joins a tmux session that was already running — what
   /// Attach opens — rather than making one of its own. It attaches and never
   /// creates, so a session gone since it was picked is said out loud instead
@@ -541,6 +550,7 @@ class LiveSession extends ChangeNotifier {
   }
 
   String? get remoteTitle => _remoteTitle;
+
   /// In tmux mode the focused pane's, the shell's own terminal being idle.
   String get title =>
       (_tmux != null ? _tmux!.title : _remoteTitle) ?? host.displayName;
@@ -676,7 +686,9 @@ class LiveSession extends ChangeNotifier {
         columns: columns,
         rows: rows,
       );
-      channel.write(Uint8List.fromList(utf8.encode(powershellCd(shell.folder))));
+      channel.write(
+        Uint8List.fromList(utf8.encode(powershellCd(shell.folder))),
+      );
       return channel;
     }
     return (session as TerminalChannelCapable).openTerminal(
@@ -770,7 +782,8 @@ class LiveSession extends ChangeNotifier {
     await secrets.write(SecretKeys.privateKey(draft.id), pem);
     await secrets.write(SecretKeys.passphrase(draft.id), passphrase);
     final transport =
-        _transport?.call(null, (_) {}) ?? IsolateTransport(onAuthBanner: (_) {});
+        _transport?.call(null, (_) {}) ??
+        IsolateTransport(onAuthBanner: (_) {});
     TerminalSession? opened;
     try {
       opened = await transport
@@ -1155,8 +1168,9 @@ class LiveSession extends ChangeNotifier {
         );
       }
 
-      var session = await open(shell: !host.useTmux);
-      if (host.useTmux && _pickTmux) {
+      final useTmux = host.useTmux && !_staysPlain;
+      var session = await open(shell: !useTmux);
+      if (useTmux && _pickTmux) {
         final picked = await _pick(session, pickTmux, current);
         if (picked == null) {
           await session.dispose();
@@ -1166,7 +1180,7 @@ class LiveSession extends ChangeNotifier {
         _pickTmux = false;
         _hadTmux = true;
       }
-      if (host.useTmux && _checkTmux && await _tmuxMissing(session)) {
+      if (useTmux && _checkTmux && await _tmuxMissing(session)) {
         await session.dispose();
         if (current()) {
           _tmuxGone = true;
@@ -1179,8 +1193,8 @@ class LiveSession extends ChangeNotifier {
         }
         return;
       }
-      final tmux = host.useTmux ? await _attachTmux(session) : null;
-      if (host.useTmux && tmux == null) {
+      final tmux = useTmux ? await _attachTmux(session) : null;
+      if (useTmux && tmux == null) {
         // The plain shell the host would have had without the switch. Why
         // goes in the app log: in full for this machine's own, while what a
         // host says is left on screen.
@@ -1205,6 +1219,7 @@ class LiveSession extends ChangeNotifier {
 
       _tmux = tmux;
       _ranPlain = tmux == null;
+      _staysPlain = isLocalHostId(host.id) && host.useTmux && tmux == null;
       _hadTmux = _hadTmux || tmux != null;
       // A tab that only ever attaches keeps asking: the session is somebody
       // else's, and it can be gone by the next reconnect.
@@ -1615,7 +1630,8 @@ class LiveSession extends ChangeNotifier {
     }
     final local = _session;
     final read = _nativeLocal
-        ? local is LocalProcessCapable && (local as LocalProcessCapable).shellPid != null
+        ? local is LocalProcessCapable &&
+                  (local as LocalProcessCapable).shellPid != null
               ? readLocalForeground((local as LocalProcessCapable).shellPid!)
               : null
         : await _runForegroundScript(_shellPid);
@@ -1761,7 +1777,9 @@ class LiveSession extends ChangeNotifier {
       );
       channel.write(
         Uint8List.fromList(
-          utf8.encode('${secret ?? '-'}\n${key ?? '-'}\n${notifyLine ?? '-'}\n'),
+          utf8.encode(
+            '${secret ?? '-'}\n${key ?? '-'}\n${notifyLine ?? '-'}\n',
+          ),
         ),
       );
       final left = openInstallTimeout - clock.elapsed;
@@ -1862,17 +1880,16 @@ class LiveSession extends ChangeNotifier {
     }
     try {
       final run = (session as CommandCapable).run;
-      Future<String> ask(String command) async =>
-          (await run(command).timeout(const Duration(seconds: 8)).toList())
-              .join('\n');
+      Future<String> ask(String command) async => (await run(
+        command,
+      ).timeout(const Duration(seconds: 8)).toList()).join('\n');
       var mac = parseHostMac(await ask("sh -c '${macDiscoveryScript.trim()}'"));
       // Windows OpenSSH has no sh: its adapters, as getmac lists them.
       mac ??= parseWindowsMac(await ask(windowsMacCommand));
       mac ??= await neighbourMac(host.host);
       if (mac != null &&
-          await HostRepository(
-            secrets,
-          ).saveFoundMac(host.id, mac, DateTime.now())) {
+          await HostRepository(secrets)
+              .saveFoundMac(host.id, mac, DateTime.now())) {
         _notify();
       }
     } catch (_) {
@@ -2886,9 +2903,8 @@ class SessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _dropEmptyTags() => _tags.removeWhere(
-    (tag) => !_tabTags.values.contains(tag.id),
-  );
+  void _dropEmptyTags() =>
+      _tags.removeWhere((tag) => !_tabTags.values.contains(tag.id));
 
   void toggleTag(String tagId) {
     final tag = _tags.where((tag) => tag.id == tagId).firstOrNull;
@@ -2966,12 +2982,14 @@ class SessionManager extends ChangeNotifier {
         id = '${tag.id}_${n++}';
       }
       renamed[tag.id] = id;
-      _tags.add(TabTag(
-        id: id,
-        name: tag.name,
-        color: tag.color,
-        collapsed: tag.collapsed,
-      ));
+      _tags.add(
+        TabTag(
+          id: id,
+          name: tag.name,
+          color: tag.color,
+          collapsed: tag.collapsed,
+        ),
+      );
     }
     for (final e in tagged.entries) {
       final id = renamed[e.value];

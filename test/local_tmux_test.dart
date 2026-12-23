@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -151,8 +152,11 @@ class _Machine
   @override
   final status = ValueNotifier(SessionStatus.connected);
 
+  // A stream of its own each time, whose cancel ends in the test's zone: an
+  // empty one's never does there, and a reconnect would wait on it.
   @override
-  Stream<String> get output => const Stream.empty();
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
 
   @override
   String? get failure => null;
@@ -640,6 +644,47 @@ void main() {
     expect(machine.attached, hasLength(1));
     expect(appLog.current, contains('tmux: not used, plain shell: tmux'));
     await tester.pump(const Duration(seconds: 10));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a tab that fell back to plain reconnects plain, until the tmux '
+      'setting is changed', (tester) async {
+    SharedPreferences.setMockInitialValues(_saved([]));
+    _quietPlatform(tester);
+    final machine = _Machine();
+    await _start(tester, over: machine);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
+      ),
+    );
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 10));
+    expect(machine.attached, hasLength(1));
+
+    Future<void> endAndReconnect() async {
+      (machine.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.closed;
+      await _settle(tester);
+      expect(find.byTooltip('Reconnect'), findsOneWidget);
+      // Up again before the tap connects; nothing is rebuilt in between.
+      (machine.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.connected;
+      await tester.tap(find.byTooltip('Reconnect'));
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 10));
+    }
+
+    await endAndReconnect();
+    expect(machine.attached, hasLength(1), reason: 'it went looking for tmux');
+    expect(machine.connected.last, (localHostId, true));
+    expect(find.textContaining('has ended'), findsNothing);
+
+    addTearDown(() => localTmux.value = (on: true, path: ''));
+    localTmux.value = (on: false, path: '');
+    localTmux.value = (on: true, path: '');
+    await endAndReconnect();
+    expect(machine.attached, hasLength(2));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Local shell asks for tmux, and where it gets none says so '
