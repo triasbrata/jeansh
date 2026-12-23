@@ -14484,6 +14484,59 @@ touch '${done.path}'
     },
   );
 
+  // A shell on this machine is a pty, not an SSH login: it opens, plain and in
+  // tmux, without anything reaching for port 22, so a machine with no sshd has
+  // it. And a tmux one splits from its pane's own menu.
+  _test(
+    'a Local shell opens with no SSH, plain and in tmux, and splits from its '
+    'pane menu',
+    skip: Platform.isWindows
+        ? 'a Windows Local shell is PowerShell, with no tmux'
+        : Platform.isMacOS && Platform.environment['CI'] != 'true'
+        ? "off CI a Mac's tmux server is its user's own"
+        : null,
+    (tester) => IOOverrides.runZoned(
+      () async {
+        await _launch(tester);
+        for (final tmux in [false, true]) {
+          final view = await _localShell(tester, tmux: tmux);
+          _run(view, 'echo local-$tmux-\$((6 * 7))');
+          await _until(
+            tester,
+            () => _text(view).any((l) => l == 'local-$tmux-42'),
+            'the Local shell to answer, tmux $tmux',
+          );
+          if (tmux) {
+            await tester.tapAt(
+              tester.getCenter(find.byType(TerminalView).first),
+              kind: PointerDeviceKind.mouse,
+              buttons: kSecondaryMouseButton,
+            );
+            await _pick(tester, 'Split pane vertically');
+            await _until(
+              tester,
+              () => find.byType(TerminalView).evaluate().length == 2,
+              'the pane to split in two',
+            );
+          }
+          await _closeTabs(tester);
+        }
+      },
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        if (port == 22) fail('a Local shell connected to $host:22');
+        return Zone.root.run(
+          () => Socket.connect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+            timeout: timeout,
+          ),
+        );
+      },
+    ),
+  );
+
   // #447. Closing a tmux tab and the reminder about many sessions, on a Local
   // shell in tmux against the run's private tmux server (tools/e2e_desktop.sh
   // gives Linux one through TMUX_TMPDIR): the setting that keeps the session,

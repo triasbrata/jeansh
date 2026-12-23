@@ -29,6 +29,23 @@ HostProfile localHost() => HostProfile(
 
 const localHostId = 'local';
 
+/// What a shell of this machine's own is, where a saved host has
+/// `user@host:port`: nothing is logged in to over SSH.
+String localShellDetail(HostProfile host) {
+  final platform = defaultTargetPlatform;
+  if (wslDistroOf(host.id) != null) {
+    return ['WSL', if (host.useTmux) 'tmux'].join(' · ');
+  }
+  final shell = platform == TargetPlatform.windows
+      ? 'PowerShell'
+      : Platform.environment['SHELL']?.split('/').last ?? 'shell';
+  return [
+    platform == TargetPlatform.macOS ? 'This Mac' : 'This computer',
+    shell,
+    if (host.useTmux) 'tmux',
+  ].join(' · ');
+}
+
 /// This machine as an Agent mode host (issue #516): the same id as
 /// [localHost], so what it counts and resumes is this machine's, but named for
 /// the window and the install question, with no tmux or pane record for its
