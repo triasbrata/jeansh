@@ -7497,6 +7497,39 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('agent-panel-rail')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('panel-reopen')));
       await adeWait(tester, inPanel('inner says hi'), 'the panel back');
+      // Peeked read only, then in a tab of its own with where it is.
+      await tester.tap(inPanel('general-purpose'));
+      final view = find.byKey(const ValueKey('sub-view'));
+      await adeWait(tester, view, 'the sub-agent peek');
+      expect(inPanel('do reviewer'), findsOneWidget, reason: 'the prompt');
+      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      final crumbs = find.byKey(const ValueKey('sub-crumbs'));
+      await adeWait(tester, crumbs, 'the sub-agent tab');
+      expect(
+        find.descendant(of: crumbs, matching: find.text('main')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: crumbs, matching: find.text('general-purpose')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('sub-close')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(crumbs, findsNothing);
+      // Stop asks first, and the sub-agent ends stopped.
+      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      final stop = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains("'sub-stop-"),
+      );
+      await adeWait(tester, stop, 'Stop on the running sub-agent');
+      await tester.tap(stop);
+      await adeWait(
+        tester,
+        _textHas('keeps running and gets no result from it.'),
+        'the question',
+      );
+      await tester.tap(_label('Stop').last);
+      await adeWait(tester, inPanel('stopped'), 'the sub-agent stopped');
     },
   );
 
