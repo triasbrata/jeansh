@@ -112,7 +112,17 @@ env:
 - extendedWaitUntil:
     visible: "Session: .*max.*"
     timeout: 30000
-- assertVisible: "(?s).*Set effort level to max.*"
+# What a command printed is folded behind its "output" toggle.
+- extendedWaitUntil:
+    visible: "(?s).*/effort max.*output.*"
+    timeout: 20000
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/effort max.*output.*"
+    point: "8%,50%"
+- extendedWaitUntil:
+    visible: "(?s).*Set effort level to max.*"
+    timeout: 10000
 # The pick is also the host's default for new sessions, and the chat says so.
 - assertVisible: "(?s).*Claude Code also keeps this as the default for new sessions on this host.*"
 - takeScreenshot: chat-effort-watched
