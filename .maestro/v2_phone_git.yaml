@@ -1,0 +1,67 @@
+# The v2 phone's Git mode (#674, #681), as the review board S9 draws it.
+# u_v2_phone_git makes 0-v2-repo in the host's home; it swipes the diff this
+# flow leaves open and checks what got staged.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Home mode"
+    timeout: 15000
+- tapOn: "Home mode"
+- runFlow:
+    file: v2_new_workspace.yaml
+    env:
+      WS: e2egit
+- tapOn: "Git mode"
+# The home holds other repositories (the runner's .nvm), so ours is picked.
+- extendedWaitUntil:
+    visible: "(?s).*Git · .*"
+    timeout: 40000
+- tapOn: "(?s)Repository.*"
+- tapOn: "(?s)0-v2-repo.*"
+- extendedWaitUntil:
+    visible: "(?s).*Git · 0-v2-repo.*"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "(?s)long\\.txt.*"
+    timeout: 30000
+- assertVisible: "(?s)new\\.txt.*"
+- takeScreenshot: v2-git-status
+# The branch row's menu lists the remote's own branch too.
+- tapOn: "(?s)Branch main.*"
+- extendedWaitUntil:
+    visible: "(?s).*feature-remote.*"
+    timeout: 10000
+- assertVisible: "(?s)New branch….*"
+- takeScreenshot: v2-git-branches
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible: "(?s)New branch….*"
+    timeout: 10000
+# History is below the changes, off a phone's screen.
+- scrollUntilVisible:
+    element:
+      text: "(?s).*first e2e commit.*"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "(?s)History of main.*"
+- takeScreenshot: v2-git-history
+- scrollUntilVisible:
+    element:
+      text: "Stage All"
+    direction: UP
+    timeout: 30000
+- tapOn: "Stage All"
+- extendedWaitUntil:
+    visible: "(?s)Unstage new\\.txt.*"
+    timeout: 20000
+- tapOn: "(?s)long\\.txt.*"
+- extendedWaitUntil:
+    notVisible: "Git mode"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "(?s).*long\\.txt.*"
+    timeout: 20000
+- takeScreenshot: v2-git-diff

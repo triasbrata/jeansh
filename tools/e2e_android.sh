@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_git
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -5067,6 +5067,73 @@ v2_phone_files() {
   return "$status"
 }
 
+# The v2 phone's Git mode (#674, #681, boards S9): a repository in the host's
+# home with a changed long line, a new file and a branch only on its remote.
+v2_phone_git() {
+  local status=0 home=/home/$SSH_USER bin
+  local agent=$home/.local/share/jeansh repo=$home/0-v2-repo origin=/tmp/0-v2-origin.git
+  echo "::group::v2_phone_git: status, branches, Stage All and a diff"
+  bin=$(mktemp -d)/jeansh-agent
+  if ! (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    echo "::error::jeansh-agent did not build"
+    echo "::endgroup::"
+    return 1
+  fi
+  sudo -u "$SSH_USER" mkdir -p "$agent"
+  sudo install -o "$SSH_USER" -m 0700 "$bin" "$agent/jeansh-agent"
+  sudo rm -rf "$repo" "$origin"
+  sudo -u "$SSH_USER" env HOME="$home" bash -euc '
+    cd "$HOME"
+    g() { git -c user.name=e2e -c user.email=e2e@example.invalid "$@"; }
+    g init -q -b main 0-v2-repo
+    g init -q --bare "$1"
+    cd 0-v2-repo
+    # The XDG_CONFIG_HOME of the job reaches the ssh session of this user, and
+    # the warnings of git about it would stand over the diff. No apostrophes
+    # here: this is inside single quotes.
+    git config core.excludesFile /dev/null
+    git config core.attributesFile /dev/null
+    seq -s " " 1 80 >long.txt
+    g add long.txt
+    g commit -qm "first e2e commit"
+    g remote add origin "$1"
+    g push -q origin main main:feature-remote
+    g fetch -q origin
+    { printf "changed "; seq -s " " 1 80; } >long.txt
+    echo new >new.txt
+  ' _ "$origin"
+  flow v2_phone_git -e STEP=git || status=1
+  # The diff is left open: a finger's swipe must move the long line sideways.
+  local w h moved
+  read -r w h < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+  adb exec-out screencap >/tmp/v2-git-before.raw
+  adb shell input swipe $((w * 85 / 100)) $((h * 30 / 100)) $((w * 15 / 100)) $((h * 30 / 100)) 400
+  sleep 3
+  adb exec-out screencap >/tmp/v2-git-after.raw
+  adb exec-out screencap -p >"$EVIDENCE/v2-git-diff-swiped.png"
+  moved=$(python3 tools/e2e_band_shift.py /tmp/v2-git-before.raw \
+    /tmp/v2-git-after.raw $((h / 2)) $((h / 4)) | cut -d' ' -f3)
+  # A still screen reads 0.00; only the two long lines move.
+  if awk -v d="${moved:-0}" 'BEGIN { exit !(d > 0.3) }'; then
+    echo "ok: the diff scrolled sideways (the band differs by $moved)"
+  else
+    echo "::error::v2_phone_git: a swipe did not move the diff (the band differs by $moved)"
+    status=1
+  fi
+  local staged
+  staged=$(sudo -u "$SSH_USER" git -C "$repo" diff --cached --name-only | tr '\n' ' ')
+  if [ "$staged" = "long.txt new.txt " ]; then
+    echo "ok: Stage All staged both files"
+  else
+    echo "::error::v2_phone_git: Stage All left staged: '$staged'"
+    status=1
+  fi
+  sudo rm -rf "$agent" "$repo" "$origin" /tmp/v2-git-before.raw /tmp/v2-git-after.raw
+  echo "::endgroup::"
+  return "$status"
+}
+
 # A hand run may ask for one block alone after seed_host (e2e.yml's `block`),
 # which is minutes rather than the half hour of every flow. Here, after every
 # block is defined (#109): a block is one of the functions above, and any
@@ -5253,6 +5320,7 @@ u_editor_save() { report editor_save editor_save; }
 
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
+u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
 u_md_rich_speed() { report_bare md_rich_speed md_rich_speed; }
