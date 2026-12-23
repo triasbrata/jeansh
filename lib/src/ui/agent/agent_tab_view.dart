@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +30,7 @@ import '../../agent/agent_permission_rules.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../copy_on_select.dart';
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
@@ -162,6 +164,10 @@ class _AgentTabViewState extends State<AgentTabView> {
   bool _sticking = false;
   bool _stickNext = false;
 
+  /// A mouse button is down on the conversation: what is under a drag that is
+  /// selecting must not move, so the end is not followed until it is up.
+  bool _held = false;
+
   /// What the reader has not seen: messages (the user's and Claude's) that
   /// arrived while they were away from the bottom.
   int _unseen = 0;
@@ -236,12 +242,16 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// measures what it builds as it goes, settles: the bottom is looked for
   /// again each frame until it stops moving.
   void _stick() {
-    if (!_savedReady || !_restoreDone) return;
+    if (!_savedReady || !_restoreDone || _held) return;
     _sticking = true;
     var tries = 0;
     double? last;
     void step() {
-      if (!mounted || !_scroll.hasClients || _target != null || !_pinned) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _target != null ||
+          !_pinned ||
+          _held) {
         _sticking = false;
         return;
       }
@@ -264,6 +274,12 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => step());
+  }
+
+  void _release() {
+    if (!_held) return;
+    _held = false;
+    if (_pinned) _stick();
   }
 
   /// The boxes of the messages built now, by message.
@@ -1588,91 +1604,98 @@ class _AgentTabViewState extends State<AgentTabView> {
         Expanded(
           child: Stack(
             children: [
-              NotificationListener<ScrollEndNotification>(
-                onNotification: (_) {
-                  _saveSoon();
-                  return false;
-                },
-                child: NotificationListener<ScrollMetricsNotification>(
-                  // The box grew or shrank under a reader at the bottom.
-                  onNotification: (n) {
-                    if (_pinned &&
-                        !_sticking &&
-                        n.metrics.maxScrollExtent - n.metrics.pixels >
-                            bottomSlack) {
-                      _stick();
-                    }
-                    return false;
-                  },
-                  child: ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 14,
-                    ),
-                    itemCount: entries.length,
-                    // Each message keeps its widget, and what it holds, as others
-                    // come and go around it.
-                    findChildIndexCallback: (key) {
-                      if (key is! ObjectKey) return null;
-                      final at = entries.indexOf(key.value! as ChatEntry);
-                      return at < 0 ? null : at;
+              Listener(
+                onPointerDown: (e) => _held = e.kind == PointerDeviceKind.mouse,
+                onPointerUp: (_) => _release(),
+                onPointerCancel: (_) => _release(),
+                child: CopyOnSelect(
+                  child: NotificationListener<ScrollEndNotification>(
+                    onNotification: (_) {
+                      _saveSoon();
+                      return false;
                     },
-                    itemBuilder: (context, i) {
-                      if (i < _minBuilt) _minBuilt = i;
-                      if (i > _maxBuilt) _maxBuilt = i;
-                      return _ItemProbe(
-                        key: ObjectKey(entries[i]),
-                        entry: entries[i],
-                        boxes: _boxes,
-                        child: Container(
-                          key: identical(entries[i], _target)
-                              ? _targetKey
-                              : null,
-                          color: identical(entries[i], _flash)
-                              ? p.selection
-                              : null,
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _timed(
-                            entries[i],
-                            days[i],
-                            SizedBox(
-                              width: double.infinity,
-                              child: _withSent(
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      // The box grew or shrank under a reader at the bottom.
+                      onNotification: (n) {
+                        if (_pinned &&
+                            !_sticking &&
+                            n.metrics.maxScrollExtent - n.metrics.pixels >
+                                bottomSlack) {
+                          _stick();
+                        }
+                        return false;
+                      },
+                      child: ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 14,
+                        ),
+                        itemCount: entries.length,
+                        // Each message keeps its widget, and what it holds, as others
+                        // come and go around it.
+                        findChildIndexCallback: (key) {
+                          if (key is! ObjectKey) return null;
+                          final at = entries.indexOf(key.value! as ChatEntry);
+                          return at < 0 ? null : at;
+                        },
+                        itemBuilder: (context, i) {
+                          if (i < _minBuilt) _minBuilt = i;
+                          if (i > _maxBuilt) _maxBuilt = i;
+                          return _ItemProbe(
+                            key: ObjectKey(entries[i]),
+                            entry: entries[i],
+                            boxes: _boxes,
+                            child: Container(
+                              key: identical(entries[i], _target)
+                                  ? _targetKey
+                                  : null,
+                              color: identical(entries[i], _flash)
+                                  ? p.selection
+                                  : null,
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _timed(
                                 entries[i],
-                                drawAgentEntry(
-                                  _linked(_withoutPictures(entries[i])),
-                                  onTapLink: _link,
-                                  question: (q) => ChatAskCard(
-                                    key: ObjectKey(q.ask),
-                                    ask: q.ask,
-                                    hint: chat.askHint(q.ask),
-                                    onAnswer: (ask, answers) =>
-                                        chat.answerAsk(ask, answers),
-                                    onDecline: chat.declineAsk,
-                                  ),
-                                  permission: (r) => PermissionCard(
-                                    key: ObjectKey(r),
-                                    request: r,
-                                    rules: chat.rulesForRequest(r),
-                                    onAllow: () => chat.allow(r),
-                                    onAllowScope: (scope) =>
-                                        chat.allow(r, scope: scope),
-                                    onDeny: () => chat.deny(r),
-                                  ),
-                                  refused: (run) => AllowRetryButton(
-                                    key: ValueKey('allow-retry-${run.id}'),
-                                    rules: chat.rulesForRun(run),
-                                    onPick: (scope) =>
-                                        chat.retryDenied(run, scope),
+                                days[i],
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: _withSent(
+                                    entries[i],
+                                    drawAgentEntry(
+                                      _linked(_withoutPictures(entries[i])),
+                                      onTapLink: _link,
+                                      question: (q) => ChatAskCard(
+                                        key: ObjectKey(q.ask),
+                                        ask: q.ask,
+                                        hint: chat.askHint(q.ask),
+                                        onAnswer: (ask, answers) =>
+                                            chat.answerAsk(ask, answers),
+                                        onDecline: chat.declineAsk,
+                                      ),
+                                      permission: (r) => PermissionCard(
+                                        key: ObjectKey(r),
+                                        request: r,
+                                        rules: chat.rulesForRequest(r),
+                                        onAllow: () => chat.allow(r),
+                                        onAllowScope: (scope) =>
+                                            chat.allow(r, scope: scope),
+                                        onDeny: () => chat.deny(r),
+                                      ),
+                                      refused: (run) => AllowRetryButton(
+                                        key: ValueKey('allow-retry-${run.id}'),
+                                        rules: chat.rulesForRun(run),
+                                        onPick: (scope) =>
+                                            chat.retryDenied(run, scope),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
