@@ -22,10 +22,26 @@ class DbSafetyForm extends StatelessWidget {
     super.key,
     required this.safety,
     required this.onChanged,
+    this.dropdowns = false,
   });
 
   final DbSafety safety;
   final ValueChanged<DbSafety> onChanged;
+
+  /// The environment and the level each in a dropdown, as v2's editor draws
+  /// them, and not as a row of buttons.
+  final bool dropdowns;
+
+  /// Tagging picks that environment's defaults: Production opens read-only at
+  /// level 3. Both can be changed after.
+  void _tag(DbEnvironment env) {
+    final d = DbSafety.defaultsFor(env);
+    onChanged(
+      d.copyWith(
+        alwaysTrusted: env.isProduction ? const {} : safety.alwaysTrusted,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,24 +51,26 @@ class DbSafetyForm extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Environment', style: note),
-        const SizedBox(height: 6),
-        TuiSelect<DbEnvironment>(
-          options: [for (final e in DbEnvironment.values) (e, e.label)],
-          value: safety.env,
-          // Tagging picks that environment's defaults: Production opens
-          // read-only at level 3. Both can be changed after.
-          onChanged: (env) {
-            final d = DbSafety.defaultsFor(env);
-            onChanged(
-              d.copyWith(
-                alwaysTrusted: env.isProduction
-                    ? const {}
-                    : safety.alwaysTrusted,
-              ),
-            );
-          },
-        ),
+        if (!dropdowns) ...[
+          Text('Environment', style: note),
+          const SizedBox(height: 6),
+        ],
+        if (dropdowns)
+          TuiDropdown<DbEnvironment>(
+            label: 'Environment',
+            options: [
+              for (final e in DbEnvironment.values)
+                TuiDropdownOption(value: e, label: e.label),
+            ],
+            value: safety.env,
+            onChanged: (env) => _tag(env!),
+          )
+        else
+          TuiSelect<DbEnvironment>(
+            options: [for (final e in DbEnvironment.values) (e, e.label)],
+            value: safety.env,
+            onChanged: _tag,
+          ),
         const SizedBox(height: 12),
         TuiSwitch(
           label: 'Read-only',
@@ -70,13 +88,25 @@ class DbSafetyForm extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Text('Safe mode', style: note),
-        const SizedBox(height: 6),
-        TuiSelect<int>(
-          options: [for (final l in safeLevels) (l, levelLabel(l))],
-          value: safety.level,
-          onChanged: (l) => onChanged(safety.copyWith(level: l)),
-        ),
+        if (dropdowns)
+          TuiDropdown<int>(
+            label: 'Safe mode',
+            options: [
+              for (final l in safeLevels)
+                TuiDropdownOption(value: l, label: levelLabel(l)),
+            ],
+            value: safety.level,
+            onChanged: (l) => onChanged(safety.copyWith(level: l)),
+          )
+        else ...[
+          Text('Safe mode', style: note),
+          const SizedBox(height: 6),
+          TuiSelect<int>(
+            options: [for (final l in safeLevels) (l, levelLabel(l))],
+            value: safety.level,
+            onChanged: (l) => onChanged(safety.copyWith(level: l)),
+          ),
+        ],
         const SizedBox(height: 12),
         Text('Trusted for good', style: note),
         const SizedBox(height: 6),
