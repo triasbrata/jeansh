@@ -7504,6 +7504,8 @@ touch '${done.path}'
         ),
         'the folder in the saved host',
       );
+      // The host is saved before the question has finished closing.
+      await tester.pump(const Duration(milliseconds: 800));
       await tester.tap(back);
       await adeWait(tester, row('page.html'), 'the project folder again');
 
