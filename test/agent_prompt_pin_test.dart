@@ -1,0 +1,497 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/prompt_pin.dart';
+import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+
+const _host = HostProfile(
+  id: 'box',
+  label: 'dev box',
+  host: 'box.example',
+  username: 'me',
+);
+
+class _Wire {
+  final out = StreamController<Uint8List>();
+  int seq = 0;
+
+  CommandChannel get channel =>
+      (output: out.stream, write: (_) {}, close: () {});
+
+  void ev(Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
+
+  void relay(String kind) => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': 0,
+        'ev': {'relay': kind},
+      })}\n',
+    ),
+  );
+
+  void say(String text) => ev({
+    'relay': 'user',
+    'by': 'mac',
+    'message': {
+      'type': 'user',
+      'message': {'role': 'user', 'content': text},
+    },
+  });
+
+  void answer(String name, {int lines = 12}) => ev({
+    'type': 'assistant',
+    'message': {
+      'content': [
+        {
+          'type': 'text',
+          'text': [name, for (var i = 0; i < lines; i++) 'line $i'].join('\n\n'),
+        },
+      ],
+    },
+  });
+}
+
+Future<(AgentChat, _Wire)> _chat() async {
+  final wire = _Wire();
+  final chat = AgentChat(
+    open: (_) async => wire.channel,
+    ws: 'w',
+    tab: 'p-main',
+    device: 'mac',
+    reconnectDelay: const Duration(days: 1),
+  );
+  await chat.connect();
+  wire.relay('attached');
+  wire.relay('live');
+  return (chat, wire);
+}
+
+Widget _view(AgentChat chat) {
+  final session = SessionManager().create(_host);
+  const tab = AgentTab(id: 'p-main', name: 'main');
+  const project = AgentProject(
+    id: 'p',
+    name: 'svc',
+    path: '/srv/svc',
+    tabs: [tab],
+  );
+  return MaterialApp(
+    theme: jeanshTheme(TermulPalette.paper),
+    home: Scaffold(
+      body: AgentTabView(
+        tabContext: AgentTabContext(
+          session: session,
+          workspace: const Workspace(id: 'w', name: 'w', projects: [project]),
+          project: project,
+          tab: tab,
+          chat: chat,
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+const _second = 'second prompt\nover two lines';
+const _secondLine = 'second prompt over two lines';
+
+/// Three prompts, each answered at more than a screen's length (the last one
+/// by [lastAnswers] of them), and the view at the end.
+Future<(AgentChat, _Wire)> _three(
+  WidgetTester tester, {
+  Size size = const Size(1200, 700),
+  int answers = 4,
+  int lastAnswers = 4,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  final (chat, wire) = await _chat();
+  await tester.pumpWidget(_view(chat));
+  for (final (n, prompt) in ['first prompt', _second, 'third prompt'].indexed) {
+    wire.say(prompt);
+    for (var i = 0; i < (n == 2 ? lastAnswers : answers); i++) {
+      wire.answer('answer $n.$i', lines: n == 2 && lastAnswers == 1 ? 1 : 12);
+    }
+  }
+  await _settle(tester);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox());
+    chat.dispose();
+  });
+  return (chat, wire);
+}
+
+ScrollController _scroll(WidgetTester tester) =>
+    tester.widget<ListView>(find.byType(ListView)).controller!;
+
+double _listTop(WidgetTester tester) =>
+    tester.getTopLeft(find.byType(ListView)).dy;
+
+/// [text] in the list, not on the pin over it.
+Finder _inList(String text) => find.descendant(
+  of: find.byType(ListView),
+  matching: find.textContaining(text, findRichText: true),
+);
+
+/// The row holding [text], as the list lays it out.
+Finder _row(String text) => find
+    .ancestor(
+      of: _inList(text),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Container && w.padding == const EdgeInsets.only(bottom: 10),
+      ),
+    )
+    .first;
+
+double _rowTop(WidgetTester tester, String text) =>
+    tester.getTopLeft(_row(text)).dy - _listTop(tester);
+
+/// Scrolls until the row of [text] starts [at] below the top of the view.
+Future<void> _put(WidgetTester tester, String text, double at) async {
+  final scroll = _scroll(tester);
+  final found = _inList(text);
+  if (found.evaluate().isEmpty) {
+    scroll.jumpTo(0);
+    await tester.pump();
+    while (found.evaluate().isEmpty &&
+        scroll.offset < scroll.position.maxScrollExtent) {
+      scroll.jumpTo(
+        (scroll.offset + 300).clamp(0, scroll.position.maxScrollExtent),
+      );
+      await tester.pump();
+    }
+  }
+  for (var i = 0; i < 4; i++) {
+    scroll.jumpTo(
+      (scroll.offset + _rowTop(tester, text) - at).clamp(
+        0,
+        scroll.position.maxScrollExtent,
+      ),
+    );
+    await tester.pump();
+  }
+  await _settle(tester);
+}
+
+final _pin = find.byKey(const ValueKey('prompt-pin'));
+
+/// The words on the pin, or null where there is no line.
+String? _pinned(WidgetTester tester) => _pin.evaluate().isEmpty
+    ? null
+    : tester
+          .widget<Text>(find.descendant(of: _pin, matching: find.byType(Text)))
+          .data;
+
+/// How far the pin's line sits above its place.
+double _pushed(WidgetTester tester) =>
+    tester.getTopLeft(_pin).dy - _listTop(tester);
+
+Finder _arrow(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarAction && w.tooltip.startsWith(name),
+);
+
+bool _enabled(WidgetTester tester, String name) =>
+    tester.widget<SidebarAction>(_arrow(name)).onPressed != null;
+
+Future<void> _press(WidgetTester tester, String name) async {
+  await tester.tap(_arrow(name));
+  await _settle(tester);
+}
+
+Future<void> _alt(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+  await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+  await _settle(tester);
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('what counts as a prompt, and the pin among rows', () {
+    final said = ChatSaid('do it\nnow', mine: true);
+    expect(promptOf(said), 'do it\nnow');
+    expect(promptOf(ChatSaid('done', mine: false)), isNull);
+    expect(promptOf(ChatSaid('  ', mine: true)), isNull);
+    expect(promptOf(ChatSaid('<system>x</system>', mine: true)), isNull);
+    expect(promptOf(ChatCommand('review', args: 'main')), '/review main');
+    expect(promptOf(ChatCommand('compact')), '/compact');
+
+    final answer = ChatSaid('ok', mine: false);
+    final next = ChatCommand('compact');
+    final entries = <ChatEntry>[said, answer, next, answer];
+    // The first prompt fully on screen at the top: no pin, but ↓ knows where
+    // to go.
+    var pin = pinFor(entries, first: 0, firstTop: 0);
+    expect((pin.shown, pin.pinned, pin.previous), (false, null, null));
+    expect(pin.next, same(next));
+    // Its top gone above the view: it is pinned.
+    pin = pinFor(entries, first: 0, firstTop: -1);
+    expect(pin.shown, isTrue);
+    expect(pin.pinned, same(said));
+    expect(pin.next, same(next));
+    // An answer at the top, before any prompt is above.
+    pin = pinFor([answer, said], first: 0, firstTop: -5);
+    expect((pin.shown, pin.pinned, pin.previous), (false, null, null));
+    expect(pin.next, same(said));
+    // A jump to a prompt the list could not bring to the top: the one above
+    // is named, the arrows go from where the jump went.
+    pin = pinFor(entries, first: 1, firstTop: -5, jumped: next);
+    expect(pin.pinned, same(said));
+    expect(pin.previous, same(said));
+    expect(pin.next, isNull);
+  });
+
+  testWidgets('the pin names the prompt being answered, on one line', (
+    tester,
+  ) async {
+    await _three(tester);
+    expect(_pinned(tester), 'third prompt');
+    await _put(tester, 'answer 1.1', -40);
+    expect(_pinned(tester), _secondLine);
+    expect(
+      tester.widget<Text>(find.text(_secondLine)).maxLines,
+      1,
+      reason: 'one line, ellipsized',
+    );
+    await _put(tester, 'answer 0.2', 0);
+    expect(_pinned(tester), 'first prompt');
+    // The first prompt itself fully on screen at the top.
+    _scroll(tester).jumpTo(0);
+    await _settle(tester);
+    expect(_pinned(tester), isNull);
+    expect(_arrow('Previous prompt'), findsNothing);
+    // Its top gone under the edge: pinned.
+    await _put(tester, 'first prompt', -20);
+    expect(_pinned(tester), 'first prompt');
+  });
+
+  testWidgets('the next prompt pushes the pin up and takes its place', (
+    tester,
+  ) async {
+    await _three(tester);
+    await _put(tester, 'third prompt', 200);
+    expect(_pinned(tester), _secondLine);
+    expect(_pushed(tester), moreOrLessEquals(0, epsilon: 0.5));
+    await _put(tester, 'third prompt', 12);
+    expect(_pinned(tester), _secondLine);
+    expect(_pushed(tester), moreOrLessEquals(12 - 30, epsilon: 0.5));
+    await _put(tester, 'third prompt', 0);
+    expect(
+      _pushed(tester),
+      moreOrLessEquals(-30, epsilon: 0.5),
+      reason: 'the prompt is fully on screen at the top: no pin to see',
+    );
+    await _put(tester, 'third prompt', -10);
+    expect(_pinned(tester), 'third prompt');
+    expect(_pushed(tester), moreOrLessEquals(0, epsilon: 0.5));
+  });
+
+  testWidgets('a tap on the pin goes to that prompt', (tester) async {
+    await _three(tester);
+    await _put(tester, 'answer 1.2', -40);
+    await tester.tap(find.text(_secondLine));
+    await _settle(tester);
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  testWidgets('↑ and ↓ go to the prompts before and after, and stop at the '
+      'ends', (tester) async {
+    await _three(tester);
+    expect(_enabled(tester, 'Next prompt'), isFalse, reason: 'the last one');
+    await _press(tester, 'Previous prompt');
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+    // The prompt is at the top: the arrows stay with no line to read.
+    expect(_pushed(tester), moreOrLessEquals(-30, epsilon: 1));
+    expect(_enabled(tester, 'Previous prompt'), isTrue);
+    expect(_enabled(tester, 'Next prompt'), isTrue);
+
+    await _press(tester, 'Previous prompt');
+    expect(_rowTop(tester, 'first prompt'), moreOrLessEquals(0, epsilon: 1));
+    expect(_pinned(tester), isNull);
+    expect(_enabled(tester, 'Previous prompt'), isFalse);
+
+    await _press(tester, 'Next prompt');
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+    await _press(tester, 'Next prompt');
+    expect(_rowTop(tester, 'third prompt'), moreOrLessEquals(0, epsilon: 1));
+    expect(_enabled(tester, 'Next prompt'), isFalse);
+  });
+
+  testWidgets('the arrows left by a jump go once the reader scrolls', (
+    tester,
+  ) async {
+    await _three(tester);
+    await _press(tester, 'Previous prompt');
+    await _press(tester, 'Previous prompt');
+    _scroll(tester).jumpTo(_scroll(tester).offset + 100);
+    await _settle(tester);
+    expect(_pinned(tester), 'first prompt');
+    _scroll(tester).jumpTo(0);
+    await _settle(tester);
+    expect(_arrow('Next prompt'), findsNothing);
+  });
+
+  testWidgets('↑ pressed again on the way goes on from there', (tester) async {
+    await _three(tester, answers: 30);
+    await tester.tap(_arrow('Previous prompt'));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.tap(_arrow('Previous prompt'));
+    await _settle(tester);
+    await _settle(tester);
+    expect(_rowTop(tester, 'first prompt'), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  testWidgets('a last prompt too near the end to reach the top leaves the one '
+      'above pinned, and the arrows go from the last', (tester) async {
+    await _three(tester, lastAnswers: 1);
+    await _put(tester, 'answer 1.1', -40);
+    await _press(tester, 'Next prompt');
+    final scroll = _scroll(tester);
+    expect(scroll.offset, scroll.position.maxScrollExtent);
+    expect(_pinned(tester), _secondLine);
+    expect(_enabled(tester, 'Next prompt'), isFalse);
+    await _press(tester, 'Previous prompt');
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  testWidgets('a long history is not all built to find the prompt', (
+    tester,
+  ) async {
+    await _three(tester, answers: 4, lastAnswers: 150);
+    final rows = find.byWidgetPredicate(
+      (w) => w is Container && w.padding == const EdgeInsets.only(bottom: 10),
+    );
+    expect(_pinned(tester), 'third prompt');
+    expect(rows.evaluate().length, lessThan(30));
+    await tester.tap(find.text('third prompt'));
+    await _settle(tester);
+    await _settle(tester);
+    expect(_rowTop(tester, 'third prompt'), moreOrLessEquals(0, epsilon: 1));
+    expect(rows.evaluate().length, lessThan(30));
+  });
+
+  testWidgets('output streaming in moves neither the view nor the pin', (
+    tester,
+  ) async {
+    final (_, wire) = await _three(tester);
+    await _put(tester, 'answer 1.1', -40);
+    final before = _rowTop(tester, 'answer 1.1');
+    for (var i = 0; i < 6; i++) {
+      wire.answer('later $i');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(_pinned(tester), _secondLine);
+      expect(_rowTop(tester, 'answer 1.1'), before);
+    }
+  });
+
+  testWidgets('a jump made from the end stays put as output arrives', (
+    tester,
+  ) async {
+    final (_, wire) = await _three(tester);
+    await _press(tester, 'Previous prompt');
+    wire.answer('later 0');
+    await _settle(tester);
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+    expect(_arrow('Previous prompt'), findsOneWidget);
+  });
+
+  testWidgets('⌥↑ and ⌥↓ jump, from the transcript and from a one line '
+      'message', (tester) async {
+    await _three(tester);
+    await _alt(tester, LogicalKeyboardKey.arrowUp);
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+    await _alt(tester, LogicalKeyboardKey.arrowDown);
+    expect(_rowTop(tester, 'third prompt'), moreOrLessEquals(0, epsilon: 1));
+
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'half a thought');
+    await _alt(tester, LogicalKeyboardKey.arrowUp);
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'half a thought',
+    );
+  });
+
+  testWidgets('a message of several lines keeps ⌥↑ for itself', (tester) async {
+    await _three(tester);
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'two\nlines');
+    await _settle(tester);
+    final at = _scroll(tester).offset;
+    await _alt(tester, LogicalKeyboardKey.arrowUp);
+    expect(_scroll(tester).offset, at);
+    expect(_pinned(tester), 'third prompt');
+  });
+
+  testWidgets('another field, and a dialog, keep ⌥↑ for themselves', (
+    tester,
+  ) async {
+    await _three(tester);
+    final at = _scroll(tester).offset;
+    final context = tester.element(find.byType(AgentTabView));
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => const AlertDialog(content: Text('over it')),
+      ),
+    );
+    await _settle(tester);
+    await _alt(tester, LogicalKeyboardKey.arrowUp);
+    expect(_scroll(tester).offset, at);
+    Navigator.of(context).pop();
+    await _settle(tester);
+
+    unawaited(
+      showDialog<void>(
+        context: context,
+        useRootNavigator: false,
+        barrierColor: null,
+        builder: (_) => const AlertDialog(content: TextField(autofocus: true)),
+      ),
+    );
+    await _settle(tester);
+    await _alt(tester, LogicalKeyboardKey.arrowUp);
+    expect(_scroll(tester).offset, at);
+  });
+
+  testWidgets('on a phone the pin and its arrows are thumb sized', (
+    tester,
+  ) async {
+    await _three(tester, size: const Size(390, 700));
+    expect(tester.getSize(_pin).height, SidebarRow.touchHeight);
+    for (final name in ['Previous prompt', 'Next prompt']) {
+      final size = tester.getSize(_arrow(name));
+      expect(size.width, greaterThanOrEqualTo(SidebarRow.touchHeight));
+      expect(size.height, greaterThanOrEqualTo(SidebarRow.touchHeight));
+      expect(
+        tester.widget<SidebarAction>(_arrow(name)).tooltip,
+        name,
+        reason: 'no keys to name',
+      );
+    }
+    await _press(tester, 'Previous prompt');
+    expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+  });
+}

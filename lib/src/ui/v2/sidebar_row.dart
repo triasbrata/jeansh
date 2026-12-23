@@ -1,0 +1,394 @@
+import 'package:flutter/material.dart';
+
+import '../../telemetry/tap_log.dart';
+import '../termul/termul_theme.dart';
+
+/// What stands in front of a [SidebarRow]'s icon.
+enum SidebarChevron {
+  /// Something that opens, shut.
+  closed,
+
+  /// Something that opens, open.
+  open,
+
+  /// Its contents are on their way: a spinner takes the chevron's place.
+  loading,
+
+  /// Nothing opens here, but the row lines up under rows that do, a step in
+  /// from their icons, as a file sits under its folder.
+  blank,
+}
+
+/// One row of the v2 sidebar: chevron, icon, label, then what belongs to it —
+/// a dim detail and a count after the label, a mark at the right edge, a
+/// second line under the label — with the selected row drawn filled.
+///
+/// Every mode of the sidebar lists with this row. It is as tall as its text
+/// needs and no shorter than [minHeight], so a large UI text size grows it
+/// rather than clipping it.
+class SidebarRow extends StatelessWidget {
+  const SidebarRow({
+    super.key,
+    required this.label,
+    this.emphasize = const [],
+    this.depth = 0,
+    this.chevron,
+    this.icon,
+    this.leading,
+    this.after,
+    this.iconColor,
+    this.detail,
+    this.badge,
+    this.mark,
+    this.markColor,
+    this.trailing,
+    this.subtitle,
+    this.selected = false,
+    this.bold = false,
+    this.tone,
+    this.onTap,
+    this.logName,
+    this.touch = false,
+  });
+
+  final String label;
+
+  /// Words, in lower case, to mark wherever the label holds them.
+  final List<String> emphasize;
+
+  /// How many steps in the row sits.
+  final int depth;
+
+  /// Null leaves no room for one.
+  final SidebarChevron? chevron;
+  final IconData? icon;
+
+  /// Drawn in the icon's place, such as git's letter in its box.
+  final Widget? leading;
+
+  /// Drawn straight after the label, such as a file's added and removed
+  /// lines.
+  final Widget? after;
+
+  /// The icon's colour when it is not the usual one.
+  final Color? iconColor;
+
+  /// Dim monospace text straight after the label, such as `:40`.
+  final String? detail;
+
+  /// A count in a pill after the label.
+  final String? badge;
+
+  /// A letter at the right edge, such as git's `M`.
+  final String? mark;
+  final Color? markColor;
+
+  /// A control at the right end, such as a ✕ that closes what the row names.
+  /// A tap on it is its own and does not run [onTap]. The caller keeps it
+  /// within [minHeight], or the row grows.
+  final Widget? trailing;
+
+  /// A second line, under the label.
+  final Widget? subtitle;
+
+  final bool selected;
+  final bool bold;
+
+  /// The label's colour when it is not the usual one.
+  final Color? tone;
+
+  final VoidCallback? onTap;
+
+  /// The fixed word a tap is logged under; never anything from the host.
+  final String? logName;
+
+  /// Tall enough for a finger, as on a phone.
+  final bool touch;
+
+  static const double minHeight = 30;
+  static const double touchHeight = 44;
+  static const double indent = 16;
+
+  /// The label, what matches [emphasize] in [strong].
+  TextSpan _marked(TextStyle strong) {
+    final lower = label.toLowerCase();
+    // A letter whose lower case is longer would put the marks out of place.
+    if (emphasize.isEmpty || lower.length != label.length) {
+      return TextSpan(text: label);
+    }
+    final marked = List.filled(label.length, false);
+    for (final word in emphasize) {
+      for (
+        var at = lower.indexOf(word);
+        at >= 0;
+        at = lower.indexOf(word, at + word.length)
+      ) {
+        marked.fillRange(at, at + word.length, true);
+      }
+    }
+    final spans = <TextSpan>[];
+    var from = 0;
+    for (var i = 1; i <= label.length; i++) {
+      if (i < label.length && marked[i] == marked[from]) continue;
+      spans.add(
+        TextSpan(
+          text: label.substring(from, i),
+          style: marked[from] ? strong : null,
+        ),
+      );
+      from = i;
+    }
+    return TextSpan(children: spans);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final base = Theme.of(context).textTheme.bodyMedium!.copyWith(
+      fontSize: 13,
+      height: 1.3,
+      color: tone ?? p.text,
+      fontWeight: bold || selected ? FontWeight.w600 : FontWeight.w400,
+    );
+    final mono = TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 12,
+      color: p.dim,
+    );
+    final lead = switch (chevron) {
+      null => null,
+      SidebarChevron.blank => const SizedBox(width: 22),
+      SidebarChevron.loading => const SizedBox(
+        width: 14,
+        child: SidebarSpinner(size: 14),
+      ),
+      SidebarChevron.open => Icon(
+        Icons.keyboard_arrow_down,
+        size: 14,
+        color: p.dim,
+      ),
+      SidebarChevron.closed => Icon(
+        Icons.keyboard_arrow_right,
+        size: 14,
+        color: p.dim,
+      ),
+    };
+
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Flexible(
+              child: Text.rich(
+                _marked(
+                  base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
+                ),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: base,
+              ),
+            ),
+            if (after != null) ...[const SizedBox(width: 8), after!],
+            if (detail != null) ...[
+              const SizedBox(width: 6),
+              Text(detail!, style: mono),
+            ],
+            if (badge != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(badge!, style: mono.copyWith(fontSize: 10)),
+              ),
+            ],
+          ],
+        ),
+        ?subtitle,
+      ],
+    );
+
+    final handler = onTap == null
+        ? null
+        : () {
+            logTap(context, logName, 'row');
+            onTap!();
+          };
+
+    return Semantics(
+      container: true,
+      button: onTap != null,
+      selected: selected,
+      child: Material(
+        color: selected ? p.selection : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          onTap: handler,
+          borderRadius: BorderRadius.circular(6),
+          hoverColor: p.selection.withValues(alpha: p.selection.a / 2),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: touch ? touchHeight : minHeight,
+            ),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                4 + indent * depth,
+                subtitle == null ? 0 : 4,
+                8,
+                subtitle == null ? 0 : 4,
+              ),
+              child: Row(
+                crossAxisAlignment: subtitle == null
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  if (lead != null) ...[lead, const SizedBox(width: 4)],
+                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
+                  if (icon != null) ...[
+                    Padding(
+                      padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
+                      child: Icon(
+                        icon,
+                        size: 15,
+                        color: iconColor ?? (selected ? p.accent : p.dim),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+                  Expanded(child: body),
+                  if (mark != null) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      mark!,
+                      style: mono.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: markColor,
+                      ),
+                    ),
+                  ],
+                  if (trailing != null) ...[
+                    const SizedBox(width: 6),
+                    trailing!,
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A turning arrow: something is being read from the host. It stands still
+/// where the platform has animations off.
+class SidebarSpinner extends StatefulWidget {
+  const SidebarSpinner({super.key, this.size = 14, this.color});
+
+  final double size;
+
+  /// Null for the accent.
+  final Color? color;
+
+  @override
+  State<SidebarSpinner> createState() => _SidebarSpinnerState();
+}
+
+class _SidebarSpinnerState extends State<SidebarSpinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turn = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _turn.stop();
+    } else if (!_turn.isAnimating) {
+      _turn.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _turn,
+    child: Icon(
+      Icons.refresh,
+      size: widget.size,
+      color: widget.color ?? TermulThemeData.of(context).palette.accent,
+    ),
+  );
+}
+
+/// A small control at a row's right end, dim and dead with no [onPressed].
+class SidebarAction extends StatelessWidget {
+  const SidebarAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.logName,
+    required this.onPressed,
+    this.touch = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final String logName;
+  final VoidCallback? onPressed;
+
+  /// Sized for a finger, as on a phone.
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final onPressed = this.onPressed;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: onPressed != null,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: InkResponse(
+          radius: touch ? 22 : 14,
+          onTap: onPressed == null
+              ? null
+              : () {
+                  logTap(context, logName, 'button');
+                  onPressed();
+                },
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: touch ? SidebarRow.touchHeight : 0,
+              minHeight: touch ? SidebarRow.touchHeight : 0,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: Icon(
+                icon,
+                size: touch ? 18 : 14,
+                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
