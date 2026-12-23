@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1805,6 +1806,39 @@ void main() {
         }
         await asks(tester);
       }
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a long host name is cut before the chevron, No workspace '
+        'left whole', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      const name = 'the-build-machine-in-the-other-office';
+      await rig.repository.upsert(mine.copyWith(label: name));
+      await _settle(tester);
+      await _tap(tester, _named('Files').first);
+      final row = _row('No workspace · $name');
+      // The label's own paragraph: an icon is a RichText too.
+      final words = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().startsWith('No work'),
+        ),
+      );
+      final text = tester.renderObject<RenderParagraph>(words);
+      final chevron = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.keyboard_arrow_down),
+      );
+      expect(text.didExceedMaxLines, isTrue);
+      expect(
+        tester.getTopRight(words).dx,
+        lessThanOrEqualTo(tester.getTopLeft(chevron).dx),
+      );
+      final whole = text.getOffsetForCaret(
+        const TextPosition(offset: 'No workspace'.length),
+        Rect.zero,
+      );
+      expect(whole.dx, inExclusiveRange(0, text.size.width - 1));
       await _end(tester, rig);
     }, variant: mac);
 
