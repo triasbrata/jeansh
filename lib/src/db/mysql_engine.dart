@@ -28,6 +28,7 @@ class MysqlEngine implements SqlEngine {
   SqlResultSet _set(MysqlResult r, int maxRows) => SqlResultSet(
     columns: r.columns,
     columnTypes: r.types,
+    columnOrigins: r.origins,
     rows: r.rows.length > maxRows ? r.rows.sublist(0, maxRows) : r.rows,
     affected: r.isResultSet ? null : r.affected,
     note: r.isResultSet

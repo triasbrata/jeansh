@@ -363,4 +363,160 @@ void main() {
       expect(revoked, [('a', null)]);
     });
   });
+
+  testWidgets('a database no device has is offered to set up here', (
+    tester,
+  ) async {
+    var setUp = 0, later = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DbNoticeCard.notHere(
+            granted: const DbGrant(
+              fp: 'f',
+              name: 'orders',
+              engine: 'postgres',
+              env: DbEnvironment.staging,
+              host: 'bastion-staging',
+              port: 5432,
+              database: 'orders',
+              user: 'app',
+            ),
+            onSetUp: () => setUp++,
+            onNotNow: () => later++,
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text(
+        "Not available: this database's settings aren't on this device.",
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'orders · postgres: orders on bastion-staging:5432 as app. No '
+        'connected device has it either.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.bySemanticsLabel('Set up now'));
+    await tester.tap(find.bySemanticsLabel('Not now'));
+    expect((setUp, later), (1, 1));
+  });
+
+  testWidgets('a database set up differently shows what differs and no more', (
+    tester,
+  ) async {
+    var allowed = 0, later = 0;
+    DbGrant grant(String host, String database) => DbGrant(
+      fp: '$host/$database',
+      name: 'orders',
+      engine: 'postgres',
+      env: DbEnvironment.staging,
+      host: host,
+      port: 5432,
+      database: database,
+      user: 'app',
+    );
+    Future<void> show(DbGrant here) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DbDiffersCard(
+            workspace: 'edot',
+            host: 'dev-box',
+            granted: grant('bastion-staging', 'orders'),
+            here: here,
+            onAllow: () => allowed++,
+            onNotNow: () => later++,
+          ),
+        ),
+      ),
+    );
+    await show(grant('10.0.0.31', 'orders_dev'));
+    for (final text in [
+      "This device's orders · postgres is different",
+      'Allowed for edot',
+      'On this device',
+      'Host',
+      'bastion-staging',
+      '10.0.0.31',
+      'Database',
+      'orders_dev',
+      'Port, user and engine match.',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text('Port'), findsNothing);
+    expect(find.textContaining('dev-box'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Allow this one'));
+    await tester.tap(find.bySemanticsLabel('Not now'));
+    expect((allowed, later), (1, 1));
+
+    // Nothing written differs: only the way there does.
+    await show(grant('bastion-staging', 'orders'));
+    expect(
+      find.text('It is reached through a different SSH host.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('match.'), findsNothing);
+  });
+
+  testWidgets('a grant seen only on the host is asked about here, for that '
+      'connection alone', (tester) async {
+    final answers = <(Set<String>, bool)>[];
+    var later = 0;
+    Future<void> show(bool workspace) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DbPickerCard(
+            key: ValueKey(workspace),
+            agent: 'backend',
+            workspace: 'edot',
+            host: 'dev-box',
+            choices: const [
+              DbCardChoice(
+                fp: 's',
+                name: 'sessions',
+                engine: 'redis',
+                via: 'dev-box',
+                env: DbEnvironment.development,
+              ),
+              DbCardChoice(
+                fp: 'o',
+                name: 'orders',
+                engine: 'postgres',
+                via: 'dev-box',
+                env: DbEnvironment.staging,
+              ),
+            ],
+            wanted: const {'s'},
+            confirming: workspace,
+            onAllow: (fps, whole) => answers.add((fps, whole)),
+            onNotNow: () => later++,
+          ),
+        ),
+      ),
+    );
+    await show(false);
+    expect(find.text('Allow it here too?'), findsOneWidget);
+    expect(find.textContaining('allow on this device too?'), findsOneWidget);
+    expect(find.textContaining('sessions'), findsOneWidget);
+    expect(find.textContaining('orders'), findsNothing);
+    expect(find.text('Granted to: backend'), findsOneWidget);
+    expect(find.textContaining('remembered on this device'), findsOneWidget);
+    // The grant's scope is not this device's to change.
+    expect(find.text('This agent'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Allow'));
+    await tester.tap(find.bySemanticsLabel('Not now'));
+    await show(true);
+    expect(find.text('Granted to: edot (workspace)'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Allow'));
+    expect(later, 1);
+    expect(
+      [for (final a in answers) (a.$1.single, a.$2)],
+      [('s', false), ('s', true)],
+    );
+  });
 }
