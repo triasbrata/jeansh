@@ -1252,6 +1252,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.rename(w.id, name));
   }
 
+  /// The line a remove or delete of [tabs] adds: the jobs that stopping
+  /// their agents stops. '' when none run.
+  String _jobsNote(String wsId, Iterable<AgentTab> tabs) {
+    var n = 0;
+    for (final t in tabs) {
+      n += _ws.infoOf(wsId, t.id)?.jobs ?? 0;
+    }
+    if (n == 0) return '';
+    return n == 1
+        ? '\n\n1 running job will stop.'
+        : '\n\n$n running jobs will stop.';
+  }
+
   Future<void> _deleteWorkspace(Workspace w) async {
     final ok = await showTuiConfirmDialog(
       context,
@@ -1259,7 +1272,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       message: 'Delete ${w.name}?',
       detail:
           'Its agents are stopped and the workspace is removed from the '
-          'server, for every device. The folders and their files stay.',
+          'server, for every device. The folders and their files stay.'
+          '${_jobsNote(w.id, w.allTabs)}',
       confirmLabel: 'Delete',
       cancelLabel: 'Keep it',
     );
@@ -1273,7 +1287,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       title: 'remove project',
       message: 'Remove ${p.name}?',
-      detail: 'Its agents are stopped. The folder and its files stay.',
+      detail:
+          'Its agents are stopped. The folder and its files stay.'
+          '${_jobsNote(w.id, p.tabs)}',
       confirmLabel: 'Remove',
       cancelLabel: 'Keep it',
     );
@@ -1614,7 +1630,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       title: 'remove agent',
       message: 'Remove ${t.name}?',
-      detail: 'The agent is stopped and leaves the workspace on every device.',
+      detail:
+          'The agent is stopped and leaves the workspace on every device.'
+          '${_jobsNote(w.id, [t])}',
       confirmLabel: 'Remove',
       cancelLabel: 'Keep it',
     );
