@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_git
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_db v2_phone_git
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -5030,6 +5030,34 @@ v2_phone_shell() {
   echo "::endgroup::"
   return "$status"
 }
+# The saved databases of the app emptied, as the phone's Database mode flows
+# want to start from "No connections": the list is one preference.
+app_no_databases() {
+  app_fresh
+  printf '%s\n' \
+    'p=shared_prefs/FlutterSharedPreferences.xml' \
+    '[ -f "$p" ] || exit 0' \
+    'sed -i -e "/name=\"flutter\.sshbox\.databases\.v1\"/d" "$p"' \
+    'echo "databases left: $(grep -c "sshbox\.databases\.v1" "$p")"' |
+    adb shell "cat > $APP_FRESH_SH"
+  echo "app_no_databases: $(adb shell "run-as $APP_PKG sh $APP_FRESH_SH" 2>&1 | tr -d '\r')"
+}
+
+# The v2 phone's Database mode (#611, #690, .maestro/v2_phone_db.yaml): a
+# SQLite file of the host's own sqlite3, two people in it.
+v2_phone_db() {
+  local status=0 file=/home/$SSH_USER/e2e-v2db.db
+  echo "::group::v2_phone_db: the connection, a table and a query"
+  sudo -u "$SSH_USER" rm -f "$file"
+  sudo -u "$SSH_USER" sqlite3 "$file" \
+    "create table people(id integer primary key, name text); insert into people(name) values('ann'),('bob');"
+  app_no_databases
+  flow v2_phone_db || status=1
+  sudo rm -f "$file"
+  echo "::endgroup::"
+  return "$status"
+}
+
 # The v2 phone's Files sheets (#676, boards S9b): the tree's ⋮, a folder's
 # long press and the path. The same jeansh-agent as v2_phone_shell, and a
 # folder, a hidden one and a file of its own, removed again.
@@ -5320,6 +5348,7 @@ u_editor_save() { report editor_save editor_save; }
 
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
+u_v2_phone_db() { report_bare v2_phone_db v2_phone_db; }
 u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
