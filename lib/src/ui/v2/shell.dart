@@ -21,6 +21,7 @@ import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
+import '../toast.dart' show ToastLayer;
 import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
@@ -641,6 +642,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there.
         final inset = beside && !drawsWindowButtons;
+        // The toasts keep to the page's own column, clear of the sidebar and
+        // its rail: centred on the whole window they lay over Settings' back
+        // button and the terminal's first columns.
+        ToastLayer.leftInset(
+          context,
+          !beside
+              ? 0
+              : _railed
+              ? _railWidth(titleBar.value.inset)
+              : V2Shell.width,
+        );
         final radius = BorderRadius.circular(inset ? 10 : 0);
         final row = Row(
           children: [
@@ -1003,13 +1015,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
+  static double _railWidth(double inset) =>
+      inset - 8 > V2Shell.railWidth ? inset - 8 : V2Shell.railWidth;
+
   Widget _rail(BuildContext context) => ValueListenableBuilder(
     valueListenable: titleBar,
     builder: (context, measured, _) => SizedBox(
       // Wide enough that the panel starts clear of the Mac's buttons.
-      width: measured.inset - 8 > V2Shell.railWidth
-          ? measured.inset - 8
-          : V2Shell.railWidth,
+      width: _railWidth(measured.inset),
       child: Column(
         children: [
           _band(child: const SizedBox.expand()),

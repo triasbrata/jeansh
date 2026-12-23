@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'termul/tui_toast.dart';
@@ -34,11 +35,22 @@ class ToastLayer extends StatefulWidget {
 
   @override
   State<ToastLayer> createState() => _ToastLayerState();
+
+  /// Tells the [ToastLayer] above [context] how much of its left edge a page
+  /// of its own covers, a sidebar for one, so the toasts stay clear of it and
+  /// are centred in the rest. A frame later, since it is asked while a page
+  /// is built; nothing where there is no layer.
+  static void leftInset(BuildContext context, double inset) {
+    final set = context.getInheritedWidgetOfExactType<_ToastInsetScope>()?.set;
+    if (set == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => set(inset));
+  }
 }
 
 class _ToastLayerState extends State<ToastLayer> {
   final _topStack = TuiToastController();
   final _lowStack = TuiToastController();
+  final _inset = ValueNotifier<double>(0);
 
   @override
   void initState() {
@@ -53,24 +65,46 @@ class _ToastLayerState extends State<ToastLayer> {
     if (identical(_low, _lowStack)) _low = null;
     _topStack.dispose();
     _lowStack.dispose();
+    _inset.dispose();
     super.dispose();
   }
 
+  void _setInset(double inset) {
+    if (mounted) _inset.value = inset;
+  }
+
   @override
-  Widget build(BuildContext context) =>
-      _hosts(_topStack, _lowStack, widget.child);
+  Widget build(BuildContext context) => _ToastInsetScope(
+    set: _setInset,
+    child: _hosts(_topStack, _lowStack, widget.child, inset: _inset),
+  );
 }
 
-Widget _hosts(TuiToastController top, TuiToastController low, Widget child) =>
-    TuiToastHost(
-      controller: top,
-      child: TuiToastHost(
-        controller: low,
-        alignment: Alignment.bottomCenter,
-        margin: const EdgeInsets.only(bottom: _clearOfButtons),
-        child: child,
-      ),
-    );
+class _ToastInsetScope extends InheritedWidget {
+  const _ToastInsetScope({required this.set, required super.child});
+
+  final void Function(double) set;
+
+  @override
+  bool updateShouldNotify(_ToastInsetScope old) => false;
+}
+
+Widget _hosts(
+  TuiToastController top,
+  TuiToastController low,
+  Widget child, {
+  ValueListenable<double>? inset,
+}) => TuiToastHost(
+  controller: top,
+  leftInset: inset,
+  child: TuiToastHost(
+    controller: low,
+    leftInset: inset,
+    alignment: Alignment.bottomCenter,
+    margin: const EdgeInsets.only(bottom: _clearOfButtons),
+    child: child,
+  ),
+);
 
 /// The hosts put in an overlay with no [ToastLayer] over it, one per overlay.
 final _fallback = Expando<(TuiToastController, TuiToastController)>();
