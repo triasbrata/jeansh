@@ -1168,21 +1168,21 @@ void main() {
       await _pump(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
       h.wire.subAgent('a2', 'Plan', 'first\nWriting the plan\n');
-      h.wire.taskEnded('a1', 'completed');
+      h.wire.taskEnded('a2', 'completed');
       await _frames(tester);
       expect(inRow('sub-a1', 'Explore'), findsOneWidget);
       expect(inRow('sub-a1', 'sub-agent'), findsOneWidget);
-      expect(inRow('sub-a1', 'done'), findsOneWidget);
+      expect(inRow('sub-a1', 'running'), findsOneWidget);
       expect(inRow('sub-a1', 'Looking at the tests'), findsOneWidget);
-      expect(inRow('sub-a2', 'running'), findsOneWidget);
+      expect(inRow('sub-a2', 'done'), findsOneWidget);
       expect(inRow('sub-a2', 'Writing the plan'), findsOneWidget);
       expect(
-        tester.getTopLeft(_k('sub-a2')).dy,
-        lessThan(tester.getTopLeft(_k('sub-a1')).dy),
+        tester.getTopLeft(_k('sub-a1')).dy,
+        lessThan(tester.getTopLeft(_k('sub-a2')).dy),
       );
-      h.wire.taskEnded('a2', 'failed');
+      h.wire.taskEnded('a1', 'failed');
       await _frames(tester);
-      expect(inRow('sub-a2', 'failed'), findsOneWidget);
+      expect(inRow('sub-a1', 'failed'), findsOneWidget);
       await _end(tester);
     });
 
