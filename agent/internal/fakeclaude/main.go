@@ -645,9 +645,9 @@ func startPeer(reg, state string) func() {
 	write := func(name, path string) {
 		b, _ := json.Marshal(map[string]any{"pid": pid, "sessionId": sid, "name": name,
 			"cwd": mustWd(), "procStart": "fake", "peerProtocol": 1, "messagingSocketPath": path})
-		tmp := entry + ".tmp"
-		os.WriteFile(tmp, b, 0o600)
-		os.Rename(tmp, entry)
+		if err := replaceFile(entry, b); err != nil {
+			fmt.Fprintln(os.Stderr, "fakeclaude: registry entry:", err)
+		}
 	}
 	var once sync.Once
 	cleanup := func() {
