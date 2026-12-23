@@ -1,0 +1,605 @@
+// The phone's tabs (S8): the bar under the tab showing, and Open tabs.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/phone_chrome.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my box',
+  host: '10.0.0.5',
+  username: 'me',
+);
+const other = HostProfile(
+  id: 'other',
+  label: 'db box',
+  host: '10.0.0.6',
+  username: 'me',
+);
+const third = HostProfile(
+  id: 'third',
+  label: '',
+  host: '10.0.0.7',
+  username: 'me',
+);
+
+class _Shell implements SessionTransport, TerminalSession {
+  @override
+  final ValueNotifier<SessionStatus> status = ValueNotifier(
+    SessionStatus.connected,
+  );
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async {
+    status.value = SessionStatus.connected;
+    return this;
+  }
+
+  @override
+  // Cancelled when the tab reconnects: the future has to be the test's own,
+  // or the reconnect waits for ever.
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Rig {
+  final secrets = InMemorySecretStore();
+  late final repository = HostRepository(secrets);
+  final sessions = SessionManager();
+  final tabs = TabsShellController();
+  final home = HomeStore(connect: (_, _) async => null);
+  final opened = <String>[];
+  final shells = <String, _Shell>{};
+
+  Future<LiveSession> shell(HostProfile host) async {
+    final transport = shells[host.id] = _Shell();
+    final session = sessions.open(host, transport: (_, _) => transport);
+    await session.connect(secrets: secrets);
+    return session;
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<_Rig> _open(
+  WidgetTester tester, {
+  Size size = const Size(400, 800),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({
+    ProfileStore.storageKey: jsonEncode({
+      'active': defaultProfileId,
+      'profiles': [Profile.personal.toJson()],
+    }),
+    'sshbox.telemetry.notice': true,
+  });
+  profileStore.reset();
+  await profileStore.load();
+  addTearDown(profileStore.reset);
+  final rig = _Rig();
+  addTearDown(rig.sessions.closeAll);
+  addTearDown(rig.home.dispose);
+  for (final host in [mine, other, third]) {
+    await rig.repository.upsert(host);
+  }
+  await tester.pumpWidget(
+    MaterialApp(
+      home: V2Shell(
+        repository: rig.repository,
+        secrets: rig.secrets,
+        sessions: rig.sessions,
+        tabs: rig.tabs,
+        controller: V2ShellController(),
+        onOpenHost: (id) async => rig.opened.add(id),
+        home: rig.home,
+        onOpenFile: (_, _, {line, highlight}) {},
+        onOpenDiff: (_, _) {},
+        onOpenAgent: (_, _) {},
+        onDeleteProfile: (_) async {},
+        child: TabsShell(
+          controller: rig.tabs,
+          repository: rig.repository,
+          secrets: rig.secrets,
+          sessions: rig.sessions,
+          onOpenHost: (id) async => rig.opened.add(id),
+          openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
+              Completer<DbSession>().future,
+        ),
+      ),
+    ),
+  );
+  await _settle(tester);
+  return rig;
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+Finder _named(String label) => find.bySemanticsLabel(label);
+
+final _bar = find.byType(PhoneTabBar);
+final _page = find.byType(PhoneOpenTabs);
+
+Finder _inBar(String text) =>
+    find.descendant(of: _bar, matching: find.text(text));
+Finder _inPage(String text) =>
+    find.descendant(of: _page, matching: find.text(text));
+
+/// The rows of Open tabs, by their titles, top to bottom.
+List<String> _rows(WidgetTester tester) => [
+  for (final row in tester.widgetList<PhoneTabRow>(find.byType(PhoneTabRow)))
+    row.tab.title,
+];
+
+Future<void> _openTabs(WidgetTester tester) async {
+  await _tap(tester, find.bySemanticsLabel(RegExp(r'^Open tabs, \d')));
+  expect(_page, findsOneWidget);
+}
+
+/// A press held and lifted: the tab's menu.
+Future<void> _hold(WidgetTester tester, Finder finder) async {
+  await tester.longPress(finder);
+  await _settle(tester);
+}
+
+/// A press held, moved and lifted: a drag.
+Future<void> _drag(WidgetTester tester, Finder from, Offset to) async {
+  final gesture = await tester.startGesture(tester.getCenter(from));
+  await tester.pump(const Duration(seconds: 1));
+  await gesture.moveTo(to);
+  await tester.pump();
+  await tester.pump();
+  await gesture.up();
+  await _settle(tester);
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await _settle(tester);
+}
+
+void main() {
+  testWidgets('a tab fills a phone over its bar, which the keyboard hides and '
+      'whose arrow goes back to the modes', (tester) async {
+    final rig = await _open(tester);
+    expect(_bar, findsNothing, reason: 'Hosts has no bar');
+    await rig.shell(mine);
+    await rig.shell(other);
+    await _settle(tester);
+
+    expect(find.byType(PhoneHeader), findsNothing);
+    expect(_inBar('db box'), findsOneWidget);
+    expect(_named('Open tabs, 2'), findsOneWidget);
+    expect(tester.getRect(_bar).bottom, 800);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await _settle(tester);
+    expect(_bar, findsNothing);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
+
+    await _tap(tester, _named('Back to modes'));
+    expect(find.byType(PhoneHeader), findsOneWidget);
+    expect(_bar, findsNothing);
+    expect(rig.sessions.sessions, hasLength(2), reason: 'nothing closed');
+
+    // The header's count lists the tabs; Done comes back to where it was.
+    await _tap(tester, _named('Tabs, 3 open'));
+    expect(_page, findsOneWidget);
+    expect(_rows(tester), ['my box', 'db box']);
+    await _tap(tester, _named('Done'));
+    expect(_page, findsNothing);
+    expect(find.byType(PhoneHeader), findsOneWidget);
+
+    // The tab already showing comes over the mode screen again.
+    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _inPage('db box'));
+    expect(_page, findsNothing);
+    expect(_inBar('db box'), findsOneWidget);
+    expect(find.byType(PhoneHeader), findsNothing);
+  });
+
+  testWidgets('Open tabs filters, switches, closes a tab and makes a new one', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await rig.shell(third);
+    await _settle(tester);
+    await _openTabs(tester);
+
+    expect(_inPage('Open tabs'), findsOneWidget);
+    expect(_inPage('Filter 3 tabs'), findsOneWidget);
+    expect(_inPage('me@10.0.0.5'), findsOneWidget);
+    expect(_inPage('Shell'), findsOneWidget, reason: 'the host has no label');
+
+    await tester.enterText(find.byType(TextField), 'DB B');
+    await _settle(tester);
+    expect(_rows(tester), ['db box']);
+    await tester.enterText(find.byType(TextField), 'nothing here');
+    await _settle(tester);
+    expect(_inPage('No tab matches'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+    await _settle(tester);
+
+    await _tap(tester, _inPage('my box'));
+    expect(_page, findsNothing);
+    expect(_inBar('my box'), findsOneWidget);
+
+    await _openTabs(tester);
+    await _tap(tester, find.byTooltip('Close db box'));
+    expect(_page, findsOneWidget);
+    expect(_rows(tester), ['my box', 'me@10.0.0.7']);
+    expect(rig.sessions.sessions, hasLength(2));
+
+    await _back(tester);
+    expect(_page, findsNothing);
+    expect(_inBar('my box'), findsOneWidget, reason: 'back took the page only');
+
+    await _openTabs(tester);
+    await _tap(tester, find.bySemanticsLabel('New tab').last);
+    expect(_page, findsNothing);
+    expect(find.byType(HostsPage), findsOneWidget);
+    expect(_bar, findsNothing);
+
+    // The bar's own + and ✕.
+    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _inPage('my box'));
+    await _tap(tester, _named('New tab'));
+    expect(find.byType(HostsPage), findsOneWidget);
+    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _inPage('my box'));
+    await _tap(tester, _named('Close my box'));
+    expect(rig.sessions.sessions, hasLength(1));
+
+    // With the last one closed, the list goes too.
+    await _openTabs(tester);
+    await _tap(tester, find.byTooltip('Close me@10.0.0.7'));
+    expect(_page, findsNothing);
+    await _tap(tester, _named('Tabs, 1 open'));
+    expect(_page, findsNothing, reason: 'none to list: Home, as before');
+    expect(find.byType(HomeMode), findsOneWidget);
+  });
+
+  testWidgets('a swipe along the bar goes to the neighbouring tab', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await _settle(tester);
+    final dots = find.byKey(const ValueKey('phone-tab-dots'));
+    final height = tester.getSize(_bar).height;
+    expect(dots, findsNothing);
+
+    await tester.drag(_inBar('db box'), const Offset(120, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_inBar('my box'), findsOneWidget);
+    expect(dots, findsOneWidget);
+    expect(tester.getSize(_bar).height, height);
+    await tester.pump(PhoneTabBar.dotsFor);
+    expect(dots, findsNothing);
+
+    // Nothing before the first one.
+    await tester.drag(_inBar('my box'), const Offset(120, 0));
+    await _settle(tester);
+    expect(_inBar('my box'), findsOneWidget);
+    await tester.fling(_inBar('my box'), const Offset(-60, 0), 900);
+    await _settle(tester);
+    expect(_inBar('db box'), findsOneWidget);
+    // Too small a move goes nowhere.
+    await tester.drag(_inBar('db box'), const Offset(30, 0));
+    await _settle(tester);
+    expect(_inBar('db box'), findsOneWidget);
+    await tester.pump(PhoneTabBar.dotsFor);
+  });
+
+  testWidgets('tags: made and emptied from the sheet, folded from their line, '
+      'their menu kept', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await _settle(tester);
+
+    await _hold(tester, _inBar('db box'));
+    await _tap(tester, find.text('Add to tag…'));
+    expect(find.text('ADD TO TAG'), findsOneWidget);
+    expect(find.text('Remove from tag'), findsNothing);
+    await _tap(tester, find.text('New tag…'));
+    await tester.enterText(find.byType(TextField), 'api');
+    await _tap(tester, _named('Create'));
+    expect(find.byKey(const ValueKey('phone-tab-tag')), findsOneWidget);
+
+    // The other one joins it.
+    await _openTabs(tester);
+    await _hold(tester, _inPage('my box'));
+    await _tap(tester, find.text('Add to tag…'));
+    await _tap(tester, find.text('api').last);
+    expect(_named('Tag api, open'), findsOneWidget);
+    expect(_rows(tester), hasLength(2));
+
+    await _tap(tester, _named('Tag api, open'));
+    expect(_named('Tag api, folded, 2 tabs'), findsOneWidget);
+    // The one showing stays in sight.
+    expect(_rows(tester), ['db box']);
+    // A filter looks into a folded tag.
+    await tester.enterText(find.byType(TextField), 'my');
+    await _settle(tester);
+    expect(_rows(tester), ['my box']);
+    expect(_named('Tag api, folded, 2 tabs'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+    await _settle(tester);
+    await _tap(tester, _named('Tag api, folded, 2 tabs'));
+    expect(_rows(tester), hasLength(2));
+
+    await _hold(tester, _named('Tag api, open'));
+    expect(find.text('Rename tag…'), findsOneWidget);
+    expect(find.text('Close all tabs in tag'), findsOneWidget);
+    await _back(tester);
+
+    await _hold(tester, _inPage('my box'));
+    await _tap(tester, find.text('Add to tag…'));
+    expect(find.text('Current'), findsOneWidget);
+    await _tap(tester, find.text('Remove from tag').last);
+    expect(rig.sessions.tabTags, hasLength(1));
+
+    // Rename from the menu names the row.
+    await _hold(tester, _inPage('my box'));
+    await _tap(tester, find.text('Rename tab…'));
+    await tester.enterText(find.byType(TextField).last, 'deploy');
+    await _tap(tester, _named('Rename'));
+    expect(_rows(tester), contains('deploy'));
+  });
+
+  testWidgets('a row held and moved goes where it is dropped, into a tag and '
+      'out of it', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await rig.shell(third);
+    await _settle(tester);
+    await _openTabs(tester);
+    await _drag(
+      tester,
+      _inPage('me@10.0.0.7'),
+      tester.getCenter(_inPage('my box')) - const Offset(0, 12),
+    );
+    expect(_rows(tester), ['me@10.0.0.7', 'my box', 'db box']);
+    expect(find.text('Rename tab…'), findsNothing, reason: 'moved: no menu');
+
+    await _hold(tester, _inPage('db box'));
+    await _tap(tester, find.text('Add to tag…'));
+    await _tap(tester, find.text('New tag…'));
+    await tester.enterText(find.byType(TextField).last, 'api');
+    await _tap(tester, _named('Create'));
+    // Dropped on the tag's row, ahead of what it holds.
+    await _drag(
+      tester,
+      _inPage('my box'),
+      tester.getCenter(_inPage('db box')) - const Offset(0, 12),
+    );
+    expect(rig.sessions.tabTags, hasLength(2));
+    await _drag(
+      tester,
+      _inPage('my box'),
+      tester.getCenter(_inPage('me@10.0.0.7')) - const Offset(0, 12),
+    );
+    expect(rig.sessions.tabTags, hasLength(1));
+    expect(_rows(tester).first, 'my box');
+  });
+
+  testWidgets('a split is one row, a database and Settings say where they are, '
+      'and a lost connection offers Reconnect', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await _settle(tester);
+    await _hold(tester, _inBar('db box'));
+    await _tap(tester, find.text('Group with…'));
+    await _tap(tester, find.text('my box').last);
+    await _openTabs(tester);
+    expect(_rows(tester), ['my box | db box']);
+    expect(_inPage('Split · 2 panes'), findsOneWidget);
+    await _tap(tester, _inPage('my box | db box'));
+    await _hold(tester, _inBar('my box | db box'));
+    expect(find.text('Ungroup'), findsOneWidget);
+    await _back(tester);
+    // A split that is not the one showing is still one row.
+    await rig.shell(third);
+    await _settle(tester);
+    await _openTabs(tester);
+    expect(_rows(tester), ['my box | db box', 'me@10.0.0.7']);
+    await _tap(tester, find.byTooltip('Close me@10.0.0.7'));
+    await _tap(tester, find.byTooltip('Close my box | db box'));
+    // Asked once for the split.
+    if (_named('Close').evaluate().isNotEmpty) {
+      await _tap(tester, _named('Close'));
+    }
+    expect(rig.sessions.sessions, isEmpty);
+    expect(_page, findsNothing);
+
+    final session = await rig.shell(mine);
+    rig.sessions.openDb(
+      const DbConnection(
+        id: 'orders',
+        kind: DbKind.redis,
+        hostId: 'mine',
+        port: 6379,
+        name: 'orders',
+      ),
+      'orders',
+    );
+    rig.sessions.showPage(AppPage.settings, select: true);
+    await _settle(tester);
+    await _openTabs(tester);
+    expect(_rows(tester), ['my box', 'orders', 'Settings']);
+    expect(_inPage('Database'), findsOneWidget);
+    expect(_inPage('This device'), findsOneWidget);
+    await _tap(tester, find.byTooltip('Close Settings'));
+    if (_named('Close').evaluate().isNotEmpty) {
+      await _tap(tester, _named('Close'));
+    }
+    expect(rig.sessions.appPages, isEmpty);
+
+    await _tap(tester, _inPage('my box'));
+    expect(session.ended, isFalse);
+    rig.shells['mine']!.status.value = SessionStatus.closed;
+    await _settle(tester);
+    expect(session.ended, isTrue);
+    expect(
+      find.descendant(of: _bar, matching: find.byType(TuiButton)),
+      findsOneWidget,
+    );
+    expect(_named('Close my box'), findsNothing);
+    await _openTabs(tester);
+    expect(_inPage('my box · disconnected'), findsOneWidget);
+    await _tap(tester, _named('Done'));
+    await _tap(
+      tester,
+      find.descendant(of: _bar, matching: find.byType(TuiButton)),
+    );
+    await _settle(tester);
+    expect(
+      find.descendant(of: _bar, matching: find.byType(TuiButton)),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a duplicate from Open tabs comes to the front, and a window '
+      'made wide has its strip back', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    await _openTabs(tester);
+    await _hold(tester, _inPage('my box'));
+    await _tap(tester, find.text('Duplicate session'));
+    expect(rig.opened, ['mine']);
+    await rig.shell(other);
+    await _settle(tester);
+    expect(_page, findsNothing, reason: 'the new tab took its place');
+
+    await _openTabs(tester);
+    tester.view.physicalSize = const Size(1200, 800);
+    await _settle(tester);
+    expect(_page, findsNothing);
+    expect(_bar, findsNothing);
+    expect(find.byType(TabStrip), findsOneWidget);
+    expect(find.text('db box'), findsWidgets);
+    expect(rig.tabs.openTabs(), isFalse);
+  });
+
+  testWidgets('a row says what its tab is, and a screen reader can hold it '
+      'for the menu', (tester) async {
+    final rig = await _open(tester);
+    final session = await rig.shell(mine);
+    final semantics = tester.ensureSemantics();
+    session
+      ..openChat()
+      ..openGit()
+      ..openDiff(
+        GitDiff(
+          key: 'k',
+          title: 'main.dart · diff',
+          subtitle: '',
+          read: () async => '',
+        ),
+      )
+      ..openFile('/srv/nginx.conf')
+      ..openWeb(Uri.parse('http://10.0.0.5:3000/'));
+    // Back on the shell before the page is built: there is no web view here.
+    rig.sessions.select(session.id);
+    await _settle(tester);
+    await _openTabs(tester);
+    expect(_rows(tester), [
+      'my box',
+      'Claude',
+      'Git',
+      'main.dart · diff',
+      'nginx.conf',
+      '10.0.0.5',
+    ]);
+    for (final line in [
+      'my box · Git',
+      'my box · Diff',
+      'my box · File',
+      'my box · Web',
+    ]) {
+      expect(_inPage(line), findsOneWidget);
+    }
+
+    tester.semantics.longPress(find.semantics.byLabel(RegExp('nginx.conf')));
+    await _settle(tester);
+    expect(find.text('Rename tab…'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  test('a chat\'s line says when it works and when it asks', () {
+    final started = DateTime.utc(2026);
+    expect(chatAbout('box', null), ('box', false));
+    expect(chatAbout('box', ChatProgress(started: started, tokens: 0)), (
+      'box · working',
+      false,
+    ));
+    expect(
+      chatAbout(
+        'box',
+        ChatProgress(started: started, tokens: 0, waitingFor: 'input needed'),
+      ),
+      ('box · needs you', true),
+    );
+  });
+
+  testWidgets('a narrow desktop window keeps its strip', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(_bar, findsNothing);
+    expect(find.byType(TabStrip), findsOneWidget);
+    expect(rig.tabs.openTabs(), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+}

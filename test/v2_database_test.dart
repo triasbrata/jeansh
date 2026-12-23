@@ -1323,7 +1323,7 @@ void main() {
       await back(tester);
 
       // Closing the edited tab asks in a sheet.
-      final close = find.byTooltip('Close New query •');
+      final close = find.bySemanticsLabel('Close New query •');
       await _tap(tester, close);
       expect(find.byType(TuiSheet), findsOneWidget);
       await _tap(tester, button('Keep editing'));

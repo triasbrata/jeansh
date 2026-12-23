@@ -31,6 +31,7 @@ import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/sidebar_mode.dart';
@@ -463,6 +464,42 @@ void main() {
       expect(ShellScope.phone(tester.element(home)), isFalse);
     });
 
+    testWidgets('Hosts has no tab strip, and a tab has a bar in its place', (
+      tester,
+    ) async {
+      final rig = await _open(tester, size: phone);
+      final tabBar = find.byType(PhoneTabBar);
+      expect(find.byType(PhoneModeBar), findsOneWidget);
+      expect(tabBar, findsNothing);
+
+      await rig.shell(mine);
+      await _settle(tester);
+      expect(tabBar, findsOneWidget);
+      // Report a bug went to the profile sheet with the strip.
+      expect(find.bySemanticsLabel('Report a bug'), findsNothing);
+
+      await _tap(tester, _named('New tab'));
+      expect(tabBar, findsNothing);
+      // The strip is only hidden: the tab menus the pages open are its.
+      expect(find.byType(TabStrip, skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('the sheet reports a bug, which the strip did on Hosts', (
+      tester,
+    ) async {
+      await _open(tester, size: phone);
+      await _tap(tester, avatar);
+      await _tap(tester, find.text('Report a bug'));
+      expect(find.byType(TuiDialog), findsOneWidget);
+      expect(find.text('New profile'), findsNothing);
+    });
+
+    testWidgets('a narrow desktop window keeps the strip on Hosts, its title '
+        'bar', (tester) async {
+      await _open(tester, size: phone);
+      expect(find.byTooltip('New tab'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('the sheet marks a profile whose agent waits', (tester) async {
       await _open(tester, size: phone);
       unawaited(
@@ -471,6 +508,7 @@ void main() {
           waiting: (id) => id == work,
           onDelete: (_) async {},
           onUpdates: () {},
+          onReport: () {},
           onSettings: () {},
         ),
       );
@@ -487,7 +525,7 @@ void main() {
       // A shell covers the header: back to the screen it came over.
       expect(find.byType(PhoneHeader), findsNothing);
       await back(tester);
-      await _tap(tester, _named('Tabs, 2 open'));
+      await _tap(tester, bar('Home'));
       expect(home, findsOneWidget);
       expect(tester.widget<HomeMode>(home).listShells, isTrue);
       // The shell has its own line, so Hosts is not marked with it.
@@ -523,7 +561,7 @@ void main() {
       expect(find.byType(PhoneHeader), findsNothing);
       expect(tester.state(tabs), same(before));
       // And both again on Hosts, which a wide window then does without.
-      await _tap(tester, find.byTooltip('Hosts').first);
+      await _tap(tester, _named('New tab'));
       expect(find.byType(PhoneModeBar), findsOneWidget);
       tester.view.physicalSize = const Size(1200, 800);
       await _settle(tester);
@@ -541,8 +579,8 @@ void main() {
       await _settle(tester);
       expect(tabsShown(tester), isTrue);
       expect(find.byType(PhoneHeader), findsNothing);
-      // The strip's Hosts brings the header and the bar back.
-      await _tap(tester, find.byTooltip('Hosts').first);
+      // Hosts, by the bar's +, brings the header and the mode bar back.
+      await _tap(tester, _named('New tab'));
       expect(find.byType(PhoneHeader), findsOneWidget);
       expect(find.byType(PhoneModeBar), findsOneWidget);
       expect(rig.crumbs(tester), 'Personal › Hosts');

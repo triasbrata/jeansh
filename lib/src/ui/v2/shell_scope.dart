@@ -8,6 +8,7 @@ class ShellScope extends InheritedWidget {
     super.key,
     required this.beside,
     this.showGit,
+    this.toModes,
     required super.child,
   });
 
@@ -17,6 +18,14 @@ class ShellScope extends InheritedWidget {
   /// Shows the sidebar's Git mode, where the sidebar is on [hostId] with a
   /// project; false leaves the caller to show Git itself.
   final bool Function(String hostId)? showGit;
+
+  /// Puts the mode screen in the tabs' place, on a phone.
+  final VoidCallback? toModes;
+
+  static void showModes(BuildContext context) => context
+      .getInheritedWidgetOfExactType<ShellScope>()
+      ?.toModes
+      ?.call();
 
   static bool showSidebarGit(BuildContext context, String hostId) =>
       context

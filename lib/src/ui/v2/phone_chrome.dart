@@ -188,6 +188,7 @@ Future<void> showProfileSheet(
   required bool Function(String id) waiting,
   required Future<void> Function(String id) onDelete,
   required VoidCallback onUpdates,
+  required VoidCallback onReport,
   required VoidCallback onSettings,
 }) => showTuiSheet<void>(
   context,
@@ -248,6 +249,15 @@ Future<void> showProfileSheet(
               leading: Icon(Icons.settings_outlined, size: 16, color: p.muted),
               label: 'Settings',
               onTap: () => then(onSettings),
+            ),
+            _SheetRow(
+              leading: Icon(
+                Icons.bug_report_outlined,
+                size: 16,
+                color: p.muted,
+              ),
+              label: 'Report a bug',
+              onTap: () => then(onReport),
             ),
           ],
         ),
