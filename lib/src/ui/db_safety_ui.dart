@@ -103,6 +103,12 @@ class DbAiAccessForm extends StatelessWidget {
                       'Claude sees them.',
             style: note,
           ),
+          // Masking goes by column name, and the owner must not read it as
+          // more than that.
+          Text(
+            'An alias or an expression can get past name masking.',
+            style: note,
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,

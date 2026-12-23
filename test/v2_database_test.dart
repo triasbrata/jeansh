@@ -1572,6 +1572,10 @@ void main() {
       await openEdit(tester);
       expect(find.text('AI access'), findsOneWidget);
       expect(find.text('Masked columns'), findsOneWidget);
+      expect(
+        find.text('An alias or an expression can get past name masking.'),
+        findsOneWidget,
+      );
       for (final column in ['password', 'token', 'secret', 'email']) {
         expect(chip(column), findsOneWidget);
       }
