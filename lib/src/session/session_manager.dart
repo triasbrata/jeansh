@@ -849,9 +849,7 @@ class LiveSession extends ChangeNotifier {
   /// transport carries only a terminal.
   Stream<String> Function(String command)? get commands {
     final session = _session;
-    return session is CommandCapable
-        ? (session as CommandCapable).run
-        : null;
+    return session is CommandCapable ? (session as CommandCapable).run : null;
   }
 
   /// Whether git can be run beside the shell at all. A transport that carries
@@ -1639,6 +1637,11 @@ class LiveSession extends ChangeNotifier {
       cwd: read.cwd,
     );
   }
+
+  /// Whether the shell's folder can be asked again and again: tmux answers on
+  /// the channel it has, and the kernel for a shell on this machine. Any other
+  /// takes a new exec channel a time.
+  bool get folderReadsFree => _tmux != null || _nativeLocal;
 
   /// What the terminal runs, with its whole command line, for Duplicate
   /// session. In tmux mode the focused pane's shell pid is asked of tmux and
@@ -2499,7 +2502,9 @@ class SessionManager extends ChangeNotifier {
     // A tab before the host list, which is always there to fall to.
     final tab =
         _recent.reversed
-            .where((tab) => tab.id != null || tab.db != null || tab.page != null)
+            .where(
+              (tab) => tab.id != null || tab.db != null || tab.page != null,
+            )
             .firstOrNull ??
         _recent.lastOrNull;
     if (tab == null) return false;
