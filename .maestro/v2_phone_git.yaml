@@ -10,19 +10,10 @@ appId: cloud.brata.terminal
     visible: "Home mode"
     timeout: 15000
 - tapOn: "Home mode"
-- tapOn: "Create a workspace"
-- tapOn:
-    text: "Trust"
-    optional: true
-- extendedWaitUntil:
-    visible: "(?s)Workspace name.*"
-    timeout: 40000
-- tapOn: "(?s)Workspace name.*"
-- inputText: "e2egit"
-- tapOn: "Create"
-- extendedWaitUntil:
-    visible: "(?s)e2egit .*"
-    timeout: 30000
+- runFlow:
+    file: v2_new_workspace.yaml
+    env:
+      WS: e2egit
 - tapOn: "Git mode"
 # The home holds other repositories (the runner's .nvm), so ours is picked.
 - extendedWaitUntil:
