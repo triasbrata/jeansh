@@ -154,6 +154,12 @@ void main() {
     testWidgets('perf: a key in Rich text, $name', (tester) async {
       final doc = _doc(_sections200k());
       final browser = FakeFileBrowser()..contents['/home/me/big.md'] = doc;
+      // Said for the platform too: the Linux runner turns semantics on in
+      // every app, so a test taking no handle of its own still had them.
+      if (!semantics) {
+        tester.platformDispatcher.semanticsEnabledTestValue = false;
+        addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
+      }
       await tester.pumpWidget(
         app(FileEditorPage(browser: browser, path: '/home/me/big.md')),
       );
