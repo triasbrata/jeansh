@@ -1676,7 +1676,16 @@ class _ImageFileTabState extends State<_ImageFileTab> {
 /// double-tap between the whole of it and its own pixels, where it was
 /// tapped. The image tab's viewer, and the chat's.
 class PictureView extends StatefulWidget {
-  const PictureView({super.key, required this.image, this.width, this.height});
+  const PictureView({
+    super.key,
+    required this.image,
+    this.width,
+    this.height,
+    this.onZoom,
+  });
+
+  /// Told when it is zoomed in, or back to whole.
+  final ValueChanged<bool>? onZoom;
 
   final ImageProvider image;
 
@@ -1697,12 +1706,20 @@ class _PictureViewState extends State<PictureView> {
   int? _width;
   int? _height;
 
+  bool _zoomed = false;
+
+  void _onView() {
+    final zoomed = _view.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed != _zoomed) widget.onZoom?.call(_zoomed = zoomed);
+  }
+
   /// Set when its size could not be read: no picture to draw.
   bool _unreadable = false;
 
   @override
   void initState() {
     super.initState();
+    _view.addListener(_onView);
     _width = widget.width;
     _height = widget.height;
     if (_width == null) {

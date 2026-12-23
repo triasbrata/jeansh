@@ -1291,15 +1291,24 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// The history list a phone opens, where there is no ↑.
-  Future<void> _historyList(BuildContext anchor) async {
+  /// The composer's row, which the history card opens over.
+  final _composerKey = GlobalKey();
+
+  Future<void> _historyList() async {
+    final anchor = _composerKey.currentContext;
+    if (anchor == null) return;
     final all = _prompts;
     if (all.isEmpty || _attached.any((a) => a.uploading)) return;
-    // A phone has no ↓ to come back by: what was being written is listed too.
-    final draft = _draft;
+    // A phone has no ↓ to come back by: what was being written is listed too,
+    // from the box itself before anything was recalled.
+    final draft = _recall == null
+        ? (text: _text.text, attached: [..._attached])
+        : _draft;
     // A prompt's place in [all], or -1 for the draft.
     final picked = await showComposerPopup<int>(
       context,
       anchor: anchor,
+      card: true,
       builder: (ctx, close) {
         final p = TermulThemeData.of(ctx).palette;
         return Column(
@@ -1345,7 +1354,10 @@ class _AgentTabViewState extends State<AgentTabView> {
       },
     );
     if (picked == null || !mounted) return;
-    _step(picked < 0 ? null : picked, all, atEnd: true);
+    // Nothing was recalled: the draft is in the box still.
+    if (picked >= 0 || _recall != null) {
+      _step(picked < 0 ? null : picked, all, atEnd: true);
+    }
     _focus.requestFocus();
   }
 
@@ -2251,6 +2263,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                   border: Border(top: BorderSide(color: p.border)),
                 ),
                 child: ComposerRow(
+                  key: _composerKey,
                   lead: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2262,19 +2275,6 @@ class _AgentTabViewState extends State<AgentTabView> {
                         onPressed: _pickFiles,
                         icon: const Icon(Icons.add),
                       ),
-                      if (MediaQuery.sizeOf(context).width <
-                              composerSheetBelow &&
-                          _prompts.isNotEmpty)
-                        Builder(
-                          builder: (anchor) => IconButton(
-                            key: const ValueKey('history-button'),
-                            tooltip: 'Prompt history',
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 20,
-                            onPressed: () => unawaited(_historyList(anchor)),
-                            icon: const Icon(Icons.history),
-                          ),
-                        ),
                       const SizedBox(width: 4),
                     ],
                   ),
@@ -2298,6 +2298,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                   chips: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // A phone has no ↑: its history, left of the shield.
+                      if (MediaQuery.sizeOf(context).width <
+                              composerSheetBelow &&
+                          _prompts.isNotEmpty)
+                        IconButton(
+                          key: const ValueKey('history-button'),
+                          tooltip: 'Prompt history',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 20,
+                          onPressed: () => unawaited(_historyList()),
+                          icon: const Icon(Icons.history),
+                        ),
                       if (chat.permission != null) ...[
                         // Claude's mode, changed for every device: live, or for
                         // Bypass by the relay starting Claude again with

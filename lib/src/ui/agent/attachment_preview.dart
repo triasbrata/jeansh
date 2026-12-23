@@ -307,6 +307,7 @@ Future<void> showPictureGallery(
 }) {
   final wide = MediaQuery.sizeOf(context).width >= pictureDialogFrom;
   Widget gallery(BuildContext context) => _Gallery(
+    wide: wide,
     count: count,
     first: first,
     name: name,
@@ -340,6 +341,7 @@ Future<void> showPictureGallery(
 
 class _Gallery extends StatefulWidget {
   const _Gallery({
+    required this.wide,
     required this.count,
     required this.first,
     required this.name,
@@ -347,6 +349,7 @@ class _Gallery extends StatefulWidget {
     required this.changes,
   });
 
+  final bool wide;
   final int count;
   final int first;
   final String Function(int i) name;
@@ -360,9 +363,38 @@ class _Gallery extends StatefulWidget {
 class _GalleryState extends State<_Gallery> {
   late int _at = widget.first;
 
+  /// Zoomed in, a drag moves the picture; it does not turn it over.
+  bool _zoomed = false;
+
+  /// The one finger on the picture and where it went down; a second one is a
+  /// pinch, not a swipe.
+  int? _finger;
+  Offset _from = Offset.zero;
+  final _down = <int>{};
+
   void _go(int step) {
     final to = _at + step;
-    if (to >= 0 && to < widget.count) setState(() => _at = to);
+    if (to >= 0 && to < widget.count) {
+      setState(() {
+        _at = to;
+        _zoomed = false;
+      });
+    }
+  }
+
+  void _pointerDown(PointerDownEvent e) {
+    _down.add(e.pointer);
+    _finger = _down.length == 1 ? e.pointer : null;
+    _from = e.position;
+  }
+
+  void _pointerUp(PointerEvent e) {
+    _down.remove(e.pointer);
+    if (e.pointer != _finger || e is! PointerUpEvent || _zoomed) return;
+    final by = e.position - _from;
+    if (by.dx.abs() > 60 && by.dx.abs() > 2 * by.dy.abs()) {
+      _go(by.dx < 0 ? 1 : -1);
+    }
   }
 
   @override
@@ -376,6 +408,8 @@ class _GalleryState extends State<_Gallery> {
     child: Focus(
       autofocus: true,
       child: Column(
+        // The picture takes the width, whatever its own size.
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
@@ -386,16 +420,19 @@ class _GalleryState extends State<_Gallery> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              IconButton(
-                tooltip: 'Previous picture',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: _at > 0 ? () => _go(-1) : null,
-              ),
-              IconButton(
-                tooltip: 'Next picture',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: _at < widget.count - 1 ? () => _go(1) : null,
-              ),
+              // A phone swipes.
+              if (widget.wide)
+                IconButton(
+                  tooltip: 'Previous picture',
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: _at > 0 ? () => _go(-1) : null,
+                ),
+              if (widget.wide)
+                IconButton(
+                  tooltip: 'Next picture',
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: _at < widget.count - 1 ? () => _go(1) : null,
+                ),
               IconButton(
                 tooltip: 'Close',
                 icon: const Icon(Icons.close),
@@ -404,17 +441,25 @@ class _GalleryState extends State<_Gallery> {
             ],
           ),
           Expanded(
-            child: ListenableBuilder(
-              listenable: widget.changes,
-              builder: (context, _) {
-                final bytes = widget.bytes(_at);
-                return bytes == null
-                    ? const Center(child: Text('Picture not available.'))
-                    : PictureView(
-                        key: ValueKey(_at),
-                        image: MemoryImage(bytes),
-                      );
-              },
+            child: Listener(
+              key: const ValueKey('gallery-picture'),
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _pointerDown,
+              onPointerUp: _pointerUp,
+              onPointerCancel: _pointerUp,
+              child: ListenableBuilder(
+                listenable: widget.changes,
+                builder: (context, _) {
+                  final bytes = widget.bytes(_at);
+                  return bytes == null
+                      ? const Center(child: Text('Picture not available.'))
+                      : PictureView(
+                          key: ValueKey(_at),
+                          image: MemoryImage(bytes),
+                          onZoom: (zoomed) => _zoomed = zoomed,
+                        );
+                },
+              ),
             ),
           ),
         ],
