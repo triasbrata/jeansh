@@ -8521,6 +8521,41 @@ touch '${done.path}'
     },
   );
 
+  // A row left marked as a wrap and then ended by a line feed, which is what
+  // bash does with a prompt and command exactly as wide as the terminal. The
+  // bytes are printed here, so no host name, shell or typing speed decides
+  // whether it happens: a full row, a space that wraps, back up, a line feed.
+  _test(
+    'agent mode: a line feed onto a row once wrapped into leaves it a line of '
+    'its own',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeFit(tester);
+      final view = await adeTerm(tester);
+      await adePrinted(
+        tester,
+        view,
+        // The word is put together by printf, so the typed line has none.
+        r"""clear; printf '%*s \r\033M\r\nmenuword%s\n' "$COLUMNS" x qx""",
+        'menuwordqx',
+      );
+      final row = adeRow(view, 'menuwordqx');
+      // What makes this mean anything: the row above is full.
+      expect(
+        view.terminal.buffer.lines[row - 1].getText().length,
+        view.terminal.viewWidth,
+        reason: 'the row above is not full: ${_text(view)}',
+      );
+      final word = view.terminal.buffer.getWordBoundary(CellOffset(3, row))!;
+      expect(
+        view.terminal.buffer.getText(word),
+        'menuwordqx',
+        reason: 'the row is read with the one above: ${_text(view)}',
+      );
+    },
+  );
+
   // 4. Focus.
   _test(
     'agent mode: ade terminal focus: a click on the terminal types into it, '
