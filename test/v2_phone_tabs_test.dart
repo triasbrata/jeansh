@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,7 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -18,6 +20,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -25,6 +28,10 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
+
+import 'fake_file_browser.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -104,6 +111,18 @@ class _Shell implements SessionTransport, TerminalSession, ChannelCapable {
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
+
+/// A shell on a host with files: one picture, which the tab draws.
+class _Files extends _Shell implements FileBrowseCapable {
+  @override
+  FileBrowser openFileBrowser() =>
+      FakeFileBrowser()..putBinary('/srv/shot.png', _png);
+}
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQAB'
+  'h6FO1AAAAABJRU5ErkJggg==',
+);
 
 /// A watched session stopped at a permission prompt.
 const _asking = ClaudeAgent(
@@ -290,6 +309,27 @@ void main() {
     expect(_page, findsNothing);
     expect(_inBar('db box'), findsOneWidget);
     expect(find.byType(PhoneHeader), findsNothing);
+  });
+
+  testWidgets('a window of 600 or more with the tabs chosen down a side has '
+      'them there, not in a bar', (tester) async {
+    tabPosition.value = TabPosition.left;
+    addTearDown(() => tabPosition.value = TabPosition.top);
+    final rig = await _open(tester, size: const Size(650, 800));
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(_bar, findsNothing);
+    final strip = tester.getRect(find.byType(TabStrip));
+    expect((strip.left, strip.width < 325), (0, true));
+
+    // Under 600 the bar is back, and on top chosen it is there from the start.
+    tester.view.physicalSize = const Size(590, 800);
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
+    tester.view.physicalSize = const Size(650, 800);
+    tabPosition.value = TabPosition.top;
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
   });
 
   testWidgets('Open tabs filters, switches, closes a tab and makes a new one', (
@@ -588,6 +628,33 @@ void main() {
       tester.view.viewInsets = FakeViewPadding.zero;
       await _settle(tester);
     }
+  });
+
+  testWidgets('Back closes an image file tab, and one still asking to '
+      'connect, and neither from the mode screen', (tester) async {
+    final rig = await _open(tester);
+    // Never connected: the tab is the way to.
+    final waiting = rig.sessions.open(mine, transport: (_, _) => _Shell());
+    rig.sessions.openFile(waiting.id, '/srv/notes.txt');
+    await _settle(tester);
+    expect(find.text('CONNECT'), findsOneWidget);
+    // Over the mode screen back is not the tab's.
+    await _tap(tester, _named('Back to modes'));
+    await _back(tester);
+    expect(waiting.openFiles, ['/srv/notes.txt']);
+    rig.sessions.select(waiting.id, kind: TabKind.file, path: '/srv/notes.txt');
+    await _settle(tester);
+    await _back(tester);
+    expect(waiting.openFiles, isEmpty);
+
+    final session = rig.sessions.open(other, transport: (_, _) => _Files());
+    await session.connect(secrets: rig.secrets);
+    rig.sessions.openFile(session.id, '/srv/shot.png');
+    await _settle(tester);
+    expect(session.openFiles, ['/srv/shot.png']);
+    await _back(tester);
+    expect(session.openFiles, isEmpty);
+    expect(rig.sessions.activeKind, TabKind.terminal);
   });
 
   testWidgets('a duplicate from Open tabs comes to the front, and a window '
@@ -912,6 +979,55 @@ void main() {
     expect(tester.getSize(bar).height, one);
     expect(find.byTooltip('Show the keyboard'), findsOneWidget);
   });
+
+  testWidgets('a narrow desktop window is moved by its header, over a mode '
+      'screen too, and the strip below leaves the buttons no room', (
+    tester,
+  ) async {
+    final asked = <String>[];
+    const window = MethodChannel('sshbox/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(window, (call) async {
+      asked.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+    titleBar.value = (inset: 78, height: 40);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    // The band the window's buttons sit in, over the header.
+    tester.view.padding = const FakeViewPadding(top: 40);
+    final rig = await _open(tester);
+
+    double first() => tester
+        .getTopLeft(
+          find.descendant(
+            of: find.byType(TabsShell),
+            matching: find.byTooltip('Hosts'),
+          ),
+        )
+        .dx;
+    final headed = first();
+    expect(headed, lessThan(78), reason: 'the header is above the strip');
+
+    // The band, at the header's top: nothing is drawn there to take it. Far
+    // apart, or two presses are a double-click.
+    Future<void> press(double x) async {
+      asked.clear();
+      await tester.tapAt(Offset(x, 20), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await press(80);
+    expect(asked, ['drag'], reason: 'over Hosts');
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(first(), greaterThan(headed), reason: 'the strip is the top again');
+    ShellScope.showModes(tester.element(find.byType(TabsShell)));
+    await _settle(tester);
+    expect(find.byType(PhoneHeader), findsOneWidget);
+    await press(300);
+    expect(asked, ['drag'], reason: 'over a mode screen');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a narrow desktop window keeps its strip', (tester) async {
     final rig = await _open(tester);

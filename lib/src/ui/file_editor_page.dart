@@ -66,12 +66,7 @@ class FileEditorPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => isImageFile(path)
-      ? _ImageFileTab(
-          browser: browser,
-          path: path,
-          host: host,
-          onClose: onClose,
-        )
+      ? _image()
       : _TextFileTab(
           browser: browser,
           path: path,
@@ -83,6 +78,40 @@ class FileEditorPage extends StatelessWidget {
           onOpenWeb: onOpenWeb,
           onOpenHtml: onOpenHtml,
         );
+
+  Widget _image() {
+    final tab = _ImageFileTab(
+      browser: browser,
+      path: path,
+      host: host,
+      onClose: onClose,
+    );
+    // Pushed as a route, back pops it by itself.
+    final close = onClose;
+    return close == null ? tab : BackCloses(onBack: close, child: tab);
+  }
+}
+
+/// Back closes the file tab [child] is, while it shows: for a tab with no
+/// text of its own to ask about.
+class BackCloses extends StatelessWidget {
+  const BackCloses({super.key, required this.onBack, required this.child});
+
+  final VoidCallback onBack;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // A tab behind another, or behind a phone's mode screen, is left alone.
+    final shown = Visibility.of(context);
+    return PopScope(
+      canPop: !shown,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && shown) onBack();
+      },
+      child: child,
+    );
+  }
 }
 
 /// The images Flutter decodes on its own.

@@ -1,0 +1,49 @@
+# Makes the workspace WS from Home's card, through the S13 setup (#713), as
+# v2_phone_shell does it: the agent may need installing and the key trusting.
+appId: cloud.brata.terminal
+---
+- tapOn: "Create a workspace"
+# The setup sheet: the host has the agent or not, and the host key may
+# be asked on the way.
+- extendedWaitUntil:
+    visible: "(?s)Set up .*|No workspace on .*|Trust|Name your workspace"
+    timeout: 40000
+- runFlow:
+    when:
+      visible: "(?s)Set up .* for Agent mode"
+    commands:
+      - tapOn: "Set up"
+- runFlow:
+    when:
+      visible: "(?s)No workspace on .*"
+    commands:
+      - tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "(?s)Trust|Install jeansh-agent.*|Name your workspace"
+    timeout: 40000
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?s)Install jeansh-agent.*|Name your workspace"
+    timeout: 40000
+- runFlow:
+    when:
+      visible: "(?s)Install jeansh-agent.*"
+    commands:
+      - tapOn: "Install"
+- extendedWaitUntil:
+    visible: "Name your workspace"
+    timeout: 90000
+- tapOn: "(?s)Workspace name.*"
+- eraseText: 60
+- inputText: ${WS}
+- hideKeyboard
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Create your first project"
+    timeout: 20000
+- tapOn: "Create project"
+- extendedWaitUntil:
+    visible: "(?s)${WS} .*"
+    timeout: 30000

@@ -765,23 +765,28 @@ class _TabsShellState extends State<TabsShell> {
     // Never connected, as one brought back with no shell is: nothing to show
     // but the way to.
     TabKind.file when !tab.session.canBrowseFiles =>
-      _filePages[_idOf(tab)] ?? Center(
-        child: TuiButton(
-          label: tab.session.connecting ? 'Connecting…' : 'Connect',
-          logName: 'Connect',
-          onPressed: tab.session.connecting
-              ? null
-              : () => unawaited(
-                  connectInSheet(
-                    context,
-                    tab.session,
-                    secrets: widget.secrets,
-                    inTab: (url) =>
-                        widget.sessions.openWeb(tab.session.id, url),
-                  ),
-                ),
-        ),
-      ),
+      _filePages[_idOf(tab)] ??
+          BackCloses(
+            onBack: () =>
+                widget.sessions.closeFile(tab.session.id, tab.path!),
+            child: Center(
+              child: TuiButton(
+                label: tab.session.connecting ? 'Connecting…' : 'Connect',
+                logName: 'Connect',
+                onPressed: tab.session.connecting
+                    ? null
+                    : () => unawaited(
+                        connectInSheet(
+                          context,
+                          tab.session,
+                          secrets: widget.secrets,
+                          inTab: (url) =>
+                              widget.sessions.openWeb(tab.session.id, url),
+                        ),
+                      ),
+              ),
+            ),
+          ),
     TabKind.file => _filePages[_idOf(tab)] = FileEditorPage(
       key: _pageKeys.putIfAbsent(_idOf(tab), GlobalKey.new),
       browser: tab.session.fileBrowser,
@@ -1361,7 +1366,6 @@ class _TabsShellState extends State<TabsShell> {
     // A phone has no strip on top (S8): a bar under the tab showing, gone
     // while the keyboard is up so the tab keeps its rows. Hosts and the mode
     // screens have neither, their header's count being the way to the tabs.
-    final phone = !isDesktop && ShellScope.phone(context);
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     // A tab that offers Reconnect keeps the bar over the keyboard: it is on
     // it, and there is nothing to type into.
@@ -1369,7 +1373,6 @@ class _TabsShellState extends State<TabsShell> {
         activeIndex > 0 &&
         activeIndex <= tabs.length &&
         _lost(tabs[activeIndex - 1]);
-    final bar = phone && showing >= 0 && (!typing || lost);
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
@@ -1377,7 +1380,8 @@ class _TabsShellState extends State<TabsShell> {
           valueListenable: tabPosition,
           builder: (context, position, _) => LayoutBuilder(
             builder: (context, box) {
-              if (phone) {
+              if (_phoneTabs(context)) {
+                final bar = showing >= 0 && (!typing || lost);
                 return Column(
                   children: [
                     Expanded(
@@ -1450,6 +1454,14 @@ class _TabsShellState extends State<TabsShell> {
         : shell;
   }
 }
+
+/// Whether the tabs are a phone's, a bar under the tab showing: not on a
+/// desktop, nor in a window wide enough that has them down a side, as chosen.
+bool _phoneTabs(BuildContext context) =>
+    !isDesktop &&
+    ShellScope.phone(context) &&
+    (tabPosition.value == TabPosition.top ||
+        MediaQuery.sizeOf(context).width < TabPositionSetting.narrowBelow);
 
 /// Public only so a test can lay the strip out without the pages under it.
 @visibleForTesting
@@ -1841,7 +1853,7 @@ class _TabStripState extends State<TabStrip> {
   // ---- A phone (S8): the strip is the bar under the tab showing, and Open
   // tabs, a page over everything, stands in for the strip itself.
 
-  bool get _phone => !isDesktop && ShellScope.phone(context);
+  bool get _phone => _phoneTabs(context);
 
   Route<void>? _openRoute;
 
@@ -3463,7 +3475,11 @@ class _TabStripState extends State<TabStrip> {
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
     // Beside the sidebar the window's buttons are over that, not the strip.
     final beside = ShellScope.besideSidebar(context);
-    final inset = drawsInTitleBar && !beside ? titleBar.value.inset : 0.0;
+    // Under the narrow window's header, its buttons are not over the strip.
+    final headed = ShellScope.underHeader(context);
+    final inset = drawsInTitleBar && !beside && !headed
+        ? titleBar.value.inset
+        : 0.0;
     final homeName = ShellScope.inside(context) ? 'Hosts' : 'Home';
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.
     final bar = Container(
@@ -3472,7 +3488,7 @@ class _TabStripState extends State<TabStrip> {
       // (see TitleBarSpace), and leave the tabs this much less room.
       padding: EdgeInsets.only(
         left: inset,
-        right: drawsWindowButtons ? WindowButtons.width : 0,
+        right: drawsWindowButtons && !headed ? WindowButtons.width : 0,
       ),
       // On a Mac the colour and the hairline are the layer's behind, which
       // hears a press on the strip's empty space: a decoration here would

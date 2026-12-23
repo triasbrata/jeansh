@@ -833,7 +833,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final bar = chrome && keyboard == 0;
     return Column(
       children: [
-        if (chrome) _header(context) else const SizedBox.shrink(),
+        if (chrome) _titled(_header(context)) else const SizedBox.shrink(),
         // Keyed: the header and the bar come and go, both at once over a tab,
         // and the tabs between them must not be built anew for it.
         Expanded(
@@ -854,6 +854,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     removeBottom: bar,
                     child: ShellScope(
                       beside: beside,
+                      headed: chrome,
                       showGit: _showGit,
                       showFolder: _showFolder,
                       toModes: _showModes,
@@ -891,6 +892,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       ],
     );
   }
+
+  /// The header as a narrow desktop window's title bar: its empty space, and
+  /// the band over it, move the window.
+  Widget _titled(Widget header) => Stack(
+    children: [
+      if (drawsInTitleBar)
+        const Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: dragWindow,
+          ),
+        ),
+      header,
+    ],
+  );
 
   Widget _header(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
