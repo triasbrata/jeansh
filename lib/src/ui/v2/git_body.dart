@@ -56,6 +56,29 @@ class GitModeBody extends SidebarModeBody {
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
 
+  /// The hosts this mode has shown. One whose connection is down when it is
+  /// first shown is connected by the mode; a connection that failed or
+  /// dropped later is Retry's, not asked again at every build.
+  final Set<String> _shown = {};
+
+  /// Connects [host] the first time the mode shows it, as a terminal's Git
+  /// button does: after the frame, a connection tells its listeners. True
+  /// while that is to come or under way and nothing of the host is known
+  /// yet, so the mode says it is connecting and not that there is no
+  /// workspace.
+  bool _connecting(BuildContext context, HostProfile? host) {
+    if (host == null) return false;
+    final first = _shown.add(host.id);
+    if (store.connected) return false;
+    if (first) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) unawaited(store.ensureConnected(context));
+      });
+      return !store.known;
+    }
+    return store.connecting && !store.known;
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([store, sessions]),
@@ -64,6 +87,7 @@ class GitModeBody extends SidebarModeBody {
       final workspace = store.workspace;
       final project = store.project;
       final touch = ShellScope.phone(context);
+      final waiting = _connecting(context, host);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -78,7 +102,23 @@ class GitModeBody extends SidebarModeBody {
               onPressed: onAddHost,
             ),
           if (host != null) HostHeader(store: store, quiet: true, touch: touch),
-          if (host != null && workspace == null)
+          if (host != null && waiting)
+            GitHostCard.connecting(hostName: host.displayName),
+          // Never read, and not reachable: what a project's own Git says.
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              !store.known &&
+              !store.connected)
+            GitHostCard.failed(
+              hostName: host.displayName,
+              phone: touch,
+              onRetry: () => unawaited(store.ensureConnected(context)),
+            ),
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              (store.known || store.connected))
             SidebarEmpty(
               touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
