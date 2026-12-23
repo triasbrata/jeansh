@@ -33,6 +33,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -945,6 +946,96 @@ void main() {
       );
       await end(tester);
     }, variant: mac);
+    testWidgets('on a phone the agent’s page has the tabs’ bar, whose count '
+        'and + are the shell’s own', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await _settle(tester);
+      await pick(tester, '/home/me/notes.txt');
+      await pick(tester, '/home/me/dev/main.dart');
+      Finder tabs(int n) => find.bySemanticsLabel(RegExp('^Open tabs, $n'));
+      expect(tabs(2), findsOneWidget);
+
+      Future<void> agent() async {
+        tester
+            .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+            .onOpenAgent(
+              theirs,
+              AgentFocus(workspace: 'shop', project: 'api'),
+            );
+        await _settle(tester);
+        await tester.pump(const Duration(seconds: 6));
+        expect(find.byType(AgentWindowPage), findsOneWidget);
+      }
+
+      await agent();
+      final bar = find.descendant(
+        of: find.byType(AgentWindowPage),
+        matching: find.byType(PhoneTabBar),
+      );
+      expect(bar, findsOneWidget);
+      expect(tabs(2), findsOneWidget);
+      expect(find.bySemanticsLabel('Close agent screen'), findsOneWidget);
+
+      // The count lists the shell's tabs over the page. One closed there
+      // goes from the list and the count; Done keeps the page.
+      await tester.tap(tabs(2));
+      await _settle(tester);
+      expect(find.byType(PhoneOpenTabs), findsOneWidget);
+      Finder row(String name) => find.descendant(
+        of: find.byType(PhoneOpenTabs),
+        matching: find.text(name),
+      );
+      expect(row('main.dart'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PhoneOpenTabs),
+          matching: find.byTooltip('Close main.dart'),
+        ),
+      );
+      await _settle(tester);
+      expect(row('main.dart'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Done'));
+      await _settle(tester);
+      expect(find.byType(PhoneOpenTabs), findsNothing);
+      expect(find.byType(AgentWindowPage), findsOneWidget);
+      expect(tabs(1), findsOneWidget);
+
+      // A tab picked there leaves the agent for it.
+      await tester.tap(tabs(1));
+      await _settle(tester);
+      await tester.tap(row('notes.txt'));
+      await _settle(tester);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+
+      // + leaves it for Hosts, as the shell's does.
+      await agent();
+      await tester.tap(
+        find.descendant(of: bar, matching: find.bySemanticsLabel('New tab')),
+      );
+      await _settle(tester);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      expect(find.byType(FileEditorPage), findsNothing);
+      expect(_sessions(tester).activeId, isNull);
+      expect(open(tester), ['/home/me/notes.txt']);
+
+      // ‹ goes to the modes.
+      await agent();
+      await tester.tap(
+        find.descendant(
+          of: bar,
+          matching: find.bySemanticsLabel('Back to modes'),
+        ),
+      );
+      await _settle(tester);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      expect(_files, findsOneWidget);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets("on a phone, back over a file closes it and uncovers its "
         'screen; one behind a screen is left alone', (tester) async {
       await _start(tester, _FilesShell());

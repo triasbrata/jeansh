@@ -28,6 +28,7 @@ import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 
 import 'fake_agent_host.dart';
 
@@ -94,10 +95,14 @@ class _Harness {
   final recent = AgentRecent('box-test');
   final reveals = <String?>[];
 
-  Widget app({PickFolder? pick}) => MaterialApp(
+  Widget app({
+    PickFolder? pick,
+    Widget? Function(PhoneTab pill)? phoneBar,
+  }) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
+      phoneBar: phoneBar,
       onClose: () => closed.add(1),
       onReconnect: reconnect,
       recent: recent,
@@ -608,15 +613,19 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('on a phone the search is an icon with a tooltip and the chip '
-      'is gone', (tester) async {
+  testWidgets('on a phone the header has no search or chip: the search is '
+      'under More', (tester) async {
     final h = _Harness();
     _size(tester, const Size(400, 800));
     await tester.pumpWidget(h.app());
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('agent-search')), findsNothing);
-    expect(find.byTooltip('Search agents and conversations'), findsOneWidget);
     expect(find.byKey(const ValueKey('agent-status-chip')), findsNothing);
+    expect(find.byKey(const ValueKey('agent-details-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Search…'), findsOneWidget);
+    expect(find.text('Wake sleeping agents…'), findsOneWidget);
     await _end(tester);
   });
 
@@ -1248,9 +1257,8 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('a phone keeps the drawer and the tabs row whatever the choice', (
-    tester,
-  ) async {
+  testWidgets('a phone keeps the drawer, with no tabs row, whatever the '
+      'choice', (tester) async {
     tabPosition.value = TabPosition.left;
     final h = _Harness();
     _size(tester, const Size(400, 800));
@@ -1259,10 +1267,37 @@ void main() {
     expect(agentLayout.place, AgentTabsPlace.side);
     expect(find.text('AGENTS'), findsNothing);
     expect(find.text('WORKSPACES · on the server'), findsNothing);
-    expect(_tab('svc-auth-backend'), findsOneWidget);
-    await tester.tap(find.byTooltip('Workspaces'));
+    expect(find.byKey(const ValueKey('agent-new')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Workspaces'));
     await tester.pumpAndSettle();
     expect(find.text('WORKSPACES · on the server'), findsOneWidget);
+    await _end(tester);
+  });
+
+  testWidgets('a phone’s tab bar is under the agent, and gone while the '
+      'keyboard is up', (tester) async {
+    final h = _Harness();
+    _size(tester, const Size(400, 800));
+    final pills = <String>[];
+    await tester.pumpWidget(
+      h.app(
+        phoneBar: (pill) {
+          pills.add(pill.title);
+          return const Material(
+            key: ValueKey('phone-bar'),
+            child: SizedBox(height: 50, width: double.infinity),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('phone-bar')), findsOneWidget);
+    expect(pills.last, 'backend');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('phone-bar')), findsNothing);
     await _end(tester);
   });
 
@@ -1520,14 +1555,16 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the search button opens it too, which is how a phone does', (
+    testWidgets('More’s Search… opens it too, which is how a phone does', (
       tester,
     ) async {
       final h = _Harness();
       _size(tester, const Size(400, 800));
       await tester.pumpWidget(h.app());
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Search agents and conversations'));
+      await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search…'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

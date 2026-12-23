@@ -83,6 +83,8 @@ class AgentRightPanel extends StatefulWidget {
     this.folded = false,
     this.onUnfold,
     this.room = double.infinity,
+    this.details = false,
+    this.onOpenDiff,
   });
 
   final FileBrowser browser;
@@ -139,6 +141,12 @@ class AgentRightPanel extends StatefulWidget {
   /// What the window can spare a peek that widens the panel.
   final double room;
 
+  /// A phone's Details: the sections one under another for the sheet to
+  /// scroll, and no peek. A file goes to [onOpenFull], a change to
+  /// [onOpenDiff] and a sub-agent to [onOpenSubTab].
+  final bool details;
+  final void Function(GitFile file)? onOpenDiff;
+
   @override
   State<AgentRightPanel> createState() => _AgentRightPanelState();
 }
@@ -168,6 +176,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   void _clickFile(String path) {
+    if (widget.details) return widget.onOpenFull(path, null);
     _clickTimer?.cancel();
     _clicked = (path: path, at: _pressed);
     _clickTimer = Timer(kDoubleTapTimeout, () => _clicked = null);
@@ -245,6 +254,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   void _openFile(String path, {int? line}) {
+    if (widget.details) return widget.onOpenFull(path, line);
     final change = _changedFor(path);
     final dir = _knownDir(path);
     if (dir && path.endsWith('/')) path = path.substring(0, path.length - 1);
@@ -290,6 +300,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   void _openDiff(GitFile file) {
     final path = resolveAgentPath(file.path, widget.root);
     if (file.untracked) return _openFile(path);
+    if (widget.details) return widget.onOpenDiff?.call(file);
     final id = 'diff:$path';
     final peek =
         _peeks.where((p) => p.id == id).firstOrNull ??
@@ -308,6 +319,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   }
 
   void _openSub(String id) {
+    if (widget.details) return widget.onOpenSubTab?.call([id]);
     setState(() => _subs.add(id));
     _bringBack();
   }
@@ -334,6 +346,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    if (widget.details) return _details(p);
     final state = agentLayout.panel;
     if (!widget.fullPage &&
         (widget.folded || state == AgentPanelState.minimized)) {
@@ -410,6 +423,31 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       ),
     );
   }
+
+  Widget _details(TermulPalette p) {
+    final git = widget.git;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _title('FILES'),
+        ..._fileRows(p),
+        _title('AGENTS'),
+        ..._agentRows(p),
+        if (git != null && git.isRepo) ...[
+          _gitHead(git),
+          if (git.status!.files.isEmpty)
+            _empty('Working tree clean.')
+          else
+            ..._gitRows(p, git),
+        ],
+      ],
+    );
+  }
+
+  Widget _title(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
+    child: TuiText(text, size: 11, tone: TuiTextTone.muted),
+  );
 
   // ---- rail -----------------------------------------------------------------
 
@@ -805,11 +843,11 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       _agentRow(
         key: ValueKey('peer-${s.peer.name}'),
         name: s.peer.name,
-        kind: 'session',
+        kind: widget.details && s.agent != null ? '· session ›' : 'session',
         status: s.status,
         tone: s.needsYou ? TuiTextTone.yellow : TuiTextTone.muted,
         line: s.peer.lastPreview,
-        link: s.agent != null,
+        link: !widget.details && s.agent != null,
         onTap: s.agent == null || widget.onOpenAgent == null
             ? null
             : () => widget.onOpenAgent!(s.agent!),
@@ -899,97 +937,101 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   Widget _gitSection(TermulPalette p, AgentGit git) {
     final collapsed = agentLayout.gitCollapsed;
-    final s = git.status!;
-    final edited = {for (final c in widget.changed) c.path};
-    bool mine(String path) =>
-        edited.contains(resolveAgentPath(path, widget.root));
-    final sync = [
-      if (s.ahead > 0) '↑${s.ahead}',
-      if (s.behind > 0) '↓${s.behind}',
-    ].join(' ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHead(
-          p,
-          'GIT CHANGES',
-          collapsed,
-          (v) => agentLayout.setGitCollapsed(v),
-          key: const ValueKey('section-git'),
-          detail: '${s.branch}${sync.isEmpty ? '' : '  $sync'}',
-          actions: [
-            if (widget.onOpenInGit case final open?)
-              IconButton(
-                key: const ValueKey('git-open'),
-                tooltip: 'Open in Git',
-                visualDensity: VisualDensity.compact,
-                iconSize: 15,
-                icon: const Icon(Icons.open_in_new),
-                onPressed: () => open(null),
-              ),
-            IconButton(
-              key: const ValueKey('git-refresh'),
-              tooltip: 'Refresh',
-              visualDensity: VisualDensity.compact,
-              iconSize: 15,
-              icon: git.loading
-                  ? const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 1.5),
-                    )
-                  : const Icon(Icons.refresh),
-              onPressed: git.refresh,
-            ),
-          ],
-        ),
+        _gitHead(git),
         if (!collapsed)
           Expanded(
-            child: s.files.isEmpty
+            child: git.status!.files.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.all(12),
                     child: _empty('Working tree clean.'),
                   )
-                : ListView(
-                    children: [
-                      for (final f in s.files) ...[
-                        if (f.isDir)
-                          ..._folderRows(p, git, f)
-                        else if (f.isSubmodule)
-                          _row(
-                            key: ValueKey('git-${f.path}'),
-                            name: f.name,
-                            dir: _dir(f.path),
-                            lead: f.mark,
-                            onTap: null,
-                            trailing: const TuiText(
-                              'submodule',
-                              size: 10,
-                              tone: TuiTextTone.muted,
-                            ),
-                          )
-                        else
-                          _row(
-                            key: ValueKey('git-${f.path}'),
-                            name: f.name,
-                            dir: _dir(f.path),
-                            lead: f.mark,
-                            mine: mine(f.path),
-                            onTap: () => _openDiff(f),
-                            trailing: f.untracked
-                                ? const TuiText(
-                                    'new',
-                                    size: 10,
-                                    tone: TuiTextTone.cyan,
-                                  )
-                                : _counts(f.added, f.removed),
-                          ),
-                      ],
-                    ],
-                  ),
+                : ListView(children: _gitRows(p, git)),
           ),
       ],
     );
+  }
+
+  Widget _gitHead(AgentGit git) {
+    final p = TermulThemeData.of(context).palette;
+    final collapsed = !widget.details && agentLayout.gitCollapsed;
+    final s = git.status!;
+    final sync = [
+      if (s.ahead > 0) '↑${s.ahead}',
+      if (s.behind > 0) '↓${s.behind}',
+    ].join(' ');
+    return _sectionHead(
+      p,
+      'GIT CHANGES',
+      collapsed,
+      (v) => agentLayout.setGitCollapsed(v),
+      key: const ValueKey('section-git'),
+      detail: '${s.branch}${sync.isEmpty ? '' : '  $sync'}',
+      actions: [
+        if (widget.onOpenInGit case final open?)
+          IconButton(
+            key: const ValueKey('git-open'),
+            tooltip: 'Open in Git',
+            visualDensity: VisualDensity.compact,
+            iconSize: 15,
+            icon: const Icon(Icons.open_in_new),
+            onPressed: () => open(null),
+          ),
+        IconButton(
+          key: const ValueKey('git-refresh'),
+          tooltip: 'Refresh',
+          visualDensity: VisualDensity.compact,
+          iconSize: 15,
+          icon: git.loading
+              ? const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                )
+              : const Icon(Icons.refresh),
+          onPressed: git.refresh,
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _gitRows(TermulPalette p, AgentGit git) {
+    final edited = {for (final c in widget.changed) c.path};
+    bool mine(String path) =>
+        edited.contains(resolveAgentPath(path, widget.root));
+    return [
+      for (final f in git.status!.files) ...[
+        if (f.isDir)
+          ..._folderRows(p, git, f)
+        else if (f.isSubmodule)
+          _row(
+            key: ValueKey('git-${f.path}'),
+            name: f.name,
+            dir: _dir(f.path),
+            lead: f.mark,
+            onTap: null,
+            trailing: const TuiText(
+              'submodule',
+              size: 10,
+              tone: TuiTextTone.muted,
+            ),
+          )
+        else
+          _row(
+            key: ValueKey('git-${f.path}'),
+            name: f.name,
+            dir: _dir(f.path),
+            lead: f.mark,
+            mine: mine(f.path),
+            onTap: () => _openDiff(f),
+            trailing: f.untracked
+                ? const TuiText('new', size: 10, tone: TuiTextTone.cyan)
+                : _counts(f.added, f.removed),
+          ),
+      ],
+    ];
   }
 
   /// The folders of the Git list that are open: their files are read on the

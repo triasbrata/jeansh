@@ -11,6 +11,7 @@ import '../models/host_profile.dart';
 import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import 'agent/agent_shell.dart';
+import 'v2/phone_tabs.dart';
 import 'connect_sheet.dart';
 import 'tui.dart';
 
@@ -42,6 +43,7 @@ class AgentWindowPage extends StatefulWidget {
     this.transport,
     this.onOpenTerminal,
     this.onOpenGit,
+    this.phoneBar,
     this.focus,
     @visibleForTesting this.connect,
     @visibleForTesting this.ensure,
@@ -65,6 +67,9 @@ class AgentWindowPage extends StatefulWidget {
   /// "Open in Git": Git mode on a project of this host.
   final void Function(String workspaceId, String projectId, String? file)?
   onOpenGit;
+
+  /// The shell's tab bar under the screen on a phone, [pill] on it.
+  final Widget? Function(PhoneTab pill)? phoneBar;
 
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;
@@ -187,6 +192,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
             onOpenGit: widget.onOpenGit,
+            phoneBar: widget.phoneBar,
             focus: widget.focus,
             onReconnect: () => connectInSheet(
               context,
@@ -197,7 +203,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
           );
       return view;
     }
-    return switch (_phase) {
+    final notice = switch (_phase) {
       _Phase.declined => _Notice(
         title: 'Agent mode needs jeansh-agent',
         text: widget.host.id == localHostId
@@ -229,6 +235,27 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
         closeLabel: 'Cancel',
       ),
     };
+    // On a phone the tabs' bar is under every state of the page.
+    final bar = agentPhone(context)
+        ? widget.phoneBar?.call(agentPill(widget.host.displayName, _close))
+        : null;
+    if (bar == null) return notice;
+    final p = TermulThemeData.of(context).palette;
+    return Material(
+      color: p.bg,
+      child: Column(
+        children: [
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: notice,
+            ),
+          ),
+          bar,
+        ],
+      ),
+    );
   }
 
   Future<void> _retry() async {

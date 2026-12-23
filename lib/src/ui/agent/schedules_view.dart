@@ -50,9 +50,16 @@ String runTime(DateTime at, DateTime now) {
 }
 
 class SchedulesView extends StatefulWidget {
-  const SchedulesView({super.key, required this.schedules});
+  const SchedulesView({
+    super.key,
+    required this.schedules,
+    this.embedded = false,
+  });
 
   final DockSchedules schedules;
+
+  /// Inside a scroll of someone else's, as in a phone's Details.
+  final bool embedded;
 
   @override
   State<SchedulesView> createState() => _SchedulesViewState();
@@ -83,6 +90,8 @@ class _SchedulesViewState extends State<SchedulesView> {
     final now = DateTime.now();
     return ListView(
       key: const ValueKey('schedules-view'),
+      shrinkWrap: widget.embedded,
+      physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
         for (final job in all.jobs)

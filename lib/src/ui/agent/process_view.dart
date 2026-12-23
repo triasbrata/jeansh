@@ -6,6 +6,7 @@ import '../../agent/agent_background.dart';
 import '../../agent/agent_processes.dart';
 import '../settings_page.dart' show terminalSettings;
 import '../tui.dart';
+import 'sub_agent_view.dart' show shortSpan;
 
 /// The selected agent's processes, as the terminal dock shows them.
 class DockProcesses {
@@ -41,6 +42,49 @@ Color processDot(TermulPalette p, BgStatus status) => switch (status) {
   BgStatus.failed => p.red,
   _ => p.muted,
 };
+
+/// `running · 41s`, ticking while it runs, with [after] behind it.
+class ProcessOutcome extends StatefulWidget {
+  const ProcessOutcome(this.process, {super.key, this.after = ''});
+  final AgentProcess process;
+  final String after;
+
+  @override
+  State<ProcessOutcome> createState() => _ProcessOutcomeState();
+}
+
+class _ProcessOutcomeState extends State<ProcessOutcome> {
+  Timer? _tick;
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final process = widget.process;
+    if (process.running) {
+      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _tick?.cancel();
+      _tick = null;
+    }
+    return TuiText(
+      '${process.outcome(DateTime.now(), shortSpan)}${widget.after}',
+      key: const ValueKey('process-outcome'),
+      size: 11,
+      tone: process.status == BgStatus.failed
+          ? TuiTextTone.red
+          : TuiTextTone.muted,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
 
 /// A process's output, read only: no cursor, nothing to type into.
 class ProcessOutput extends StatefulWidget {

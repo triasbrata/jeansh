@@ -49,6 +49,7 @@ import 'ui/tabs_shell.dart';
 import 'git/git_diff.dart';
 import 'ui/v2/followed_shell.dart';
 import 'ui/v2/home_store.dart';
+import 'ui/v2/phone_tabs.dart';
 import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
@@ -1183,8 +1184,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// The Agent mode page of [host], on [from]'s sessions.
-  Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
-      AgentWindowPage(
+  Widget _agentPage(
+    AppWindow from,
+    HostProfile host,
+    VoidCallback onClose, {
+    Widget? Function(PhoneTab pill)? phoneBar,
+  }) => AgentWindowPage(
         host: host,
         sessions: from.sessions,
         secrets: _secrets,
@@ -1194,6 +1199,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             unawaited(_openGitOf(from, host, workspace, project, file)),
         focus: _focusOf(host.id),
         onClose: onClose,
+        phoneBar: phoneBar,
       );
 
   Future<void> _openAgentWindow(
@@ -1216,12 +1222,33 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
     final context = from.navigator.currentContext;
     if (context == null || !context.mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (page) =>
-            _agentPage(from, host, () => Navigator.of(page).maybePop()),
+    late final _OverTabsRoute route;
+    // Closes this page, whatever is over it.
+    void leave() {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    }
+
+    route = _OverTabsRoute(
+      builder: (page) => _agentPage(
+        from,
+        host,
+        () => Navigator.of(page).maybePop(),
+        // On a phone, the tabs' own bar under the screen.
+        phoneBar: (pill) {
+          final sidebar = _sidebarOf(from);
+          return sidebar.tabs.phoneBar(
+            pill,
+            leave: leave,
+            onBack: () {
+              leave();
+              sidebar.shell.showModes();
+            },
+            see: route.seeThrough,
+          );
+        },
       ),
     );
+    await Navigator.of(context).push<void>(route);
   }
 
   /// Resume session… on this machine's own shell or a WSL distro's: the tmux
@@ -1879,4 +1906,17 @@ LocalShell? localShellFor(
         ? RefusedTransport(refused)
         : LocalTransport(wslDistro: distro, tmux: binary),
   );
+}
+
+/// A page over the tabs that can let them be laid out under it, which Open
+/// tabs opened over it needs: they follow their own changes only then.
+class _OverTabsRoute extends MaterialPageRoute<void> {
+  _OverTabsRoute({required super.builder});
+
+  void seeThrough(bool see) {
+    // The barrier under the page is what hides the routes below.
+    if (isActive && overlayEntries.isNotEmpty) {
+      overlayEntries.first.opaque = !see;
+    }
+  }
 }

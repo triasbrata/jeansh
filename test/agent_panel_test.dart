@@ -16,6 +16,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
+import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -811,29 +812,6 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('on a phone the editor is a page of its own and back returns', (
-      tester,
-    ) async {
-      final h = _Harness();
-      h.files.files['/srv/svc/a.go'] = 'a';
-      await _pump(tester, h, size: const Size(400, 800));
-      h.wire.edit('t1', 'a.go', 'x', 'y');
-      await _frames(tester);
-      // No panel beside the conversation: the header's Files opens it.
-      expect(_k('agent-panel'), findsNothing);
-      await tester.tap(find.byTooltip('Files'));
-      await tester.pumpAndSettle();
-      await tester.tap(_k('file-row-/srv/svc/a.go'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Open full'));
-      await tester.pumpAndSettle();
-      expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
-      expect(_k('file-tab-/srv/svc/a.go'), findsNothing);
-      await tester.tap(find.text('close editor'));
-      await tester.pumpAndSettle();
-      expect(find.text('EDITOR /srv/svc/a.go'), findsNothing);
-      await _end(tester);
-    });
   });
 
   group('a narrow window', () {
@@ -1800,6 +1778,172 @@ void main() {
       await tester.tap(find.text('CANCEL'));
       await _frames(tester);
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+  });
+
+  group('a phone (D10p)', () {
+    const phone = Size(400, 800);
+
+    Future<void> details(WidgetTester tester) async {
+      await tester.tap(_k('agent-details-button'));
+      await _frames(tester, 12);
+      expect(_k('agent-details'), findsOneWidget);
+    }
+
+    /// Scrolls the sheet to [finder] and taps it.
+    Future<void> pick(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await _frames(tester, 12);
+      await tester.tap(finder);
+      await _frames(tester, 8);
+    }
+
+    String status(WidgetTester tester) =>
+        tester.widget<TuiText>(_k('agent-phone-status')).data;
+
+    testWidgets('has the name, a status line and Details over the '
+        'conversation, and no panel, dock or tab strip', (tester) async {
+      final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h, size: phone);
+      expect(status(tester), 'Idle · svc');
+      expect(_k('agent-details-button'), findsOneWidget);
+      expect(_k('agent-panel'), findsNothing);
+      expect(_k('agent-panel-rail'), findsNothing);
+      expect(_k('terminal-dock-blur-svc'), findsNothing);
+      expect(_k('agent-new'), findsNothing);
+
+      // The project's terminal is one item away, and leaves again.
+      await tester.tap(_k('agent-header-more'));
+      await _frames(tester, 12);
+      await tester.tap(find.text('Project terminal'));
+      await _frames(tester, 10);
+      expect(_k('terminal-dock-blur-svc'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Show conversation'));
+      await _frames(tester);
+      expect(_k('terminal-dock-blur-svc'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('Details lists files, sub-agents and changes; a file opens as '
+        'the editor’s page, a change as its diff and a sub-agent as a screen '
+        'with no composer', (tester) async {
+      final asked = <String>[];
+      final h = _Harness()
+        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
+        ..diffText = 'diff --git a/src/a.go b/src/a.go\n'
+            '--- a/src/a.go\n+++ b/src/a.go\n@@ -1 +1 @@\n-x\n+y\n'
+        ..onOpenGit = (workspace, project, file) =>
+            asked.add('$workspace $project $file');
+      h.host.states['blur/svc-main'] = 'running';
+      h.files.files['/srv/svc/b.go'] = 'b';
+      await _pump(tester, h, size: phone);
+      h.wire
+        ..edit('e1', '/srv/svc/b.go', 'x', 'y')
+        ..subAgent('a1', 'Explore', 'Looking around');
+      await _frames(tester);
+
+      await details(tester);
+      for (final title in ['FILES', 'AGENTS', 'GIT CHANGES']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      // Nothing runs behind and nothing is scheduled: neither is listed.
+      expect(find.text('BACKGROUND'), findsNothing);
+      expect(find.text('SCHEDULES'), findsNothing);
+      expect(find.byTooltip('Stage'), findsNothing);
+      expect(find.text('COMMIT'), findsNothing);
+
+      await pick(tester, _k('file-row-/srv/svc/b.go'));
+      await _frames(tester, 12);
+      expect(find.text('EDITOR /srv/svc/b.go'), findsOneWidget);
+      await tester.tap(find.text('close editor'));
+      await _frames(tester, 12);
+      expect(_k('agent-details'), findsOneWidget);
+
+      await pick(tester, _k('git-src/a.go'));
+      await _frames(tester, 12);
+      expect(find.byType(GitDiffPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _frames(tester, 12);
+
+      await pick(tester, _k('sub-a1'));
+      await _frames(tester, 12);
+      expect(find.text('main › Explore'), findsOneWidget);
+      expect(find.textContaining('Looking around'), findsWidgets);
+      expect(find.byType(TextField).hitTestable(), findsNothing);
+      await tester.tap(find.byTooltip('Back'));
+      await _frames(tester, 12);
+
+      // Open in Git leaves the sheet for Git mode.
+      await pick(tester, _k('git-open'));
+      await _frames(tester, 12);
+      expect(asked, ['blur svc null']);
+      expect(_k('agent-details'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a process opens full screen, read only, and Stop process '
+        'ends it as stopped by you', (tester) async {
+      final h = _Harness()..taskOutput = 'ready on :3000\n';
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h, size: phone);
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      await _frames(tester);
+      await details(tester);
+      expect(find.text('BACKGROUND'), findsOneWidget);
+      await pick(tester, _k('details-process-bg1'));
+      expect(_k('agent-details').hitTestable(), findsNothing);
+      expect(find.textContaining('ready on :3000'), findsOneWidget);
+      String outcome() =>
+          tester.widget<TuiText>(_k('process-outcome').last).data;
+      expect(outcome(), allOf(startsWith('running'), endsWith(' · main')));
+      await tester.tap(_k('process-stop'));
+      await _frames(tester);
+      expect(h.wire.written.join(), contains('"task_id":"bg1"'));
+      h.wire.updated('bg1', 'killed');
+      await _frames(tester);
+      expect(outcome(), startsWith('stopped by you'));
+      expect(_k('process-stop'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('schedules are in Details, cancelled by asking the agent', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h, size: phone);
+      h.wire.ev({
+        'relay': 'schedules',
+        'jobs': [
+          {
+            'id': 's1',
+            'kind': 'cron',
+            'recurring': true,
+            'human': 'Every 15 minutes',
+            'prompt': 'check the deploy',
+            'next': DateTime.now()
+                .add(const Duration(minutes: 3, seconds: 30))
+                .millisecondsSinceEpoch,
+            'state': 'active',
+            'runs': <Map<String, dynamic>>[],
+          },
+        ],
+        'past': <Map<String, dynamic>>[],
+      });
+      await _frames(tester);
+      expect(status(tester), 'Idle · 1 schedule · next in 4 min · svc');
+      await details(tester);
+      expect(find.text('SCHEDULES'), findsOneWidget);
+      expect(find.text('RUN HISTORY'), findsOneWidget);
+      expect(
+        find.textContaining('every 15 minutes · next in 4 min'),
+        findsOneWidget,
+      );
+      await pick(tester, _k('schedule-cancel-s1'));
+      expect(find.text('Cancelling…'), findsOneWidget);
+      expect(h.wire.written.join(), contains('CronDelete'));
       await _end(tester);
     });
   });
