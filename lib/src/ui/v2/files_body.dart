@@ -11,6 +11,7 @@ import '../terminal_link.dart';
 import 'files_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'no_workspace.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 
@@ -99,13 +100,11 @@ class FilesModeBody extends SidebarModeBody {
         children: [
           const SizedBox(height: 8),
           if (noHosts())
-            SidebarEmpty(
-              touch: touch,
-              title: 'No workspace yet',
-              detail: 'Add a host, then create a workspace on it.',
-              action: 'Add host',
-              onPressed: onAddHost,
-            ),
+            touch
+                ? Expanded(
+                    child: NoWorkspace(store: store, onAddHost: onAddHost),
+                  )
+                : NoWorkspace(store: store, onAddHost: onAddHost),
           if (host != null)
             HostHeader(
               store: store,
@@ -113,13 +112,9 @@ class FilesModeBody extends SidebarModeBody {
               touch: touch,
             ),
           if (host != null && files == null)
-            SidebarEmpty(
-              touch: touch,
-              detail: 'A workspace holds projects, agents and terminals.',
-              action: 'Create a workspace',
-              onPressed: () =>
-                  unawaited(store.newWorkspace(context, onlyIfNone: true)),
-            ),
+            touch
+                ? Expanded(child: NoWorkspace(store: store))
+                : NoWorkspace(store: store),
           if (files != null) ...[
             const SizedBox(height: 8),
             Expanded(
