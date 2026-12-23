@@ -889,17 +889,6 @@ void main() {
   group('on a phone', () {
     const screen = Size(390, 844);
 
-    testWidgets('the path opens what acts on the folder, in a sheet', (
-      tester,
-    ) async {
-      final fixture = await _pump(tester, phone: screen);
-
-      await _tap(tester, find.byKey(const ValueKey('files-path')));
-      await _tap(tester, option('Search file contents…'));
-
-      expect(fixture.controller.mode, FilesSearchMode.content);
-    });
-
     testWidgets('the header types the row last touched, else the folder', (
       tester,
     ) async {
@@ -916,6 +905,17 @@ void main() {
         tester.getSize(finder).height;
 
     Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
+
+    testWidgets('the path opens what acts on the folder, in a sheet', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await _tap(tester, find.byKey(const ValueKey('files-path')));
+      await _tap(tester, option('Search file contents…'));
+
+      expect(fixture.controller.mode, FilesSearchMode.content);
+    });
 
     testWidgets('rows and buttons are sized for a finger', (tester) async {
       await _pump(tester, phone: screen);
