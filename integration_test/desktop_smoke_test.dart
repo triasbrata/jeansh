@@ -8614,9 +8614,13 @@ touch '${done.path}'
         'Reconnect on the tab, its connection let go',
       );
       await tester.tap(_label('Reconnect').last);
+      await tester.pump(const Duration(milliseconds: 300));
       await _until(
         tester,
-        () => _label('Reconnect').evaluate().isEmpty,
+        () =>
+            _label('Reconnect').evaluate().isEmpty &&
+            _label('Connecting…').evaluate().isEmpty &&
+            _label('Not connected').evaluate().isEmpty,
         'the tab connected again',
         timeout: const Duration(seconds: 40),
       );
