@@ -2746,6 +2746,9 @@ class _TabStripState extends State<TabStrip> {
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }
+    // A narrow window's mode screen is over the tabs: no pane under it is
+    // moved unseen, and the chord goes on to what is on screen.
+    if (!Visibility.of(context)) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
     final direction = paneChord(
       event.logicalKey,
