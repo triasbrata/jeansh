@@ -7853,25 +7853,13 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      final window = await _window();
-      final rect = await _windowRect();
-      Future<void> resizeTo(double width) async {
-        await _xdo([
-          'windowsize',
-          '--sync',
-          window,
-          '${width.round()}',
-          '${rect.height.round()}',
-        ]);
-        await tester.pump(const Duration(seconds: 1));
-      }
-
-      addTearDown(() => resizeTo(rect.width));
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
       final chip = find.byKey(const ValueKey('info-chip'));
-      await resizeTo(650);
+      // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
+      // window is given.
+      tester.view.physicalSize = const Size(650, 720);
       await _until(
         tester,
         () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
@@ -7883,9 +7871,12 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(milliseconds: 300));
       final field = tester.getRect(box);
+      debugPrint(
+        'composer at 650 px: view ${tester.view.physicalSize}, '
+        'field $field, chip ${tester.getRect(chip)}',
+      );
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
       expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
-      debugPrint('composer at 650 px: the field is ${field.width.round()} px');
     },
   );
 
