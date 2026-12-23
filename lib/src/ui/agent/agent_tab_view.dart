@@ -569,7 +569,8 @@ class _AgentTabViewState extends State<AgentTabView> {
     final chat = _chat;
     if (chat == null || !chat.working || _confirmingStop) return;
     final helpers = [
-      for (final t in chat.runningHelpers) _helperName(t.description),
+      for (final t in chat.runningHelpers)
+        _helperName(t.name.isEmpty ? t.description : t.name),
     ];
     if (helpers.isNotEmpty) {
       _confirmingStop = true;

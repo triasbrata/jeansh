@@ -55,6 +55,10 @@ class BackgroundTask {
   String description;
   String? subagentType;
 
+  /// What it was started as: [description] follows a sub-agent's progress
+  /// ("Running tests"), this does not.
+  String name = '';
+
   /// The task, a sub-agent's, that started this one.
   String? parentTaskId;
 
@@ -244,11 +248,16 @@ class BackgroundTasks {
     t.startedAt ??= _ms(ev['start_time']);
   }
 
+  static void _name(BackgroundTask t, Map<String, dynamic> ev) {
+    if (t.name.isEmpty) t.name = BackgroundTask.text(ev['description'], 300);
+  }
+
   void _started(Map<String, dynamic> ev) {
     final id = _id(ev['task_id']);
     if (id == null) return;
     final t = _task(id, ev, create: true)!;
     _fill(t, ev);
+    _name(t, ev);
     final written = ev['written_at'];
     if (written is String) t.startedAt ??= DateTime.tryParse(written);
     // A task started again under one id is running again.
@@ -333,6 +342,7 @@ class BackgroundTasks {
       named.add(id);
       final t = _task(id, item, create: true)!;
       _fill(t, item);
+      _name(t, item);
       if (!t.running && t.endedAt == null) t.status = BgStatus.running;
     }
     for (final t in _tasks.values) {

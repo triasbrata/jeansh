@@ -304,6 +304,13 @@ void main() {
       wire.ev(_task('t1', 'local_bash', 'the dev server'));
       wire.ev(_task('t2', 'local_agent', 'Review the diff'));
       wire.ev(_task('t3', 'local_agent', 'part of the turn', bg: false));
+      // What the helper is doing now is not what it is called.
+      wire.ev({
+        'type': 'system',
+        'subtype': 'task_progress',
+        'task_id': 't2',
+        'description': 'Running the tests',
+      });
       await _settle(tester);
       const question =
           'Stopping also ends 1 background helper: Review the diff. '
