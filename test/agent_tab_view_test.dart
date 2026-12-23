@@ -3169,8 +3169,8 @@ void main() {
       }),
     );
 
-    testWidgets('a sent message shows its attachments the same way: three '
-        'and +2, each opening its preview', (tester) async {
+    testWidgets('a sent message shows its pictures as tiles in its bubble, '
+        'above the words, and its files above the bubble', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       final browser = _Browser()
@@ -3200,26 +3200,76 @@ void main() {
         },
       });
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      final tile = find.byKey(const ValueKey('attach-image1'));
+      final bubble = find.byType(TuiChatBubble);
+      expect(find.descendant(of: bubble, matching: tile), findsOneWidget);
       expect(find.byKey(const ValueKey('attach-image3')), findsOneWidget);
       expect(find.byKey(const ValueKey('attach-image4')), findsNothing);
-      expect(find.text('+2 more'), findsOneWidget);
+      expect(find.text('+1 more'), findsOneWidget);
+      final words = find.descendant(
+        of: bubble,
+        matching: find.textContaining('see', findRichText: true),
+      );
+      expect(
+        tester.getTopLeft(words.last).dy,
+        greaterThan(tester.getBottomLeft(tile).dy),
+      );
+      final file = find.byKey(const ValueKey('attach-aa-notes.txt'));
+      expect(find.descendant(of: bubble, matching: file), findsNothing);
       expect(
         find.byTooltip('Remove image1'),
         findsNothing,
         reason: 'a sent message cannot be taken back',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-image2')));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 300));
 
-      // The file is in the list; its row opens the text read from the host.
-      await tester.tap(find.byKey(const ValueKey('attach-more')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byKey(const ValueKey('attach-row-image4')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('attach-row-aa-notes.txt')));
+      // Two frames: a route starts to leave on the first.
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      bool enabled(String tooltip) =>
+          tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byTooltip(tooltip),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .onPressed !=
+          null;
+      await tester.tap(find.byKey(const ValueKey('attach-image2')));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      expect(find.byType(PictureView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      expect(enabled('Previous picture'), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await settle();
+      }
+      expect(find.text('image4 · 4 of 4'), findsOneWidget);
+      expect(enabled('Next picture'), isFalse);
+      await tester.tap(find.byTooltip('Previous picture'));
+      await settle();
+      expect(find.text('image3 · 3 of 4'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await settle();
+      await tester.tap(find.byTooltip('Close'));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+
+      // The file is its own chip; it opens the text read from the host.
+      await tester.tap(file);
       await realIo(tester);
       expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
       expect(
