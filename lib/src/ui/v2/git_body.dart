@@ -13,6 +13,7 @@ import 'home_store.dart';
 import 'no_workspace.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
 
 /// Opens a diff of [host]'s repository in a tab.
 typedef OpenSidebarDiff = void Function(HostProfile host, GitDiff diff);
@@ -95,8 +96,9 @@ class GitModeBody extends SidebarModeBody {
       final project = store.project;
       final touch = ShellScope.phone(context);
       final waiting = _connecting(context, host);
-      // With no workspace, the open terminal's folder is what Git looks at.
-      final shell = host == null || workspace != null || waiting
+      // With no project, and so with no workspace either, the open terminal's
+      // folder is what Git looks at.
+      final shell = host == null || project != null || waiting
           ? null
           : followedShell(sessions, host);
       return Column(
@@ -133,17 +135,26 @@ class GitModeBody extends SidebarModeBody {
             touch
                 ? Expanded(child: NoWorkspace(store: store))
                 : NoWorkspace(store: store),
+          if (host != null && workspace != null && project == null)
+            // Over a terminal's Git it is a row, not the screen.
+            shell == null
+                ? SidebarEmpty(
+                    touch: touch,
+                    detail: 'Git shows the repository of a project.',
+                    action: 'New project',
+                    onPressed: () => unawaited(store.addProject(context)),
+                  )
+                : SidebarRow(
+                    label: 'New project',
+                    icon: Icons.add,
+                    touch: touch,
+                    logName: 'New project',
+                    onTap: () => unawaited(store.addProject(context)),
+                  ),
           if (shell != null) ...[
             const SizedBox(height: 4),
             Expanded(child: _followed(context, host!, shell)),
           ],
-          if (host != null && workspace != null && project == null)
-            SidebarEmpty(
-              touch: touch,
-              detail: 'Git shows the repository of a project.',
-              action: 'New project',
-              onPressed: () => unawaited(store.addProject(context)),
-            ),
           if (host != null && workspace != null && project != null) ...[
             const SizedBox(height: 4),
             Expanded(

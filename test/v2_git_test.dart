@@ -1994,6 +1994,33 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('is followed too where the workspace has no project, New '
+        'project kept as a row over it', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          two(host);
+          host.workspace(project: false);
+        },
+      );
+      final whole = find.text('Git shows the repository of a project.');
+      expect(whole, findsOneWidget);
+      await shell(tester, rig, 'api');
+
+      expect(whole, findsNothing);
+      expect(_in('Git · api'), findsOneWidget);
+      await _tap(tester, _row('New project'));
+      expect(find.text('NEW PROJECT'), findsWidgets);
+      await _tap(tester, _dialogButton('Cancel'));
+
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, _named('Git mode'));
+      expect(_height(tester, _row('New project')), greaterThanOrEqualTo(44));
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('in no repository says so, offering none', (tester) async {
       final rig = await _open(
         tester,
@@ -2191,6 +2218,28 @@ void main() {
       rig.holdConnect!.complete();
       await _settle(tester);
       expect(_row('api'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('follows the terminal where a workspace has no project too, '
+        'New project staying over it', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          two(host);
+          host.workspace(project: false);
+        },
+      );
+      await _tap(tester, _named('Files').first);
+      // With no terminal, the workspace says it has none.
+      expect(find.text('This workspace has no project.'), findsOneWidget);
+      expect(_row('New project'), findsNothing);
+      await shell(tester, rig, 'api');
+      expect(find.text('This workspace has no project.'), findsNothing);
+      expect(selected(tester, 'api'), isTrue);
+      expect(_row('New project'), findsOneWidget);
+      await _tap(tester, _row('New project'));
+      expect(find.byType(TuiDialog), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
 

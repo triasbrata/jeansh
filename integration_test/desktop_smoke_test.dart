@@ -7482,6 +7482,48 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: a background command is a read-only tab in the dock, with its '
+    'output, and Stop process stops it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'BG 600 watcher');
+      await adeAnswer(tester, 'started watcher');
+      Finder keyed(String start) => find.byWidgetPredicate(
+        (w) => '${w.key}'.startsWith("[<'$start"),
+      );
+      final tab = keyed('process-tab-');
+      await adeWait(tester, tab, 'the process tab');
+      expect(_textHas('Processes of main'), findsWidgets);
+      await tester.tap(tab);
+      final output = find.byKey(const ValueKey('process-output'));
+      Finder said(String words) =>
+          find.descendant(of: output, matching: _textHas(words));
+      // Read from the file Claude keeps it in, on the host.
+      await adeWait(tester, said('watcher line 30'), 'its output');
+      final outcome = find.byKey(const ValueKey('process-outcome'));
+      Finder stands(String words) =>
+          find.descendant(of: outcome, matching: _textHas(words));
+      expect(stands('running'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('process-stop')));
+      await adeWait(tester, stands('stopped by you'), 'stopped');
+      await adeWait(tester, said('watcher stopped'), 'its last output');
+      expect(
+        find.descendant(
+          of: keyed('outcome-'),
+          matching: _textHas('stopped by you'),
+        ),
+        findsWidgets,
+        reason: 'the call says how it ended',
+      );
+      await tester.tap(keyed('process-close-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tab, findsNothing);
+      expect(output, findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: the panel lists a sub-agent the agent started, closes with its '
     '× and comes back from the header',
     skip: adeSkip,
@@ -8067,6 +8109,100 @@ touch '${done.path}'
       );
       expect(inBody(find.textContaining('Git · followed')), findsOneWidget);
       expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
+      );
+    },
+  );
+
+  // With no workspace, the sidebar's Files follows the open terminal's folder:
+  // the tree from home, opened down to it, on a host that has no jeansh-agent.
+  _test(
+    'agent mode: the sidebar Files follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed $adeHome/work/next && '
+        'echo one > $adeHome/work/followed/followed.txt && '
+        'echo two > $adeHome/work/next/next.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder drawn(String folder) => find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == folder && w.selected,
+      );
+      // The key bar has a files button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Files'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Files').evaluate().contains(e),
+        ),
+      );
+      // Reads again until the tree shows [file]: the first read may have run
+      // before the cd had.
+      Future<void> shows(String file) => _until(
+        tester,
+        () async {
+          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        '$file in the sidebar',
+        timeout: const Duration(seconds: 70),
+      );
+
+      await shows('followed.txt');
+      await adeWait(tester, drawn('followed'), 'the folder drawn selected');
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(inBody(find.text('~')), findsOneWidget);
+
+      _run(view, 'cd $adeHome/work/next');
+      await shows('next.txt');
+      await adeWait(tester, drawn('next'), 'the next folder drawn selected');
+      expect(drawn('followed'), findsNothing);
       expect(
         await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
         isEmpty,
