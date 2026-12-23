@@ -300,9 +300,13 @@ class GitModeController extends ChangeNotifier {
     return why;
   }
 
-  /// Lists [branch]'s history, without switching to it.
-  Future<void> view(GitBranch branch) async {
-    viewing = branch.current ? null : branch.ref;
+  /// Whether no branch stands for what is checked out: [branch] is its sha.
+  bool get detached => !branches.any((b) => b.current);
+
+  /// Lists [branch]'s history, without switching to it; null for the
+  /// checkout's own.
+  Future<void> view(GitBranch? branch) async {
+    viewing = branch == null || branch.current ? null : branch.ref;
     // Not the last branch's commits under this one's name.
     log = const [];
     await refresh();

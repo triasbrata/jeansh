@@ -428,15 +428,27 @@ class _GitModeState extends State<GitMode> {
   Future<void> _pickHistory(BuildContext anchor) async {
     logTap(context, 'History branch', 'row');
     final viewed = _git.viewed;
-    final picked = await _choose<VoidCallback>(
-      anchor,
-      _branchEntries(
+    final picked = await _choose<VoidCallback>(anchor, [
+      // A detached head has no branch to stand for it, so it gets an entry
+      // of its own, as in v1, to come back to.
+      if (_git.detached) ...[
+        TuiMenuItem(
+          value: () => unawaited(_git.view(null)),
+          label: '${_git.branch} (checked out)',
+          leading: Icon(Icons.commit, size: 14, color: _p.dim),
+          shortcut: viewed == null ? '✓' : null,
+          checked: viewed == null,
+          logName: 'View branch',
+        ),
+        const TuiMenuDivider(),
+      ],
+      ..._branchEntries(
         (branch) => unawaited(_git.view(branch)),
         chosen: (branch) =>
             viewed == null ? branch.current : branch.ref == viewed.ref,
         logName: 'View branch',
       ),
-    );
+    ]);
     picked?.call();
   }
 
