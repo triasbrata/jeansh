@@ -8862,7 +8862,9 @@ touch '${done.path}'
           'the turn to end',
           timeout: const Duration(seconds: 30),
         );
-        expect(_textHas('Interrupted'), findsWidgets);
+        // Selectable, so find.text; the note follows the result that ends the
+        // turn.
+        await adeWait(tester, find.text('Interrupted'), 'the note');
         expect(_label('Allow and retry'), findsNothing);
       }
 
