@@ -9394,6 +9394,17 @@ touch '${done.path}'
       await adeSend(tester, 'after esc');
       await adeAnswer(tester, 'echo: after esc');
 
+      // A message sent while the turn runs waits above the box, and Stop
+      // turns it into the next turn.
+      await hang('queue');
+      await adeSend(tester, 'queued words');
+      final queued = find.byKey(const ValueKey('queued-messages'));
+      await adeWait(tester, queued, 'the Queued bubble');
+      await adeWait(tester, stop, 'Stop with the box empty again');
+      await tester.tap(stop);
+      await adeAnswer(tester, 'echo: queued words');
+      expect(queued, findsNothing);
+
       // A sub-agent in the background ends with the turn: asked first.
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
