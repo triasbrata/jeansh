@@ -792,9 +792,8 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         dir: _dir(f.path),
         onTap: () => _clickFile(f.path),
         // What the agent changed shows its lines added and removed, from the
-        // same tool calls as v1. A phone's Details says the word until its
-        // redraw passes review.
-        trailing: switch (widget.details ? null : _changedFor(f.path)) {
+        // same tool calls as v1.
+        trailing: switch (_changedFor(f.path)) {
           final c? => _counts(c.added, c.removed),
           null => TuiText(
             f.edited ? 'edited' : 'read',

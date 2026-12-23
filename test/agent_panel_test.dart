@@ -1864,6 +1864,18 @@ void main() {
       for (final title in ['FILES', 'AGENTS', 'GIT CHANGES']) {
         expect(find.text(title), findsOneWidget);
       }
+      // What the agent changed has its counts at the right, not the word.
+      Finder inFile(String text) => find.descendant(
+        of: _k('file-row-/srv/svc/b.go'),
+        matching: find.text(text),
+      );
+      expect(inFile('edited'), findsNothing);
+      expect(inFile('+1'), findsOneWidget);
+      expect(inFile('−1'), findsOneWidget);
+      expect(
+        tester.getRect(inFile('−1')).right,
+        closeTo(tester.getRect(_k('file-row-/srv/svc/b.go')).right, 12),
+      );
       // Nothing runs behind and nothing is scheduled: neither is listed.
       expect(find.text('BACKGROUND'), findsNothing);
       expect(find.text('SCHEDULES'), findsNothing);
