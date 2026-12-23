@@ -120,7 +120,10 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*/context.*output.*"
     timeout: 20000
-- tapOn: "(?s).*/context.*output.*"
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/context.*output.*"
+    point: "8%,50%"
 - extendedWaitUntil:
     visible: "(?s).*Context Usage: 12k/200k tokens \\(6%\\) from /context.*"
     timeout: 10000
@@ -151,7 +154,10 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*/context.*output.*"
     timeout: 20000
-- tapOn: "(?s).*/context.*output.*"
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/context.*output.*"
+    point: "8%,50%"
 - extendedWaitUntil:
     visible: "(?s).*Context Usage: 12k/200k tokens \\(6%\\) from /context.*"
     timeout: 10000

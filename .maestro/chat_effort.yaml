@@ -116,7 +116,10 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*/effort max.*output.*"
     timeout: 20000
-- tapOn: "(?s).*/effort max.*output.*"
+# The node is as wide as the chat and only its left holds the toggle.
+- tapOn:
+    text: "(?s).*/effort max.*output.*"
+    point: "8%,50%"
 - extendedWaitUntil:
     visible: "(?s).*Set effort level to max.*"
     timeout: 10000
