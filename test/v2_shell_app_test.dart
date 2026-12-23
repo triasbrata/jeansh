@@ -15,6 +15,7 @@ import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
@@ -479,6 +480,56 @@ void main() {
       expect(shell.sent, contains('/srv/api '));
       expect(shell.shells, [false, true]);
       expect(terminals(tester), [false, true]);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('Follow moves a shell that is up, and opens none', (
+      tester,
+    ) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      final actions = window(tester).fileActions!;
+
+      actions.follow(theirs, '/srv/api');
+      await _settle(tester);
+      expect(shell.shells, isEmpty);
+      expect(find.textContaining('not moving'), findsNothing);
+
+      actions.openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      actions.follow(theirs, '/srv/api');
+      await _settle(tester);
+
+      // This stand-in cannot say what its shell runs: it is left where it is,
+      // and that is said.
+      expect(find.textContaining('not moving it'), findsOneWidget);
+      expect(shell.sent, isNot(contains(contains('/srv/api'))));
+      expect(shell.shells, [true]);
+      await tester.pump(const Duration(seconds: 10));
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('Save root writes the saved host, and the sessions on it', (
+      tester,
+    ) async {
+      await _start(tester, _Noting());
+      final actions = window(tester).fileActions!;
+      actions.openTerminal(theirs, '/tmp');
+      await _settle(tester);
+
+      await actions.saveRoot(theirs, '/srv/api');
+
+      expect(
+        _sessions(tester).sessions.single.host.fileRoot,
+        '/srv/api',
+      );
+      final saved = (await HostRepository(InMemorySecretStore()).load()).single;
+      expect(saved.fileRoot, '/srv/api');
+      expect(saved.label, theirs.label);
+      await expectLater(
+        actions.saveRoot(theirs.copyWith(id: 'gone'), '/srv'),
+        throwsStateError,
+      );
       await end(tester);
     }, variant: mac);
 

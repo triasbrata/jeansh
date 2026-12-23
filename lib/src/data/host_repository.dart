@@ -100,6 +100,18 @@ class HostRepository {
     return true;
   }
 
+  /// Writes the folder [hostId]'s file tree opens at, and returns the profile
+  /// as saved. The profile is read back from storage rather than taken from a
+  /// session: writing the session's copy would undo anything edited since.
+  Future<HostProfile> saveFileRoot(String hostId, String root) async {
+    final hosts = await load();
+    final index = hosts.indexWhere((host) => host.id == hostId);
+    if (index < 0) throw StateError('This host is no longer saved.');
+    hosts[index] = hosts[index].copyWith(fileRoot: root);
+    await _persist(hosts);
+    return hosts[index];
+  }
+
   Future<List<HostProfile>> delete(String hostId) async {
     final hosts = await load();
     hosts.removeWhere((host) => host.id == hostId);

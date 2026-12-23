@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import '../../telemetry/tap_log.dart';
 import '../tui.dart';
 
-/// The phone's menu: the desktop menu's own [entries], in a sheet. Answers
-/// with the value of the row tapped.
+/// The phone's menu: the desktop menu's own [entries], in a sheet, headed by
+/// [title] where they are all about one thing. Answers with the value of the
+/// row tapped.
 Future<T?> showMenuSheet<T>(
   BuildContext context,
-  List<TuiMenuEntry<T>> entries,
-) {
+  List<TuiMenuEntry<T>> entries, {
+  String? title,
+}) {
   final app = Navigator.of(context, rootNavigator: true).context;
   final p = TermulThemeData.of(context).palette;
   return showTuiSheet<T>(
@@ -19,6 +21,24 @@ Future<T?> showMenuSheet<T>(
         shrinkWrap: true,
         padding: const EdgeInsets.only(bottom: 8),
         children: [
+          if (title != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: TermulFonts.mono,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: p.text,
+                  ),
+                ),
+              ),
+            ),
           for (final entry in entries)
             switch (entry) {
               TuiMenuHeader(:final label) => Padding(
@@ -36,11 +56,15 @@ Future<T?> showMenuSheet<T>(
                 :final checked,
                 :final enabled,
                 :final logName,
+                :final shortcut,
+                :final destructive,
               ) =>
                 TuiSheetOption(
                   label: label,
                   leading: leading,
                   selected: checked ?? false,
+                  mark: shortcut ?? '▸',
+                  destructive: destructive,
                   enabled: enabled,
                   minHeight: 48,
                   onTap: () {
