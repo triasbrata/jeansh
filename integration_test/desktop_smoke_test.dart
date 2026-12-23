@@ -7523,6 +7523,44 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: a scheduled job has a tab in the dock, with its runs, and is '
+    'cancelled by asking the agent',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'CRON watch');
+      await adeAnswer(tester, 'scheduled watch');
+      final tab = find.byKey(const ValueKey('schedules-tab'));
+      await adeWait(tester, tab, 'the Schedules tab');
+      await tester.tap(tab);
+      final view = find.byKey(const ValueKey('schedules-view'));
+      Finder said(String words) =>
+          find.descendant(of: view, matching: _textHas(words));
+      await adeWait(tester, said('every minute'), 'how often it runs');
+      expect(said('next in'), findsWidgets);
+      // It runs on the minute.
+      final run = find.byKey(const ValueKey('schedule-run-0'));
+      await adeWait(tester, run, 'its first run', seconds: 90);
+      await tester.tap(run);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeWait(tester, _textHas('ran: watch'), 'the turn it ran');
+      await tester.tap(find.byKey(const ValueKey('schedule-cancel-c001')));
+      await adeWait(
+        tester,
+        _textHas('Delete the schedule c001'),
+        'the message that asks',
+      );
+      await _until(
+        tester,
+        () => tab.evaluate().isEmpty,
+        'the tab gone with its last schedule',
+        timeout: const Duration(seconds: 30),
+      );
+      expect(view, findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: the panel lists a sub-agent the agent started, closes with its '
     '× and comes back from the header',
     skip: adeSkip,

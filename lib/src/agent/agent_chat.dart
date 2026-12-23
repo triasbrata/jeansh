@@ -558,6 +558,9 @@ class AgentChat extends ChangeNotifier {
     return null;
   }
 
+  /// The transcript line [entry] came from, when it is known.
+  String? uuidOf(ChatEntry entry) => _uuids[entry];
+
   ChatEntry? entryOfUuid(String uuid) {
     for (final e in _entries) {
       if (_uuids[e] == uuid) return e;

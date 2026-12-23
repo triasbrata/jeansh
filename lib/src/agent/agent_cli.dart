@@ -66,6 +66,7 @@ class AgentInfo {
     this.asking = 0,
     this.needsReload = false,
     this.jobs = 0,
+    this.nextRun = 0,
   });
   final String ws;
   final String tab;
@@ -101,6 +102,10 @@ class AgentInfo {
   /// Commands running under the host's supervisor, which stopping the agent
   /// stops.
   final int jobs;
+
+  /// When its soonest scheduled job runs next, unix milliseconds; 0 when
+  /// there is none or the helper does not say.
+  final int nextRun;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -493,6 +498,7 @@ class AgentCli {
               sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
               needsReload: a['needs_reload'] == true,
               jobs: a['jobs'] is int ? a['jobs'] as int : 0,
+              nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',
