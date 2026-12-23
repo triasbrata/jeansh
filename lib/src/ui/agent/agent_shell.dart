@@ -1706,15 +1706,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// What runs in the background for an agent: its shells, Monitors, jeansh
   /// jobs and background sub-agents. What its conversation says, once it is
-  /// read to the end; until then what the host's listing counts.
+  /// read to the end; until then what the host's listing counts. Jobs outlive
+  /// Claude, so the host's count of them stands where it is the higher one.
   int _runningOf(String wsId, String tabId) {
     final chat = _chats['$wsId/$tabId'];
     final info = _ws.infoOf(wsId, tabId);
     if (chat == null || !chat.caughtUp) {
       return math.max(info?.bg ?? 0, info?.jobs ?? 0);
     }
-    return processesOf(chat).where((p) => p.running).length +
-        chat.runningHelpers.where((t) => !t.ownedBySubagent).length;
+    return math.max(
+      processesOf(chat).where((p) => p.running).length +
+          chat.runningHelpers.where((t) => !t.ownedBySubagent).length,
+      info?.jobs ?? 0,
+    );
   }
 
   /// The processes of [sel]'s agent, for its project's terminal dock.
