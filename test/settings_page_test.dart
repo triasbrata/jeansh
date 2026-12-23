@@ -193,6 +193,10 @@ void main() {
 
   testWidgets('Copy on select says it is for terminals and agent '
       'conversations', (tester) async {
+    // A desktop's page lists the installed fonts: not this machine's here.
+    final real = systemFonts;
+    systemFonts = () async => null;
+    addTearDown(() => systemFonts = real);
     await tester.binding.setSurfaceSize(const Size(800, 3000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
