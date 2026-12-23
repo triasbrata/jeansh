@@ -29,6 +29,7 @@ import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart' show SettingsPage, localTmux;
 import 'package:sshbox/src/ui/tab_tags.dart' show tagColor;
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:xterm2/xterm.dart';
@@ -1132,10 +1133,13 @@ Future<void> _sideColumn(WidgetTester tester, String side) async {
       reason: 'the bug icon is not at the right edge: $bug',
     );
   } else {
+    // The column's own left edge: the v2 sidebar is left of it in a wide
+    // window.
+    final column = tester.getRect(find.byType(TabStrip));
     expect(
       bug.left,
-      lessThan(60),
-      reason: 'the bug icon is not at the left edge: $bug',
+      lessThan(column.left + 60),
+      reason: 'the bug icon is not at the left edge of $column: $bug',
     );
   }
   _ok("n $side: at the column's own edge");
