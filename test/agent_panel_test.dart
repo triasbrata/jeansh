@@ -15,6 +15,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -148,8 +149,12 @@ class _Wire {
   }
 
   /// An Agent call that runs as a task, saying [line].
-  void subAgent(String id, String type, String line) {
-    call(id, 'Agent', {'subagent_type': type, 'description': 'd'}, result: null);
+  void subAgent(String id, String type, String line, {bool waits = false}) {
+    call(id, 'Agent', {
+      'subagent_type': type,
+      'description': 'd',
+      'prompt': 'Look for $type',
+    }, result: null);
     ev({
       'type': 'system',
       'subtype': 'task_started',
@@ -157,6 +162,7 @@ class _Wire {
       'tool_use_id': id,
       'task_type': 'local_agent',
       'description': 'd',
+      if (waits) 'is_backgrounded': false,
     });
     ev({
       'type': 'assistant',
@@ -1282,5 +1288,135 @@ void main() {
       expect(_k('peek-file'), findsNothing);
       await _end(tester);
     });
+
+    testWidgets('a click on a sub-agent peeks at its conversation read only, '
+        'and back returns', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+      await _frames(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(_k('sub-view'), findsOneWidget);
+      expect(inRow('sub-prompt', 'Look for Explore'), findsOneWidget);
+      expect(find.textContaining('Looking at the tests'), findsWidgets);
+      expect(find.textContaining('Read-only · 0 tools'), findsOneWidget);
+      // Nothing to type into but the agent's own composer.
+      expect(
+        find.descendant(
+          of: _k('agent-panel'),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
+      await tester.tap(_k('sub-back'));
+      await _frames(tester);
+      expect(_k('sub-view'), findsNothing);
+      expect(_k('sub-a1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('Open gives the sub-agent a tab of its own with where it is, '
+        'nested ones add a level, and it is never a sidebar agent', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      // It starts one of its own.
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'a2',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Search', 'prompt': 'deeper'},
+            },
+          ],
+        },
+      });
+      await _frames(tester);
+      // Only the agent's own are rows.
+      expect(_k('sub-a2'), findsNothing);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      await tester.tap(_k('sub-open'));
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'main'), findsOneWidget);
+      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
+      expect(
+        tester.widget<TuiText>(_k('sub-status')).data,
+        startsWith('running · 1 tool'),
+      );
+      expect(_k('sub-tab-blur/svc-main/a1'), findsOneWidget);
+      expect(h.ws.workspaces.single.allTabs, hasLength(1));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SubAgentTabView),
+          matching: _k('sub-open-a2'),
+        ),
+      );
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'Search'), findsOneWidget);
+      await tester.tap(_k('sub-crumb-0'));
+      await _frames(tester);
+      expect(inRow('sub-crumbs', 'Search'), findsNothing);
+      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
+      // The agent's crumb goes back to its conversation; the tab stays.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsNothing);
+      await tester.tap(_k('sub-tab-blur/svc-main/a1'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsOneWidget);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(
+        tester.widget<TuiText>(_k('sub-status')).data,
+        startsWith('done · 1 tool'),
+      );
+      await tester.tap(_k('sub-close'));
+      await _frames(tester);
+      expect(_k('sub-crumbs'), findsNothing);
+      expect(_k('sub-tab-blur/svc-main/a1'), findsNothing);
+      await _end(tester);
+    });
+
+    for (final (waits, words) in [
+      (false, 'main keeps running and gets no result from it.'),
+      (true, "main's turn stops too and waits for you."),
+    ]) {
+      testWidgets('Stop on a ${waits ? 'foreground' : 'background'} sub-agent '
+          'asks first, saying what becomes of the agent', (tester) async {
+        final h = _Harness();
+        await _pump(tester, h);
+        h.wire.subAgent('a1', 'Explore', 'Looking', waits: waits);
+        await _frames(tester);
+        bool asked() => h.wire.written.any((w) => w.contains('stop_task'));
+        await tester.tap(_k('sub-stop-a1'));
+        await _frames(tester, 8);
+        expect(find.text('STOP THE EXPLORE SUB-AGENT?'), findsOneWidget);
+        expect(find.text(words), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('Cancel'));
+        await _frames(tester, 8);
+        expect(asked(), isFalse);
+        await tester.tap(_k('sub-stop-a1'));
+        await _frames(tester, 8);
+        await tester.tap(find.bySemanticsLabel('Stop').last);
+        await _frames(tester);
+        expect(asked(), isTrue);
+        expect(h.wire.written.join(), contains('"task_id":"t-a1"'));
+        expect(inRow('sub-a1', 'stopping…'), findsOneWidget);
+        expect(_k('sub-stop-a1'), findsNothing);
+        h.wire.taskEnded('a1', 'stopped');
+        await _frames(tester);
+        expect(inRow('sub-a1', 'stopped'), findsOneWidget);
+        await _end(tester);
+      });
+    }
   });
 }
