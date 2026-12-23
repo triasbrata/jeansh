@@ -1115,6 +1115,17 @@ void main() {
         'follow mine /srv/api/sub',
         'type mine /srv/api/c',
       ]);
+      // Followed with no terminal open there, it says why; with one, not.
+      expect(
+        mode.follow!.missing!(),
+        'No terminal is open on my box. Open one to have it follow.',
+      );
+      final shell = rig.sessions.open(mine, transport: (_, _) => _FileShell());
+      await tester.runAsync(
+        () => shell.connect(secrets: InMemorySecretStore()),
+      );
+      expect(mode.follow!.missing!(), isNull);
+      rig.sessions.close(shell.id);
       await rig.end(tester);
     });
 

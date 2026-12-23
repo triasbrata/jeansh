@@ -656,6 +656,53 @@ void main() {
       expect(cds, ['$_auth/internal', '$_auth/internal', _auth]);
     });
 
+    testWidgets('Follow with no shell to move says so, and moves none', (
+      tester,
+    ) async {
+      final cds = <String>[];
+      String? why = 'No terminal is open.';
+      final follow = TerminalLink(
+        typePath: (_) {},
+        changeDirectory: cds.add,
+        missing: () => why,
+      );
+      addTearDown(follow.dispose);
+      final fixture = await _pump(tester);
+      fixture.follow = follow;
+      fixture.width = 500;
+      await _show(tester, fixture);
+      Future<void> gone() async {
+        await tester.pump(const Duration(seconds: 6));
+        await _frames(tester);
+        expect(find.text('No terminal is open.'), findsNothing);
+      }
+
+      // Ticked, it says at once.
+      await pathMenu(tester);
+      await _tap(tester, find.text('Follow in terminal'));
+      expect(follow.follow, isTrue);
+      expect(find.text('No terminal is open.'), findsOneWidget);
+      await gone();
+
+      await _tap(tester, _rowNamed('internal'));
+      expect(find.text('No terminal is open.'), findsOneWidget);
+      expect(cds, isEmpty);
+      await gone();
+
+      // Unticked, it says nothing.
+      await pathMenu(tester);
+      await _tap(tester, find.text('Follow in terminal'));
+      expect(find.text('No terminal is open.'), findsNothing);
+
+      // With a shell it moves it, and says nothing.
+      why = null;
+      await pathMenu(tester);
+      await _tap(tester, find.text('Follow in terminal'));
+      await _tap(tester, _rowNamed('tmp'));
+      expect(cds, ['$_auth/tmp']);
+      expect(find.text('No terminal is open.'), findsNothing);
+    });
+
     testWidgets('a folder that cannot be read takes no shell with it', (
       tester,
     ) async {
