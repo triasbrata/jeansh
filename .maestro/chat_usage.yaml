@@ -57,15 +57,16 @@ env:
 # the plan as printed.
 - tapOn: "(?s)Session:.*context 85%.*"
 - extendedWaitUntil:
-    visible: "170k of 200k"
+    visible: "(?s).*170k of 200k.*"
     timeout: 15000
 - assertVisible: "(?s).*claude-opus-5-5.*"
 - extendedWaitUntil:
-    visible: "Current session"
+    visible: "(?s).*Current session.*"
     timeout: 20000
-- assertVisible: "65%"
+# A row's percentage is its tooltip; the bar says it to a reader of the tree.
+- assertVisible: "(?s).*Progress 65 percent.*"
 - assertVisible: "(?s).*Current week \\(all models\\).*"
-- assertVisible: "28%"
+- assertVisible: "(?s).*Progress 28 percent.*"
 - assertVisible: "(?s).*resets Oct 2, 3:59pm \\(Asia/Example\\).*"
 - assertVisible: "(?s).*as of .*"
 - takeScreenshot: chat-usage-popup

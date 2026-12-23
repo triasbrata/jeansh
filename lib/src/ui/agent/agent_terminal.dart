@@ -22,6 +22,8 @@ import '../ctrl_click.dart' show LinkCandidate;
 import '../settings_page.dart' show terminalSettings;
 import '../terminal_page.dart' show openUrl;
 import '../terminal_pane_host.dart';
+import '../pane_ops.dart' show closeTmuxPane, runPaneCommand;
+import '../right_click.dart' show TabActions, disabledAction;
 import '../tmux_panes.dart' show TmuxPaneLayout;
 import '../text_size.dart' show ContentText;
 import '../tui.dart';
@@ -79,12 +81,17 @@ class AgentTerminalView extends StatefulWidget {
     this.openWeb,
     this.openPath,
     this.openCommand,
+    this.onClose,
   });
 
   /// Where tmux runs in control mode, as a normal tab's does: Jeansh draws
   /// the session's panes itself, so tmux's own status bar never shows. Null
   /// attaches plain tmux inside a pty ([open]) instead.
   final OpenCommand? openCommand;
+
+  /// Closes this terminal (the dock's own close, which asks first); what a
+  /// pane's menu calls Close tab.
+  final VoidCallback? onClose;
 
   /// This terminal is the one on screen: only that one is typed into, and
   /// only that one takes the typing from the window coming back to the front.
@@ -121,10 +128,30 @@ class AgentTerminalView extends StatefulWidget {
   final String shell;
 
   @override
-  State<AgentTerminalView> createState() => _AgentTerminalViewState();
+  State<AgentTerminalView> createState() => AgentTerminalViewState();
 }
 
-class _AgentTerminalViewState extends State<AgentTerminalView> {
+class AgentTerminalViewState extends State<AgentTerminalView> {
+  /// Splits the focused pane in two, as a tab's menu does; says so in a toast
+  /// when tmux will not. Nothing where this terminal is not tmux's own.
+  Future<void> split({required bool sideBySide}) async {
+    final tmux = _tmux;
+    if (tmux == null) return;
+    await runPaneCommand(context, () => tmux.split(sideBySide: sideBySide));
+  }
+
+  /// Closes the focused pane, asking first when something runs in it; the
+  /// last pane is the terminal, which the dock closes.
+  Future<void> closePane() async {
+    final tmux = _tmux;
+    final pane = tmux?.focused;
+    if (tmux == null || pane == null || tmux.panes.length < 2) return;
+    await closeTmuxPane(context, tmux, pane);
+  }
+
+  /// Whether this terminal has panes to split: tmux's own control mode.
+  bool get canSplit => _control;
+
   /// Whether this terminal is tmux's own control mode, panes and all, rather
   /// than a pty with plain tmux in it.
   bool get _control => widget.openCommand != null && widget.shell.isEmpty;
@@ -161,6 +188,16 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
     onChanged: () => setState(() {}),
     grabsFocus: false,
     viaTmux: () => _control,
+    tabActions: () => TabActions(
+      splitSideBySide: _control
+          ? () => unawaited(split(sideBySide: true))
+          : null,
+      splitStacked: _control ? () => unawaited(split(sideBySide: false)) : null,
+      closePane: (_tmux?.panes.length ?? 0) > 1
+          ? () => unawaited(closePane())
+          : null,
+      close: widget.onClose ?? disabledAction,
+    ),
   );
 
   /// Raw bytes to the pty, as typed; nothing while it is not open.
@@ -197,10 +234,10 @@ class _AgentTerminalViewState extends State<AgentTerminalView> {
   }
 
   @override
-  void didUpdateWidget(AgentTerminalView old) {
-    super.didUpdateWidget(old);
-    if (old.typeInto != widget.typeInto) {
-      old.typeInto?.removeListener(_typeWanted);
+  void didUpdateWidget(AgentTerminalView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.typeInto != widget.typeInto) {
+      oldWidget.typeInto?.removeListener(_typeWanted);
       widget.typeInto?.addListener(_typeWanted);
       _typeWanted();
     }
@@ -501,6 +538,9 @@ class AgentTerminalDock extends StatefulWidget {
 }
 
 class _AgentTerminalDockState extends State<AgentTerminalDock> {
+  /// Each terminal's view, to split the one on show from the bar.
+  final _views = <String, GlobalKey<AgentTerminalViewState>>{};
+
   late final AgentTerminals _terminals = widget.windows
       ? AgentTerminals.memory(
           widget.workspace.id,
@@ -685,10 +725,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     )
                   : shown.isEmpty
                   ? _emptyDock()
-                  // Not an IndexedStack: it keys its own wrappers by place,
-                  // so a view moving up the list (a lower number visited
-                  // later, or one closed) would be made again and its pty
-                  // reopened.
+                  // Not an IndexedStack: it keys its own wrappers by place, so
+                  // a view moving up the list (a lower number visited later, or
+                  // one closed) would be made again and its pty reopened.
                   : Stack(
                       fit: StackFit.expand,
                       children: [
@@ -699,6 +738,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             child: ExcludeFocus(
                               excluding: t.n != current?.n,
                               child: AgentTerminalView(
+                                key: _views.putIfAbsent(
+                                  t.session,
+                                  GlobalKey<AgentTerminalViewState>.new,
+                                ),
+                                onClose: () => unawaited(_close(t)),
                                 name: t.session,
                                 folder: widget.project.path,
                                 open: widget.open,
@@ -736,6 +780,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         ],
       ),
     );
+  }
+
+  /// Splits the terminal on show; one folded away opens first.
+  void _split({required bool sideBySide}) {
+    final current = _terminals.current;
+    final view = current == null ? null : _views[current.session]?.currentState;
+    if (view == null || !view.canSplit) return;
+    if (agentLayout.terminal == AgentTerminalSize.folded) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    unawaited(view.split(sideBySide: sideBySide));
   }
 
   Widget _header(TermulPalette p, AgentTerminalSize size, bool folded) {
@@ -833,6 +888,24 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 ),
               ),
             ),
+          if (!widget.windows && _terminals.tabs.isNotEmpty) ...[
+            IconButton(
+              key: const ValueKey('terminal-split-right'),
+              tooltip: 'Split the terminal side by side',
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              icon: const Icon(Icons.vertical_split_outlined),
+              onPressed: () => _split(sideBySide: true),
+            ),
+            IconButton(
+              key: const ValueKey('terminal-split-down'),
+              tooltip: 'Split the terminal one above the other',
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              icon: const Icon(Icons.horizontal_split_outlined),
+              onPressed: () => _split(sideBySide: false),
+            ),
+          ],
           IconButton(
             key: const ValueKey('terminal-minimize'),
             tooltip: folded

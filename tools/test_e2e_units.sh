@@ -19,3 +19,14 @@ trap 'rm -f "$tmp"' EXIT
 } >"$tmp"
 bash "$tmp"
 echo "every unit has its function"
+
+# A block defined below the E2E_ONLY branch cannot be asked for alone (e2e.yml's
+# `block`): only the helpers of a whole run may be there, and each u_<unit>.
+below=$(sed -n '/^if \[ -n "${E2E_ONLY:-}" \]; then/,$p' "$script" |
+  grep -oE '^[a-z_0-9]+\(\)' | tr -d '()' |
+  grep -vE '^(u_.*|report|report_bare|gating|gate|gate_bare|keep_chat_shots|stand_in_flow|unit_limit|run_unit)$' || true)
+if [ -n "$below" ]; then
+  echo "::error::defined below the E2E_ONLY branch, move above it:" $below
+  exit 1
+fi
+echo "no block is defined below the E2E_ONLY branch"
