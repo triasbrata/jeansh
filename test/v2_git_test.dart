@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -354,6 +355,9 @@ Future<_Rig> _open(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  // A host that has had jeansh-agent put on it, as one in use.
+  await agentConsent.load();
+  await agentConsent.record('mine', '1.2.3');
   profileStore.reset();
   await profileStore.load();
   addTearDown(profileStore.reset);

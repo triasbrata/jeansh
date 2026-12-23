@@ -123,8 +123,9 @@ class GitModeBody extends SidebarModeBody {
               touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
               action: 'Create a workspace',
-              onPressed: () =>
-                  unawaited(store.newWorkspace(context, onlyIfNone: true)),
+              onPressed: () => unawaited(
+                store.createWorkspaceFor(context, host, onlyIfNone: true),
+              ),
             ),
           if (host != null && workspace != null && project == null)
             SidebarEmpty(

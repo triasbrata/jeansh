@@ -243,7 +243,12 @@ typedef AgentSize = Future<int?> Function(Uri uri);
 const maxAgentSums = 64 * 1024;
 const maxAgentBinary = 64 * 1024 * 1024;
 
-Future<Uint8List> defaultAgentFetch(Uri uri, {required int maxBytes}) async {
+/// [defaultAgentFetch] that tells how many bytes have come so far.
+Future<Uint8List> defaultAgentFetch(
+  Uri uri, {
+  required int maxBytes,
+  void Function(int received)? onBytes,
+}) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
     ..userAgent = 'jeansh';
@@ -257,6 +262,7 @@ Future<Uint8List> defaultAgentFetch(Uri uri, {required int maxBytes}) async {
     final builder = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(const Duration(seconds: 60))) {
       builder.add(chunk);
+      onBytes?.call(builder.length);
       if (builder.length > maxBytes) {
         throw const AgentInstallException(
           'The download was larger than expected.',
@@ -286,6 +292,54 @@ Future<int?> defaultAgentSize(Uri uri) async {
   } finally {
     client.close(force: true);
   }
+}
+
+/// What an install is at, for a card that shows it.
+enum AgentStep { download, verify, install, start }
+
+/// Tells an install in progress to stop. The install checks it between its
+/// steps and a host command waits on it; what was written to the host's
+/// folder is cleaned up by [AgentInstaller.clean].
+class AgentCancel {
+  final _done = Completer<void>();
+  bool get cancelled => _done.isCompleted;
+
+  /// Completes when [cancel] is called.
+  Future<void> get whenCancelled => _done.future;
+
+  void cancel() {
+    if (!_done.isCompleted) _done.complete();
+  }
+}
+
+/// Thrown by an install that was told to stop.
+class AgentInstallCancelled implements Exception {
+  const AgentInstallCancelled();
+}
+
+/// How `ensureAgent` talks to a card of the app, instead of its own dialog:
+/// it asks the question there, and tells it where the install is.
+abstract class AgentInstallUi {
+  /// Told to stop by the user; the install ends and its temp files go.
+  AgentCancel get cancel;
+
+  /// The question before an install: true to go on. The card names where,
+  /// how big, from where and how it is checked.
+  Future<bool> ask({
+    required String hostName,
+    required AgentTarget target,
+    required int? size,
+    bool local = false,
+    String? windowsDir,
+  });
+
+  /// The install reached [step]. [done] and [total] are bytes, where the app
+  /// itself downloads; null where the host does and the app cannot see.
+  void step(AgentStep step, {int? done, int? total});
+
+  /// Setting up did not come to an end, in one sentence; nothing more is
+  /// asked of this card, and no toast is made in its place.
+  void failed(String message);
 }
 
 class AgentInstallException implements Exception {
@@ -334,27 +388,34 @@ const agentWords = {
   'no downloader',
   'download failed',
   'no sha256 tool',
+  'cleaned',
   'folder is a link',
   'target is a link',
   'ready',
 };
 
 /// The install script, run as `sh -c` on the host, reading four lines of its
-/// standard input: the mode (`fetch`, `prep` or `finish`), the url (`-` when
+/// standard input: the mode (`fetch`, `prep`, `finish` or `clean`), the url (`-` when
 /// not downloading), the expected SHA-256 and the temp name (`-` unless
 /// `finish`). Nothing from the host or the user is on its command line.
 ///
 /// `fetch` downloads to a temp file in the folder with curl or wget; `prep`
 /// names a temp file for the app to send by SFTP; `finish` takes what was
 /// sent. Both then verify the hash, and only a match is made 0700 and
-/// renamed into place. Its last line is one of [agentWords].
+/// renamed into place. `clean` removes the temp files of an install that was
+/// stopped and nothing else. Its last line is one of [agentWords].
 String agentInstallScript() {
   const script = r'''
 IFS= read -r mode
 IFS= read -r url
 IFS= read -r sum
 IFS= read -r name
-case $mode in fetch|prep|finish) ;; *) exit 1 ;; esac
+case $mode in fetch|prep|finish|clean) ;; *) exit 1 ;; esac
+if [ "$mode" = clean ]; then
+  d="$HOME/.local/share/jeansh"
+  if [ -d "$d" ] && [ ! -L "$d" ]; then rm -f "$d"/jeansh-agent.*; fi
+  echo cleaned; exit 0
+fi
 case $sum in *[!0-9a-f]*|'') exit 1 ;; esac
 [ ${#sum} -eq 64 ] || exit 1
 case $name in
@@ -439,12 +500,16 @@ class AgentInstaller {
     AgentFetch? fetch,
     AgentSize? size,
   }) : _fetch = fetch ?? defaultAgentFetch,
+       _counts = fetch == null,
        _size = size ?? defaultAgentSize;
 
   final AgentRemote remote;
   final AgentRelease release;
   final AgentFetch _fetch;
   final AgentSize _size;
+
+  /// Whether the download is the app's own, which can say how far it is.
+  final bool _counts;
 
   /// The target and the installed version, before anything is decided.
   /// Throws [AgentInstallException] for a host the agent is not built for.
@@ -470,12 +535,17 @@ class AgentInstaller {
 
   /// Puts the release's agent for [target] on the host. Throws
   /// [AgentInstallException] saying why, with nothing installed.
-  Future<void> install(AgentTarget target) async {
+  ///
+  /// With [ui], tells it each step and stops when its cancel is called, with
+  /// [AgentInstallCancelled]; what is left of a stopped one is [clean]'s.
+  Future<void> install(AgentTarget target, {AgentInstallUi? ui}) async {
+    final cancel = ui?.cancel;
+    ui?.step(AgentStep.download);
     final sums = parseSha256Sums(
       utf8.decode(
-        await _fetch(
-          release.asset(AgentRelease.sumsName),
-          maxBytes: maxAgentSums,
+        await _until(
+          _fetch(release.asset(AgentRelease.sumsName), maxBytes: maxAgentSums),
+          cancel,
         ),
         allowMalformed: true,
       ),
@@ -488,11 +558,16 @@ class AgentInstaller {
     }
     final url = release.asset(target.asset).toString();
     final answer = lastWord(
-      await remote.exec(agentInstallScript(), stdin: 'fetch\n$url\n$hash\n-\n'),
+      await _until(
+        remote.exec(agentInstallScript(), stdin: 'fetch\n$url\n$hash\n-\n'),
+        cancel,
+      ),
     );
     appLog.add('agent install: host download said ${_logged(answer)}');
     switch (answer) {
       case 'installed':
+        ui?.step(AgentStep.verify);
+        ui?.step(AgentStep.install);
         return;
       case 'checksum mismatch':
         throw const AgentInstallException(
@@ -501,7 +576,7 @@ class AgentInstaller {
       case 'folder is a link' || 'target is a link':
         throw AgentInstallException(_linkMessage(answer));
       case 'no downloader' || 'download failed':
-        await _viaSftp(target, hash);
+        await _viaSftp(target, hash, ui);
       default:
         throw const AgentInstallException(
           'The host could not install it (no details to show).',
@@ -520,19 +595,41 @@ class AgentInstaller {
 
   /// The host cannot download: the app does, checks the hash, sends it, and
   /// the host checks it again.
-  Future<void> _viaSftp(AgentTarget target, String hash) async {
-    final bytes = await _fetch(
-      release.asset(target.asset),
-      maxBytes: maxAgentBinary,
-    );
+  Future<void> _viaSftp(
+    AgentTarget target,
+    String hash, [
+    AgentInstallUi? ui,
+  ]) async {
+    final cancel = ui?.cancel;
+    final asset = release.asset(target.asset);
+    final Uint8List bytes;
+    if (ui != null && _counts) {
+      final total = await _until(_size(asset), cancel);
+      ui.step(AgentStep.download, done: 0, total: total);
+      bytes = await _until(
+        defaultAgentFetch(
+          asset,
+          maxBytes: maxAgentBinary,
+          onBytes: (n) => ui.step(AgentStep.download, done: n, total: total),
+        ),
+        cancel,
+      );
+    } else {
+      bytes = await _until(_fetch(asset, maxBytes: maxAgentBinary), cancel);
+    }
+    ui?.step(AgentStep.verify);
     if (sha256.convert(bytes).toString() != hash) {
       throw const AgentInstallException(
         'The downloaded file did not match its checksum, so it was not installed.',
       );
     }
     final prep = lastWord(
-      await remote.exec(agentInstallScript(), stdin: 'prep\n-\n$hash\n-\n'),
+      await _until(
+        remote.exec(agentInstallScript(), stdin: 'prep\n-\n$hash\n-\n'),
+        cancel,
+      ),
     );
+    ui?.step(AgentStep.install);
     if (prep == 'folder is a link' || prep == 'target is a link') {
       throw AgentInstallException(_linkMessage(prep));
     }
@@ -545,14 +642,17 @@ class AgentInstaller {
     try {
       final local = File('${dir.path}/$name');
       await local.writeAsBytes(bytes, flush: true);
-      await remote.upload(local.path, '$home/.local/share/jeansh/$name');
+      await _until(
+        remote.upload(local.path, '$home/.local/share/jeansh/$name'),
+        cancel,
+      );
     } finally {
       await dir.delete(recursive: true);
     }
     final done = lastWord(
-      await remote.exec(
-        agentInstallScript(),
-        stdin: 'finish\n-\n$hash\n$name\n',
+      await _until(
+        remote.exec(agentInstallScript(), stdin: 'finish\n-\n$hash\n$name\n'),
+        cancel,
       ),
     );
     appLog.add('agent install: sftp path said ${_logged(done)}');
@@ -565,6 +665,36 @@ class AgentInstaller {
       throw const AgentInstallException(
         'The host could not finish the install.',
       );
+    }
+  }
+
+  /// Waits for [work], or for [cancel], which ends the wait with
+  /// [AgentInstallCancelled] and leaves [work] to finish unheard.
+  static Future<T> _until<T>(Future<T> work, AgentCancel? cancel) async {
+    if (cancel == null) return work;
+    if (cancel.cancelled) {
+      unawaited(work.then<void>((_) {}, onError: (_) {}));
+      throw const AgentInstallCancelled();
+    }
+    final stopped = cancel.whenCancelled.then<T>(
+      (_) => throw const AgentInstallCancelled(),
+    );
+    unawaited(work.then<void>((_) {}, onError: (_) {}));
+    return Future.any([work, stopped]);
+  }
+
+  /// Takes the temp files of an install that was stopped off the host, and
+  /// nothing else: an agent already installed stays. Never throws.
+  Future<void> clean() async {
+    try {
+      await remote.exec(
+        agentInstallScript(),
+        stdin: 'clean\n-\n${'0' * 64}\n-\n',
+        timeout: const Duration(seconds: 20),
+      );
+      appLog.add('agent install: cleaned after a stop');
+    } catch (_) {
+      appLog.add('agent install: clean after a stop failed');
     }
   }
 

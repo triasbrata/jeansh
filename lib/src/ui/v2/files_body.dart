@@ -117,8 +117,9 @@ class FilesModeBody extends SidebarModeBody {
               touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
               action: 'Create a workspace',
-              onPressed: () =>
-                  unawaited(store.newWorkspace(context, onlyIfNone: true)),
+              onPressed: () => unawaited(
+                store.createWorkspaceFor(context, host, onlyIfNone: true),
+              ),
             ),
           if (files != null) ...[
             const SizedBox(height: 8),

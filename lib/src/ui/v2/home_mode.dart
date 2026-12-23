@@ -127,8 +127,9 @@ class HomeMode extends StatelessWidget {
           title: store.known ? 'No workspace yet' : null,
           detail: 'Create a workspace on ${host.displayName}.',
           action: 'Create a workspace',
-          onPressed: () =>
-              unawaited(store.newWorkspace(context, onlyIfNone: true)),
+          onPressed: () => unawaited(
+            store.createWorkspaceFor(context, host, onlyIfNone: true),
+          ),
         ),
       ];
     }
@@ -499,7 +500,7 @@ class HostHeader extends StatelessWidget {
     ],
     const TuiMenuDivider(),
     TuiMenuItem(
-      value: () => unawaited(store.newWorkspace(context)),
+      value: () => unawaited(store.createWorkspaceFor(context, host)),
       label: 'New workspace…',
       leading: const Icon(Icons.add, size: 14),
       logName: 'New workspace',
