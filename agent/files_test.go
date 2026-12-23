@@ -85,6 +85,9 @@ func TestFilesInAndOutOfARepo(t *testing.T) {
 }
 
 func TestWithoutImageData(t *testing.T) {
+	// Pictures are kept under the home folder: one of the test's own.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	line := []byte(`{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},{"type":"text","text":"hi"}]}}`)
 	lean, ok := withoutImageData(line)
 	if !ok {
@@ -98,6 +101,9 @@ func TestWithoutImageData(t *testing.T) {
 	src := blocks[0].(map[string]any)["source"].(map[string]any)
 	if src["data"] != "" || src["omitted"] != true || src["media_type"] != "image/png" {
 		t.Errorf("source %v", src)
+	}
+	if ref, _ := src["ref"].(string); !pictureRefRe.MatchString(ref) {
+		t.Errorf("no ref to fetch it by: %v", src)
 	}
 	if blocks[1].(map[string]any)["text"] != "hi" {
 		t.Errorf("text lost: %v", blocks[1])

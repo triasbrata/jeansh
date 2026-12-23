@@ -53,10 +53,21 @@ enum Delivery {
 /// A picture in a message: the copy of the app's own one sent from here was
 /// taken into ([path]), or the bytes a transcript holds ([bytes]).
 class ChatPicture {
-  const ChatPicture({this.path, this.bytes, this.name = '', this.number = 0});
+  const ChatPicture({
+    this.path,
+    this.bytes,
+    this.ref,
+    this.name = '',
+    this.number = 0,
+  });
 
   final String? path;
   final Uint8List? bytes;
+
+  /// The name the host keeps its bytes under, for jeansh-agent's `picture`,
+  /// where a message was too big to hold them. With none of the three, the
+  /// picture is lost.
+  final String? ref;
   final String name;
 
   /// The `[Image #N]` in the message's text that stands for it.
