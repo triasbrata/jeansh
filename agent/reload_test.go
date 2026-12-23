@@ -329,3 +329,89 @@ func TestNewerVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestRealClaudeReload: the genuine Claude Code keeps the conversation across
+// two reloads, one before the first message. Opt in with JEANSH_AGENT_REAL=1.
+func TestRealClaudeReload(t *testing.T) {
+	if os.Getenv("JEANSH_AGENT_REAL") != "1" {
+		t.Skip("set JEANSH_AGENT_REAL=1 to run against the real claude")
+	}
+	realHome, _ := os.UserHomeDir()
+	cwd, err := os.MkdirTemp("", "jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ = filepath.EvalSymlinks(cwd)
+	// The file an agent writes in the data folder names this test's binary:
+	// what the host's own agent had there is put back.
+	hooks := filepath.Join(realHome, ".local", "share", "jeansh", "claude-hooks.json")
+	was, werr := os.ReadFile(hooks)
+	t.Cleanup(func() {
+		if werr != nil {
+			os.Remove(hooks)
+		} else {
+			os.WriteFile(hooks, was, 0o600)
+		}
+		os.RemoveAll(cwd)
+		mangled := strings.NewReplacer("/", "-", ".", "-", "_", "-").Replace(cwd)
+		os.RemoveAll(filepath.Join(realHome, ".claude", "projects", mangled))
+	})
+	vars := []string{"JEANSH_AGENT_LINGER=300ms", "JEANSH_AGENT_VIA=direct", "JEANSH_AGENT_RELOAD_EVERY=500ms"}
+	for _, kv := range os.Environ() {
+		// Not the claude session the test may itself be run from.
+		if k, _, _ := strings.Cut(kv, "="); k == "CLAUDE_CONFIG_DIR" || !strings.HasPrefix(k, "CLAUDE") {
+			vars = append(vars, kv)
+		}
+	}
+	bin, err := os.MkdirTemp("", "jab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(bin) })
+	r := &rig{t: t, home: realHome, env: vars, bin: filepath.Join(bin, "jeansh-agent")}
+	r.install("1.0.0")
+	ws, tab := "real-test-"+strings.ToLower(uuidV4()[:8]), "t1"
+	t.Cleanup(func() {
+		r.run(nil, "stop", "--ws", ws, "--tab", tab)
+		os.RemoveAll(filepath.Join(agentsRootFor(realHome), ws))
+	})
+	if out, code := r.run(nil, "start", "--ws", ws, "--tab", tab, "--cwd", cwd, "--model", "haiku",
+		"--", "--setting-sources", "project"); code != 0 {
+		t.Fatalf("start: %s", out)
+	}
+	dir := filepath.Join(agentsRootFor(realHome), ws, tab)
+	reloadedTo := func(v string) {
+		t.Helper()
+		before, _ := readMeta(dir)
+		r.install(v)
+		waitFor(t, "helper "+v, 30*time.Second, func() bool {
+			m, err := readMeta(dir)
+			return err == nil && m.HelperVersion == v && m.State == "running" && m.ClaudePid != 0 && m.ClaudePid != before.ClaudePid
+		})
+		time.Sleep(3 * time.Second)
+		if m, _ := readMeta(dir); m.State != "running" || m.SessionID != before.SessionID {
+			b, _ := os.ReadFile(filepath.Join(dir, "claude.err"))
+			t.Fatalf("after %s: %s, session %s: %s", v, m.State, m.SessionID, b)
+		}
+	}
+	ask := func(label, text, want string) {
+		t.Helper()
+		a := r.attachArgs([]string{"attach", "--ws", ws, "--tab", tab, "--label", label})
+		defer a.close()
+		last := uint64(0)
+		a.mustWait("live", relayIs("live"))
+		for _, e := range a.snapshot() {
+			last = max(last, e.Seq)
+		}
+		a.user(text)
+		e, ok := a.wait(func(e env) bool { return e.typ() == "result" && e.Seq > last }, 90*time.Second)
+		t.Logf("%s: %v", label, e.Ev["result"])
+		if !ok || !strings.Contains(fmt.Sprint(e.Ev["result"]), want) {
+			t.Fatalf("no %q in the answer: %v", want, e.Ev["result"])
+		}
+	}
+	reloadedTo("1.0.1") // nothing said yet
+	ask("A", "Remember the word PINEAPPLE-42. Reply with only OK.", "OK")
+	reloadedTo("1.0.2")
+	ask("B", "Which word did I ask you to remember? Reply with only the word.", "PINEAPPLE-42")
+}
