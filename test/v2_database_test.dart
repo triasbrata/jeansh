@@ -10,6 +10,7 @@ import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/db/history/favorite_queries.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/db/sql_browse.dart' show SqlTotal;
@@ -1542,6 +1543,121 @@ void main() {
     Future<void> openAdd(WidgetTester tester) =>
         _tap(tester, find.bySemanticsLabel('Add connection'));
 
+    Finder chip(String column) => find.byKey(ValueKey('mask-$column'));
+    Finder segment(String label) =>
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+    final production = DbConnection(
+      id: 'orders',
+      kind: DbKind.postgres,
+      hostId: 'mine',
+      port: 5432,
+      name: 'orders',
+      database: 'shop',
+      safety: DbSafety.defaultsFor(DbEnvironment.production),
+    );
+
+    Future<void> openEdit(WidgetTester tester) async {
+      await _rightClick(tester, _row('orders · postgres'));
+      await _tap(tester, find.text('Edit…'));
+    }
+
+    Future<void> scrolled(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await _settle(tester);
+      await _tap(tester, finder);
+    }
+
+    testWidgets('AI access asks by default, with its masked columns, and a '
+        'column can be taken off and another added', (tester) async {
+      await _open(tester);
+      await openEdit(tester);
+      expect(find.text('AI access'), findsOneWidget);
+      expect(find.text('Masked columns'), findsOneWidget);
+      for (final column in ['password', 'token', 'secret', 'email']) {
+        expect(chip(column), findsOneWidget);
+      }
+      expect(
+        find.text('Results are sent to Anthropic with this conversation.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('ai-production-warning')), findsNothing);
+
+      await scrolled(tester, chip('token'));
+      expect(chip('token'), findsNothing);
+      Future<void> add(String name) async {
+        await scrolled(tester, segment('+ Add column'));
+        await tester.enterText(field('Column name'), name);
+        await _tap(
+          tester,
+          find.descendant(of: find.byType(TuiDialog), matching: segment('Add')),
+        );
+      }
+
+      await add(' ssn ');
+      expect(chip('ssn'), findsOneWidget);
+      // Already there, whatever its case: not twice; nothing is not a column.
+      await add('SSN');
+      await add('  ');
+      expect(chip('SSN'), findsNothing);
+      await _tap(tester, segment('Save'));
+
+      final saved = (await loadDatabases()).single;
+      expect(saved.maskedColumns, ['password', 'secret', 'email', 'ssn']);
+      expect(saved.aiAccess, DbAiAccess.ask);
+    });
+
+    testWidgets('Never hides the masked columns and is kept', (tester) async {
+      await _open(tester);
+      await openEdit(tester);
+      await scrolled(tester, segment('Never'));
+      expect(find.text('Masked columns'), findsNothing);
+      await _tap(tester, segment('Save'));
+      expect((await loadDatabases()).single.aiAccess, DbAiAccess.never);
+
+      await openEdit(tester);
+      expect(find.text('Masked columns'), findsNothing);
+      await scrolled(tester, segment('Ask'));
+      expect(find.text('Masked columns'), findsOneWidget);
+    });
+
+    testWidgets('a production connection warns that results go to Claude, '
+        'unless it is Never', (tester) async {
+      await _open(tester, databases: [production]);
+      await openEdit(tester);
+      expect(
+        find.text(
+          'Production database. If an agent may use it, query results are '
+          'sent to Claude.',
+        ),
+        findsOneWidget,
+      );
+      await scrolled(tester, segment('Never'));
+      expect(find.byKey(const ValueKey('ai-production-warning')), findsNothing);
+    });
+
+    testWidgets('on a phone the column is added from a sheet', (tester) async {
+      await _open(tester, size: const Size(390, 780), databases: [production]);
+      await tester.longPress(_row('orders · postgres'));
+      await _settle(tester);
+      await _tap(tester, find.widgetWithText(TuiSheetOption, 'Edit…'));
+      expect(
+        find.text(
+          'Production database. If you allow it, query results are sent to '
+          'Claude.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getSize(chip('email')).height, greaterThanOrEqualTo(44));
+      await scrolled(tester, segment('+ Add column'));
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.enterText(field('Column name'), 'phone');
+      await _tap(
+        tester,
+        find.descendant(of: find.byType(BottomSheet), matching: segment('Add')),
+      );
+      expect(chip('phone'), findsOneWidget);
+    });
+
     testWidgets('on a desktop it is a dialog: engines, fields, safety', (
       tester,
     ) async {
@@ -1583,7 +1699,8 @@ void main() {
       await _tap(tester, tile('sqlite'));
       expect(inDialog(label('File on the host')), findsOneWidget);
       expect(inDialog(label('Address')), findsNothing);
-      expect(inDialog(label('Password')), findsNothing);
+      // (`password` is also a masked column of the AI part.)
+      expect(field('Password'), findsNothing);
       expect(find.text("Create the file if it doesn't exist"), findsOneWidget);
       await _tap(tester, tile('mongo'));
       expect(inDialog(label('Authentication database')), findsOneWidget);
