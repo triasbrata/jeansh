@@ -571,6 +571,15 @@ abstract class DbSession {
   /// and do nothing.
   void setReadOnly(bool readOnly) {}
 
+  /// What [owner], a tab or browser sharing this session, wants: the file is
+  /// writable while any owner asks for it, since the others' own safety gate
+  /// stops their writes, and read-only again once none does. Where the
+  /// engine has no switch this is [setReadOnly].
+  void claimReadOnly(Object owner, bool readOnly) => setReadOnly(readOnly);
+
+  /// [owner] is gone, and no longer asks for anything.
+  void releaseReadOnly(Object owner) {}
+
   /// The relational engine behind this session, for the SQL browser's
   /// structure, paging, transactions, explain and cancel; null for MongoDB
   /// and Redis.
@@ -822,9 +831,27 @@ class _SqlSession extends DbSession {
   @override
   SqlEngine get sql => engine;
 
+  /// The owners that asked for writing, of the tabs sharing this session.
+  final _writers = <Object>{};
+
   @override
-  void setReadOnly(bool readOnly) {
-    if (engine case final SqliteEngine sqlite) sqlite.readOnly = readOnly;
+  void setReadOnly(bool readOnly) => claimReadOnly(this, readOnly);
+
+  @override
+  void claimReadOnly(Object owner, bool readOnly) {
+    readOnly ? _writers.remove(owner) : _writers.add(owner);
+    _applyReadOnly();
+  }
+
+  @override
+  void releaseReadOnly(Object owner) {
+    if (_writers.remove(owner)) _applyReadOnly();
+  }
+
+  void _applyReadOnly() {
+    if (engine case final SqliteEngine sqlite) {
+      sqlite.readOnly = _writers.isEmpty;
+    }
   }
 
   /// What a tap on a table ran, by its query, so its rows are known for a
