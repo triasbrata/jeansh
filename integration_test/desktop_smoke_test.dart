@@ -7987,8 +7987,13 @@ touch '${done.path}'
       await tester.tap(find.byTooltip('Open file drawer'));
       await adeWait(tester, find.byType(FileBrowserPage), 'the v1 drawer');
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.binding.handlePopRoute();
-      await tester.pump(const Duration(seconds: 1));
+      // Shut at its scrim: Back walks the drawer's folders first.
+      await tester.tapAt(const Offset(20, 400));
+      await _until(
+        tester,
+        () async => find.byType(FileBrowserPage).evaluate().isEmpty,
+        'the v1 drawer shut',
+      );
 
       await tester.tap(find.byTooltip('Git'));
       await adeWait(tester, git, 'Git mode on the terminal\'s project');
