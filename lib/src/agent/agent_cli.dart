@@ -9,8 +9,14 @@ import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
 class AgentCliException implements Exception {
-  const AgentCliException(this.message);
+  const AgentCliException(this.message, {this.code});
   final String message;
+
+  /// What went wrong, for the app to act on: [helperTooOld], or null.
+  final String? code;
+
+  /// The agent's relay is older than the command: a reload brings it up.
+  static const helperTooOld = 'helper_too_old';
   @override
   String toString() => message;
 }
@@ -56,6 +62,7 @@ class AgentInfo {
     this.restartPending = '',
     this.turn,
     this.asking = 0,
+    this.needsReload = false,
   });
   final String ws;
   final String tab;
@@ -83,6 +90,10 @@ class AgentInfo {
 
   /// Permission asks nobody has answered.
   final int asking;
+
+  /// Its relay runs a helper too old to take the one on the host's disk by
+  /// itself: stopping and starting it does.
+  final bool needsReload;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -273,7 +284,12 @@ class AgentCli {
         if (v['error'] == 'conflict') {
           throw WorkspaceConflict(v['updated'] as String? ?? '');
         }
-        if (v['error'] is String) throw AgentCliException(v['error'] as String);
+        if (v['error'] is String) {
+          throw AgentCliException(
+            v['error'] as String,
+            code: v['code'] is String ? v['code'] as String : null,
+          );
+        }
         return v;
       }
     } on FormatException {
@@ -436,6 +452,7 @@ class AgentCli {
               bg: a['bg'] is int ? a['bg'] as int : 0,
               cron: a['cron'] is int ? a['cron'] as int : 0,
               sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
+              needsReload: a['needs_reload'] == true,
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',

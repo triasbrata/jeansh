@@ -37,6 +37,11 @@ class FakeAgentHost {
   final Map<String, String> idleSet = {};
   final Map<String, Map<String, dynamic>> holds = {};
 
+  /// Agents whose relay runs a helper from before relays reload themselves:
+  /// `list` says they need one and `idle --set` refuses, until they are
+  /// stopped and started.
+  final Set<String> oldRelays = {};
+
   static int _secs(String v) => switch (v) {
     'never' || '0s' => 0,
     '5m' => 300,
@@ -195,6 +200,7 @@ class FakeAgentHost {
         .firstMatch(command);
     if (stop != null) {
       states.remove('${stop.group(1)}/${stop.group(2)}');
+      oldRelays.remove('${stop.group(1)}/${stop.group(2)}');
       return jsonEncode({'ok': true});
     }
     final idleDef = RegExp(r"idle --default '([^']+)'$").firstMatch(command);
@@ -207,6 +213,12 @@ class FakeAgentHost {
     ).firstMatch(command);
     if (idleOne != null) {
       final key = '${idleOne.group(1)}/${idleOne.group(2)}';
+      if (oldRelays.contains(key)) {
+        return jsonEncode({
+          'error': 'this agent runs an older helper; reload it',
+          'code': 'helper_too_old',
+        });
+      }
       if (idleOne.group(3) == 'default') {
         idleSet.remove(key);
       } else {
@@ -230,6 +242,7 @@ class FakeAgentHost {
               'state': e.value,
               'idle_secs': _secs(idleSet[e.key] ?? idleDefault ?? '15m'),
               if (idleSet[e.key] != null) 'idle_set': idleSet[e.key],
+              if (oldRelays.contains(e.key)) 'needs_reload': true,
               ...?holds[e.key],
             },
         ],
