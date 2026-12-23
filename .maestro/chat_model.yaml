@@ -97,7 +97,14 @@ env:
 - extendedWaitUntil:
     visible: "Session: Haiku.*"
     timeout: 30000
-- assertVisible: "(?s).*Set model to Haiku 4\\.5.*"
+# What a command printed is folded behind its "output" toggle.
+- extendedWaitUntil:
+    visible: "(?s).*/model haiku.*output.*"
+    timeout: 20000
+- tapOn: "(?s).*/model haiku.*output.*"
+- extendedWaitUntil:
+    visible: "(?s).*Set model to Haiku 4\\.5.*"
+    timeout: 10000
 - assertNotVisible: "Session: Opus 5.5.*"
 - assertNotVisible: "(?s).*Read-only from here.*"
 - takeScreenshot: chat-model-watched
