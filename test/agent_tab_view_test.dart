@@ -2134,6 +2134,190 @@ void main() {
       await tester.pump();
     }
 
+    TextEditingController input(WidgetTester tester) => box(tester).controller;
+
+    /// Types [value] with the caret at [at], its end by default.
+    Future<void> type(WidgetTester tester, String value, [int? at]) async {
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: at ?? value.length),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('in a draft wrapped over several lines ↑ and ↓ move the caret '
+        'between them; history starts only above the first', (tester) async {
+      final (chat, _) = await open(tester);
+      // One line of text, drawn as several.
+      final draft = 'alpha ' * 80;
+      await type(tester, draft);
+      final field = tester.state<EditableTextState>(
+        find.byType(EditableText).first,
+      );
+      double line() => field.renderEditable
+          .getLocalRectForCaret(input(tester).selection.extent)
+          .top;
+      final last = line();
+
+      var ups = 0;
+      while (true) {
+        final before = line();
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        if (text(tester) != draft) break;
+        expect(line(), lessThan(before), reason: 'up one line');
+        expect(++ups, lessThan(10));
+      }
+      expect(ups, greaterThanOrEqualTo(2), reason: 'it was wrapped');
+      expect(text(tester), '/compact', reason: 'from the first line');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(line(), last, reason: 'back at its end');
+
+      // Down inside a recalled prompt's wrapped lines moves, too.
+      await type(tester, draft, 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(input(tester).selection.extentOffset, greaterThan(0));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a selection is moved by ↑, not replaced by history', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'keep me',
+          selection: TextSelection(baseOffset: 0, extentOffset: 4),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'keep me');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('editing a recalled prompt loses neither the draft nor the '
+        'edit, and Esc over an edit leaves it', (tester) async {
+      final (chat, _) = await open(tester);
+      await type(tester, 'half written', 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await type(tester, '/compact now', 0);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), '/compact now');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), '/compact now', reason: 'the edit was kept');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'half written', reason: 'and so was the draft');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a recalled prompt that is sent leaves the draft in the box', (
+      tester,
+    ) async {
+      final (chat, wire) = await open(tester);
+      await type(tester, 'half written', 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((wire.written.last['message'] as Map)['content'], 'second prompt');
+      expect(text(tester), 'half written');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone the list gives the draft back too', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await type(tester, 'half written');
+      Future<void> pick(String key) async {
+        await tester.tap(find.byKey(const ValueKey('history-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await pick('history-0');
+      expect(text(tester), 'first prompt');
+      await pick('history-draft');
+      expect(text(tester), 'half written');
+      // Back on the draft, the list has no row for it.
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('history-draft')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('what is attached to the draft goes and comes with it, and '
+        'history waits while a file uploads', (tester) async {
+      Future<void> realIo() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      _big(tester);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('history'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/f1.txt');
+      await tester.runAsync(() => file.writeAsString('notes'));
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: file.path, name: 'f1.txt')],
+        ),
+      );
+      said(wire, 'first prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo();
+      // Uploading: the box is left alone.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '');
+      browser.holdUpload!.complete();
+      await realIo();
+      final draft = text(tester);
+      expect(draft, contains('@.jeansh/uploads/'));
+      final chip = find.byKey(const ValueKey('attach-f1.txt'));
+      expect(chip, findsOneWidget);
+
+      await type(tester, draft, 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      expect(chip, findsNothing, reason: 'it is not the recalled prompt\'s');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(chip, findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('↑ on an empty box goes back through the prompts, ↓ forward, '
         'and past the newest the draft returns exactly', (tester) async {
       final (chat, _) = await open(tester);
@@ -2169,8 +2353,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Esc restores the draft; an edit ends the browsing; Enter '
-        'sends a recalled prompt as a new message', (tester) async {
+    testWidgets('Esc restores the draft; Enter sends a recalled prompt, edited '
+        'or not, as a new message', (tester) async {
       final (chat, wire) = await open(tester);
       await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.arrowUp);
@@ -3580,6 +3764,9 @@ class _Browser implements FileBrowser {
   final uploaded = <(String, String)>[];
   String? failWith;
 
+  /// While set, an upload waits for it.
+  Completer<void>? holdUpload;
+
   @override
   Future<void> makeDirectory(String path) async => made.add(path);
 
@@ -3601,6 +3788,7 @@ class _Browser implements FileBrowser {
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
   }) async {
+    await holdUpload?.future;
     if (failWith != null) throw FileBrowserException(failWith!);
     uploaded.add((localPath, path));
   }

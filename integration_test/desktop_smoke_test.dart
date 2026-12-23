@@ -8102,6 +8102,56 @@ touch '${done.path}'
     },
   );
 
+  // A draft of several lines is walked with the real arrow keys: history
+  // starts only above its first line, a wrapped one counting line by line,
+  // and the draft comes back.
+  _test(
+    'agent mode: ↑ in a draft of several lines moves the caret, and history '
+    'keeps the draft',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'ECHO one');
+      await adeAnswer(tester, 'echo: ECHO one');
+      final input = find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is TuiInput && w.hint.startsWith('Message'),
+        ),
+        matching: find.byType(EditableText),
+      );
+      TextEditingController box() =>
+          tester.widget<EditableText>(input).controller;
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      // The wrapped line first: what is above the caret there has no newline.
+      final draft = '${'wrapped words ' * 30}\nmiddle\nlast';
+      tester.testTextInput.enterText(draft);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      Future<void> press(String key) async {
+        await _xdo(['key', key]);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      var moved = 0;
+      while (true) {
+        final before = box().selection.extentOffset;
+        await press('Up');
+        if (box().text != draft) break;
+        expect(
+          box().selection.extentOffset,
+          lessThan(before),
+          reason: '↑ moves the caret up',
+        );
+        expect(++moved, lessThan(20));
+      }
+      expect(moved, greaterThan(2), reason: 'through the wrapped rows too');
+      expect(box().text, 'ECHO one');
+      await press('Down');
+      expect(box().text, draft, reason: 'the draft comes back as it was');
+    },
+  );
+
   _test(
     'agent mode: tapping an Agent mode host opens a second window, and a '
     'host with the switch off does not',
