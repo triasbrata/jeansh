@@ -57,6 +57,7 @@ type schedJob struct {
 
 	// What the schedule tab shows (see sched_data.go).
 	id, kind, pattern, human, prompt string // kind: "cron" or "wakeup"
+	full                             string // a wakeup's whole prompt
 	created, next                    time.Time
 	runs                             []schedRun
 	state, reason                    string // state: "active", "fired", "cancelled", "expired", "ended"
@@ -68,6 +69,8 @@ type schedCall struct {
 	pattern, prompt string
 	recurring       bool
 	delaySecs       int
+	full            string // a wakeup's whole prompt
+	stop            bool   // ScheduleWakeup that ends the loop
 }
 
 // sched is the relay's view of the session's scheduled jobs.
@@ -80,6 +83,8 @@ type sched struct {
 	fires   map[string]schedFire // command uuid → a run that has started
 	metaOff int64                // the transcript is consumed up to here (see fired)
 	ver     int                  // counts every change a device would see
+	// When claude last ended its loop (ScheduleWakeup stop), unix ms.
+	wakeStopped int64
 }
 
 // reset: claude is gone (or starting), and its jobs with it.
@@ -204,10 +209,15 @@ func (c *sched) observe(line []byte, now time.Time) {
 						Prompt    string `json:"prompt"`
 						Recurring bool   `json:"recurring"`
 						Delay     int    `json:"delaySeconds"`
+						Stop      bool   `json:"stop"`
 					}
 					json.Unmarshal(b.Input, &in)
 					call.id, call.pattern, call.prompt = in.ID, in.Cron, capText(in.Prompt)
 					call.recurring, call.delaySecs = in.Recurring, in.Delay
+					call.stop = in.Stop
+					if b.Name == "ScheduleWakeup" && len(in.Prompt) <= jobFileMax {
+						call.full = in.Prompt
+					}
 					c.calls[b.ID] = call
 				}
 			}
@@ -267,13 +277,22 @@ func (c *sched) result(call schedCall, toolUse, text string, now time.Time) {
 		j.human = humanOf(text)
 		c.put(m[2], j)
 	case "ScheduleWakeup":
+		if call.stop {
+			c.wakeStopped = now.UnixMilli()
+			for id, j := range c.jobs {
+				if j.kind == "wakeup" {
+					c.retire(id, j, "cancelled", "the loop ended")
+				}
+			}
+			return
+		}
 		m := reWakeMade.FindStringSubmatch(text)
 		if m == nil {
 			return
 		}
 		n, _ := strconv.Atoi(m[1])
 		at := now.Add(time.Duration(n) * time.Second)
-		c.put("wake-"+toolUse, &schedJob{kind: "wakeup", prompt: call.prompt, created: now, next: at,
+		c.put("wake-"+toolUse, &schedJob{kind: "wakeup", prompt: call.prompt, full: call.full, created: now, next: at,
 			human: "in " + strconv.Itoa(n) + " s", ends: at.Add(cronGrace())})
 	case "CronDelete":
 		id := call.id

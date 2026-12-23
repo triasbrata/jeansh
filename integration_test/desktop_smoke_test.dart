@@ -122,6 +122,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         tmuxSessionLimit,
         maxFontSize,
         terminalFonts,
+        copyOnSelect,
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
@@ -6205,6 +6206,150 @@ touch '${done.path}'
         findsNothing,
         reason: 'the warning is gone with the folder',
       );
+    },
+  );
+
+  // Selecting in a conversation, with the real X pointer: part of a sent
+  // prompt and part of a table in the answer (the fake claude echoes the
+  // message, table and all) are on the X clipboard as the button comes up,
+  // the table as tab-separated rows; with Copy on select off a drag leaves
+  // the clipboard alone and Ctrl+C copies what it selected.
+  _test(
+    'agent mode: a drag over a sent prompt and over a table copies them, and '
+    'with Copy on select off only Ctrl+C does',
+    skip: adeSkip,
+    (tester) async {
+      addTearDown(() => copyOnSelect.value = true);
+      copyOnSelect.value = true;
+      await adeStart(tester);
+      await adeSend(
+        tester,
+        'compare these limiters\n\n| File | Change |\n|---|---|\n'
+        '| a.rs | plus |\n| b.rs | minus |',
+      );
+      await _until(
+        tester,
+        () => _textHas('minus').evaluate().length >= 2,
+        'the message and the echoed table',
+        timeout: const Duration(seconds: 40),
+      );
+      // The real window's own size from here, as tall as the screen so the
+      // prompt stays in view: the pointer is a real one.
+      final appWindow = await _window();
+      final was = await _windowRect();
+      addTearDown(
+        () => _xdo([
+          'windowsize',
+          '--sync',
+          appWindow,
+          '${was.width.round()}',
+          '${was.height.round()}',
+        ]),
+      );
+      await _xdo(['windowsize', '--sync', appWindow, '1280', '900']);
+      tester.view.reset();
+      await tester.pump(const Duration(milliseconds: 800));
+
+      /// The box of [words] in the paragraph [found] picks of those holding
+      /// them.
+      (Offset, Offset) ends(String words, Finder Function(Finder) found) {
+        final para = tester.renderObject<RenderParagraph>(
+          found(
+            find.byWidgetPredicate(
+              (w) => w is RichText && w.text.toPlainText().contains(words),
+            ),
+          ),
+        );
+        final at = para.text.toPlainText().indexOf(words);
+        final boxes = para.getBoxesForSelection(
+          TextSelection(baseOffset: at, extentOffset: at + words.length),
+        );
+        final origin = para.localToGlobal(Offset.zero);
+        return (
+          boxes.first.toRect().shift(origin).centerLeft + const Offset(1, 0),
+          boxes.last.toRect().shift(origin).centerRight - const Offset(1, 0),
+        );
+      }
+
+      Future<void> drag(Offset from, Offset to) async {
+        final window = await _windowRect();
+        final ratio = tester.view.devicePixelRatio;
+        final frame = (window.width - tester.view.physicalSize.width) / 2;
+        List<String> moveTo(Offset at) => [
+          'mousemove',
+          '${(window.left + frame + at.dx * ratio).round()}',
+          '${(window.top + frame + at.dy * ratio).round()}',
+        ];
+        await _xdo(['windowfocus', '--sync', await _window()]);
+        await _realPointer(() async {
+          await _xdo(moveTo(from));
+          await tester.pump(const Duration(milliseconds: 300));
+          await _xdo(['mousedown', '1']);
+          await tester.pump(const Duration(milliseconds: 200));
+          for (var i = 1; i <= 6; i++) {
+            await _xdo(moveTo(Offset.lerp(from, to, i / 6)!));
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          await _xdo(['mouseup', '1']);
+          await tester.pump(const Duration(milliseconds: 400));
+          // Away from where the "Copied" toast comes, or it waits for the
+          // pointer.
+          await _xdo(moveTo(const Offset(5, 500)));
+          await tester.pump(const Duration(milliseconds: 200));
+        });
+        await _until(
+          tester,
+          () => find.text('Copied').evaluate().isEmpty,
+          'the toast to go',
+        );
+      }
+
+      Future<String> clipboard() async =>
+          '${(await Process.run('xclip', ['-selection', 'clipboard', '-o'])).stdout}';
+      Future<void> put(String text) async {
+        final done = await Process.run('sh', [
+          '-c',
+          r'printf %s "$1" | xclip -selection clipboard -i >/dev/null 2>&1',
+          'sh',
+          text,
+        ]);
+        expect(done.exitCode, 0);
+      }
+
+      Future<void> clipboardIs(String want, String step) async {
+        var got = '';
+        for (var i = 0; i < 40; i++) {
+          got = await clipboard();
+          if (got == want) return;
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        fail('$step: the clipboard holds "$got", not "$want"');
+      }
+
+      // The message is above the answer that echoes it.
+      (Offset, Offset) prompt() => ends('these limiters', (f) => f.first);
+      await put('untouched');
+      var (from, to) = prompt();
+      await drag(from, to);
+      await clipboardIs('these limiters', 'part of the sent prompt');
+
+      (from, _) = ends('a.rs', (f) => f.last);
+      (_, to) = ends('minus', (f) => f.last);
+      await drag(from, to);
+      await clipboardIs('a.rs\tplus\nb.rs\tminus', 'part of the table');
+
+      copyOnSelect.value = false;
+      await put('untouched');
+      (from, to) = prompt();
+      await drag(from, to);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await clipboard(), 'untouched', reason: 'Copy on select is off');
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      await _realPointer(() async {
+        await _xdo(['key', 'ctrl+c']);
+        await tester.pump(const Duration(milliseconds: 500));
+      });
+      await clipboardIs('these limiters', 'Ctrl+C on the selection');
     },
   );
 

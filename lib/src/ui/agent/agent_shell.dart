@@ -1358,7 +1358,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final info = _ws.infoOf(wsId, tabId);
     final bg = info?.bg ?? 0;
     final cron = info?.cron ?? 0;
+    final jobs = info?.jobs ?? 0;
     final stops = [
+      if (jobs > 0) jobs == 1 ? '1 running job' : '$jobs running jobs',
       if (bg > 0) bg == 1 ? '1 background task' : '$bg background tasks',
       if (cron > 0) cron == 1 ? '1 scheduled job' : '$cron scheduled jobs',
     ];

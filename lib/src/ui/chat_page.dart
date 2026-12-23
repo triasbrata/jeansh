@@ -2975,12 +2975,10 @@ class _Bubble extends StatelessWidget {
       null => null,
     },
     failureReason: said.why,
-    child: SelectionArea(
-      child: _ChatMarkdown(
-        text: said.text,
-        onTapLink: onTapLink,
-        ink: TuiChatBubble.bubbleTextStyle(context),
-      ),
+    child: _ChatMarkdown(
+      text: said.text,
+      onTapLink: onTapLink,
+      ink: TuiChatBubble.bubbleTextStyle(context),
     ),
   );
 }
@@ -3004,8 +3002,9 @@ class _Answer extends StatelessWidget {
   // the focus, and the outer one, with nothing selected in it, then took the
   // copy chord and copied nothing.
   @override
-  Widget build(BuildContext context) =>
-      TuiChatAnswer(child: _ChatMarkdown(text: text, onTapLink: onTapLink));
+  Widget build(BuildContext context) => TuiChatAnswer(
+    child: _ChatMarkdown(text: text, onTapLink: onTapLink),
+  );
 }
 
 /// The one Markdown setup a chat draws with, what was asked and what was
@@ -3097,7 +3096,11 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
             fontFamily: terminal.fontFamily,
             fontFamilyFallback: terminal.fontFamilyFallback,
             fontSize: body.fontSize! * 0.9,
-            backgroundColor: panel,
+            // Painted over the selection's highlight, so it has to let it
+            // through: an opaque one hid what was selected in code.
+            backgroundColor:
+                ink?.color?.withValues(alpha: 0.14) ??
+                scheme.onSurface.withValues(alpha: 0.08),
           ),
           codeblockDecoration: BoxDecoration(
             color: panel,
