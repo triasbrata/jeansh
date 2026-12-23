@@ -7695,6 +7695,56 @@ touch '${done.path}'
       expect(await shellFolder(), adeAlpha);
       expect(find.byType(TerminalView), findsOneWidget);
       expect(view().terminal, same(shell), reason: 'not the tab it opened');
+
+      // A window as narrow as a phone: Git is a screen of its own, and a diff
+      // goes sideways rather than wrapping.
+      if (!Platform.isLinux) return;
+      await adeSh("cd $adeAlpha && echo '${'x' * 200}' > wide.txt");
+      final window = await _window();
+      final was = await _windowRect();
+      addTearDown(
+        () => _xdo([
+          'windowsize',
+          '--sync',
+          window,
+          '${was.width.round()}',
+          '${was.height.round()}',
+        ]),
+      );
+      await _xdo([
+        'windowsize',
+        '--sync',
+        window,
+        '480',
+        '${was.height.round()}',
+      ]);
+      tester.view.reset();
+      final mode = find.bySemanticsLabel('Git mode');
+      await _until(tester, () => mode.evaluate().isNotEmpty, "a phone's bar");
+      await tester.tap(mode);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _until(
+        tester,
+        () => inBody(find.text('CHANGES (1)')).evaluate().isNotEmpty,
+        "the phone's headings, with the new file",
+      );
+      expect(inBody(find.text('STAGED (2)')), findsOneWidget);
+      await tester.tap(inBody(find.text('wide.txt')));
+      final long = find.textContaining('x' * 200, findRichText: true);
+      await _until(tester, () => long.evaluate().isNotEmpty, 'the new file');
+      expect(find.textContaining('+1 −0', findRichText: true), findsOneWidget);
+      expect(tester.getSize(long).height, lessThan(30), reason: 'wrapped');
+      expect(
+        tester
+            .widgetList<SingleChildScrollView>(
+              find.byType(SingleChildScrollView),
+            )
+            .where((v) => v.scrollDirection == Axis.horizontal)
+            .map((v) => v.controller?.position.maxScrollExtent ?? 0),
+        anyElement(greaterThan(500)),
+        reason: 'nothing to scroll sideways to',
+      );
     },
   );
 
