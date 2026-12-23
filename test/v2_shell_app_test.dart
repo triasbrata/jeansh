@@ -375,6 +375,14 @@ void main() {
     final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
     expect(page.host.id, 'theirs');
     expect(page.focus!.value, same(focus));
+
+    // "Open in Git" there, with no window but this one: the page is left for
+    // the sidebar's Git mode.
+    page.onOpenGit!('shop', 'api', null);
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byType(AgentWindowPage), findsNothing);
+    expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   });
@@ -1101,6 +1109,30 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
       await _settle(tester);
+      // The connection the file's tab is on stays.
+      expect(_sessions(tester).sessions, hasLength(1));
+
+      // One made only to serve the page goes with its notice.
+      _sessions(tester).close(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      actions(tester).openHtml(theirs, '/home/me/index.html');
+      // The connect sheet first, on the test's clock; then the site, on the
+      // real one.
+      for (var i = 0; i < 4; i++) {
+        await _settle(tester);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        );
+      }
+      await _settle(tester);
+      expect(find.textContaining('is shown in your browser'), findsOneWidget);
+      expect(_sessions(tester).sessions, hasLength(1));
+      await tester.tap(find.text('DONE'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 500)),
+      );
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });

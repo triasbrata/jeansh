@@ -1160,6 +1160,39 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await openHost(host.id, terminal: true, window: from);
   }
 
+  /// "Open in Git" in an agent's panel: the tabs window, brought forward where
+  /// there are windows, else what the agent page covers, on Git mode.
+  Future<void> _openGitOf(
+    AppWindow from,
+    HostProfile host,
+    String workspaceId,
+    String projectId,
+    String? file,
+  ) async {
+    final target = from.agentHost == null
+        ? from
+        : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
+    if (target == null) return;
+    if (target == from) {
+      final context = from.navigator.currentContext;
+      if (context == null || !context.mounted) return;
+      await Navigator.of(context).maybePop();
+    } else {
+      await _windowSet.backend.activate(target.id);
+    }
+    final shown = await _sidebarOf(
+      target,
+    ).shell.openGit(host.id, workspaceId, projectId, file);
+    final context = target.navigator.currentContext;
+    if (!shown && context != null && context.mounted) {
+      showToast(
+        context,
+        'Could not open that project in Git.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
   /// The Agent mode page of [host], on [from]'s sessions.
   Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
       AgentWindowPage(
@@ -1168,6 +1201,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         secrets: _secrets,
         transport: _agentTransport(host),
         onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+        onOpenGit: (workspace, project, file) =>
+            unawaited(_openGitOf(from, host, workspace, project, file)),
         focus: _focusOf(host.id),
         onClose: onClose,
       );
@@ -1417,8 +1452,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) return;
     if (hasWebView) return window.sessions.openHtml(session.id, path);
     final context = window.navigator.currentContext;
-    if (context == null || !context.mounted) return;
-    await openHtmlOutside(context, session.fileBrowser, path);
+    if (context != null && context.mounted) {
+      // Served while its notice is up.
+      await openHtmlOutside(context, session.fileBrowser, path);
+    }
+    // A connection made only to serve it has no tab to be closed by.
+    window.sessions.closeIfTabless(session.id);
   }
 
   /// Every open file of [host] at [path] or under it, in every window.

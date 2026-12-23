@@ -77,6 +77,7 @@ class AgentRightPanel extends StatefulWidget {
     required this.onOpenFull,
     required this.onPeeked,
     this.git,
+    this.onOpenInGit,
     this.request,
     this.fullPage = false,
     this.folded = false,
@@ -114,6 +115,10 @@ class AgentRightPanel extends StatefulWidget {
   /// "Stop" on a running sub-agent.
   final void Function(PanelSubAgent sub)? onStopSub;
   final AgentGit? git;
+
+  /// "Open in Git": Git mode on this project, with [file] (as git names it) if
+  /// one is given. Null where there is no sidebar to show it in.
+  final void Function(String? file)? onOpenInGit;
   final PeekRequest? request;
 
   /// Opens the file in the editor, as a tab or a page.
@@ -913,6 +918,15 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
           key: const ValueKey('section-git'),
           detail: '${s.branch}${sync.isEmpty ? '' : '  $sync'}',
           actions: [
+            if (widget.onOpenInGit case final open?)
+              IconButton(
+                key: const ValueKey('git-open'),
+                tooltip: 'Open in Git',
+                visualDensity: VisualDensity.compact,
+                iconSize: 15,
+                icon: const Icon(Icons.open_in_new),
+                onPressed: () => open(null),
+              ),
             IconButton(
               key: const ValueKey('git-refresh'),
               tooltip: 'Refresh',
@@ -1142,6 +1156,10 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     final peek = _peek!;
     final change = peek.kind == _Kind.file ? _changedFor(peek.path) : null;
     final stale = change != null && change.edits.length > peek.seenEdits;
+    // The change git lists that this peek shows.
+    final changed = widget.git?.status?.files
+        .where((f) => resolveAgentPath(f.path, widget.root) == peek.path)
+        .firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       key: ValueKey('peek-${peek.id}'),
@@ -1176,6 +1194,13 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                 logName: 'Agent open full',
                 onPressed: () => widget.onOpenFull(peek.path, peek.line),
               ),
+              if (widget.onOpenInGit case final open? when changed != null)
+                TuiButton(
+                  label: 'Open in Git',
+                  variant: TuiButtonVariant.ghost,
+                  logName: 'Agent open in Git',
+                  onPressed: () => open(changed.path),
+                ),
             ],
           ),
         ),

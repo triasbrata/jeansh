@@ -302,14 +302,20 @@ class _HostsPageState extends State<HostsPage> {
       existing: existing,
     );
     if (!changed) return;
-    // What it connects to may have changed.
-    if (existing != null) widget.sessions.dbLinks.disconnect(existing.id);
+    // What it connects to may have changed: its open tabs take the new
+    // settings, or close where it is gone.
+    if (existing != null) {
+      final now = (await loadDatabases())
+          .where((d) => d.id == existing.id)
+          .firstOrNull;
+      widget.sessions.databaseChanged(existing.id, now);
+    }
     await _afterDatabaseChange();
   }
 
   Future<void> _deleteDatabase(DbConnection db) async {
     if (await deleteDatabase(context, db, widget.secrets)) {
-      widget.sessions.dbLinks.disconnect(db.id);
+      widget.sessions.databaseChanged(db.id, null);
       await _afterDatabaseChange();
     }
   }

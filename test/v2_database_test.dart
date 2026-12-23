@@ -154,6 +154,9 @@ class _Session extends DbSession {
   final readOnly = <bool>[];
   @override
   void setReadOnly(bool readOnly) => this.readOnly.add(readOnly);
+  final released = <Object>[];
+  @override
+  void releaseReadOnly(Object owner) => released.add(owner);
   @override
   Future<void> close() async => closed = true;
 }
@@ -162,6 +165,9 @@ class _Session extends DbSession {
 class _Server {
   final engine = _Engine();
   final sessions = <_Session>[];
+
+  /// What each connect was asked to dial.
+  final dialed = <DbConnection>[];
   Map<String, List<DbObject>> listed = const {};
 
   /// Thrown by the next connect.
@@ -195,6 +201,7 @@ class _Server {
       refuses = null;
       throw error;
     }
+    dialed.add(db);
     final session = _Session(engine, listed: listed);
     sessions.add(session);
     return session;
@@ -592,6 +599,162 @@ void main() {
     expect(_said('No connections'), findsOneWidget);
     expect(rig.server.sessions.single.closed, isTrue);
     expect(await loadDatabases(), isEmpty);
+  });
+
+  testWidgets("Edit… then Delete closes that database's tabs too", (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    expect(rig.sessions.dbTabs, hasLength(1));
+
+    await _rightClick(tester, _row('orders · postgres'));
+    await _tap(tester, find.text('Edit…'));
+    await _tap(tester, find.text('DELETE').first);
+    // The question the editor's Delete asks.
+    await _tap(tester, find.text('DELETE').last);
+    expect(await loadDatabases(), isEmpty);
+    expect(rig.sessions.dbTabs, isEmpty);
+    expect(rig.server.sessions.single.closed, isTrue);
+  });
+
+  testWidgets("Edit… reaches the database's open tabs: their settings and "
+      'what Reconnect dials', (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    final tab = rig.sessions.dbTabs.single;
+    expect(tab.db.name, 'orders');
+    expect(rig.server.dialed.single.port, 5432);
+
+    await _rightClick(tester, _row('orders · postgres'));
+    await _tap(tester, find.text('Edit…'));
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'orders'),
+      'sales',
+    );
+    await _tap(tester, find.text('SAVE'));
+    expect(tab.db.name, 'sales', reason: 'the open tab holds what is saved');
+    expect((await loadDatabases()).single.name, 'sales');
+    expect(rig.server.sessions.single.closed, isTrue);
+
+    final page = find.byType(DbTablePage);
+    await _tap(
+      tester,
+      find.descendant(of: page, matching: find.text('RECONNECT')),
+    );
+    expect(rig.server.dialed.last.name, 'sales');
+    expect(rig.server.sessions, hasLength(2));
+  });
+
+  testWidgets("an edit's safety settings reach the open tab's gate, which "
+      'tells its session', (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    final session = rig.server.sessions.single;
+    final was = session.readOnly.last;
+
+    rig.sessions.databaseChanged(
+      'orders',
+      DbConnection(
+        id: 'orders',
+        kind: DbKind.postgres,
+        hostId: 'mine',
+        port: 5432,
+        name: 'orders',
+        database: 'shop',
+        safety: DbSafety(
+          env: DbEnvironment.development,
+          level: 1,
+          readOnly: !was,
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(session.readOnly.last, !was);
+  });
+
+  testWidgets('a closed tab lets go of the write switch it held on the shared '
+      'connection', (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    final session = rig.server.sessions.single;
+    expect(session.released, isEmpty);
+    rig.sessions.closeDb(rig.sessions.dbTabs.single);
+    await _settle(tester);
+    expect(session.released, hasLength(1));
+  });
+
+  testWidgets("a connection row marks its environment in the environment's "
+      'colour and a read-only connection', (tester) async {
+    const prod = DbConnection(
+      id: 'orders',
+      kind: DbKind.postgres,
+      hostId: 'mine',
+      port: 5432,
+      name: 'orders',
+      database: 'shop',
+      safety: DbSafety(env: DbEnvironment.production, level: 3, readOnly: true),
+    );
+    await _open(tester, databases: const [prod]);
+    expect(
+      _said('my box · Not connected · production · read-only'),
+      findsOneWidget,
+    );
+    final line = tester.widget<Text>(
+      _said('my box · Not connected · production · read-only'),
+    );
+    final production = (line.textSpan! as TextSpan).children!.first as TextSpan;
+    expect(production.style!.color, DbEnvironment.production.color);
+  });
+
+  testWidgets('a connection with no environment and not read-only wears no '
+      'mark', (tester) async {
+    await _open(tester);
+    expect(_said('my box · Not connected'), findsOneWidget);
+  });
+
+  testWidgets("a query tab has the connection's favorites: save, the list "
+      'and a star on each history entry', (tester) async {
+    final rig = await _open(tester, saved: const [('daily', 'SELECT 1')]);
+    await _tap(tester, _row('New query'));
+    Future<void> menu(String entry) async {
+      await _tap(tester, find.bySemanticsLabel('More'));
+      await _tap(tester, find.text(entry));
+    }
+
+    await menu('Favorites');
+    expect(find.text('daily'), findsWidgets);
+    expect(
+      find.text('No favorites yet. Save a query with ★ Save.'),
+      findsNothing,
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    await _type(tester, 'SELECT 7');
+    await menu('Save to favorites');
+    await tester.enterText(
+      find.byKey(const ValueKey('favorite-name')),
+      'seven',
+    );
+    await tester.pump();
+    await _tap(
+      tester,
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Save').last,
+    );
+    expect(
+      (await PrefsFavoriteQueries().list('orders')).map((f) => f.name),
+      contains('seven'),
+    );
+
+    await _tap(tester, find.text('RUN'));
+    expect(rig.server.engine.runs, contains('SELECT 7'));
+    await menu('History');
+    expect(find.byTooltip('Save to favorites'), findsWidgets);
   });
 
   testWidgets('a query: running, its rows, then an error on its line', (

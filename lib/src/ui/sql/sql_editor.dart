@@ -409,6 +409,12 @@ class SqlEditorState extends State<SqlEditor> {
     }
   }
 
+  /// Keeps what the box holds, asking for a name; the page layout's menu.
+  Future<void> saveFavorite() => _saveFavorite();
+
+  /// The connection's favorites, to run one; the page layout's menu.
+  Future<void> showFavorites() => _favorites();
+
   Future<void> _favorites() async {
     final store = widget.favorites;
     if (store == null) return;
