@@ -77,7 +77,7 @@ class GitModeBody extends SidebarModeBody {
   bool _connecting(BuildContext context, HostProfile? host) {
     if (host == null) return false;
     final first = _shown.add(host.id);
-    if (store.connected) return false;
+    if (store.connected || !store.connectsUnasked) return false;
     if (first) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) unawaited(store.ensureConnected(context));

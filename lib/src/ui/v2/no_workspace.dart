@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../session/local_transport.dart' show localHostId;
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import 'home_mode.dart';
@@ -40,11 +41,15 @@ class NoWorkspace extends StatelessWidget {
   Widget build(BuildContext context) {
     final touch = ShellScope.phone(context);
     final add = onAddHost;
-    // Until the host has been asked, there may be one.
-    final title = add != null || store.known ? 'No workspace yet' : null;
+    // Until the host has been asked, there may be one. This computer is not
+    // asked before the button is: see [HomeStore.connectsUnasked].
+    final title = add != null || store.known || store.onMachine
+        ? 'No workspace yet'
+        : null;
     final detail = add != null
         ? 'Add a host, then create a workspace on it.'
-        : 'Create a workspace on ${store.host!.displayName}.';
+        : 'Create a workspace on '
+              '${store.host!.id == localHostId ? 'this machine' : store.host!.displayName}.';
     final action = add != null ? 'Add host' : 'Create a workspace';
     final press = add ?? () => unawaited(createWorkspaceFor(context, store));
     if (!touch || inList) {
