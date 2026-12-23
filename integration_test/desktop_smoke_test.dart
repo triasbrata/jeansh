@@ -7677,7 +7677,13 @@ touch '${done.path}'
         closeTo(210, 2),
         reason: 'a narrow window says it in the middle',
       );
-      expect(tester.getSize(create).height, greaterThanOrEqualTo(44));
+      // The button's own box: the label inside it is only its text's height.
+      final button = inBody(
+        find.byWidgetPredicate(
+          (w) => w is TuiButton && w.label == 'Create a workspace',
+        ),
+      );
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
 
       await tester.tap(create);
       await tester.pump(const Duration(milliseconds: 600));
