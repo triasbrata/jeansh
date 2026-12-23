@@ -10,7 +10,6 @@ import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
-import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/db/history/favorite_queries.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/db/sql_browse.dart' show SqlTotal;
