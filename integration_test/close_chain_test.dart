@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/ui/hosts_page.dart' show HostsPage;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart'
     show SettingsPage, askBeforeClosing, localTmux;
@@ -163,7 +164,14 @@ Finder get _firstClose => find
     )
     .first;
 
-bool get _onHome => find.byTooltip('Settings').evaluate().isNotEmpty;
+/// The Hosts page is showing. Not "a Settings button is on screen": v2's
+/// sidebar has one on every page. The page of a tab shown instead is offstage
+/// and not found.
+bool get _onHome => find.byType(HostsPage).evaluate().isNotEmpty;
+
+/// The first tab's chip, named Hosts in v2 and Home before it; the sidebar's
+/// own Home button is not it.
+Finder get _hostsChip => find.byTooltip('Hosts').first;
 
 bool get _asking => _label('Close this tab?').evaluate().isNotEmpty;
 
@@ -238,7 +246,7 @@ Future<void> _shells(WidgetTester tester, int count) async {
 Future<void> _settings(WidgetTester tester, String section) async {
   await settingsSection.choose(section);
   if (!_onHome) {
-    await tester.tap(find.byTooltip('Home').first);
+    await tester.tap(_hostsChip);
     await _until(tester, () => _onHome, 'Home');
   }
   await tester.tap(find.byTooltip('Settings'));
@@ -331,7 +339,7 @@ Future<void> _k1(WidgetTester tester) async {
   _trace('k1: the chord closed a tab');
 
   // With Home showing and a tab left, it brings the tab back.
-  await tester.tap(find.byTooltip('Home').first);
+  await tester.tap(_hostsChip);
   await _until(tester, () => _onHome, 'Home');
   await _chord(tester);
   expect(_onHome, isFalse, reason: 'the chord on Home did not show the tab');

@@ -85,7 +85,7 @@ import 'package:sshbox/src/agent/agent_ensure.dart'
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
-import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -1078,6 +1078,15 @@ Finder get _signInCancel => find.descendant(
   of: find.byType(AuthPromptForm),
   matching: _label('Cancel'),
 );
+
+/// The chat tab's chip on the strip, "host · Claude". v2's sidebar lists the
+/// tab again under "Open tabs", and its row says the same.
+Finder get _chatChip => find
+    .descendant(
+      of: find.byType(TabStrip),
+      matching: find.textContaining('Claude'),
+    )
+    .first;
 
 Finder get _signInField => find.descendant(
   of: find.byType(AuthPromptForm),
@@ -3317,11 +3326,16 @@ touch '${done.path}'
       // File tabs on the strip (a hidden page is not built, so the pages
       // themselves cannot be counted): their chips read "host · file".
       int tabs() => find
-          .byWidgetPredicate(
-            (w) =>
-                w is Tooltip &&
-                (w.message ?? '').startsWith('Close ') &&
-                (w.message ?? '').contains(' · '),
+          .descendant(
+            // The strip's chips alone: v2's sidebar lists a file tab again
+            // under "Open tabs", with a ✕ of its own.
+            of: find.byType(TabStrip),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message ?? '').startsWith('Close ') &&
+                  (w.message ?? '').contains(' · '),
+            ),
           )
           .evaluate()
           .length;
@@ -3619,11 +3633,16 @@ touch '${done.path}'
         }
 
         int tabs() => find
-            .byWidgetPredicate(
-              (w) =>
-                  w is Tooltip &&
-                  (w.message ?? '').startsWith('Close ') &&
-                  (w.message ?? '').contains(' · '),
+            .descendant(
+              // The strip's chips alone: v2's sidebar lists a file tab again
+              // under "Open tabs", with a ✕ of its own.
+              of: find.byType(TabStrip),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Tooltip &&
+                    (w.message ?? '').startsWith('Close ') &&
+                    (w.message ?? '').contains(' · '),
+              ),
             )
             .evaluate()
             .length;
@@ -13312,11 +13331,12 @@ touch '${done.path}'
         );
         await tester.pump(const Duration(milliseconds: 300));
         final before = close.evaluate().length;
+        // The newest tab's chip, which the strip keeps in view: in v2 the strip
+        // is 256 px narrower, so by the fourth tab the first chip has scrolled
+        // out and its centre is over the sidebar.
         await tester.tapAt(
           tester.getCenter(
-            find
-                .ancestor(of: close.first, matching: find.byType(InkWell))
-                .first,
+            find.ancestor(of: close.last, matching: find.byType(InkWell)).first,
           ),
           kind: PointerDeviceKind.mouse,
           buttons: kSecondaryMouseButton,
@@ -14084,7 +14104,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _chatAnswered(tester);
-      final chip = find.textContaining('Claude').first;
+      final chip = _chatChip;
       await tester.tapAt(
         tester.getCenter(chip),
         buttons: kSecondaryButton,
@@ -14150,10 +14170,7 @@ touch '${done.path}'
       // The tab's menu is still there, from the chat's chip. (The answer's
       // text takes a right-click for its own Copy, as on main.)
       await _escape(tester);
-      await _realRightClick(
-        tester,
-        tester.getCenter(find.textContaining('Claude').first),
-      );
+      await _realRightClick(tester, tester.getCenter(_chatChip));
       await _until(
         tester,
         () => find.text('Group with…').evaluate().isNotEmpty,
@@ -22065,8 +22082,13 @@ sequenceDiagram
     check('2', row('Security').evaluate().isEmpty, 'the sections still show');
     await tester.ensureVisible(row('Terminal font'));
     await tester.pump(const Duration(milliseconds: 300));
+    // Timed: the row stays lit for 1.6 s of the clock, and the frames of the
+    // v2 window, a sidebar and a strip round the page, are slow under a CI
+    // runner's software GL, so a long wait before looking can miss it.
+    final sincePick = Stopwatch()..start();
     await tester.tap(row('Terminal font'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
     check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
     check('2', section('security').evaluate().isEmpty, 'Security still open');
     check('2', typed().isEmpty, 'the search was not cleared: "${typed()}"');
@@ -22079,7 +22101,12 @@ sequenceDiagram
             .color;
     check('2', lit.evaluate().isNotEmpty, 'no Font anchor');
     if (lit.evaluate().isNotEmpty) {
-      check('2', colour() == palette.selection, 'the Font row is not lit');
+      check(
+        '2',
+        colour() == palette.selection,
+        'the Font row is not lit, ${sincePick.elapsedMilliseconds} ms after '
+            'the pick',
+      );
       await tester.pump(const Duration(milliseconds: 2400));
       check('2', colour() != palette.selection, 'the Font row stays lit');
     }

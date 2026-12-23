@@ -205,16 +205,19 @@ Future<String> _xdoWindows(List<String> a) async {
   return '';
 }
 
-/// Where the two windows stand: side by side on Linux's 1280 wide display, and
-/// within the 1024 wide screen of the Windows runner, where a window placed
-/// further right has its buttons off the screen.
-final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '10' : '20');
+/// Where the two windows stand: side by side, each 780 wide on Linux's 1700
+/// wide display (tools/e2e_desktop.sh gives the several-windows phases that
+/// one) and 720 on a Mac. Under 720 v2 draws its phone layout, which has no
+/// tab ✕ to count or press, so no narrower will do. The Windows runner's
+/// 1024 wide screen holds two windows only at 490 each, so there they stay
+/// narrow and the phases that need a strip wait for a wider runner.
+final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '0' : '10');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
-final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
+final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _aH = '450';
-final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '520' : '650');
+final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '720' : '810');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
-final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
+final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _bH = '450';
 
 /// The Windows windows in the order they were first seen.
@@ -433,7 +436,7 @@ Future<void> _newWindow(WidgetTester tester, String from, int count) async {
   // than the screen, its buttons off it: it is put inside, over the others.
   if (count == 3 && (Platform.isWindows || Platform.isMacOS)) {
     await _xdo(['windowmove', ids[2], '260', '300']);
-    await _xdo(['windowsize', ids[2], '490', '400']);
+    await _xdo(['windowsize', ids[2], Platform.isMacOS ? '720' : '490', '400']);
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
