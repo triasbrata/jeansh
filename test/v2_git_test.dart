@@ -32,6 +32,7 @@ import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -2321,6 +2322,9 @@ void main() {
       expect(noWorkspace, findsNothing);
       await _tap(tester, _named('Git').first);
       expect(_in('Git · api'), findsOneWidget);
+      // A database is reached through a saved host, and there is none.
+      await _tap(tester, _named('Database').first);
+      expect(_button('Add host'), findsOneWidget);
       expect(rig.connects, 0);
 
       // Closed from its row, there is nothing left to follow.
@@ -2399,6 +2403,40 @@ void main() {
       await _settle(tester);
       expect(rig.home.linkTo(localHostId), isNotNull);
       expect(rig.home.onMachine, isTrue);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('has its agents in the palette with no host saved', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.workspace();
+          final project =
+              (host.agent.files['shop']!['projects']! as List).single as Map;
+          project['tabs'] = [
+            {'id': 't1', 'name': 'backend'},
+          ];
+        },
+        connect: false,
+        hosts: false,
+        machine: true,
+      );
+      rig.home.opened(localHostId);
+      await tester.runAsync(
+        () => rig.home.ensureConnected(tester.element(find.byType(V2Shell))),
+      );
+      await _settle(tester);
+      expect(rig.shell.openPalette(), isTrue);
+      await _settle(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(paletteKey),
+          matching: find.text('backend'),
+        ),
+        findsOneWidget,
+      );
       await _end(tester, rig);
     }, variant: mac);
 

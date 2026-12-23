@@ -211,7 +211,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       confirmHostKey: confirmHostKey,
                       onSignIn: onSignIn,
                     ),
-            noHosts: _noHosts,
+            // A connection is made through a saved host, so this computer
+            // does not stand in for one here.
+            noHosts: () => _hosts?.isEmpty ?? false,
             onAddHost: _addHost,
           ),
           _ => PlaceholderModeBody(mode),
@@ -423,7 +425,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     bool typed,
   ) {
     final home = widget.home;
-    final host = (_hosts?.isEmpty ?? true) ? null : home.host;
+    final host = _hosts == null || _noHosts() ? null : home.host;
     final ws = host == null ? null : home.workspace;
     final tabs = shellTabs(widget.sessions);
     final open = {for (final tab in tabs) tab.path};
