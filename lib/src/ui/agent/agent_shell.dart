@@ -13,6 +13,8 @@ import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
 import '../../agent/agent_idle.dart';
 import '../../agent/agent_git.dart';
+import '../../agent/agent_peers.dart';
+import '../../agent/agent_working.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/agent_focus.dart';
@@ -293,6 +295,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// A path tapped in the conversation, or a file picked in the panel's list
   /// from the outside: the panel peeks at it.
   void _peekPath(String path, int? line) {
+    // A path tapped in the conversation brings a closed panel back.
+    if (agentLayout.panel == AgentPanelState.closed && !_panelFolded) {
+      unawaited(agentLayout.setPanel(AgentPanelState.normal));
+    }
     setState(() => _peekRequest = PeekRequest(path, line, ++_peekNonce));
     if (!_wide(context) || _panelFolded) unawaited(_openFilesPage());
   }
@@ -420,6 +426,57 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     ),
   );
 
+  /// The sessions [chat] talks with, each with the sidebar's agent it is.
+  List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
+    final agents = [
+      for (final w in _ws.workspaces)
+        for (final t in w.allTabs)
+          (ref: (ws: w.id, tab: t.id), name: t.name),
+    ];
+    return [
+      for (final peer in chat.peers) _peerRow(peer, agents, own),
+    ];
+  }
+
+  PanelPeer _peerRow(
+    AgentPeer peer,
+    List<({AgentRef ref, String name})> agents,
+    AgentRef own,
+  ) {
+    final ref = agentOfPeer(peer, agents, own: own);
+    if (ref == null) return PanelPeer(peer: peer);
+    final status = statusOf(ref.ws, ref.tab);
+    final asking =
+        (status == AgentTabStatus.running ||
+            status == AgentTabStatus.working) &&
+        (_ws.infoOf(ref.ws, ref.tab)?.asking ?? 0) > 0;
+    return PanelPeer(
+      peer: peer,
+      agent: ref,
+      status: asking ? 'needs you' : _word(status),
+      needsYou: asking,
+    );
+  }
+
+  /// Shows an agent of this host, in whatever workspace and project it is.
+  void _openAgent(AgentRef agent) {
+    final w = _ws.workspaces.where((w) => w.id == agent.ws).firstOrNull;
+    final project = w?.projects
+        .where((p) => p.tabs.any((t) => t.id == agent.tab))
+        .firstOrNull;
+    if (project == null) return;
+    setState(() => _activeFile = null);
+    _setOpen(agent.ws, true);
+    _ws.selectProject(agent.ws, project.id);
+    _ws.selectTab(agent.tab);
+  }
+
+  /// Puts a closed panel back.
+  void _reopenPanel() {
+    _peekRequest = null;
+    unawaited(agentLayout.setPanel(AgentPanelState.normal));
+  }
+
   /// The right panel for the picked agent; null with none picked.
   Widget? _panel({
     bool fullPage = false,
@@ -431,15 +488,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final browser = _browser;
     if (ws == null || sel == null || browser == null) return null;
     final key = '${ws.id}/${sel.tab.id}';
+    if (!fullPage && agentLayout.panel == AgentPanelState.closed) return null;
     final git = _gitFor(sel.project);
+    final chat = _chats[key];
     return AgentRightPanel(
       key: ValueKey('panel-$key${fullPage ? '-page' : ''}'),
       browser: browser,
       root: sel.project.path,
       changed: changedFiles(
-        _chats[key]?.entries ?? const [],
+        chat?.entries ?? const [],
         root: sel.project.path,
       ),
+      files: sessionFiles(chat?.entries ?? const [], root: sel.project.path),
+      subAgents: chat == null ? const [] : panelSubAgents(chat),
+      peers: chat == null
+          ? const []
+          : _peersOf(chat, (ws: ws.id, tab: sel.tab.id)),
+      onOpenAgent: (agent) {
+        // From the phone's Files page, back to the conversation first.
+        if (fullPage) Navigator.of(context).pop();
+        _openAgent(agent);
+      },
+      onClose: () => _peekRequest = null,
       recent: _recentOf(ws.id, sel.tab.id),
       git: git,
       // Folded, a tapped path goes to the Files page instead.
@@ -559,13 +629,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         unawaited(_openFilesPage());
         return true;
       }
-      unawaited(
-        agentLayout.setPanel(
-          agentLayout.panel == AgentPanelState.minimized
-              ? AgentPanelState.normal
-              : AgentPanelState.minimized,
-        ),
-      );
+      switch (agentLayout.panel) {
+        case AgentPanelState.closed:
+          _reopenPanel();
+        case AgentPanelState.minimized:
+          unawaited(agentLayout.setPanel(AgentPanelState.normal));
+        case AgentPanelState.normal || AgentPanelState.expanded:
+          unawaited(agentLayout.setPanel(AgentPanelState.minimized));
+      }
       return true;
     }
     if (_paletteOpen) return false;
@@ -1773,6 +1844,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   @visibleForTesting
+  String get selectedForTest => '${_ws.selectedId}/${_ws.selectedTabId}';
+
+  @visibleForTesting
   void startDormantForTest(String wsId, String tabId) =>
       _startDormant(wsId, tabId);
 
@@ -1986,6 +2060,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 ),
               ],
               if (wide && local) const OtherDevicesInfo(),
+              if (wide &&
+                  agentLayout.panel == AgentPanelState.closed &&
+                  _ws.selectedTab != null)
+                IconButton(
+                  key: const ValueKey('panel-reopen'),
+                  tooltip: 'Show the panel',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.view_sidebar_outlined, size: 18),
+                  onPressed: _reopenPanel,
+                ),
               if (more)
                 TuiMenuButton<String>(
                   key: const ValueKey('agent-header-more'),

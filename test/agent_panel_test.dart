@@ -116,6 +116,68 @@ class _Wire {
     });
   }
 
+  void call(
+    String id,
+    String name,
+    Map<String, dynamic> input, {
+    String? result = 'ok',
+    bool failed = false,
+  }) {
+    ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+        ],
+      },
+    });
+    if (result == null) return;
+    ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': id,
+            'content': result,
+            'is_error': failed,
+          },
+        ],
+      },
+    });
+  }
+
+  /// An Agent call that runs as a task, saying [line].
+  void subAgent(String id, String type, String line) {
+    call(id, 'Agent', {'subagent_type': type, 'description': 'd'}, result: null);
+    ev({
+      'type': 'system',
+      'subtype': 'task_started',
+      'task_id': 't-$id',
+      'tool_use_id': id,
+      'task_type': 'local_agent',
+      'description': 'd',
+    });
+    ev({
+      'type': 'assistant',
+      'parent_tool_use_id': id,
+      'message': {
+        'content': [
+          {'type': 'text', 'text': line},
+        ],
+      },
+    });
+  }
+
+  void taskEnded(String id, String status) => ev({
+    'type': 'system',
+    'subtype': 'task_notification',
+    'task_id': 't-$id',
+    'tool_use_id': id,
+    'status': status,
+    'summary': '',
+  });
+
   void say(String text) => ev({
     'type': 'assistant',
     'message': {
@@ -284,13 +346,17 @@ void main() {
       await tester.tap(_k('section-git'));
       await tester.pumpAndSettle();
       expect(_k('git-src/a.go'), findsNothing);
-      expect(find.text('Changed by the agent'), findsOneWidget);
+      expect(_k('panel-files'), findsOneWidget);
       await tester.tap(_k('section-file'));
       await tester.pumpAndSettle();
-      expect(find.text('Changed by the agent'), findsNothing);
+      expect(_k('panel-files'), findsNothing);
+      await tester.tap(_k('section-agents'));
+      await tester.pumpAndSettle();
+      expect(_k('panel-agents'), findsNothing);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getBool('sshbox.agent.panel.gitCollapsed'), isTrue);
       expect(prefs.getBool('sshbox.agent.panel.fileCollapsed'), isTrue);
+      expect(prefs.getBool('sshbox.agent.panel.agentsCollapsed'), isTrue);
       await _end(tester);
     });
 
@@ -357,19 +423,25 @@ void main() {
     });
   });
 
-  group('changed by the agent', () {
-    testWidgets('lists the files the agent wrote or edited with their counts, '
-        'and a peek shows before and after', (tester) async {
+  group('the files of the agent', () {
+    testWidgets('lists what the agent read and edited, without counts, and a '
+        'peek shows before and after', (tester) async {
       final h = _Harness();
       h.files.files['/srv/svc/src/auth.go'] = 'package auth\nfunc New() {}\n';
       await _pump(tester, h);
-      expect(find.text('Nothing yet.'), findsOneWidget);
+      // FILES and AGENTS, both empty.
+      expect(find.text('Nothing yet.'), findsNWidgets(2));
       h.wire.edit('t1', 'src/auth.go', 'old line', 'new line\nsecond');
       await _frames(tester);
-      expect(_k('changed-/srv/svc/src/auth.go'), findsOneWidget);
-      expect(find.text('+2'), findsOneWidget);
-      expect(find.text('−1'), findsOneWidget);
-      // A file only read is not listed.
+      expect(_k('file-row-/srv/svc/src/auth.go'), findsOneWidget);
+      Finder tag(String path, String word) => find.descendant(
+        of: _k('file-row-$path'),
+        matching: find.text(word),
+      );
+      expect(tag('/srv/svc/src/auth.go', 'edited'), findsOneWidget);
+      expect(find.text('+2'), findsNothing);
+      expect(find.text('−1'), findsNothing);
+      // A file only read is listed as read.
       h.wire.ev({
         'type': 'assistant',
         'message': {
@@ -392,9 +464,9 @@ void main() {
         },
       });
       await _frames(tester);
-      expect(_k('changed-/srv/svc/readme.md'), findsNothing);
+      expect(tag('/srv/svc/readme.md', 'read'), findsOneWidget);
 
-      await tester.tap(_k('changed-/srv/svc/src/auth.go'));
+      await tester.tap(_k('file-row-/srv/svc/src/auth.go'));
       await tester.pumpAndSettle();
       // Agent changes first, red and green, the full file behind a toggle.
       expect(_k('peek-changes'), findsOneWidget);
@@ -416,7 +488,7 @@ void main() {
       await _pump(tester, h);
       h.wire.edit('t1', 'main.go', 'a', 'b');
       await _frames(tester);
-      await tester.tap(_k('changed-/srv/svc/main.go'));
+      await tester.tap(_k('file-row-/srv/svc/main.go'));
       await tester.pumpAndSettle();
       expect(_k('peek-banner'), findsNothing);
       h.wire.edit('t2', 'main.go', 'b', 'c');
@@ -438,12 +510,12 @@ void main() {
       h.wire.edit('t1', 'a.go', 'x', 'y');
       h.wire.edit('t2', 'b.go', 'x', 'y');
       await _frames(tester);
-      await tester.tap(_k('changed-/srv/svc/a.go'));
+      await tester.tap(_k('file-row-/srv/svc/a.go'));
       await tester.pumpAndSettle();
       // Back to the list, then the other.
       await tester.tap(find.byTooltip('Back to the list'));
       await tester.pumpAndSettle();
-      await tester.tap(_k('changed-/srv/svc/b.go'));
+      await tester.tap(_k('file-row-/srv/svc/b.go'));
       await tester.pumpAndSettle();
       expect(_k('peek-tab-file:/srv/svc/a.go'), findsOneWidget);
       expect(_k('peek-tab-file:/srv/svc/b.go'), findsOneWidget);
@@ -452,7 +524,7 @@ void main() {
       expect(_k('peek-tab-file:/srv/svc/b.go'), findsNothing);
       await tester.tap(find.byTooltip('Close a.go'));
       await tester.pumpAndSettle();
-      expect(find.text('Changed by the agent'), findsOneWidget);
+      expect(_k('panel-files'), findsOneWidget);
       await _end(tester);
     });
 
@@ -462,12 +534,12 @@ void main() {
       h.files.files['/srv/svc/a.go'] = 'a';
       h.files.files['/srv/svc/b.go'] = 'b';
       await _pump(tester, h);
-      expect(find.text('Nothing opened yet.'), findsOneWidget);
+      expect(find.text('Recently opened'), findsNothing);
       h.wire.edit('t1', 'a.go', 'x', 'y');
       h.wire.edit('t2', 'b.go', 'x', 'y');
       await _frames(tester);
       for (final f in ['a.go', 'b.go']) {
-        await tester.tap(_k('changed-/srv/svc/$f'));
+        await tester.tap(_k('file-row-/srv/svc/$f'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Back to the list'));
         await tester.pumpAndSettle();
@@ -586,7 +658,7 @@ void main() {
       h.wire.relay('sleeping');
       h.wire.edit('t1', 'a.go', 'x', 'y');
       await _frames(tester);
-      await tester.tap(_k('changed-/srv/svc/a.go'));
+      await tester.tap(_k('file-row-/srv/svc/a.go'));
       await tester.pumpAndSettle();
       expect(_k('peek-changes'), findsOneWidget);
       expect(find.text('Sleeping. A message wakes it.'), findsOneWidget);
@@ -653,7 +725,7 @@ void main() {
       await _frames(tester);
 
       Future<void> openFull(String f) async {
-        await tester.tap(_k('changed-/srv/svc/$f'));
+        await tester.tap(_k('file-row-/srv/svc/$f'));
         await tester.pumpAndSettle();
         await tester.tap(find.bySemanticsLabel('Open full'));
         await tester.pumpAndSettle();
@@ -705,7 +777,7 @@ void main() {
       expect(_k('agent-panel'), findsNothing);
       await tester.tap(find.byTooltip('Files'));
       await tester.pumpAndSettle();
-      await tester.tap(_k('changed-/srv/svc/a.go'));
+      await tester.tap(_k('file-row-/srv/svc/a.go'));
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Open full'));
       await tester.pumpAndSettle();
@@ -744,11 +816,11 @@ void main() {
         expect(_k('agent-panel-rail'), findsOneWidget);
         expect(tester.getSize(field()).width, greaterThanOrEqualTo(280));
 
-        for (final icon in ['rail-file', 'rail-git']) {
+        for (final icon in ['rail-file', 'rail-agents', 'rail-git']) {
           await tester.tap(_k(icon));
           await tester.pumpAndSettle();
           expect(find.widgetWithText(AppBar, 'Files'), findsOneWidget);
-          expect(_k('changed-/srv/svc/a.go'), findsOneWidget);
+          expect(_k('file-row-/srv/svc/a.go'), findsOneWidget);
           await tester.pageBack();
           await tester.pumpAndSettle();
         }
@@ -851,8 +923,8 @@ void main() {
   });
 
   group('the panel\'s size', () {
-    testWidgets('minimized is a rail with a File icon and, in a git tree, a '
-        'Git icon, each with a badge; an icon brings the panel back', (
+    testWidgets('minimized is a rail with Files and Agents icons and, in a git '
+        'tree, a Git icon, with badges; an icon brings the panel back', (
       tester,
     ) async {
       final h = _Harness()
@@ -877,7 +949,7 @@ void main() {
           of: _k('agent-panel-rail'),
           matching: find.byType(InkWell),
         ),
-        findsNWidgets(2),
+        findsNWidgets(3),
       );
       expect(_k('agent-panel'), findsNothing);
       expect(
@@ -909,7 +981,7 @@ void main() {
           of: _k('agent-panel-rail'),
           matching: find.byType(InkWell),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       await _end(tester);
     });
@@ -1021,6 +1093,193 @@ void main() {
       await tester.pumpAndSettle();
       expect(_k('peek-diff'), findsNothing);
       expect(find.text('untracked text'), findsOneWidget);
+      await _end(tester);
+    });
+  });
+
+  group('working with', () {
+    Finder inRow(String key, String text) =>
+        find.descendant(of: _k(key), matching: find.text(text));
+
+    testWidgets('the header says so, and a file that failed is not listed', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      expect(find.text('Working with'), findsOneWidget);
+      h.wire.call('r1', 'Read', {'file_path': '/srv/svc/a.md'});
+      h.wire.call(
+        'r2',
+        'Read',
+        {'file_path': '/srv/svc/gone.md'},
+        result: 'no such file',
+        failed: true,
+      );
+      // Read and then written: edited, and the latest is first.
+      h.wire.call('r3', 'Read', {'file_path': '/srv/svc/b.md'});
+      h.wire.edit('e1', 'b.md', 'x', 'y');
+      await _frames(tester);
+      expect(_k('file-row-/srv/svc/gone.md'), findsNothing);
+      expect(_k('file-row-/srv/svc/b.md'), findsOneWidget);
+      expect(inRow('file-row-/srv/svc/b.md', 'edited'), findsOneWidget);
+      expect(inRow('file-row-/srv/svc/a.md', 'read'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_k('file-row-/srv/svc/b.md')).dy,
+        lessThan(tester.getTopLeft(_k('file-row-/srv/svc/a.md')).dy),
+      );
+      await _end(tester);
+    });
+
+    testWidgets('a click peeks at a file and a double-click opens it as a tab', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h);
+      h.wire.call('r1', 'Read', {'file_path': '/srv/svc/a.go'});
+      await _frames(tester);
+      await tester.tap(_k('file-row-/srv/svc/a.go'));
+      await tester.pumpAndSettle();
+      expect(_k('peek-file'), findsOneWidget);
+      expect(h.editors, isEmpty);
+      // Past the double-click time, a press in the same place is just a press.
+      await tester.tap(find.byTooltip('Back to the list'));
+      await tester.pumpAndSettle();
+      final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+      expect(find.text('EDITOR /srv/svc/a.go'), findsNothing);
+      await tester.tap(find.byTooltip('Back to the list'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+      expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('sub-agents are listed with how they stand and their last line, '
+        'running ones first', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+      h.wire.subAgent('a2', 'Plan', 'first\nWriting the plan\n');
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(inRow('sub-a1', 'Explore'), findsOneWidget);
+      expect(inRow('sub-a1', 'sub-agent'), findsOneWidget);
+      expect(inRow('sub-a1', 'done'), findsOneWidget);
+      expect(inRow('sub-a1', 'Looking at the tests'), findsOneWidget);
+      expect(inRow('sub-a2', 'running'), findsOneWidget);
+      expect(inRow('sub-a2', 'Writing the plan'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_k('sub-a2')).dy,
+        lessThan(tester.getTopLeft(_k('sub-a1')).dy),
+      );
+      h.wire.taskEnded('a2', 'failed');
+      await _frames(tester);
+      expect(inRow('sub-a2', 'failed'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a session it talks with links to the sidebar agent of that '
+        'name, and never makes a second one', (tester) async {
+      final h = _Harness();
+      final ws = _ws();
+      (((ws['projects'] as List).first as Map)['tabs'] as List).add({
+        'id': 'svc-api',
+        'name': 'api',
+        'session': 's2',
+      });
+      h.host.files['blur'] = ws;
+      h.host.states['blur/svc-api'] = 'running';
+      h.host.holds['blur/svc-api'] = {'asking': 1};
+      await _pump(tester, h);
+      h.wire.ev({
+        'relay': 'peers',
+        'peers': [
+          {
+            'name': 'API',
+            'direction': 'both',
+            'count': 2,
+            'last_preview': 'may I push?',
+          },
+          {'name': 'elsewhere', 'direction': 'out', 'count': 1},
+          // The agent itself is no link.
+          {'name': 'main', 'direction': 'in', 'count': 1},
+        ],
+      });
+      await _frames(tester);
+      expect(inRow('peer-API', 'needs you'), findsOneWidget);
+      expect(inRow('peer-API', 'may I push?'), findsOneWidget);
+      expect(inRow('peer-API', '↗'), findsOneWidget);
+      expect(inRow('peer-elsewhere', '↗'), findsNothing);
+      expect(inRow('peer-main', '↗'), findsNothing);
+      await tester.tap(_k('peer-API'));
+      await tester.pumpAndSettle();
+      final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+      expect(state.selectedForTest, 'blur/svc-api');
+      expect(h.ws.workspaces.single.allTabs, hasLength(2));
+      await _end(tester);
+    });
+
+    testWidgets("the agent's own files are marked in the Git changes", (
+      tester,
+    ) async {
+      final h = _Harness()
+        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go\n? notes.md');
+      await _pump(tester, h);
+      h.wire.edit('e1', 'src/a.go', 'x', 'y');
+      await _frames(tester);
+      expect(find.text('GIT CHANGES'), findsOneWidget);
+      Finder mark(String path) => find.descendant(
+        of: _k('git-$path'),
+        matching: find.byTooltip('Edited by this agent'),
+      );
+      expect(mark('src/a.go'), findsOneWidget);
+      expect(mark('notes.md'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('× closes the panel, the header button puts it back, and the '
+        'choice is kept', (tester) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h);
+      final wide = tester.getSize(find.byType(TextField).first).width;
+      expect(_k('panel-reopen'), findsNothing);
+      await tester.tap(_k('panel-close'));
+      await tester.pumpAndSettle();
+      expect(_k('agent-panel'), findsNothing);
+      expect(_k('agent-panel-rail'), findsNothing);
+      expect(
+        tester.getSize(find.byType(TextField).first).width,
+        greaterThan(wide),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('sshbox.agent.panel.state'), 'closed');
+      await tester.tap(_k('panel-reopen'));
+      await tester.pumpAndSettle();
+      expect(_k('agent-panel'), findsOneWidget);
+      expect(_k('panel-reopen'), findsNothing);
+
+      // A path tapped in the conversation brings it back too, and the old one
+      // is not peeked again after the next close.
+      final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+      await tester.tap(_k('panel-close'));
+      await tester.pumpAndSettle();
+      state.peekForTest('a.go', 1);
+      await tester.pumpAndSettle();
+      expect(_k('peek-file'), findsOneWidget);
+      await tester.tap(_k('panel-close'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('panel-reopen'));
+      await tester.pumpAndSettle();
+      expect(_k('peek-file'), findsNothing);
       await _end(tester);
     });
   });
