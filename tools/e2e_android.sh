@@ -969,8 +969,11 @@ PY
     adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 100))
   done
   sleep 1
+  adb logcat -c
   adb shell input text "$typed"
-  sleep 2
+  sleep 20
+  echo "DIAG app:"; adb logcat -d -v time | grep -E "DIAG" | cut -c1-200
+  echo "DIAG system:"; adb logcat -d -v time | grep -i -E "dropp|stale|ANR in|Skipped [0-9]+ frames|InputDispatcher|InputMethod.*(finish|start)Input|not responding" | head -40 | cut -c1-200
   flow md_rich_speed -e STEP=save || status=1
   sleep 2
   verdict=$(sudo cat "$file" | python3 -c '

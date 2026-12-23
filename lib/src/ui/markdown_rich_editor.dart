@@ -518,6 +518,7 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
   void initState() {
     super.initState();
     widget.controller?._state = this;
+    HardwareKeyboard.instance.addHandler(_diagKey);
     _text.addListener(_onText);
     SemanticsBinding.instance.addSemanticsEnabledListener(_onSemantics);
     _focus.addListener(() {
@@ -528,6 +529,13 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
       widget.controller?._changed();
       _placeBar();
     });
+  }
+
+  bool _diagKey(KeyEvent e) {
+    if (e is KeyDownEvent && e.character != null) {
+      print('DIAG key ${e.character} focus ${_focus.hasFocus} len ${_text.text.length}');
+    }
+    return false;
   }
 
   @override
@@ -558,6 +566,7 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
   /// caret goes where the change ended.
   void _readBack(String text) {
     final old = _text.text;
+    print('DIAG readBack field ${old.length} -> ${text.length}');
     var p = 0;
     while (p < old.length && p < text.length && old[p] == text[p]) {
       p++;
@@ -605,6 +614,7 @@ class _MarkdownRichEditorState extends State<MarkdownRichEditor> {
     }
     final text = _text.text;
     if (text == _known) return;
+    print('DIAG text ${_known?.length} -> ${text.length} caret ${_text.selection.baseOffset}');
     _known = text;
     final now = DateTime.now();
     final coalesce =
