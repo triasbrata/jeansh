@@ -1024,21 +1024,27 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
   flow md_rich_speed -e STEP=focus || status=1
   sleep 2
   adb exec-out screencap >/tmp/md-rich-speed-top.raw
-  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
+  # As a keyboard sends it, through its event device: `input keycombination`
+  # sends the Ctrl down with no meta state, so Flutter lets Ctrl go at once
+  # and sees a bare End (run 51323315263).
+  adb root >/dev/null
+  adb wait-for-device
+  local kbd
+  kbd=$(adb shell 'for d in /dev/input/event*; do getevent -p $d | grep -qw 006b && { echo $d; break; }; done' | tr -d '\r')
+  adb shell "for e in '1 29 1' '0 0 0' '1 107 1' '0 0 0' '1 107 0' '0 0 0' '1 29 0' '0 0 0'; do sendevent $kbd \$e; sleep 0.05; done"
+  adb unroot >/dev/null
+  adb wait-for-device
   sleep 3
   adb exec-out screencap >/tmp/md-rich-speed-end.raw
   # The far section's words are in the accessibility text wherever the page
   # is, so whether it got there is read off the screen: the editor's band is
-  # other text now. Report-only while Ctrl+End does not move the page.
+  # other text now.
   local h moved
   read -r _ h < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
   moved=$(python3 tools/e2e_band_shift.py /tmp/md-rich-speed-top.raw \
     /tmp/md-rich-speed-end.raw $((h * 40 / 100)) 35 | cut -d' ' -f3)
-  if awk -v d="$moved" 'BEGIN { exit !(d > 8) }'; then
-    echo "ok: Ctrl+End moved the page (the band differs by $moved)"
-  else
-    echo "::warning::md_rich_speed: Ctrl+End did not move the page (the band differs by $moved)"
-  fi
+  check "Ctrl+End moved the page (the band differs by $moved, over 8)" \
+    awk -v d="$moved" 'BEGIN { exit !(d > 8) }'
   rm -f /tmp/md-rich-speed-{top,end}.raw
   check "the far section tapped shows its words" \
     flow md_rich_speed -e STEP=bottom
