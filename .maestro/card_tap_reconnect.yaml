@@ -40,7 +40,7 @@ env:
     timeout: 15000
 
 # The restored tab is there, unconnected: Hosts and it.
-- assertVisible: "Tabs, 2 open"
+- assertVisible: "Tabs, 1 open"
 
 # One tap on the card: the restored tab connects, and no second tab opens.
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'

@@ -5,9 +5,6 @@
 # The point of the flow is that a session survives being switched away from —
 # which is why it closes the tab explicitly at the end rather than trusting
 # navigation to have thrown it away.
-#
-# The two counts differ: the header's "Tabs, N open" counts Hosts too, the
-# bar's "Open tabs, N" does not.
 appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
@@ -47,13 +44,13 @@ env:
 # nothing was torn down by looking away from it.
 - tapOn: "New tab"
 - assertVisible: '(?s).*${HOST_LABEL}.*\n.*'
-- assertVisible: "Tabs, 2 open"
+- assertVisible: "Tabs, 1 open"
 # No strip on Hosts: no tab to close here by mistake.
 - assertNotVisible: "(?s)Close .*"
 
 # The count opens Open tabs. Closing the tab there is what ends the session,
 # and with none left the page gives way to the host list.
-- tapOn: "Tabs, 2 open"
+- tapOn: "Tabs, 1 open"
 - extendedWaitUntil:
     visible: "Done"
     timeout: 10000
@@ -61,5 +58,5 @@ env:
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 10000
-- assertVisible: "Tabs, 1 open"
+- assertVisible: "Tabs, 0 open"
 - assertNotVisible: "(?s)Close .*"

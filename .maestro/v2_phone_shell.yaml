@@ -22,7 +22,7 @@ env:
       # The header and the bar, over the host list.
       - assertVisible: "Profile Personal"
       - assertVisible: "(?s)Search, Personal . Hosts"
-      - assertVisible: "Tabs, 1 open"
+      - assertVisible: "Tabs, 0 open"
       - assertVisible: "Home mode"
       - assertVisible: "Files mode"
       - assertVisible: "Database mode"
@@ -46,7 +46,7 @@ env:
           visible: "(?s)A workspace holds .*"
           timeout: 10000
       # The tab count is the way to the tabs, which Home lists.
-      - tapOn: "Tabs, 1 open"
+      - tapOn: "Tabs, 0 open"
       - extendedWaitUntil:
           visible: "(?s)Create a workspace on .*"
           timeout: 10000
@@ -93,7 +93,7 @@ env:
       - extendedWaitUntil:
           visible: "Open tabs"
           timeout: 10000
-      - assertVisible: "Tabs, 2 open"
+      - assertVisible: "Tabs, 1 open"
       - takeScreenshot: v2-phone-home
       - tapOn:
           text: "(?s)${HOST_LABEL}.*"
@@ -113,7 +113,7 @@ env:
           timeout: 10000
       - tapOn: "(?s)Close ${HOST_LABEL}.*"
       - extendedWaitUntil:
-          visible: "Tabs, 1 open"
+          visible: "Tabs, 0 open"
           timeout: 10000
 - runFlow:
     when:
@@ -175,4 +175,4 @@ env:
           timeout: 10000
       - assertVisible: "0-phone-shell.txt"
       # No shell was opened for the file: only Hosts is left.
-      - assertVisible: "Tabs, 1 open"
+      - assertVisible: "Tabs, 0 open"

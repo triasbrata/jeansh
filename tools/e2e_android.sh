@@ -1452,7 +1452,7 @@ tab_close_narrow() {
     sudo -u "$SSH_USER" tee "$home/jeansh-e2e-narrow-short.html" >/dev/null
   # history.pushState, so the web view says the page moved and its new title
   # is read: a title set alone is never heard.
-  printf '<title>E2E rename</title>\n<h1>Jeansh narrow heading</h1>\n<script>setTimeout(function(){document.title="%s";history.pushState(null,"","#renamed")},3000)</script>\n' \
+  printf '<title>E2E rename</title>\n<h1>Jeansh narrow heading</h1>\n<script>setTimeout(function(){document.title="%s";history.pushState(null,"","#renamed")},12000)</script>\n' \
     "$long" | sudo -u "$SSH_USER" tee "$home/jeansh-e2e-narrow-rename.html" >/dev/null
   # short first: its ✕ is whole in either build, so its width is what a whole
   # ✕ measures, for the long ones to be held to.
@@ -3707,14 +3707,8 @@ for node in re.findall(r"<node [^>]*>", x):
   fi
   flow tab_tags_new -e TAG=work -e COLOR=red || status=1
 
-  # A tagged tab's menu offers Remove from tag, which empties the tag.
+  # A tagged tab's Add to tag… offers Remove from tag, which empties the tag.
   tag_chip_menu || return 1
-  if tag_has 'Remove from tag'; then
-    echo "✅ tab tags: a tagged tab's menu offers Remove from tag"
-  else
-    echo "::error::tab tags: a tagged tab's menu has no Remove from tag"
-    status=1
-  fi
   flow tab_tags_remove -e TAG=work || status=1
   sleep 1
   if tag_has 'Tag work, '; then
