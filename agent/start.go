@@ -230,6 +230,7 @@ func cmdList(args []string) int {
 		IdleSet        string `json:"idle_set,omitempty"`
 		Bg             int    `json:"bg,omitempty"`
 		Cron           int    `json:"cron,omitempty"`
+		NextRun        int64  `json:"next_run,omitempty"`
 		SleepAt        int64  `json:"sleep_at,omitempty"`
 		RestartPending string `json:"restart_pending,omitempty"`
 		// A turn running, and permission asks waiting: a running agent only.
@@ -278,6 +279,7 @@ func cmdList(args []string) int {
 				r.NeedsReload = m.HelperVersion == ""
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
 				r.Turn, r.Asking = m.Turn, m.Asking
+				r.NextRun = m.NextRun
 			} else if m.State != "sleeping" {
 				r.State = "exited" // the relay is gone, so claude is
 			}

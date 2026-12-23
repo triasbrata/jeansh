@@ -9,7 +9,8 @@ import 'package:flutter/services.dart';
 import '../../agent/agent_attach.dart';
 import '../../files/file_browser.dart';
 import '../code_languages.dart';
-import '../file_editor_page.dart' show showPicture;
+import '../file_editor_page.dart'
+    show PictureView, pictureDialogFrom, showPicture;
 import '../tui.dart';
 
 /// The lines of a text file a preview shows.
@@ -288,6 +289,136 @@ class _Row extends StatelessWidget {
           child: SelectableText(value, style: const TextStyle(fontSize: 12.5)),
         ),
       ],
+    ),
+  );
+}
+
+/// A sent message's pictures, opened at [first] of [count]: "name · 1 of 2",
+/// ← → through them (the keys, and buttons dead at the ends), × or Esc to
+/// close. [bytes] is null while a picture is on its way or gone, and is asked
+/// again on each of [changes].
+Future<void> showPictureGallery(
+  BuildContext context, {
+  required int count,
+  required int first,
+  required String Function(int i) name,
+  required Uint8List? Function(int i) bytes,
+  required Listenable changes,
+}) {
+  final wide = MediaQuery.sizeOf(context).width >= pictureDialogFrom;
+  Widget gallery(BuildContext context) => _Gallery(
+    count: count,
+    first: first,
+    name: name,
+    bytes: bytes,
+    changes: changes,
+  );
+  if (!wide) {
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(body: SafeArea(child: gallery(context))),
+      ),
+    );
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      return Dialog(
+        key: const ValueKey('picture-viewer'),
+        insetPadding: const EdgeInsets.all(32),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: size.width * 0.8,
+          height: size.height * 0.8,
+          child: gallery(context),
+        ),
+      );
+    },
+  );
+}
+
+class _Gallery extends StatefulWidget {
+  const _Gallery({
+    required this.count,
+    required this.first,
+    required this.name,
+    required this.bytes,
+    required this.changes,
+  });
+
+  final int count;
+  final int first;
+  final String Function(int i) name;
+  final Uint8List? Function(int i) bytes;
+  final Listenable changes;
+
+  @override
+  State<_Gallery> createState() => _GalleryState();
+}
+
+class _GalleryState extends State<_Gallery> {
+  late int _at = widget.first;
+
+  void _go(int step) {
+    final to = _at + step;
+    if (to >= 0 && to < widget.count) setState(() => _at = to);
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () =>
+          Navigator.of(context).pop(),
+      const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _go(-1),
+      const SingleActivator(LogicalKeyboardKey.arrowRight): () => _go(1),
+    },
+    child: Focus(
+      autofocus: true,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${widget.name(_at)} · ${_at + 1} of ${widget.count}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Previous picture',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: _at > 0 ? () => _go(-1) : null,
+              ),
+              IconButton(
+                tooltip: 'Next picture',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: _at < widget.count - 1 ? () => _go(1) : null,
+              ),
+              IconButton(
+                tooltip: 'Close',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: widget.changes,
+              builder: (context, _) {
+                final bytes = widget.bytes(_at);
+                return bytes == null
+                    ? const Center(child: Text('Picture not available.'))
+                    : PictureView(
+                        key: ValueKey(_at),
+                        image: MemoryImage(bytes),
+                      );
+              },
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }

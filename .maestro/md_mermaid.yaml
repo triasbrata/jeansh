@@ -82,9 +82,11 @@ env:
     commands:
       # By points, inside the flowchart as the 320x640 emulator draws it
       # (its rows 240 to 540): a finger dragged across it from right to left.
+      # The drawing ends about 220 px across, at 69%: right of it is the
+      # column of its Expand and Source buttons, where a drag moves nothing.
       - swipe:
-          start: "85%, 62%"
-          end: "15%, 62%"
+          start: "65%, 62%"
+          end: "10%, 62%"
           duration: 800
       - waitForAnimationToEnd
       # Still drawn: a swipe is not a tap.
@@ -96,8 +98,8 @@ env:
       true: ${STEP == 'swipe-right'}
     commands:
       - swipe:
-          start: "15%, 62%"
-          end: "85%, 62%"
+          start: "10%, 62%"
+          end: "65%, 62%"
           duration: 800
       - waitForAnimationToEnd
       - assertVisible: "(?s)Flowchart: Jeansh app.*"
