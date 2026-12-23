@@ -5000,8 +5000,18 @@ v2_phone_files() {
     sudo install -o "$SSH_USER" -m 0700 "$bin" "$agent/jeansh-agent"
     echo 'inside' | sudo -u "$SSH_USER" tee "$dir/inner.txt" >/dev/null
     flow v2_phone_files || status=1
-    check "New folder in the sheet made it on the host" sudo test -d "$made"
-    check "Cancel on Delete left the folder" sudo test -f "$dir/inner.txt"
+    if sudo test -d "$made"; then
+      echo "ok: New folder in the sheet made it on the host"
+    else
+      echo "::error::v2_phone_files: New folder in the sheet made nothing"
+      status=1
+    fi
+    if sudo test -f "$dir/inner.txt"; then
+      echo "ok: Cancel on Delete left the folder"
+    else
+      echo "::error::v2_phone_files: the folder is gone after Cancel on Delete"
+      status=1
+    fi
     sudo rm -rf "$agent" "$dir" "$hidden" "$made"
   else
     echo "::error::jeansh-agent did not build"
