@@ -213,6 +213,7 @@ type meta struct {
 	// What keeps it awake and when it sleeps, kept current by the relay for `list`.
 	Bg             int    `json:"bg,omitempty"`              // background tasks running
 	Cron           int    `json:"cron,omitempty"`            // scheduled jobs (CronCreate, /loop, ScheduleWakeup) alive
+	NextRun        int64  `json:"next_run,omitempty"`        // unix ms the soonest of them runs next
 	SleepAt        int64  `json:"sleep_at,omitempty"`        // unix ms it will sleep, 0 when something holds it or it never does
 	RestartPending string `json:"restart_pending,omitempty"` // a permission mode waiting for the tasks to finish
 	// What it is doing now, kept current by the relay for `list`. Turn is a
@@ -221,6 +222,8 @@ type meta struct {
 	Asking   int   `json:"asking,omitempty"` // permission asks nobody has answered
 	Exited   bool  `json:"exited,omitempty"`
 	ExitCode *int  `json:"exit_code,omitempty"`
+	// The agent's sessions before this one, oldest first, for `prompts`.
+	Past []string `json:"past_sessions,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read
@@ -249,6 +252,9 @@ func readMeta(dir string) (*meta, error) {
 }
 
 func writeMeta(dir string, m *meta) error {
+	if old, err := readMeta(dir); err == nil {
+		keepPast(old, m)
+	}
 	b, _ := json.MarshalIndent(m, "", " ")
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
 }

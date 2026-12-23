@@ -100,6 +100,9 @@ jobs:
       - name: A cleanup-only failure of flutter test is a pass
         run: bash tools/test_e2e_desktop_cleanup.sh
 
+      - name: A desktop run's failures reach the run's summary
+        run: bash tools/test_e2e_summary.sh
+
       # A unit with no u_ function fails every shard after the emulator boots.
       - name: Every unit has its function
         run: bash tools/test_e2e_units.sh

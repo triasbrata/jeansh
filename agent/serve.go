@@ -670,6 +670,9 @@ func (s *server) onClaudeLine(line []byte) {
 		s.setBackgroundLocked(p.Tasks)
 	}
 	s.sched.observe(line, time.Now())
+	if p.Type == "result" {
+		s.sched.turnResult(line)
+	}
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
 	if s.intr != nil {
 		switch {
@@ -1563,13 +1566,14 @@ func (s *server) statusLocked(force bool) {
 		pend = s.restartPend.perm
 	}
 	turn, asking := s.turnActive, len(s.pending)
-	sig := fmt.Sprintf("%d %d %d %s %t %d %d", bg, cron, sleepAt, pend, turn, asking, jobs)
+	next := s.sched.nextRun()
+	sig := fmt.Sprintf("%d %d %d %s %t %d %d %d", bg, cron, sleepAt, pend, turn, asking, jobs, next)
 	if sig == s.statusSig && !force {
 		return
 	}
 	s.statusSig = sig
 	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
-	s.meta.Turn, s.meta.Asking, s.meta.Jobs = &turn, asking, jobs
+	s.meta.Turn, s.meta.Asking, s.meta.Jobs, s.meta.NextRun = &turn, asking, jobs, next
 	writeMeta(s.dir, s.meta)
 }
 

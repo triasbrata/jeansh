@@ -54,4 +54,5 @@ def main():
     print(best, f'{diff(best):.2f}', f'{diff(0):.2f}')
 
 
-main()
+if __name__ == '__main__':
+    main()
