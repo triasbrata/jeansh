@@ -469,7 +469,7 @@ class AgentCli {
 
   /// The last lines of a background task's output ('' when it has none).
   Future<String> taskTail(String session, String task) =>
-      _run(AgentCommands.taskTail(session, task));
+      _run(AgentCommands.taskTail(session, task, lines: 200));
 
   /// The session's sub-agents, the lines `SubAgent.allIn` reads.
   Future<List<String>> subAgents(String session) async => const LineSplitter()
@@ -523,7 +523,7 @@ class AgentCli {
 
   /// The end of a running job's output.
   Future<String> jobTail(String ws, String tab, String id) async {
-    final out = await _run(AgentCommands.jobTail(ws, tab, id));
+    final out = await _run(AgentCommands.jobTail(ws, tab, id, lines: 200));
     // The output is the command's own text; only the helper's refusal is not.
     if (out.startsWith('{"error":"jobs ')) _json(out);
     return out;

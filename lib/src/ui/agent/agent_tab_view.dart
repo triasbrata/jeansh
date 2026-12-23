@@ -15,10 +15,12 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_cli.dart' show AgentCommands;
 import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
+import '../../agent/agent_processes.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../files/file_browser.dart';
@@ -40,6 +42,7 @@ import 'agent_composer_extras.dart';
 import 'agent_dialogs.dart' show confirmStop;
 import 'composer_row.dart';
 import 'prompt_pin.dart';
+import 'sub_agent_view.dart' show shortSpan;
 import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
@@ -2021,6 +2024,11 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final p = TermulThemeData.of(context).palette;
     final entries = _shown = chat.entries;
+    // How each background command ended, said under the call that started it.
+    final outcomes = {
+      for (final proc in processesOf(chat))
+        if (!proc.running && proc.toolUseId != null) proc.toolUseId!: proc,
+    };
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
@@ -2119,6 +2127,34 @@ class _AgentTabViewState extends State<AgentTabView> {
                                             chat.allow(r, scope: scope),
                                         onDeny: () => chat.deny(r),
                                       ),
+                                      ended: (run) =>
+                                          switch (outcomes[run.id]) {
+                                            null => null,
+                                            final proc => Padding(
+                                              key: ValueKey(
+                                                'outcome-${run.id}',
+                                              ),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    10,
+                                                    0,
+                                                    10,
+                                                    8,
+                                                  ),
+                                              child: TuiText(
+                                                proc.outcome(
+                                                  DateTime.now(),
+                                                  shortSpan,
+                                                ),
+                                                size: 11,
+                                                tone:
+                                                    proc.status ==
+                                                        BgStatus.failed
+                                                    ? TuiTextTone.red
+                                                    : TuiTextTone.muted,
+                                              ),
+                                            ),
+                                          },
                                       refused: (run) => AllowRetryButton(
                                         key: ValueKey('allow-retry-${run.id}'),
                                         rules: chat.rulesForRun(run),

@@ -10,7 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../../agent/agent_focus.dart';
+import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_layout.dart';
+import '../../agent/agent_processes.dart';
 import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
@@ -29,6 +31,8 @@ import '../tmux_panes.dart' show TmuxPaneLayout;
 import '../text_size.dart' show ContentText;
 import '../tui.dart';
 import 'agent_dialogs.dart';
+import 'process_view.dart';
+import 'sub_agent_view.dart' show shortSpan;
 
 /// How long the terminal waits after its view's size last changed before it
 /// tells the pty (a test makes it short).
@@ -487,7 +491,12 @@ class AgentTerminalDock extends StatefulWidget {
     this.openWeb,
     this.openLink,
     this.focus,
+    this.processes,
   });
+
+  /// The selected agent's processes, when it is one of this project's: read
+  /// only tabs after the terminals.
+  final DockProcesses? processes;
 
   /// A terminal asked for from outside, by its number.
   final AgentFocus? focus;
@@ -558,6 +567,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   Timer? _poll;
   bool _ensured = false;
 
+  /// The process whose output is on show over the terminals.
+  String? _proc;
+
+  AgentProcess? get _process =>
+      widget.processes?.list.where((p) => p.id == _proc).firstOrNull;
+
+  /// A terminal comes to the front again.
+  void _toTerminal() {
+    if (_proc != null && mounted) setState(() => _proc = null);
+  }
+
   @visibleForTesting
   AgentTerminals testTerminals() => _terminals;
 
@@ -570,6 +590,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _terminals.addListener(_changed);
     _terminals.selected = widget.focus?.terminal;
     agentLayout.addListener(_layoutChanged);
+    agentTerminalInput.addListener(_typed);
     unawaited(_terminals.refresh().then((_) => _maybeEnsure()));
     if (!widget.windows) {
       _poll = Timer.periodic(widget.pollEvery, (_) {
@@ -583,6 +604,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     super.didUpdateWidget(old);
     final asked = widget.focus?.terminal;
     if (!identical(widget.focus, old.focus) && asked != null) {
+      _proc = null;
       _terminals.selected = asked;
       // One just made elsewhere may not be listed yet.
       unawaited(_terminals.refresh());
@@ -594,6 +616,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   void dispose() {
     _poll?.cancel();
     agentLayout.removeListener(_layoutChanged);
+    agentTerminalInput.removeListener(_typed);
     _terminals.removeListener(_changed);
     _terminals.dispose();
     super.dispose();
@@ -601,6 +624,16 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   void _changed() {
     if (mounted) setState(() {});
+  }
+
+  /// Text sent to the terminal from the conversation shows where it lands.
+  void _typed() {
+    final i = agentTerminalInput.value;
+    if (i != null &&
+        i.wsId == widget.workspace.id &&
+        i.projectId == widget.project.id) {
+      _toTerminal();
+    }
   }
 
   void _layoutChanged() {
@@ -629,6 +662,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   );
 
   Future<void> _add([String shell = 'powershell']) async {
+    _toTerminal();
     // Adding is asking to see it.
     if (agentLayout.terminal == AgentTerminalSize.folded) {
       await agentLayout.setTerminal(AgentTerminalSize.normal);
@@ -701,6 +735,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final folded = _folded;
     final current = _terminals.current;
     if (current != null) _visited.add(current.n);
+    final process = _process;
+    // Gone with its agent, or with its ×: it does not come back by itself.
+    if (process == null) _proc = null;
+    // The terminal on show, unless a process is shown over it.
+    final front = process == null ? current?.n : null;
     final shown = [
       for (final t in _terminals.tabs)
         if (_visited.contains(t.n)) t,
@@ -715,12 +754,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
       child: Column(
         children: [
-          _header(p, size, folded),
+          _header(p, size, folded, process),
           Expanded(
             // Kept while folded: a terminal that was open is still there.
             child: Offstage(
               offstage: folded,
-              child: _terminals.error != null && _terminals.tabs.isEmpty
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(
+                    offstage: process != null,
+                    child: _terminals.error != null && _terminals.tabs.isEmpty
                   ? Center(
                       child: TuiText(_terminals.error!, tone: TuiTextTone.red),
                     )
@@ -737,7 +781,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             key: ValueKey('term-${t.session}'),
                             offstage: t.n != current?.n,
                             child: ExcludeFocus(
-                              excluding: t.n != current?.n,
+                              excluding: t.n != front,
                               child: AgentTerminalView(
                                 key: _views.putIfAbsent(
                                   t.session,
@@ -758,7 +802,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                                 shown:
                                     widget.active &&
                                     !folded &&
-                                    t.n == current?.n,
+                                    t.n == front,
                                 hostId: widget.hostId,
                                 hostName: widget.hostName,
                                 upload: widget.upload,
@@ -776,6 +820,16 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                           ),
                       ],
                     ),
+                  ),
+                  if (process != null)
+                    ProcessOutput(
+                      key: ValueKey('process-${process.id}'),
+                      process: process,
+                      processes: widget.processes!,
+                      active: widget.active && !folded,
+                    ),
+                ],
+              ),
             ),
           ),
         ],
@@ -794,7 +848,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     unawaited(view.split(sideBySide: sideBySide));
   }
 
-  Widget _header(TermulPalette p, AgentTerminalSize size, bool folded) {
+  Widget _header(
+    TermulPalette p,
+    AgentTerminalSize size,
+    bool folded,
+    AgentProcess? process,
+  ) {
     return Container(
       height: 32,
       color: p.sidebar,
@@ -828,7 +887,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       scrollDirection: Axis.horizontal,
                       shrinkWrap: true,
                       children: [
-                        for (final t in _terminals.tabs) _tab(p, t),
+                        for (final t in _terminals.tabs)
+                          _tab(p, t, over: process != null),
                         if (widget.windows)
                           PopupMenuButton<String>(
                             key: const ValueKey('terminal-add'),
@@ -856,15 +916,48 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             icon: const Icon(Icons.add),
                             onPressed: _add,
                           ),
+                        if (widget.processes case final DockProcesses all
+                            when all.list.isNotEmpty) ...[
+                          Container(
+                            key: const ValueKey('processes-of'),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              border: Border(
+                                left: BorderSide(color: p.border),
+                                right: BorderSide(color: p.border),
+                              ),
+                            ),
+                            child: TuiText(
+                              'Processes of ${all.agent}',
+                              tone: TuiTextTone.muted,
+                              size: 11,
+                            ),
+                          ),
+                          for (final proc in all.list)
+                            _processTab(p, all, proc),
+                        ],
                       ],
                     ),
                   ),
-                  Expanded(child: _headerRest()),
+                  Expanded(child: _headerRest(process)),
                 ],
               ),
             ),
           ),
-          if (!widget.windows && _terminals.tabs.isNotEmpty) ...[
+          if (process != null && process.running)
+            TuiButton(
+              key: const ValueKey('process-stop'),
+              label: 'Stop process',
+              variant: TuiButtonVariant.ghost,
+              logName: 'Agent stop process',
+              onPressed: process.stopping
+                  ? null
+                  : () => widget.processes!.onStop(process),
+            ),
+          if (process == null &&
+              !widget.windows &&
+              _terminals.tabs.isNotEmpty) ...[
             IconButton(
               key: const ValueKey('terminal-split-right'),
               tooltip: 'Split the terminal side by side',
@@ -922,7 +1015,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   /// The bar's empty part, which folds and opens it as a title bar does, with
   /// what is said over its right end.
-  Widget _headerRest() => LayoutBuilder(
+  Widget _headerRest(AgentProcess? process) => LayoutBuilder(
     builder: (context, box) => Stack(
       children: [
         Positioned.fill(
@@ -938,7 +1031,14 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.windows)
+                if (process != null)
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _Outcome(process),
+                    ),
+                  ),
+                if (widget.windows && process == null)
                   ConstrainedBox(
                     key: const ValueKey('terminal-ends-note'),
                     constraints: BoxConstraints(
@@ -958,7 +1058,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     ),
                   ),
                 // The one that gives way: the folder is cut short first.
-                if (MediaQuery.sizeOf(context).width > 700)
+                if (process == null && MediaQuery.sizeOf(context).width > 700)
                   Flexible(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 260),
@@ -982,8 +1082,74 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     ),
   );
 
-  Widget _tab(TermulPalette p, TerminalTab t) {
-    final selected = t.n == _terminals.selected;
+  Widget _processTab(TermulPalette p, DockProcesses all, AgentProcess proc) {
+    final selected = proc.id == _proc;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Process ${proc.command}, ${proc.status.name}',
+      child: InkWell(
+        key: ValueKey('process-tab-${proc.id}'),
+        onTap: () {
+          setState(() => _proc = proc.id);
+          if (agentLayout.terminal == AgentTerminalSize.folded) {
+            unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? p.bg : null,
+            border: Border(
+              top: BorderSide(
+                color: selected ? p.green : Colors.transparent,
+                width: 2,
+              ),
+              right: BorderSide(color: p.border),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                key: ValueKey('process-dot-${proc.id}'),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: processDot(p, proc.status),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: TuiText(
+                  proc.command.replaceAll('\n', ' '),
+                  size: 12,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (!proc.running)
+                IconButton(
+                  key: ValueKey('process-close-${proc.id}'),
+                  tooltip: 'Close this process',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 13,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => all.onDismiss(proc),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// [over] says a process is shown, so no terminal is the one on show.
+  Widget _tab(TermulPalette p, TerminalTab t, {bool over = false}) {
+    final selected = !over && t.n == _terminals.selected;
     return TuiContextMenuRegion<String>(
       entries: const [
         TuiMenuItem(value: 'rename', label: 'Rename…'),
@@ -993,6 +1159,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       child: InkWell(
         key: ValueKey('terminal-tab-${t.n}'),
         onTap: () {
+          _toTerminal();
           _terminals.select(t.n);
           if (agentLayout.terminal == AgentTerminalSize.folded) {
             unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
@@ -1014,6 +1181,48 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           child: TuiText(t.label, size: 12),
         ),
       ),
+    );
+  }
+}
+
+/// `running · 41s`, counting while it runs.
+class _Outcome extends StatefulWidget {
+  const _Outcome(this.process);
+  final AgentProcess process;
+
+  @override
+  State<_Outcome> createState() => _OutcomeState();
+}
+
+class _OutcomeState extends State<_Outcome> {
+  Timer? _tick;
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final process = widget.process;
+    if (process.running) {
+      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _tick?.cancel();
+      _tick = null;
+    }
+    return TuiText(
+      process.outcome(DateTime.now(), shortSpan),
+      key: const ValueKey('process-outcome'),
+      size: 11,
+      tone: process.status == BgStatus.failed
+          ? TuiTextTone.red
+          : TuiTextTone.muted,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }

@@ -11,6 +11,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'agent_jobs.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
@@ -346,6 +347,38 @@ class AgentChat extends ChangeNotifier {
   /// Every background task this conversation started, oldest first: shells,
   /// monitors and sub-agents, running or ended.
   List<BackgroundTask> get backgroundTasks => _bg.all;
+
+  /// The call [id] made, once it is in the conversation.
+  ChatToolRun? toolRun(String id) => _tools[id];
+
+  /// The host's jeansh jobs this attach has been told of, ended ones too:
+  /// the relay says how each ended once, then drops it.
+  List<AgentJob> get jobs => List.unmodifiable(_jobs.values);
+  final Map<String, AgentJob> _jobs = {};
+
+  void _jobsSaid(Object? rows) {
+    final said = AgentJob.parse(rows);
+    final named = {
+      if (rows is List)
+        for (final row in rows)
+          if (row is Map) row['id'],
+    };
+    // One the host no longer names, and never said the end of, is gone.
+    for (final j in _jobs.values.toList()) {
+      if (j.running && !named.contains(j.id)) {
+        _jobs[j.id] = AgentJob(
+          id: j.id,
+          state: AgentJobState.lost,
+          command: j.command,
+          log: j.log,
+          started: j.started,
+        );
+      }
+    }
+    for (final j in said) {
+      _jobs[j.id] = j;
+    }
+  }
   List<BackgroundTask> get runningBackground => _bg.running;
 
   /// How many of its own tasks run: what "Idle · N running" counts.
@@ -1120,6 +1153,8 @@ class AgentChat extends ChangeNotifier {
         // What runs now, said to a device whose replay began after the task
         // did: it wins over whatever the replay made of it.
         _bg.replaceRunning(ev['tasks']);
+      case 'jobs':
+        _jobsSaid(ev['jobs']);
       case 'started':
         // A new process: none of the old one's tasks run.
         _bg.endAll();

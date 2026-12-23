@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -5030,6 +5030,43 @@ v2_phone_shell() {
   echo "::endgroup::"
   return "$status"
 }
+# The v2 phone's Files sheets (#676, boards S9b): the tree's ⋮, a folder's
+# long press and the path. The same jeansh-agent as v2_phone_shell, and a
+# folder, a hidden one and a file of its own, removed again.
+v2_phone_files() {
+  local status=0 home=/home/$SSH_USER bin
+  local agent=$home/.local/share/jeansh
+  local dir=$home/0-v2-dir hidden=$home/.0-v2-hidden made=$home/0-v2-made
+  echo "::group::v2_phone_files: the sheets"
+  bin=$(mktemp -d)/jeansh-agent
+  if (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    sudo -u "$SSH_USER" mkdir -p "$agent" "$dir" "$hidden"
+    sudo rm -rf "$made"
+    sudo install -o "$SSH_USER" -m 0700 "$bin" "$agent/jeansh-agent"
+    echo 'inside' | sudo -u "$SSH_USER" tee "$dir/inner.txt" >/dev/null
+    flow v2_phone_files || status=1
+    if sudo test -d "$made"; then
+      echo "ok: New folder in the sheet made it on the host"
+    else
+      echo "::error::v2_phone_files: New folder in the sheet made nothing"
+      status=1
+    fi
+    if sudo test -f "$dir/inner.txt"; then
+      echo "ok: Cancel on Delete left the folder"
+    else
+      echo "::error::v2_phone_files: the folder is gone after Cancel on Delete"
+      status=1
+    fi
+    sudo rm -rf "$agent" "$dir" "$hidden" "$made"
+  else
+    echo "::error::jeansh-agent did not build"
+    status=1
+  fi
+  echo "::endgroup::"
+  return "$status"
+}
+
 # A hand run may ask for one block alone after seed_host (e2e.yml's `block`),
 # which is minutes rather than the half hour of every flow. Here, after every
 # block is defined (#109): a block is one of the functions above, and any
@@ -5215,6 +5252,7 @@ done
 u_editor_save() { report editor_save editor_save; }
 
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
+u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
 u_md_rich_speed() { report_bare md_rich_speed md_rich_speed; }
