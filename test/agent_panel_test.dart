@@ -156,11 +156,15 @@ class _Harness {
 
   bool realView = false;
 
+  /// Gives the top bar its SSH terminal button.
+  VoidCallback? onOpenTerminal;
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () {},
+      onOpenTerminal: onOpenTerminal,
       workspaces: ws,
       browser: files,
       pollEvery: const Duration(days: 1),
@@ -710,6 +714,138 @@ void main() {
       await tester.tap(find.text('close editor'));
       await tester.pumpAndSettle();
       expect(find.text('EDITOR /srv/svc/a.go'), findsNothing);
+      await _end(tester);
+    });
+  });
+
+  group('a narrow window', () {
+    Finder field() => find.byWidgetPredicate(
+      (w) => w is TuiInput && w.hint.startsWith('Message'),
+    );
+
+    Future<void> panelKey(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    for (final width in [650.0, 900.0]) {
+      testWidgets('at $width the panel is its rail, the conversation keeps its '
+          'composer and the panel opens as a page', (tester) async {
+        final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
+        h.files.files['/srv/svc/a.go'] = 'a';
+        await _pump(tester, h, size: Size(width, 720));
+        h.wire.edit('t1', 'a.go', 'x', 'y');
+        await _frames(tester);
+        expect(_k('agent-panel'), findsNothing);
+        expect(_k('agent-panel-rail'), findsOneWidget);
+        expect(tester.getSize(field()).width, greaterThanOrEqualTo(280));
+
+        for (final icon in ['rail-file', 'rail-git']) {
+          await tester.tap(_k(icon));
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(AppBar, 'Files'), findsOneWidget);
+          expect(_k('changed-/srv/svc/a.go'), findsOneWidget);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+        await panelKey(tester);
+        expect(find.widgetWithText(AppBar, 'Files'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // A path in the conversation is peeked on the page, and Open full
+        // comes back to the window for the editor's tab.
+        final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+        state.peekForTest('a.go', 1);
+        await tester.pumpAndSettle();
+        expect(_k('peek-file'), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('Open full'));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(AppBar, 'Files'), findsNothing);
+        expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
+        // The saved state is the user's: with room again the panel is back.
+        expect(agentLayout.panel, AgentPanelState.normal);
+        _size(tester, const Size(1400, 800));
+        await tester.pumpAndSettle();
+        expect(_k('agent-panel'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await _end(tester);
+      });
+    }
+
+    testWidgets('minimized stays minimized, and its rail still opens the '
+        'panel', (tester) async {
+      final h = _Harness();
+      unawaited(agentLayout.setPanel(AgentPanelState.minimized));
+      await _pump(tester, h, size: const Size(650, 720));
+      await tester.tap(_k('rail-file'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Files'), findsOneWidget);
+      expect(agentLayout.panel, AgentPanelState.minimized);
+      await _end(tester);
+    });
+
+    testWidgets('where the panel just fits, a peek widens it no further than '
+        'the conversation can spare', (tester) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h, size: const Size(1000, 720));
+      expect(tester.getSize(_k('agent-panel')).width, 300);
+      final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+      state.peekForTest('a.go', 1);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // 1000 less the sidebar and its line, less the conversation's 420.
+      expect(tester.getSize(_k('agent-panel')).width, 331);
+      await _end(tester);
+    });
+
+    testWidgets('at 650 the top bar\'s actions are in its menu', (
+      tester,
+    ) async {
+      var terminals = 0;
+      final h = _Harness()..onOpenTerminal = () => terminals++;
+      await _pump(tester, h, size: const Size(650, 720));
+      expect(tester.takeException(), isNull);
+      h.host.hooksInstalled = false;
+      expect(_k('agent-wake-hooks'), findsNothing);
+      expect(_k('agent-ssh-terminal'), findsNothing);
+      expect(_k('agent-status-chip'), findsNothing);
+      await tester.tap(_k('agent-header-more'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('dev box · SSH · '), findsOneWidget);
+      await tester.tap(find.text('SSH terminal'));
+      await tester.pumpAndSettle();
+      expect(terminals, 1);
+      await tester.tap(_k('agent-header-more'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wake sleeping agents…'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add a hook'), findsOneWidget);
+      await tester.tap(find.text('NOT NOW'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Search agents and conversations'));
+      await tester.pumpAndSettle();
+      expect(_k('palette-field'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await _end(tester);
+    });
+
+    testWidgets('at 900 only the search field gives way', (tester) async {
+      final h = _Harness()..onOpenTerminal = () {};
+      await _pump(tester, h, size: const Size(900, 720));
+      expect(tester.takeException(), isNull);
+      expect(_k('agent-search'), findsNothing);
+      expect(find.byTooltip('Search agents and conversations'), findsOneWidget);
+      expect(_k('agent-wake-hooks'), findsOneWidget);
+      expect(_k('agent-ssh-terminal'), findsOneWidget);
+      expect(_k('agent-status-chip'), findsOneWidget);
+      expect(_k('agent-header-more'), findsNothing);
       await _end(tester);
     });
   });
