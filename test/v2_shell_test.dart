@@ -685,8 +685,8 @@ void main() {
     expect(_inSidebar('orders'), findsOneWidget);
     expect(
       _inSidebar('my box'),
-      findsOneWidget,
-      reason: 'the workspace switcher alone: a shell is not listed',
+      findsNWidgets(2),
+      reason: 'the workspace switcher, and its shell under Terminals',
     );
     expect(rig.crumbs(tester), 'Personal › orders');
 

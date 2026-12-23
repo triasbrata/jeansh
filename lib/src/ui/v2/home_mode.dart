@@ -9,6 +9,8 @@ import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../platform.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
@@ -19,11 +21,13 @@ import 'followed_shell.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
+import 'phone_tabs.dart' show showTabSheet;
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar's Home: the workspace picked, its projects, the open one's
-/// agents and terminals, and the open tabs that are not shells.
+/// agents and terminals, the host's open shells, and the open tabs that are
+/// not shells. A tab's row opens its menu.
 class HomeMode extends StatelessWidget {
   const HomeMode({
     super.key,
@@ -56,11 +60,34 @@ class HomeMode extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final text = Theme.of(context).textTheme;
     final all = shellTabs(sessions);
+    final host = noHosts ? null : store.host;
+    // The sidebar host's shells are under Terminals, whatever folder each is
+    // in; another host's are in the strip, or on a phone under Open tabs.
+    final shells = [
+      for (final tab in all)
+        if (tab.terminal && tab.hostId == host?.id)
+          for (final session in sessions.sessions)
+            if (tab.id == '${TabKind.terminal.name}:${session.id}:')
+              (tab, session),
+    ];
+    final listed = {for (final (tab, _) in shells) tab.id};
     final others = [
       for (final tab in all)
-        if (listShells || !tab.terminal) tab,
+        if ((listShells || !tab.terminal) && !listed.contains(tab.id)) tab,
     ];
-    final host = noHosts ? null : store.host;
+    final rows = [
+      for (final (tab, session) in shells)
+        _held(
+          context,
+          tab,
+          _ShellRow(
+            key: ValueKey(tab.id),
+            tab: tab,
+            shell: session,
+            onClose: () => tabs.close(tab.id),
+          ),
+        ),
+    ];
     return ListView(
       padding: const EdgeInsets.only(top: 8),
       children: [
@@ -80,14 +107,18 @@ class HomeMode extends StatelessWidget {
           // A plain shell on a host is under Hosts too, where it has no line
           // of its own.
           selected: all.every(
-            (tab) => !tab.active || (tab.terminal && !listShells),
+            (tab) =>
+                !tab.active ||
+                (tab.terminal && !listShells && !listed.contains(tab.id)),
           ),
           onTap: () => sessions.select(null),
         ),
-        // This computer's shells are listed here even with no workspace.
-        if (host != null && store.onMachine && store.workspace == null)
-          ..._shells(all, host),
-        if (host != null) ..._workspace(context, host),
+        // A host's shells are listed here even with no workspace.
+        if (store.workspace == null && rows.isNotEmpty) ...[
+          const SidebarSection('Terminals'),
+          ...rows,
+        ],
+        if (host != null) ..._workspace(context, host, rows),
         if (others.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
@@ -100,18 +131,22 @@ class HomeMode extends StatelessWidget {
             ),
           ),
           for (final tab in others)
-            SidebarRow(
-              key: ValueKey(tab.id),
-              label: tab.label,
-              icon: tab.icon,
-              logName: 'Open tab',
-              selected: tab.active,
-              onTap: tab.select,
-              trailing: SidebarAction(
-                icon: Icons.close,
-                tooltip: 'Close ${tab.label}',
-                logName: 'Close tab',
-                onPressed: () => tabs.close(tab.id),
+            _held(
+              context,
+              tab,
+              SidebarRow(
+                key: ValueKey(tab.id),
+                label: tab.label,
+                icon: tab.icon,
+                logName: 'Open tab',
+                selected: tab.active,
+                onTap: tab.select,
+                trailing: SidebarAction(
+                  icon: Icons.close,
+                  tooltip: 'Close ${tab.label}',
+                  logName: 'Close tab',
+                  onPressed: () => tabs.close(tab.id),
+                ),
               ),
             ),
         ],
@@ -119,25 +154,41 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  List<Widget> _shells(List<ShellTab> all, HostProfile host) {
-    final rows = <Widget>[
-      for (final tab in all)
-        if (tab.terminal && tab.hostId == host.id)
-          for (final session in sessions.sessions)
-            if (tab.id == '${TabKind.terminal.name}:${session.id}:')
-              _ShellRow(
-                key: ValueKey(tab.id),
-                tab: tab,
-                shell: session,
-                onClose: () => tabs.close(tab.id),
-              ),
-    ];
-    return rows.isEmpty ? rows : [const SidebarSection('Terminals'), ...rows];
+  /// [row] with its tab's menu: the strip's own at the pointer, or on a
+  /// phone a sheet named for the tab, without what a phone has no panes or
+  /// windows for.
+  Widget _held(BuildContext context, ShellTab tab, Widget row) {
+    final phone = !isDesktop && ShellScope.phone(context);
+    void open(Offset at) {
+      final menu = tabs.menuOf(tab.id);
+      if (!phone) {
+        unawaited(showActionsAt(context, at, tabMenuEntries(menu)));
+        return;
+      }
+      unawaited(
+        showTabSheet(context, tab.label, [
+          for (final entry in menu)
+            if (entry.$1 != 'Close pane' && !entry.$1.startsWith('Move '))
+              entry,
+        ], icons: false),
+      );
+    }
+
+    return GestureDetector(
+      key: ValueKey('held:${tab.id}'),
+      onSecondaryTapUp: phone ? null : (d) => open(d.globalPosition),
+      onLongPressStart: (d) => open(d.globalPosition),
+      child: row,
+    );
   }
 
   /// The projects, then the open one's agents and terminals; or, with no
   /// workspace to show, the way to make one.
-  List<Widget> _workspace(BuildContext context, HostProfile host) {
+  List<Widget> _workspace(
+    BuildContext context,
+    HostProfile host,
+    List<Widget> shells,
+  ) {
     final ws = store.workspace;
     if (ws == null) {
       return [NoWorkspace(store: store, inList: true)];
@@ -207,9 +258,9 @@ class HomeMode extends StatelessWidget {
               ),
               if (away)
                 _Line(unavailable, color: p.dim)
-              else if (!store.tmux)
+              else if (!store.tmux && shells.isEmpty)
                 _Line('Terminals are in the agent window', color: p.dim)
-              else if (store.terminals.isEmpty)
+              else if (store.terminals.isEmpty && shells.isEmpty)
                 _Line('No terminals yet', color: p.dim)
               else
                 for (final terminal in store.terminals)
@@ -218,6 +269,10 @@ class HomeMode extends StatelessWidget {
           ],
         ),
       ),
+      // Outside the dimming: a shell's tab is there whatever the workspace's
+      // connection is doing.
+      if (open == null && shells.isNotEmpty) const SidebarSection('Terminals'),
+      ...shells,
     ];
   }
 
@@ -732,7 +787,7 @@ class SidebarEmpty extends StatelessWidget {
   }
 }
 
-/// A shell of this computer's in the sidebar, the folder it is in under it.
+/// An open shell in the sidebar, the folder it is in under it.
 class _ShellRow extends StatefulWidget {
   const _ShellRow({
     super.key,
@@ -781,15 +836,25 @@ class _ShellRowState extends State<_ShellRow> {
     if (!widget.shell.isConnected) return row();
     return ShellFolder(
       shell: widget.shell,
-      onFolder: (folder) => _folder = _fromHome(folder),
+      onFolder: (folder) => _folder = _fromHome(folder, widget.shell.host),
       builder: (context, _) => row(),
     );
   }
 
-  static String _fromHome(String folder) {
-    final home = Platform.environment['HOME'] ?? '';
-    return home.length > 1 && RemotePath.isWithin(folder, home)
-        ? '~${folder.substring(home.length)}'
-        : folder;
+  /// [folder] with the home it is under as ~: this computer's, or the one
+  /// the login's name says on a host.
+  static String _fromHome(String folder, HostProfile host) {
+    final user = host.username;
+    final homes = host.id == localHostId
+        ? [Platform.environment['HOME'] ?? '']
+        : user == 'root'
+        ? ['/root']
+        : ['/home/$user', '/Users/$user'];
+    for (final home in homes) {
+      if (home.length > 1 && RemotePath.isWithin(folder, home)) {
+        return '~${folder.substring(home.length)}';
+      }
+    }
+    return folder;
   }
 }

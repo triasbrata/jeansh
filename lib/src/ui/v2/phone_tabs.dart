@@ -809,8 +809,9 @@ IconData _menuIcon(String label) => switch (label) {
 Future<void> showTabSheet(
   BuildContext context,
   String title,
-  List<(String, VoidCallback)> menu,
-) async {
+  List<(String, VoidCallback)> menu, {
+  bool icons = true,
+}) async {
   final run = await showTuiSheet<VoidCallback>(
     context,
     builder: (sheet) {
@@ -826,11 +827,13 @@ Future<void> showTabSheet(
                 for (final (label, run) in menu)
                   TuiSheetOption(
                     label: label,
-                    leading: Icon(
-                      _menuIcon(label),
-                      size: 16,
-                      color: label == 'Close tab' ? p.red : p.muted,
-                    ),
+                    leading: icons
+                        ? Icon(
+                            _menuIcon(label),
+                            size: 16,
+                            color: label == 'Close tab' ? p.red : p.muted,
+                          )
+                        : null,
                     enabled: !identical(run, disabledAction),
                     minHeight: 48,
                     onTap: () => Navigator.of(sheet).pop(run),
