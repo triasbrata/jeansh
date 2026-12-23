@@ -59,21 +59,28 @@ class DbOwnGrants {
   static String _id(String host, String ws, String tab, String fp) =>
       jsonEncode([host, ws, tab, fp]);
 
-  static Future<void> _writes = Future.value();
+  /// The write going on, null when there is none.
+  static Future<void>? _writes;
 
   static Future<Set<String>> _read() async => {
     ...?(await SharedPreferences.getInstance()).getStringList(key),
   };
 
   Future<void> _change(void Function(Set<String> all) edit) {
-    final done = _writes.then((_) async {
+    final before = _writes;
+    final done = () async {
+      await before;
       final all = await _read();
       edit(all);
       await (await SharedPreferences.getInstance()).setStringList(key, [
         ...all,
       ]);
+    }();
+    late final Future<void> settled;
+    settled = done.then<void>((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_writes, settled)) _writes = null;
     });
-    _writes = done.then<void>((_) {}, onError: (_) {});
+    _writes = settled;
     return done;
   }
 
@@ -281,6 +288,20 @@ class DbBridge extends ChangeNotifier {
   final _noReads = <String>{};
   DateTime? _active;
 
+  /// Whether the helper answered: an old one has no bridge and never does.
+  bool get welcomed => _welcomed;
+  bool _welcomed = false;
+
+  /// The channel went: nothing still unanswered can be answered on it, and
+  /// no `go` of it can come.
+  void dropped() {
+    _welcomed = false;
+    _requests.removeWhere(
+      (_, r) => r.state == DbAskState.asking || r.state == DbAskState.allowed,
+    );
+    notifyListeners();
+  }
+
   /// The question [id], null when there is none (any more).
   DbRequest? request(String id) => _requests[id];
 
@@ -290,12 +311,12 @@ class DbBridge extends ChangeNotifier {
 
   Map<String, dynamic> get _offered => {
     'connections': [
-      for (final l in _locals)
-        if (l.fp != null && !l.never) l.summary,
+      for (final fp in {for (final l in _locals) ?l.fp})
+        if (!_local(fp)!.never) _local(fp)!.summary,
     ],
     'never': [
-      for (final l in _locals)
-        if (l.fp != null && l.never) l.fp,
+      for (final fp in {for (final l in _locals) ?l.fp})
+        if (_local(fp)!.never) fp,
     ],
   };
 
@@ -322,7 +343,17 @@ class DbBridge extends ChangeNotifier {
     _send({'t': 'active'});
   }
 
-  DbLocal? _local(String fp) => _locals.where((l) => l.fp == fp).firstOrNull;
+  /// The saved connection with [fp]. Two may be one database: the stricter
+  /// of them answers.
+  DbLocal? _local(String fp) {
+    int strictness(DbLocal l) =>
+        (l.never ? 100 : 0) +
+        (l.db.safety.readOnly ? 10 : 0) +
+        l.db.safety.level;
+    final same = _locals.where((l) => l.fp == fp).toList()
+      ..sort((a, b) => strictness(b) - strictness(a));
+    return same.firstOrNull;
+  }
 
   /// One line from the helper. A line that is not understood is dropped.
   Future<void> onLine(String line) async {
@@ -335,6 +366,9 @@ class DbBridge extends ChangeNotifier {
     if (json is! Map<String, dynamic>) return;
     final id = json['id'] is String ? json['id'] as String : '';
     switch (json['t']) {
+      case 'welcome':
+        _welcomed = true;
+        notifyListeners();
       case 'check':
         await _check(id, json);
       case 'run':
@@ -609,8 +643,8 @@ class DbBridge extends ChangeNotifier {
     final request = _requests[id];
     if (request is! DbPick || request.state != DbAskState.asking) return;
     final chosen = [
-      for (final l in _locals)
-        if (l.fp != null && !l.never && fps.contains(l.fp)) l,
+      for (final fp in fps)
+        if (_local(fp) case final l? when !l.never) l,
     ];
     if (chosen.isEmpty) return;
     request
@@ -704,6 +738,8 @@ class DbBridge extends ChangeNotifier {
 
   Future<void> _pick(String id, Map<String, dynamic> json) async {
     if (id.isEmpty || _requests.containsKey(id)) return;
+    // Hosts pinned since the channel opened have fingerprints now.
+    _locals = await connections();
     final asked = _strings(json['wanted']);
     final wanted = {
       for (final l in _locals)

@@ -225,6 +225,27 @@ void main() {
     }
   });
 
+  test('two saved connections to one database: offered once, and the '
+      'stricter one answers', () async {
+    final rig = _Rig()
+      ..locals = [
+        _local('open', fp: 'same'),
+        _local('strict', level: 2, readOnly: true, fp: 'same'),
+        _local('shown', fp: 'two'),
+        _local('hidden', never: true, fp: 'two'),
+      ];
+    await rig.bridge.start();
+    expect(
+      [for (final c in rig.last['connections'] as List) c['name']],
+      ['strict'],
+    );
+    expect(rig.last['never'], [_fp('two')]);
+    await rig.line(rig.call('check', '1', 'same', _update));
+    expect(rig.last['refused'], 'Jeansh refused: strict is read-only');
+    await rig.line(rig.call('check', '2', 'two', 'SELECT 1'));
+    expect(rig.last['refused'], 'Jeansh refused: hidden is hidden from agents');
+  });
+
   test('a check: this device must have granted it itself; a write asks and is '
       'estimated; safe mode asks a read', () async {
     final rig = _Rig();

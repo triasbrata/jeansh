@@ -5295,6 +5295,7 @@ void main() {
             ChatQuestion() => 'question',
             ChatCompacted() => 'compacted',
             ChatPermissionRequest() => 'permission',
+            ChatDbRequest() => 'database',
           },
       ];
       final gap = texts.indexWhere((text) => text.contains('left out'));

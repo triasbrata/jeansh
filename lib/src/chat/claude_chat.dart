@@ -843,6 +843,20 @@ enum PermissionState {
 /// Claude wants to use a tool and waits for Allow or Deny, in an Agent mode
 /// tab. Everything in it is Claude's own text and is only drawn. Which tool
 /// and which input it was is exactly what an Allow sends back.
+/// The place in the conversation of a question the database bridge put to the
+/// user (#548), as the agent's log mirrors it. The card itself is the
+/// bridge's, by [id]; a replayed one has none and only says what was asked.
+class ChatDbRequest extends ChatEntry {
+  ChatDbRequest(this.id, this.card);
+
+  final String id;
+  final Map<String, dynamic> card;
+
+  /// Answered on some device, or given up on ([cancelled]).
+  bool answered = false;
+  bool cancelled = false;
+}
+
 class ChatPermissionRequest extends ChatEntry {
   ChatPermissionRequest({
     required this.requestId,
