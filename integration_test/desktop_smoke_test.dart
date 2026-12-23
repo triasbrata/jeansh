@@ -92,6 +92,7 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
+import 'package:sshbox/src/ui/agent/agent_panel.dart' show AgentRightPanel;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -5965,7 +5966,14 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      expect(adeStatus('AGENTS'), findsNothing);
+      // The sidebar's AGENTS divider; the right panel has a section so named.
+      Finder sideAgents() => find.byElementPredicate((e) {
+        final w = e.widget;
+        return w is Text &&
+            w.data == 'AGENTS' &&
+            e.findAncestorWidgetOfExactType<AgentRightPanel>() == null;
+      });
+      expect(sideAgents(), findsNothing);
       // The agent tab's menu no longer offers it: Settings does.
       await tester.tap(adeTabs().first, buttons: kSecondaryMouseButton);
       await tester.pump(const Duration(milliseconds: 500));
@@ -5995,20 +6003,20 @@ touch '${done.path}'
       await position('Left');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the AGENTS section',
       );
       await position('Top');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isEmpty,
+        () => sideAgents().evaluate().isEmpty,
         'the agents back on top',
       );
       expect(adeTabs(), findsWidgets);
       await position('Left');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the AGENTS section again',
       );
       expect(adeStatus('WORKSPACES'), findsOneWidget);
@@ -6025,7 +6033,7 @@ touch '${done.path}'
       await adeInstall(tester);
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the side layout again',
       );
       expect(
