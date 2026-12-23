@@ -15,6 +15,14 @@ import 'sidebar_mode.dart';
 /// Opens a diff of [host]'s repository in a tab.
 typedef OpenSidebarDiff = void Function(HostProfile host, GitDiff diff);
 
+/// Shows a terminal of [host] in [folder]: the tab [tab], where it is still
+/// up, else a new one. Answers with the tab's id.
+typedef OpenGitTerminal = Future<int?> Function(
+  HostProfile host,
+  String folder,
+  int? tab,
+);
+
 /// The sidebar's Git mode on the host, workspace and project Home picks: the
 /// header, then [GitMode] with a controller for each project, kept while the
 /// window is.
@@ -25,6 +33,7 @@ class GitModeBody extends SidebarModeBody {
     required this.noHosts,
     required this.onAddHost,
     required this.onOpenDiff,
+    this.onOpenTerminal,
   });
 
   static const bodyKey = ValueKey('git-body');
@@ -36,6 +45,13 @@ class GitModeBody extends SidebarModeBody {
   final bool Function() noHosts;
   final VoidCallback onAddHost;
   final OpenSidebarDiff onOpenDiff;
+
+  /// Null leaves the header's terminal button out.
+  final OpenGitTerminal? onOpenTerminal;
+
+  /// The tab the button opened for each project, keyed as [_controllers]: the
+  /// only one it types into again.
+  final Map<String, int> _terminals = {};
 
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
@@ -117,6 +133,12 @@ class GitModeBody extends SidebarModeBody {
         if (context.mounted) await store.ensureConnected(context);
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
+      onOpenTerminal: onOpenTerminal == null
+          ? null
+          : (folder) => unawaited(() async {
+              final tab = await onOpenTerminal!(host, folder, _terminals[key]);
+              if (tab != null) _terminals[key] = tab;
+            }()),
       activeKey: _shownDiff(host),
     );
   }
