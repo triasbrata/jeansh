@@ -969,8 +969,20 @@ PY
     adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 100))
   done
   sleep 1
+  local t0 n k poll
+  t0=$(date +%s.%N)
   adb shell input text "$typed"
-  sleep 2
+  echo "DIAG input returned after $(echo "$(date +%s.%N) - $t0" | bc) s"
+  for poll in $(seq 20); do
+    code_ui >/tmp/diag-ui.xml
+    n=0
+    for k in $(seq ${#typed}); do
+      grep -qF -- "${typed:0:k}" /tmp/diag-ui.xml && n=$k
+    done
+    echo "DIAG at $(echo "$(date +%s.%N) - $t0" | bc) s the field shows $n of ${#typed} typed, dump $(wc -c </tmp/diag-ui.xml) bytes, file still $(sudo stat -c %s "$file") bytes"
+    [ "$poll" -ge 3 ] && [ "$n" = "${#typed}" ] && break
+    sleep 2
+  done
   flow md_rich_speed -e STEP=save || status=1
   sleep 2
   verdict=$(sudo cat "$file" | python3 -c '
