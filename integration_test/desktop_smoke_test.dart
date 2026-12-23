@@ -7858,12 +7858,13 @@ touch '${done.path}'
       );
       final chip = find.byKey(const ValueKey('info-chip'));
       // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
-      // window is given.
-      tester.view.physicalSize = const Size(650, 720);
+      // window is given. At 1000 the sidebar and the File and Git panel leave
+      // the conversation about 450.
+      tester.view.physicalSize = const Size(1000, 720);
       await _until(
         tester,
         () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
-        'the composer at 650 px',
+        'the composer at 1000 px',
       );
       await tester.enterText(
         find.descendant(of: box, matching: find.byType(EditableText)),
@@ -7872,7 +7873,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 300));
       final field = tester.getRect(box);
       debugPrint(
-        'composer at 650 px: view ${tester.view.physicalSize}, '
+        'composer at 1000 px: view ${tester.view.physicalSize}, '
         'field $field, chip ${tester.getRect(chip)}',
       );
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
