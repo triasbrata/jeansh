@@ -359,10 +359,11 @@ func (c *dbCall) session() (id, mode string) {
 	return id, mode
 }
 
-// pick asks the user which databases the agent may use: on every device, or on
-// one that did not remember allowing it. What is picked is kept on this host
-// before the device hears `go`.
-func (c *dbCall) pick(wanted []string, differs []map[string]any, only *dbLink) ([]dbConn, error) {
+// pick asks the user which databases the agent may use, on every device; with
+// here set, "Allow it here too?" on every device that has that fingerprint. The
+// first answer wins. What is picked is kept on this host before the device
+// that allowed it hears `go`.
+func (c *dbCall) pick(wanted []string, differs []map[string]any, here string) (*dbLink, []dbConn, error) {
 	id := randomID()
 	if wanted == nil {
 		wanted = []string{}
@@ -372,18 +373,27 @@ func (c *dbCall) pick(wanted []string, differs []map[string]any, only *dbLink) (
 	if len(differs) > 0 {
 		msg["differs"], card["differs"] = differs, differs
 	}
+	if here != "" {
+		msg["here"], card["here"] = true, true
+	}
 	l, m, err := c.ask(question{
-		msg:      msg,
-		relay:    card,
-		eligible: func(l *dbLink) bool { return only == nil || l == only },
-		accept:   func(_ *dbLink, m *appMsg) bool { return m.T == "picked" },
+		msg:   msg,
+		relay: card,
+		eligible: func(l *dbLink) bool {
+			if here == "" {
+				return true
+			}
+			_, has := l.has(here)
+			return has && !l.never(here)
+		},
+		accept: func(_ *dbLink, m *appMsg) bool { return m.T == "picked" },
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !m.Allow {
 		l.done(id)
-		return nil, errNotAllowed
+		return nil, nil, errNotAllowed
 	}
 	var conns []dbConn
 	for _, p := range m.Connections {
@@ -395,7 +405,7 @@ func (c *dbCall) pick(wanted []string, differs []map[string]any, only *dbLink) (
 	}
 	if len(conns) == 0 {
 		l.send(map[string]any{"t": "answered", "id": id})
-		return nil, errNotAllowed
+		return nil, nil, errNotAllowed
 	}
 	tab := ""
 	if m.Scope == "agent" {
@@ -403,12 +413,12 @@ func (c *dbCall) pick(wanted []string, differs []map[string]any, only *dbLink) (
 	}
 	if err := addDBGrants(c.ws, tab, conns); err != nil {
 		l.send(map[string]any{"t": "answered", "id": id})
-		return nil, fmt.Errorf("cannot save what was allowed: %w", err)
+		return nil, nil, fmt.Errorf("cannot save what was allowed: %w", err)
 	}
 	l.send(map[string]any{"t": "go", "id": id})
 	l.done(id)
 	notifyBridges(map[string]any{"t": "grants", "ws": c.ws})
-	return conns, nil
+	return l, conns, nil
 }
 
 // setup asks for a database that is allowed but that no connected device has.
@@ -481,7 +491,7 @@ func (c *dbCall) resolve(name string, asked bool) (dbConn, error) {
 			}
 		}
 		if len(differs) > 0 && !asked {
-			conns, err := c.pick([]string{g.Name}, differs, nil)
+			_, conns, err := c.pick([]string{g.Name}, differs, "")
 			if err != nil {
 				return g, err
 			}
@@ -511,7 +521,7 @@ func (c *dbCall) resolve(name string, asked bool) (dbConn, error) {
 		}
 		return dbConn{}, dbError(fmt.Sprintf("No database called %q can be used. Call list_connections to see the ones you may use.", name))
 	}
-	if _, err := c.pick([]string{name}, nil, nil); err != nil {
+	if _, _, err := c.pick([]string{name}, nil, ""); err != nil {
 		return dbConn{}, err
 	}
 	return c.resolve(name, true)
@@ -524,7 +534,7 @@ func (c *dbCall) list() (string, error) {
 	}
 	grants := effectiveGrants(c.ws, c.tab)
 	if len(grants) == 0 {
-		if _, err := c.pick(nil, nil, nil); err != nil {
+		if _, _, err := c.pick(nil, nil, ""); err != nil {
 			return "", err
 		}
 		grants = effectiveGrants(c.ws, c.tab)
@@ -563,68 +573,81 @@ func (c *dbCall) run(connection, op, statement, table string) (string, error) {
 		}
 		return m
 	}
-	for confirmed := false; ; {
-		var l *dbLink
-		var checked *appMsg
-		id := ""
-		for _, cand := range c.candidates(g.FP) {
-			id = randomID()
-			cand.send(base("check", id))
-			checked, err = c.await(cand, id, envWait("JEANSH_AGENT_DB_CHECK_WAIT", 20*time.Second), "checked")
-			if err == nil {
-				l = cand
-				break
-			}
-			if !errors.Is(err, errSilent) && !errors.Is(err, errNotConnected) {
-				return "", err
-			}
+	// A device runs a call only for a connection its own user allowed there:
+	// one that says `confirm` counts as not having it. When none has it that
+	// way, every device that has the connection is asked, and the first to
+	// allow it runs the call.
+	l, id, checked, unallowed, err := c.check(c.candidates(g.FP), base)
+	if err != nil {
+		return "", err
+	}
+	if l == nil {
+		if !unallowed {
+			return "", errNotHere
 		}
-		if l == nil {
-			if err == nil {
-				err = errNotHere
-			}
+		winner, conns, err := c.pick([]string{g.Name}, nil, g.FP)
+		if err != nil {
 			return "", err
 		}
-		if checked.Refused != "" {
-			return "", dbError("Jeansh refused: " + checked.Refused)
+		allowed := false
+		for _, p := range conns {
+			allowed = allowed || p.FP == g.FP
 		}
-		if checked.Confirm {
-			// The device does not remember its user allowing this: the line in
-			// this host's file is not enough for it.
-			if confirmed {
-				return "", errNotAllowed
-			}
-			conns, err := c.pick([]string{g.Name}, nil, l)
-			if err != nil {
-				return "", err
-			}
-			ok := false
-			for _, p := range conns {
-				ok = ok || p.FP == g.FP
-			}
-			if !ok {
-				return "", errNotAllowed
-			}
-			confirmed = true
-			continue
+		if !allowed {
+			return "", errNotAllowed
 		}
-		// Anything not said to be a read is a write, and a write always asks.
-		write := checked.Class != "read"
-		if !write && !checked.Ask {
-			id = randomID()
-			m := base("run", id)
-			m["mask"], m["max_rows"] = orEmpty(g.Mask), maxDBRows
-			l.send(m)
-			res, err := c.await(l, id, envWait("JEANSH_AGENT_DB_RUN_WAIT", 10*time.Minute), "result", "needs_ask")
-			if err != nil {
-				return "", err
-			}
-			if res.T == "result" {
-				return dbResult(res)
-			}
+		if l, id, checked, _, err = c.check([]*dbLink{winner}, base); err != nil {
+			return "", err
 		}
-		return c.askThenRun(g, op, statement, table, session, write, checked)
+		if l == nil {
+			return "", errNotAllowed
+		}
 	}
+	if checked.Refused != "" {
+		return "", dbError("Jeansh refused: " + checked.Refused)
+	}
+	// Anything not said to be a read is a write, and a write always asks.
+	write := checked.Class != "read"
+	if !write && !checked.Ask {
+		id = randomID()
+		m := base("run", id)
+		m["mask"], m["max_rows"] = orEmpty(g.Mask), maxDBRows
+		l.send(m)
+		res, err := c.await(l, id, envWait("JEANSH_AGENT_DB_RUN_WAIT", 10*time.Minute), "result", "needs_ask")
+		if err != nil {
+			return "", err
+		}
+		if res.T == "result" {
+			return dbResult(res)
+		}
+	}
+	return c.askThenRun(g, op, statement, table, session, write, checked)
+}
+
+// check asks the devices in turn, the one used last first, and stops at the
+// first that may run this: l is nil when none may, with unallowed set when one
+// has the connection but its user has not allowed it there.
+func (c *dbCall) check(devices []*dbLink, base func(t, id string) map[string]any) (l *dbLink, id string, checked *appMsg, unallowed bool, err error) {
+	var silent error
+	for _, cand := range devices {
+		id = randomID()
+		cand.send(base("check", id))
+		m, err := c.await(cand, id, envWait("JEANSH_AGENT_DB_CHECK_WAIT", 20*time.Second), "checked")
+		switch {
+		case errors.Is(err, errSilent) || errors.Is(err, errNotConnected):
+			silent = err
+		case err != nil:
+			return nil, "", nil, false, err
+		case m.Confirm && m.Refused == "":
+			unallowed = true
+		default:
+			return cand, id, m, false, nil
+		}
+	}
+	if !unallowed {
+		err = silent
+	}
+	return nil, "", nil, unallowed, err
 }
 
 func orEmpty(s []string) []string {

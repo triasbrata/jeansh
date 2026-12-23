@@ -461,8 +461,9 @@ func TestDBNeedsAsk(t *testing.T) {
 	}
 }
 
-// A grant only the host file remembers is asked about again, on that device.
-func TestDBConfirmOnThatDeviceOnly(t *testing.T) {
+// A device whose own user has not allowed it does not count: the one that did
+// runs the call, with no card.
+func TestDBOwnGrantOnly(t *testing.T) {
 	r := newRig(t)
 	mac, phone := r.two(summary(fpShop, "shop"))
 	r.grant("", fpShop, "shop")
@@ -471,17 +472,59 @@ func TestDBConfirmOnThatDeviceOnly(t *testing.T) {
 	m := r.mcp()
 	n := m.query("shop", "select 1")
 	phone.reply(phone.expect("check"), "checked", map[string]any{"class": "read", "confirm": true})
-	card := phone.expect("pick")
-	phone.reply(card, "picked", map[string]any{"allow": true, "scope": "workspace", "connections": []map[string]any{descriptor(fpShop, "shop")}})
-	phone.expect("go")
+	read(mac, mac.expect("check"))
+	mac.reply(mac.expect("run"), "result", map[string]any{"ok": true, "result": map[string]any{"rows": []any{}}})
+	if _, failed := m.result(n); failed {
+		t.Fatal("failed")
+	}
+	phone.quiet()
+}
+
+// No connected device has its own user's grant: every one that has the
+// connection is asked "Allow it here too?", the first Allow records it there
+// and that device runs the call.
+func TestDBAllowItHereToo(t *testing.T) {
+	r := newRig(t)
+	mac, phone := r.two(summary(fpShop, "shop"))
+	laptop := r.device("laptop", []map[string]any{summary(fpLogs, "logs")})
+	r.waitBridges(3)
+	r.grant("", fpShop, "shop")
+	mac.expect("grants")
 	phone.expect("grants")
-	read(phone, phone.expect("check"))
-	phone.reply(phone.expect("run"), "result", map[string]any{"ok": true, "result": map[string]any{"rows": []any{}}})
+	laptop.expect("grants")
+	m := r.mcp()
+	n := m.query("shop", "select 1")
+	unconfirmed := map[string]any{"class": "read", "confirm": true}
+	phone.reply(phone.expect("check"), "checked", unconfirmed)
+	mac.reply(mac.expect("check"), "checked", unconfirmed)
+	onMac, onPhone := mac.expect("pick"), phone.expect("pick")
+	if onMac["here"] != true || onMac["id"] != onPhone["id"] {
+		t.Fatalf("%v", onMac)
+	}
+	laptop.quiet()
+	// The mac, not the one used last, is the first to allow it.
+	mac.reply(onMac, "picked", map[string]any{"allow": true, "scope": "workspace", "connections": []map[string]any{descriptor(fpShop, "shop")}})
+	mac.expect("go")
+	phone.expect("answered")
+	phone.expect("grants")
+	mac.expect("grants")
+	read(mac, mac.expect("check"))
+	mac.reply(mac.expect("run"), "result", map[string]any{"ok": true, "result": map[string]any{"rows": []any{}}})
 	if _, failed := m.result(n); failed {
 		t.Fatal("refused after the pick")
 	}
+	phone.quiet()
+
+	// A device that still says it was not allowed there does not run it.
+	n = m.query("shop", "delete from users")
+	phone.reply(phone.expect("check"), "checked", unconfirmed)
+	mac.reply(mac.expect("check"), "checked", unconfirmed)
+	onMac = mac.expect("pick")
+	mac.reply(onMac, "picked", map[string]any{"allow": true, "connections": []map[string]any{descriptor(fpShop, "shop")}})
+	mac.expect("go")
 	mac.expect("grants")
-	mac.quiet()
+	mac.reply(mac.expect("check"), "checked", unconfirmed)
+	m.wantError(n, "The user did not allow it")
 }
 
 // Never on a device beats the grant; another device that has it still serves.
