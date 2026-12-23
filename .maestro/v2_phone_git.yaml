@@ -24,9 +24,15 @@ appId: cloud.brata.terminal
     visible: "(?s)e2egit .*"
     timeout: 30000
 - tapOn: "Git mode"
+# The home holds other repositories (the runner's .nvm), so ours is picked.
 - extendedWaitUntil:
-    visible: "(?s)Git · .*"
+    visible: "(?s).*Git · .*"
     timeout: 40000
+- tapOn: "(?s)Repository.*"
+- tapOn: "(?s)0-v2-repo.*"
+- extendedWaitUntil:
+    visible: "(?s).*Git · 0-v2-repo.*"
+    timeout: 20000
 - extendedWaitUntil:
     visible: "(?s)long\\.txt.*"
     timeout: 30000
