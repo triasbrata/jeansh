@@ -196,7 +196,7 @@ class GitModeController extends ChangeNotifier {
     final branch = await repo.branch();
     final branches = await _branches(repo);
     final sync = await repo.sync();
-    final log = await repo.log(limit: 30, ref: _viewed(branches)?.ref);
+    final log = await repo.log(ref: _viewed(branches)?.ref);
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
