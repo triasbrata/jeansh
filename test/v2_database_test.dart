@@ -1243,6 +1243,14 @@ void main() {
       expect(_row('slow orders'), findsNothing);
 
       await hold(tester, _row('orders · postgres'));
+      // The sheet is headed by the connection it is about.
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('orders · postgres'),
+        ),
+        findsOneWidget,
+      );
       for (final label in ['New query', 'Disconnect', 'Edit…']) {
         expect(option(label), findsOneWidget, reason: label);
       }
