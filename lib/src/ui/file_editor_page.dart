@@ -2336,10 +2336,13 @@ class CodeBlockBuilder extends MermaidBuilder {
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
+    // A block has its own fill behind it: the code style's, painted over the
+    // text's selection highlight, would hide it.
+    final style = preferredStyle?.copyWith(backgroundColor: Colors.transparent);
     final diagram = super.visitElementAfterWithContext(
       context,
       element,
-      preferredStyle,
+      style,
       parentStyle,
     );
     if (diagram != null) return diagram;
@@ -2353,7 +2356,7 @@ class CodeBlockBuilder extends MermaidBuilder {
       // That last break is the fence's, not the code's: pasting a block
       // should not bring a blank line along.
       source: source.substring(0, source.length - 1),
-      style: preferredStyle,
+      style: style,
       wrap: wrap,
     );
   }
