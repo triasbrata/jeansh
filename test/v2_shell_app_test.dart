@@ -1407,6 +1407,10 @@ void main() {
       await _settle(tester);
       await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
       expect(find.byType(TerminalView), findsNothing);
+      // A search box on the mode screen takes the chord as its own, to
+      // select with: left, so that whoever takes it now took it from nobody.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _settle(tester);
       expect(await move(), isFalse);
       expect(groups.of('terminal:$first:')!.ids, ids);
 
