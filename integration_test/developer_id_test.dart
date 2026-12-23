@@ -38,6 +38,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:xterm2/xterm.dart';
 
+import 'shell_finders.dart';
+
 /// The phase under way, set by main() before each test.
 var _phase = '';
 const _movedKey = 'sshbox.secrets.movedToDataProtectionKeychain';
@@ -346,7 +348,7 @@ Future<void> _body(WidgetTester tester) async {
           debugPrint('STEP PASS (none): the usual missing-password answer');
       }
       // Tabs closed, so the next launch starts from Home with no session.
-      final close = find.byWidgetPredicate(
+      final close = byWidgetOutsideSidebar(
         (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
       );
       for (var i = 0; i < 20 && close.evaluate().isNotEmpty; i++) {

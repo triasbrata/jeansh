@@ -34,6 +34,8 @@ import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:xterm2/xterm.dart';
 
+import 'shell_finders.dart';
+
 const _phase = String.fromEnvironment('JEANSH_E2E_STRIP');
 
 final _dir = Directory(
@@ -115,7 +117,7 @@ Future<void> _until(
   }
 }
 
-Finder _label(String text) => find.byWidgetPredicate(
+Finder _label(String text) => byWidgetOutsideSidebar(
   (w) =>
       w is Text &&
       (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() ==
@@ -181,7 +183,7 @@ String? _marker() {
 
 /// The tabs' chips (not Home's), as rectangles on the screen.
 List<Rect> _chips(WidgetTester tester) {
-  final closes = find.byWidgetPredicate(
+  final closes = byWidgetOutsideSidebar(
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
   final rects = <Rect>[];
@@ -211,7 +213,7 @@ List<Rect> _chips(WidgetTester tester) {
 
 /// The words in each tab's chip.
 List<List<String>> _chipTexts(WidgetTester tester) {
-  final closes = find.byWidgetPredicate(
+  final closes = byWidgetOutsideSidebar(
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
   return [

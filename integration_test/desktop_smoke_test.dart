@@ -150,6 +150,7 @@ import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
+import 'shell_finders.dart';
 
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
 /// on CI, writes nothing.
@@ -568,7 +569,7 @@ Future<void> _backHome(WidgetTester tester) async {
 /// lands whenever it lands — before or after the next test taps the card or
 /// counts its tabs — which made a test pass or fail by timing alone.
 Future<void> _closeTabs(WidgetTester tester) async {
-  final close = find.byWidgetPredicate(
+  final close = byWidgetOutsideSidebar(
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
   // Capped, so a "Close …" that closes nothing cannot hold the run.
@@ -2545,7 +2546,7 @@ Future<TerminalView> _duplicateAndTypeAtOnce(
   String early,
   String pasted,
 ) async {
-  final tabs = find.byWidgetPredicate(
+  final tabs = byWidgetOutsideSidebar(
     (w) =>
         w is Tooltip &&
         ((w.message ?? '').startsWith('Close ') || w.message == 'Reconnect'),
@@ -3352,7 +3353,7 @@ touch '${done.path}'
             // The strip's chips alone: v2's sidebar lists a file tab again
             // under "Open tabs", with a ✕ of its own.
             of: find.byType(TabStrip),
-            matching: find.byWidgetPredicate(
+            matching: byWidgetOutsideSidebar(
               (w) =>
                   w is Tooltip &&
                   (w.message ?? '').startsWith('Close ') &&
@@ -3476,10 +3477,10 @@ touch '${done.path}'
         await _launch(tester);
         final first = await _localShell(tester, tmux: true);
         _run(first, 'echo first-tab');
-        final close = find.byWidgetPredicate(
+        final close = byWidgetOutsideSidebar(
           (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
         );
-        final tabs = find.byWidgetPredicate(
+        final tabs = byWidgetOutsideSidebar(
           (w) =>
               w is Tooltip &&
               ((w.message ?? '').startsWith('Close ') ||
@@ -3659,7 +3660,7 @@ touch '${done.path}'
               // The strip's chips alone: v2's sidebar lists a file tab again
               // under "Open tabs", with a ✕ of its own.
               of: find.byType(TabStrip),
-              matching: find.byWidgetPredicate(
+              matching: byWidgetOutsideSidebar(
                 (w) =>
                     w is Tooltip &&
                     (w.message ?? '').startsWith('Close ') &&
@@ -3888,10 +3889,10 @@ touch '${done.path}'
     // by their close button, "Close <title>" — "Reconnect" once its shell
     // has ended. Counted on the strip rather than by terminals, which a
     // restored tab builds and swaps as it reconnects.
-    final close = find.byWidgetPredicate(
+    final close = byWidgetOutsideSidebar(
       (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
     );
-    final tabs = find.byWidgetPredicate(
+    final tabs = byWidgetOutsideSidebar(
       (w) =>
           w is Tooltip &&
           ((w.message ?? '').startsWith('Close ') || w.message == 'Reconnect'),
@@ -3969,7 +3970,7 @@ touch '${done.path}'
   }
 
   Future<void> dupRightClick(WidgetTester tester) async {
-    final close = find.byWidgetPredicate(
+    final close = byWidgetOutsideSidebar(
       (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
     );
     await tester.tapAt(
@@ -3988,7 +3989,7 @@ touch '${done.path}'
     'the question before the program runs again',
   );
 
-  Finder dupTabs() => find.byWidgetPredicate(
+  Finder dupTabs() => byWidgetOutsideSidebar(
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
 
@@ -5214,9 +5215,7 @@ touch '${done.path}'
 
       final mouse = TestPointer(7, PointerDeviceKind.mouse);
       Future<void> wheelTo(double dy, String prompt) async {
-        await tester.sendEventToBinding(
-          mouse.hover(tester.getCenter(list)),
-        );
+        await tester.sendEventToBinding(mouse.hover(tester.getCenter(list)));
         for (var i = 0; i < 200 && pinned() != prompt; i++) {
           await tester.sendEventToBinding(mouse.scroll(Offset(0, dy)));
           await tester.pump(const Duration(milliseconds: 50));
@@ -5399,7 +5398,8 @@ touch '${done.path}'
 
       await _xdo(['key', 'ctrl+Return']);
       await adeAnswer(tester, 'answered');
-      final sent = jsonDecode(await adeSh('cat $adeState/responses.log')) as Map;
+      final sent =
+          jsonDecode(await adeSh('cat $adeState/responses.log')) as Map;
       expect(
         ((sent['response'] as Map)['response'] as Map)['updatedInput'],
         containsPair('answers', {'What should change?': answer}),
@@ -6612,7 +6612,10 @@ touch '${done.path}'
       // Noise, which no PNG makes small: well over what an echo carries.
       final random = Random(7);
       final pixels = Uint8List.fromList(
-        List.generate(400 * 400 * 4, (i) => i % 4 == 3 ? 255 : random.nextInt(256)),
+        List.generate(
+          400 * 400 * 4,
+          (i) => i % 4 == 3 ? 255 : random.nextInt(256),
+        ),
       );
       final decoded = Completer<ui.Image>();
       ui.decodeImageFromPixels(
@@ -6661,7 +6664,8 @@ touch '${done.path}'
         reason: 'the tile is in the bubble',
       );
       expect(
-        (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l')).trim(),
+        (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l'))
+            .trim(),
         '1',
       );
       await tester.tap(thumb);
@@ -7531,9 +7535,8 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'BG 600 watcher');
       await adeAnswer(tester, 'started watcher');
-      Finder keyed(String start) => find.byWidgetPredicate(
-        (w) => '${w.key}'.startsWith("[<'$start"),
-      );
+      Finder keyed(String start) =>
+          find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'$start"));
       final tab = keyed('process-tab-');
       await adeWait(tester, tab, 'the process tab');
       expect(_textHas('Processes of main'), findsWidgets);
@@ -7617,7 +7620,11 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
-      await adeWait(tester, inPanel('inner says hi'), 'the sub-agent in AGENTS');
+      await adeWait(
+        tester,
+        inPanel('inner says hi'),
+        'the sub-agent in AGENTS',
+      );
       expect(inPanel('general-purpose'), findsOneWidget);
       expect(inPanel('sub-agent'), findsOneWidget);
       expect(inPanel('running'), findsOneWidget);
@@ -7896,8 +7903,7 @@ touch '${done.path}'
       final more = find.byTooltip('Tree actions');
       await adeWait(tester, more, 'the phone Files');
       expect(find.byTooltip('Collapse all'), findsNothing);
-      Finder option(String label) =>
-          find.widgetWithText(TuiSheetOption, label);
+      Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
       await tester.tap(more);
       await adeWait(tester, option('Show dotfiles'), 'the tree sheet');
       await tester.pump(const Duration(milliseconds: 400));
@@ -8139,8 +8145,15 @@ touch '${done.path}'
       await tester.enterText(sheetField('Workspace name'), 'beta');
       await tester.pump();
       await tester.tap(sheetButton('Continue'));
-      await adeWait(tester, sheetField('Folder on the host'), 'the project step');
-      await tester.enterText(sheetField('Folder on the host'), '$adeHome/other/beta');
+      await adeWait(
+        tester,
+        sheetField('Folder on the host'),
+        'the project step',
+      );
+      await tester.enterText(
+        sheetField('Folder on the host'),
+        '$adeHome/other/beta',
+      );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(sheetButton('Create project'));
       await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
@@ -8370,10 +8383,7 @@ touch '${done.path}'
       expect(find.text('This machine'), findsWidgets);
       expect(find.text('TERMINALS'), findsOneWidget);
       expect(find.text('No workspace yet'), findsOneWidget);
-      expect(
-        find.text('Create a workspace on this machine.'),
-        findsOneWidget,
-      );
+      expect(find.text('Create a workspace on this machine.'), findsOneWidget);
 
       final files = find.byKey(const ValueKey('files-body'));
       await tester.tap(find.byTooltip('Files').hitTestable().first);
@@ -8878,9 +8888,10 @@ touch '${done.path}'
       await tester.tap(dialog('Switch'));
       await _until(
         tester,
-        () => inBody(
-          find.textContaining('Cannot switch: 1 uncommitted change'),
-        ).evaluate().isNotEmpty,
+        () =>
+            inBody(find.textContaining('Cannot switch: 1 uncommitted change'))
+                .evaluate()
+                .isNotEmpty,
         "the repository's refusal under the branch",
       );
       expect(await branchNow(), 'main');
@@ -8940,9 +8951,10 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => inBody(
-          find.text('Changes on origin/e2e-remote'),
-        ).evaluate().isNotEmpty,
+        () =>
+            inBody(find.text('Changes on origin/e2e-remote'))
+                .evaluate()
+                .isNotEmpty,
         "the remote branch's history",
       );
       expect(await branchNow(), 'main');
@@ -8957,10 +8969,7 @@ touch '${done.path}'
       );
 
       // Picked in the branch menu, a local branch tracks it.
-      await choose(
-        find.bySemanticsLabel('Branch main'),
-        'origin/e2e-remote',
-      );
+      await choose(find.bySemanticsLabel('Branch main'), 'origin/e2e-remote');
       await _until(
         tester,
         () => dialog('Switch').evaluate().isNotEmpty,
@@ -9106,9 +9115,14 @@ touch '${done.path}'
   // served as the release, the name, a folder picked from the host and the
   // first project made the default. Cancel and a refused download leave
   // nothing on the host.
-  Future<({List<String> requests, void Function(bool) tamper, void Function(Completer<void>?) hold})> adeFresh(
-    WidgetTester tester,
-  ) async {
+  Future<
+    ({
+      List<String> requests,
+      void Function(bool) tamper,
+      void Function(Completer<void>?) hold,
+    })
+  >
+  adeFresh(WidgetTester tester) async {
     final files = agentFiles();
     final server = await files.server;
     addTearDown(() => server.close(force: true));
@@ -9126,7 +9140,8 @@ touch '${done.path}'
     final prefs = await SharedPreferences.getInstance();
     final kept = <String, String>{};
     for (final key in prefs.getKeys().toList()) {
-      if (key == 'sshbox.v2.home' || key.startsWith('sshbox.agent.wakeHooks.')) {
+      if (key == 'sshbox.v2.home' ||
+          key.startsWith('sshbox.agent.wakeHooks.')) {
         kept[key] = prefs.getString(key) ?? '';
         await prefs.remove(key);
       }
@@ -9141,11 +9156,15 @@ touch '${done.path}'
     return (requests: files.requests, tamper: files.tamper, hold: files.hold);
   }
 
-  Finder cardIn(Finder f) => find.descendant(of: find.byType(Dialog), matching: f);
+  Finder cardIn(Finder f) =>
+      find.descendant(of: find.byType(Dialog), matching: f);
 
   Future<void> cardOpen(WidgetTester tester) async {
     final create = find
-        .descendant(of: find.byType(HomeMode), matching: _label('Create a workspace'))
+        .descendant(
+          of: find.byType(HomeMode),
+          matching: _label('Create a workspace'),
+        )
         .hitTestable();
     await _until(
       tester,
@@ -9156,7 +9175,10 @@ touch '${done.path}'
     await tester.tap(create.first);
     await _until(
       tester,
-      () => cardIn(_label('Set up $adeLabel for Agent mode')).evaluate().isNotEmpty,
+      () =>
+          cardIn(_label('Set up $adeLabel for Agent mode'))
+              .evaluate()
+              .isNotEmpty,
       'the setup card',
     );
   }
@@ -9171,7 +9193,9 @@ touch '${done.path}'
           tester.tap(_label('Trust'));
           return false;
         }
-        return cardIn(_label('Install jeansh-agent on $adeLabel?')).evaluate().isNotEmpty;
+        return cardIn(_label('Install jeansh-agent on $adeLabel?'))
+            .evaluate()
+            .isNotEmpty;
       },
       'the question before the install',
       timeout: const Duration(seconds: 70),
@@ -9198,7 +9222,10 @@ touch '${done.path}'
 
       await cardOpen(tester);
       await cardAsk(tester);
-      expect(_textHas('~/.local/share/jeansh/ in your home folder'), findsWidgets);
+      expect(
+        _textHas('~/.local/share/jeansh/ in your home folder'),
+        findsWidgets,
+      );
       expect(_textHas('0700 · no sudo · your account only'), findsWidgets);
       expect(_textHas('alarm button in the agent window'), findsWidgets);
       expect(await adeSh('[ -e $agentDir ] && echo there'), '');
@@ -9239,11 +9266,18 @@ touch '${done.path}'
         isNot('0'),
         reason: 'the hook was added after the agent started',
       );
-      expect(await adeSh('ls $adeWsDir 2>/dev/null'), '', reason: 'no workspace yet');
+      expect(
+        await adeSh('ls $adeWsDir 2>/dev/null'),
+        '',
+        reason: 'no workspace yet',
+      );
 
       Finder field(String label) => cardIn(
         find.descendant(
-          of: find.ancestor(of: _label(label), matching: _kind('TuiField', 'TuiField')),
+          of: find.ancestor(
+            of: _label(label),
+            matching: _kind('TuiField', 'TuiField'),
+          ),
           matching: find.byType(TextField),
         ),
       );
@@ -9277,8 +9311,15 @@ touch '${done.path}'
         tester.widget<TextField>(field('Folder on the host')).controller!.text,
         '$adeHome/work/alpha',
       );
-      expect(tester.widget<TextField>(field('Project name')).controller!.text, 'alpha');
-      expect(await adeSh('ls $adeWsDir 2>/dev/null'), '', reason: 'still nothing made');
+      expect(
+        tester.widget<TextField>(field('Project name')).controller!.text,
+        'alpha',
+      );
+      expect(
+        await adeSh('ls $adeWsDir 2>/dev/null'),
+        '',
+        reason: 'still nothing made',
+      );
       await tester.tap(cardIn(_label('Create project')).last);
       await _until(
         tester,
@@ -9292,9 +9333,18 @@ touch '${done.path}'
         'the switcher naming the workspace and the host',
       );
       final home = find.byType(HomeMode);
-      expect(find.descendant(of: home, matching: _label('alpha')), findsWidgets);
-      expect(find.descendant(of: home, matching: _label('default')), findsWidgets);
-      expect(find.descendant(of: home, matching: _label('No agents yet')), findsWidgets);
+      expect(
+        find.descendant(of: home, matching: _label('alpha')),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(of: home, matching: _label('default')),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(of: home, matching: _label('No agents yet')),
+        findsWidgets,
+      );
       expect(await adeSh('ls $adeWsDir'), contains('edot'));
       expect(
         await adeSh('grep -o "\\"path\\": *\\"[^\\"]*\\"" $adeWsDir/edot.json'),
@@ -9315,13 +9365,20 @@ touch '${done.path}'
       await tester.tap(cardIn(_label('Install')).last);
       await _until(
         tester,
-        () => cardIn(_label("Couldn't install jeansh-agent")).evaluate().isNotEmpty,
+        () =>
+            cardIn(_label("Couldn't install jeansh-agent"))
+                .evaluate()
+                .isNotEmpty,
         'the failure card',
         timeout: const Duration(seconds: 90),
       );
       expect(_textHas('did not match its checksum'), findsWidgets);
       expect(_textHas('Unsupported system · disk full'), findsWidgets);
-      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'nothing half-installed');
+      expect(
+        await adeSh('ls $agentDir 2>/dev/null'),
+        '',
+        reason: 'nothing half-installed',
+      );
       a.tamper(false);
       // The yes was given: Retry goes on to install, with no second question.
       await tester.tap(cardIn(_label('Retry')).last);
@@ -9355,7 +9412,10 @@ touch '${done.path}'
         'the host asking for the binary',
         timeout: const Duration(seconds: 60),
       );
-      expect(cardIn(_label('Installing jeansh-agent on $adeLabel...')), findsOneWidget);
+      expect(
+        cardIn(_label('Installing jeansh-agent on $adeLabel...')),
+        findsOneWidget,
+      );
       await tester.tap(cardIn(_label('Cancel')).last);
       await _until(
         tester,
@@ -9363,10 +9423,18 @@ touch '${done.path}'
         'the card gone after Cancel',
         timeout: const Duration(seconds: 40),
       );
-      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'temp files cleaned');
+      expect(
+        await adeSh('ls $agentDir 2>/dev/null'),
+        '',
+        reason: 'temp files cleaned',
+      );
       gate.complete();
       await tester.pump(const Duration(seconds: 3));
-      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'and nothing arrives later');
+      expect(
+        await adeSh('ls $agentDir 2>/dev/null'),
+        '',
+        reason: 'and nothing arrives later',
+      );
       // The yes was taken back: asked again, not installed by itself.
       await cardOpen(tester);
       await cardAsk(tester);
@@ -9380,9 +9448,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
-      await adeSh(
-        "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt",
-      );
+      await adeSh("cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt");
       await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
       await tester.tap(find.byTooltip('Refresh'));
       final row = find.byKey(const ValueKey('git-base.txt'));
@@ -12387,15 +12453,12 @@ touch '${done.path}'
       );
       expect(find.byTooltip('Tab group'), findsNothing, reason: 'a group');
       expect(
-        find
-            .byWidgetPredicate(
-              (w) =>
-                  w is Tooltip &&
-                  (w.message == 'Reconnect' ||
-                      (w.message ?? '').startsWith('Close ')),
-            )
-            .evaluate()
-            .length,
+        byWidgetOutsideSidebar(
+          (w) =>
+              w is Tooltip &&
+              (w.message == 'Reconnect' ||
+                  (w.message ?? '').startsWith('Close ')),
+        ).evaluate().length,
         1,
         reason: 'a tab was opened',
       );
@@ -12429,7 +12492,7 @@ touch '${done.path}'
   // one faint icon that opens under the real pointer. Real OS input: the
   // pointer is moved and clicked by xdotool, CoreGraphics or the Win32 mouse.
   Future<void> splitOfThree(WidgetTester tester) async {
-    final lone = find.byWidgetPredicate(
+    final lone = byWidgetOutsideSidebar(
       (w) =>
           w is Tooltip &&
           (w.message ?? '').startsWith('Close ') &&
@@ -12537,7 +12600,7 @@ touch '${done.path}'
       expect(find.byTooltip('Tab group'), findsOneWidget);
       expect(find.byKey(const ValueKey('split close')), findsOneWidget);
       expect(
-        find.byWidgetPredicate(
+        byWidgetOutsideSidebar(
           (w) =>
               w is Tooltip &&
               (w.message ?? '').startsWith('Close ') &&
@@ -13238,7 +13301,11 @@ touch '${done.path}'
         await tester.tap(find.byTooltip('Back'));
         await _until(
           tester,
-          () => find.byTooltip('Known hosts').evaluate().isNotEmpty,
+          () =>
+              find.byTooltip('Known hosts').evaluate().isNotEmpty &&
+              // Home is findable under the page still going, whose buttons a
+              // next call would take for a page just opened.
+              find.byTooltip('Import known_hosts').evaluate().isEmpty,
           'Home again',
         );
         return said;
@@ -13401,7 +13468,7 @@ touch '${done.path}'
     (tester) async {
       await _launch(tester);
       await _localShell(tester);
-      final tabs = find.byWidgetPredicate(
+      final tabs = byWidgetOutsideSidebar(
         (w) =>
             w is Tooltip &&
             ((w.message ?? '').startsWith('Close ') ||
@@ -15715,7 +15782,7 @@ touch '${done.path}'
 
       // Tabs enough for the strip to overflow at this size.
       await _localShell(tester);
-      final close = find.byWidgetPredicate(
+      final close = byWidgetOutsideSidebar(
         (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
       );
       for (var i = 0; i < 5; i++) {
@@ -16776,7 +16843,7 @@ touch '${done.path}'
       );
 
       // A tmux tab's menu, which a plain shell's lacks, splits it.
-      final close = find.byWidgetPredicate(
+      final close = byWidgetOutsideSidebar(
         (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
       );
       await tester.tapAt(
@@ -16918,7 +16985,7 @@ touch '${done.path}'
       'tools/e2e_desktop.sh gives Linux alone';
   final tmuxOnly = Platform.isLinux ? null : tmuxSkip;
 
-  Finder closeButtons() => find.byWidgetPredicate(
+  Finder closeButtons() => byWidgetOutsideSidebar(
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
 
@@ -20871,7 +20938,7 @@ touch '${done.path}'
         final first = await _localShell(tester, tmux: true);
 
         // A second shell, after the first on the strip.
-        final close = find.byWidgetPredicate(
+        final close = byWidgetOutsideSidebar(
           (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
         );
         final before = close.evaluate().length;
@@ -21770,10 +21837,10 @@ touch '${done.path}'
       await tester.pump();
     }
     await _localShell(tester);
-    final close = find.byWidgetPredicate(
+    final close = byWidgetOutsideSidebar(
       (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
     );
-    final tabs = find.byWidgetPredicate(
+    final tabs = byWidgetOutsideSidebar(
       (w) =>
           w is Tooltip &&
           ((w.message ?? '').startsWith('Close ') || w.message == 'Reconnect'),
@@ -21827,7 +21894,7 @@ touch '${done.path}'
         if (!ok) failures.add('$step: $what');
       }
 
-      final close = find.byWidgetPredicate(
+      final close = byWidgetOutsideSidebar(
         (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
       );
       Offset chip() => tester.getCenter(close.first) - const Offset(40, 0);
@@ -22174,14 +22241,12 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      final shell = find
-          .byWidgetPredicate(
-            (w) =>
-                w is Tooltip &&
-                (w.message ?? '').startsWith('Close ') &&
-                !(w.message ?? '').contains('· Claude'),
-          )
-          .first;
+      final shell = byWidgetOutsideSidebar(
+        (w) =>
+            w is Tooltip &&
+            (w.message ?? '').startsWith('Close ') &&
+            !(w.message ?? '').contains('· Claude'),
+      ).first;
       final shellChip = find
           .ancestor(of: shell, matching: find.byType(InkWell))
           .first;
@@ -24269,7 +24334,7 @@ sequenceDiagram
         if (!ok) failures.add('$step: $what');
       }
 
-      final close = find.byWidgetPredicate(
+      final close = byWidgetOutsideSidebar(
         (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
       );
       List<Offset> chips() => [
