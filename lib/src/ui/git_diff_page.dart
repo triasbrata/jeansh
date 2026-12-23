@@ -860,7 +860,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
               child: SelectionArea(
                 child: LayoutBuilder(
                   builder: (context, box) {
-                    final sideways = phone && files.isEmpty; // TEMP mutation: a phone's diff wraps
+                    final sideways = phone && !phone; // TEMP mutation: a phone's diff wraps
                     _sideways = !phone
                         ? null
                         : (
