@@ -61,6 +61,7 @@ import 'package:sshbox/src/files/file_browser.dart'
 import 'package:sshbox/src/files/local_file_browser.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
+import 'package:sshbox/src/ui/git_page.dart' show GitPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
@@ -7924,6 +7925,102 @@ touch '${done.path}'
         inBody(find.textContaining('Search runs across')),
         'the content search',
       );
+    },
+  );
+
+  // A narrow window is the phone's layout: the key bar's Files and Git show
+  // the mode screens on the folder the terminal is in, and those open v1's
+  // drawer and Git tab still.
+  _test(
+    'agent mode: a narrow window\'s key bar Files and Git open the mode screens '
+    'on the terminal\'s folder',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'git init -q $adeAlpha && mkdir -p $adeAlpha/sub && '
+            'echo x > $adeAlpha/sub/inner.txt',
+      );
+      await adeRestart(tester);
+
+      final files = find.byKey(const ValueKey('files-body'));
+      final git = find.byKey(const ValueKey('git-body'));
+      Finder row(Finder body, String name) => find.descendant(
+        of: body,
+        matching: find.widgetWithText(SidebarRow, name),
+      );
+
+      // The wide window reads the workspace, and opens a shell in sub.
+      await tester.tap(find.byTooltip('Files'));
+      var connecting = false;
+      await _until(
+        tester,
+        () async {
+          final trust = _label('Trust').hitTestable();
+          final create = find
+              .descendant(of: files, matching: _label('Create a workspace'))
+              .hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            await tester.tap(trust.first);
+          } else if (!connecting && create.evaluate().isNotEmpty) {
+            connecting = true;
+            await tester.tap(create.first);
+          } else {
+            return row(files, 'sub').evaluate().isNotEmpty;
+          }
+          return false;
+        },
+        'the sidebar Files on the host, its tree read',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(row(files, 'sub'), buttons: kSecondaryButton);
+      await adeWait(tester, find.text('Open in terminal'), 'the folder menu');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Open in terminal'));
+      await adeWait(tester, find.byTooltip('Browse files'), 'the shell in sub');
+
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(seconds: 1));
+
+      // Until the shell has made its cd, the key bar opens the project's own
+      // drawer or tree: asked again until the screen is on sub.
+      await _until(
+        tester,
+        () async {
+          if (row(files, 'inner.txt').evaluate().isNotEmpty) return true;
+          final button = find.byTooltip('Browse files').hitTestable();
+          if (button.evaluate().isNotEmpty) await tester.tap(button);
+          await tester.pump(const Duration(seconds: 2));
+          if (row(files, 'inner.txt').evaluate().isEmpty) {
+            await tester.binding.handlePopRoute();
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        'Files mode on the terminal\'s folder',
+        timeout: const Duration(seconds: 60),
+      );
+
+      await tester.tap(find.byTooltip('Open file drawer'));
+      await adeWait(tester, find.byType(FileBrowserPage), 'the v1 drawer');
+      await tester.pump(const Duration(milliseconds: 600));
+      // Shut at its scrim: Back walks the drawer's folders first.
+      await tester.tapAt(const Offset(20, 400));
+      await _until(
+        tester,
+        () async => find.byType(FileBrowserPage).evaluate().isEmpty,
+        'the v1 drawer shut',
+      );
+
+      await tester.tap(find.byTooltip('Git'));
+      await adeWait(tester, git, 'Git mode on the terminal\'s project');
+      final panel = find.byTooltip('Open Git panel');
+      await adeWait(tester, panel, 'the way to the v1 panel');
+      await tester.tap(panel);
+      await adeWait(tester, find.byType(GitPage), 'the v1 Git tab');
+      expect(git, findsNothing);
     },
   );
 

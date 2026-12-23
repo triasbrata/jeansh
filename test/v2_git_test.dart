@@ -1240,6 +1240,32 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('on a detached head the history comes back to what is checked '
+      'out', (tester) async {
+    late String sha;
+    final rig = await _open(
+      tester,
+      before: (host) {
+        released(host);
+        host.git('api', ['switch', '--quiet', '-c', 'other']);
+        host.commit('api', 'other.txt', 'o\n');
+        host.git('api', ['switch', '--quiet', 'main']);
+        host.git('api', ['switch', '--quiet', '--detach']);
+        sha = host.git('api', ['rev-parse', '--short', 'HEAD']);
+      },
+    );
+    await _tap(tester, _named('History of $sha'));
+    await _tap(tester, find.text('other'));
+    expect(_row('edit other.txt'), findsOneWidget);
+
+    await _tap(tester, _named('History of other'));
+    await _tap(tester, find.text('$sha (checked out)'));
+    expect(_named('History of $sha'), findsOneWidget);
+    expect(_row('edit other.txt'), findsNothing);
+    expect(rig.host.asked.where((c) => c.contains("'switch'")), isEmpty);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('on a phone the history picker and its rows take a thumb', (
     tester,
   ) async {
@@ -1747,6 +1773,17 @@ void main() {
       expect(said, everyElement(isFalse));
       expect(git.branch, 'main');
       expect(git.reading, isFalse);
+    });
+
+    test('lists the last 50 commits, as v1 does', () async {
+      for (var i = 1; i <= 52; i++) {
+        host.commit('api', 'n.txt', '$i\n');
+      }
+      final git = controller();
+
+      await git.refresh();
+
+      expect(git.log, hasLength(50));
     });
 
     test('a change made while it is reading leaves nothing spinning', () async {

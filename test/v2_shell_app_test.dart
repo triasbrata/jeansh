@@ -579,6 +579,54 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('a file tab whose connection dropped offers Reconnect, its '
+        'Close tab moved to the menu', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(find.byTooltip('Reconnect'), findsNothing);
+
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      await tester.tap(
+        find.text(' · notes.txt'),
+        buttons: kSecondaryMouseButton,
+      );
+      await _settle(tester);
+      expect(find.text('Close tab'), findsOneWidget);
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+
+      await tester.tap(find.byTooltip('Reconnect'));
+      await _settle(tester);
+      expect(shell.shells, [false, false]);
+      expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      expect(find.byTooltip('Reconnect'), findsNothing);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('on a phone the bar under a file tab offers Reconnect, over '
+        'the keyboard too', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+
+      shell.state.value = SessionStatus.closed;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await _settle(tester);
+
+      await tester.tap(find.bySemanticsLabel('Reconnect'));
+      await _settle(tester);
+      expect(shell.shells, [false, false]);
+      expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('a file comes back after a restart with no shell, and connects '
         'when it shows', (tester) async {
       await _start(tester, _Noting());
@@ -1222,6 +1270,28 @@ void main() {
       await tester.tap(find.byTooltip('Close split'));
       await _settle(tester);
       expect(_sessions(tester).appPages, isEmpty);
+      expect(_sessions(tester).sessions, isEmpty);
+    }, variant: desk);
+
+    testWidgets('the close chord leaves a tab under a narrow window\'s mode '
+        'screen open', (tester) async {
+      await _start(tester, _Shell());
+      await _openTerminal(tester);
+      final session = _sessions(tester).sessions.single;
+      tester.view.physicalSize = const Size(700, 800);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+      expect(find.byType(TerminalView), findsNothing);
+
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
+      expect(_sessions(tester).sessions.single, same(session));
+
+      _sessions(tester).select(null);
+      await _settle(tester);
+      _sessions(tester).select(session.id);
+      await _settle(tester);
+      expect(find.byType(TerminalView), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.keyW, shift: true);
       expect(_sessions(tester).sessions, isEmpty);
     }, variant: desk);
 
