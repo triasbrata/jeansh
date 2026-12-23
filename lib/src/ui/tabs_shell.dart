@@ -1582,6 +1582,10 @@ class TabsShellController {
   /// Closes the tab [id] as its chip's ✕ does, asking first where that asks.
   Future<void> close(String id) async => _state?._askThenCloseId(id);
 
+  /// The menu of the tab [id], as its chip opens it.
+  List<(String, VoidCallback)> menuOf(String id) =>
+      _state?._stripKey.currentState?.menus[id] ?? const [];
+
   /// Shows a phone's Open tabs. False where the tabs are a strip, as they
   /// are on a desktop however narrow.
   bool openTabs() => _state?._stripKey.currentState?.openTabs() ?? false;
