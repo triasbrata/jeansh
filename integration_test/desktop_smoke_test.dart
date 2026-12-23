@@ -7872,6 +7872,10 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
+      // With the panel expanded the conversation is narrow: walking back to a
+      // place in it takes many steps.
+      await tester.tap(find.byKey(const ValueKey('panel-expand')));
+      await tester.pump(const Duration(milliseconds: 600));
       await adeSend(tester, 'LONG 400');
       try {
         await adeWait(

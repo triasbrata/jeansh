@@ -1577,6 +1577,48 @@ void main() {
       await close(tester);
     });
 
+    // Beside an expanded File and Git panel, the terminal under it: narrow and
+    // short, so walking back to the place takes many steps.
+    testWidgets('in a narrow, short view, away and back: the same message at '
+        'the same place', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(451, 350);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 400; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'text',
+                'text': [
+                  'msg $i',
+                  for (var k = 1; k < 1 + (i * 7) % 6; k++)
+                    'line $k of message $i',
+                ].join('\n\n'),
+              },
+            ],
+          },
+        });
+      }
+      await settle(tester);
+      for (final up in [3000.0, 14000.0]) {
+        list(tester).jumpTo(list(tester).maxScrollExtent - up);
+        await settle(tester);
+        final before = first(tester);
+        await close(tester);
+        await tester.pumpWidget(_view(chat));
+        await settle(tester);
+        final after = first(tester);
+        expect(after.text, before.text, reason: '$up up');
+        expect(after.dy, closeTo(before.dy, 2), reason: '$up up');
+      }
+      chat.dispose();
+      await close(tester);
+    });
+
     testWidgets('across an app restart: the conversation read again from the '
         'relay, the place from the device', (tester) async {
       final (chat, _) = await open(tester, 800);
