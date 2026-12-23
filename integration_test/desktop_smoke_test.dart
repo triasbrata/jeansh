@@ -62,6 +62,7 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
+import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -4675,6 +4676,9 @@ touch '${done.path}'
         await prefs.remove(key);
       }
     }
+    // And what the sidebar remembers of the hosts: one test's workspace would
+    // still be listed for the next, whose host has none.
+    await prefs.remove(HomeStore.key);
     agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
