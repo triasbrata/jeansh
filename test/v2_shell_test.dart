@@ -170,6 +170,7 @@ Future<_Rig> _open(
   Size size = const Size(1200, 800),
   List<HostProfile> hosts = const [mine, theirs],
   Map<String, Object> prefs = const {},
+  Widget? child,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -215,14 +216,16 @@ Future<_Rig> _open(
           rig.deleted.add(id);
           await profileStore.remove(id);
         },
-        child: TabsShell(
-          controller: rig.tabs,
-          repository: rig.repository,
-          secrets: rig.secrets,
-          sessions: rig.sessions,
-          onOpenHost: (_) async {},
-          openDatabase: _never,
-        ),
+        child:
+            child ??
+            TabsShell(
+              controller: rig.tabs,
+              repository: rig.repository,
+              secrets: rig.secrets,
+              sessions: rig.sessions,
+              onOpenHost: (_) async {},
+              openDatabase: _never,
+            ),
       ),
     ),
   );
@@ -286,6 +289,55 @@ void main() {
       await tester.binding.handlePopRoute();
       await _settle(tester);
     }
+
+    testWidgets('back closes a drawer open over a tab before it leaves the '
+        'tab', (tester) async {
+      final rig = await _open(tester, size: phone);
+      await rig.shell(mine);
+      await _settle(tester);
+      final page = tester
+          .stateList<ScaffoldState>(find.byType(Scaffold))
+          .singleWhere((scaffold) => scaffold.widget.endDrawer != null);
+      page.openEndDrawer();
+      await _settle(tester);
+
+      await back(tester);
+      expect(page.isEndDrawerOpen, isFalse);
+      expect(find.byType(PhoneModeBar), findsNothing, reason: 'still the tab');
+
+      await back(tester);
+      expect(find.byType(PhoneModeBar), findsOneWidget);
+    });
+
+    testWidgets('a drawer that takes back for itself keeps it and its tab', (
+      tester,
+    ) async {
+      var steps = 0;
+      final key = GlobalKey<ScaffoldState>();
+      final rig = await _open(
+        tester,
+        size: phone,
+        child: Scaffold(
+          key: key,
+          endDrawer: Drawer(
+            child: PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (_, _) => steps++,
+              child: const Text('a folder down'),
+            ),
+          ),
+        ),
+      );
+      await rig.shell(mine);
+      await _settle(tester);
+      key.currentState!.openEndDrawer();
+      await _settle(tester);
+
+      await back(tester);
+      expect(steps, 1);
+      expect(key.currentState!.isEndDrawerOpen, isTrue);
+      expect(find.byType(PhoneModeBar), findsNothing, reason: 'still the tab');
+    });
 
     testWidgets('the bar swaps the mode screens, the count goes to Home, and '
         'back over Hosts is the system\'s', (tester) async {

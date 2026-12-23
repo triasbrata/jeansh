@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -142,6 +143,59 @@ void main() {
   }
 
   Finder button(String label) => find.bySemanticsLabel(label);
+
+  testWidgets("the chord on Hosts goes to no other profile's tab, and leaves "
+      'their window open', (tester) async {
+    await pump(tester);
+    profileStore.reset();
+    addTearDown(profileStore.reset);
+    await profileStore.create('Work', ProfileColour.orange);
+    await tester.pumpAndSettle();
+    expect(manager.activeId, isNull, reason: 'Hosts: Work has no tabs');
+    final work = profileStore.activeId;
+
+    await step(tester);
+    expect(profileStore.activeId, work);
+    expect(manager.activeId, isNull);
+    expect(manager.sessions, hasLength(1));
+    expect(windowCloses, 0);
+
+    // With a tab of its own, that is the one the chord brings back.
+    manager.openDb(
+      DbConnection(
+        id: 'orders',
+        kind: DbKind.redis,
+        hostId: 'box',
+        port: 6379,
+        name: 'orders',
+        profileId: work,
+      ),
+      'orders',
+    );
+    await tester.pump();
+    manager.select(null);
+    await tester.pump();
+    // Its tab spins while it connects: nothing settles.
+    await manager.closeSmallest!();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(manager.activeDb?.db.id, 'orders');
+
+    // And back in Personal, Personal's, though Work's was shown last.
+    await profileStore.select(defaultProfileId);
+    await tester.pump();
+    manager.select(null);
+    await tester.pump();
+    await step(tester);
+    expect(manager.activeId, manager.sessions.single.id);
+
+    // Personal's last tab gone, Work's database stays Work's.
+    await step(tester);
+    expect(manager.sessions, isEmpty);
+    await step(tester);
+    expect(manager.activeDb, isNull);
+    expect(profileStore.activeId, defaultProfileId);
+    expect(windowCloses, 0);
+  }, variant: _linux);
 
   group('with the tabs in a side list', () {
     setUp(() => tabPosition.value = TabPosition.left);

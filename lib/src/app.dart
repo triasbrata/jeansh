@@ -40,6 +40,7 @@ import 'ui/connect_sheet.dart';
 import 'ui/duplicate_tab.dart';
 import 'ui/file_editor_page.dart' show hasUnsavedEdits;
 import 'ui/html_outside.dart';
+import 'ui/markdown_rich_editor.dart' show MarkdownRichEditor;
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
@@ -571,6 +572,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final keys = HardwareKeyboard.instance;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final shift = keys.isShiftPressed;
+    // ⌘K in Rich text is the editor's own: the link.
+    final link =
+        key == LogicalKeyboardKey.keyK &&
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<MarkdownRichEditor>() !=
+            null;
     final chord = mac
         ? keys.isMetaPressed && !keys.isControlPressed && shift == search
         : keys.isControlPressed &&
@@ -586,6 +593,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // A window of agents has a ⌘P of its own, and a page over the tabs keeps
     // its keys.
     if (!chord ||
+        link ||
         keys.isAltPressed ||
         window.agentHost != null ||
         (window.navigator.currentState?.canPop() ?? true)) {

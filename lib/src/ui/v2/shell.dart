@@ -300,11 +300,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// answer it themselves, closing what they hold.
   void _back(bool popped, Object? _) {
     if (popped) return;
+    // A page in an open drawer took this back: the drawer stays, and the tab.
+    if (_drawerOpen(context)) return;
     final kind = widget.sessions.activeKind;
     final file = widget.sessions.activeId != null && kind == TabKind.file;
     if (file || widget.sessions.activePage == AppPage.settings) return;
     setState(() => _tabsShown = false);
   }
+
+  /// A drawer open over a tab is history of the route's own, which back
+  /// closes before it does anything here.
+  bool _drawerOpen(BuildContext context) =>
+      ModalRoute.of(context)?.willHandlePopInternally ?? false;
 
   Future<void> _loadHosts() async {
     final profile = profileStore.activeId;
@@ -668,7 +675,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           color: p.sidebar,
           child: PopScope(
             // Hosts is where back leaves the app, as ever.
-            canPop: beside || !_tabsShown || _activeTab().isEmpty,
+            canPop:
+                beside ||
+                !_tabsShown ||
+                _activeTab().isEmpty ||
+                _drawerOpen(context),
             onPopInvokedWithResult: _back,
             child: row,
           ),
