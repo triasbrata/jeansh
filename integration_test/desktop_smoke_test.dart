@@ -7983,6 +7983,100 @@ touch '${done.path}'
     },
   );
 
+  // With no workspace, the sidebar's Files follows the open terminal's folder:
+  // the tree from home, opened down to it, on a host that has no jeansh-agent.
+  _test(
+    'agent mode: the sidebar Files follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed $adeHome/work/next && '
+        'echo one > $adeHome/work/followed/followed.txt && '
+        'echo two > $adeHome/work/next/next.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder drawn(String folder) => find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == folder && w.selected,
+      );
+      // The key bar has a files button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Files'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Files').evaluate().contains(e),
+        ),
+      );
+      // Reads again until the tree shows [file]: the first read may have run
+      // before the cd had.
+      Future<void> shows(String file) => _until(
+        tester,
+        () async {
+          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        '$file in the sidebar',
+        timeout: const Duration(seconds: 70),
+      );
+
+      await shows('followed.txt');
+      await adeWait(tester, drawn('followed'), 'the folder drawn selected');
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(inBody(find.text('~')), findsOneWidget);
+
+      _run(view, 'cd $adeHome/work/next');
+      await shows('next.txt');
+      await adeWait(tester, drawn('next'), 'the next folder drawn selected');
+      expect(drawn('followed'), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
+      );
+    },
+  );
+
   // The v2 sidebar's Database mode adds a connection from a dialog over the
   // window, edits it in the same one and deletes it after a question. The
   // connection is a SQLite file on the job's host: saving one needs no server.

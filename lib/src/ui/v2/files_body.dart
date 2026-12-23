@@ -15,6 +15,7 @@ import 'home_store.dart';
 import 'no_workspace.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
 
 /// Opens a file of [host] in a tab: at a line, with a word marked there, for a
 /// search result.
@@ -91,16 +92,17 @@ class FilesModeBody extends SidebarModeBody {
       _context = context;
       final host = noHosts() ? null : store.host;
       final workspace = store.workspace;
-      // With no workspace, Files is on the open terminal's folder.
-      final shell = _shellFor(host, workspace);
+      // With no project, and so with no workspace either, Files is on the
+      // open terminal's folder.
+      final shell = _shellFor(host);
       final files = host == null
           ? null
+          : shell != null
+          ? _loose(host)
           : workspace != null
           ? _of(host, workspace)
-          : shell == null
-          ? null
-          : _loose(host);
-      if (host != null && files == null) {
+          : null;
+      if (host != null && shell == null) {
         _files['follow/${host.id}']?.connected = false;
       }
       final touch = ShellScope.phone(context);
@@ -125,6 +127,15 @@ class FilesModeBody extends SidebarModeBody {
             touch
                 ? Expanded(child: NoWorkspace(store: store))
                 : NoWorkspace(store: store),
+          // Over a terminal's files it is a row, as over its Git.
+          if (shell != null && workspace != null)
+            SidebarRow(
+              label: 'New project',
+              icon: Icons.add,
+              touch: touch,
+              logName: 'New project',
+              onTap: () => unawaited(store.addProject(context)),
+            ),
           if (files != null) ...[
             const SizedBox(height: 8),
             Expanded(
@@ -183,10 +194,12 @@ class FilesModeBody extends SidebarModeBody {
     },
   );
 
-  /// The terminal Files follows: only with no workspace, and not while the
+  /// The terminal Files follows: only with no project, and not while the
   /// host's workspaces are still being read for the first time.
-  LiveSession? _shellFor(HostProfile? host, Workspace? workspace) =>
-      host == null || workspace != null || (!store.known && store.connecting)
+  LiveSession? _shellFor(HostProfile? host) =>
+      host == null ||
+          store.project != null ||
+          (!store.known && store.connecting)
       ? null
       : followedShell(sessions, host);
 
@@ -340,9 +353,9 @@ class FilesModeBody extends SidebarModeBody {
   FilesModeController? get current {
     final host = noHosts() ? null : store.host;
     if (host == null) return null;
+    if (_shellFor(host) != null) return _loose(host).controller;
     final workspace = store.workspace;
-    if (workspace != null) return _of(host, workspace).controller;
-    return _shellFor(host, null) == null ? null : _loose(host).controller;
+    return workspace == null ? null : _of(host, workspace).controller;
   }
 
   @override

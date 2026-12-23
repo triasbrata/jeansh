@@ -2221,6 +2221,28 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('follows the terminal where a workspace has no project too, '
+        'New project staying over it', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          two(host);
+          host.workspace(project: false);
+        },
+      );
+      await _tap(tester, _named('Files').first);
+      // With no terminal, the workspace says it has none.
+      expect(find.text('This workspace has no project.'), findsOneWidget);
+      expect(_row('New project'), findsNothing);
+      await shell(tester, rig, 'api');
+      expect(find.text('This workspace has no project.'), findsNothing);
+      expect(selected(tester, 'api'), isTrue);
+      expect(_row('New project'), findsOneWidget);
+      await _tap(tester, _row('New project'));
+      expect(find.byType(TuiDialog), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('on a phone has the same in its sheet', (tester) async {
       final rig = await open(tester, two);
       final (_, term) = await shell(tester, rig, 'api');
