@@ -57,6 +57,7 @@ env:
 - assertNotVisible: "(?s).*tmux sessions running.*"
 - takeScreenshot: tmux-close-no-reminder
 
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
 - assertNotVisible: "(?s).*Left sshbox-.*"
 - takeScreenshot: tmux-close-ended

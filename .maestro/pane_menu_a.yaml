@@ -40,6 +40,7 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
+- runFlow: show_bar.yaml
 # A tab of one pane: the menu has Split right, and no pane entry.
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - assertVisible: "Split right"

@@ -93,5 +93,7 @@ env:
     visible: "(?s).*Echo: slow: B.*"
     timeout: 60000
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

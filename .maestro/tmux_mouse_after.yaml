@@ -16,8 +16,8 @@ env:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
 
-# The restored tab is on the strip; one tap on the card reconnects it.
-- assertVisible: "(?s)Close .*"
+# The restored tab is there (Hosts and it); one tap on the card reconnects it.
+- assertVisible: "Tabs, 2 open"
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
     text: "Trust"
@@ -42,6 +42,7 @@ env:
     optional: true
 - takeScreenshot: tmux-mouse-after-${MODE}
 
+- runFlow: show_bar.yaml
 # Closing the tab ends its tmux session, and the program with it.
 - tapOn: "Close ${HOST_LABEL}.*"
 

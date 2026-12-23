@@ -48,6 +48,7 @@ env:
           timeout: 20000
       - tapOn: "More"
       - tapOn: "Copy image"
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*e2e-red.*"
       - extendedWaitUntil:
           visible: "Chat with Claude"
@@ -332,6 +333,7 @@ env:
       true: ${STEP == 'probe-terminal'}
     commands:
       - eraseText: 40
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*Claude.*"
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
@@ -342,4 +344,5 @@ env:
     when:
       true: ${STEP == 'done'}
     commands:
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"

@@ -152,5 +152,7 @@ env:
 - assertNotVisible: "(?s).*Jump to latest.*"
 - takeScreenshot: chat-follow-jump-4-followed
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

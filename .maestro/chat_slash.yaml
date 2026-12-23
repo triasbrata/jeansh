@@ -128,6 +128,7 @@ env:
     duration: 32000
 - assertNotVisible: "(?s).*Not delivered.*"
 
+- runFlow: show_bar.yaml
 # Closed and opened again: the command and its output, from history.
 - tapOn: "(?s)Close .*Claude.*"
 - extendedWaitUntil:
@@ -148,5 +149,7 @@ env:
 - assertVisible: "(?s)/context.*"
 - takeScreenshot: chat-slash-history
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

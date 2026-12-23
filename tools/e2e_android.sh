@@ -1410,7 +1410,7 @@ def find(label):
         print('%s %r: [%d,%d][%d,%d] width %d' % ((n[0], n[1]) + n[2:] + (n[4] - n[2],)))
     return found[0] if found else None
 
-close, plus, home = find(title), find('New tab'), find('Hosts')
+close, plus, back = find(title), find('New tab'), find('Back to modes')
 if not close or not plus:
     print('FAIL: no %s' % ('✕ ' + repr(title) if not close else '+ (New tab)'))
     sys.exit(1)
@@ -1422,8 +1422,8 @@ if not whole:
 fails = []
 if close[4] > plus[2] + 1:
     fails.append('the ✕ ends at %d, past + at %d' % (close[4], plus[2]))
-if home and close[2] < home[4] - 1:
-    fails.append('the ✕ starts at %d, before Hosts ends at %d' % (close[2], home[4]))
+if back and close[2] < back[4] - 1:
+    fails.append('the ✕ starts at %d, before the back arrow ends at %d' % (close[2], back[4]))
 if width < whole - 2:
     fails.append('the ✕ is %d px wide where a whole one is %d: cut' % (width, whole))
 for f in fails:
@@ -3601,7 +3601,7 @@ tab_strip() {
   chips=$(strip_chips)
   echo "tab_strip chips: $(printf '%s' "$chips" | tr '\n' '|')"
   if [ "$(printf '%s\n' "$chips" | grep -c .)" -lt 2 ]; then
-    echo "::error::tab strip: fewer than two tab chips found on the strip"
+    echo "::error::tab strip: fewer than two tab rows found in Open tabs"
     return 1
   fi
   read -r x1 y1 <<<"$(printf '%s\n' "$chips" | sed -n 1p)"
@@ -3622,7 +3622,7 @@ tab_strip() {
   strip_expect_order none "after the long press with no move" || status=1
 
   # Negative: a swipe with no long press reorders nothing.
-  adb shell input swipe "$x1" "$y1" "$((x2 + 60))" "$y1" 150
+  adb shell input swipe "$x1" "$y1" "$x1" "$((y2 + 60))" 150
   sleep 2
   strip_expect_order none "after a swipe with no long press" || status=1
   if strip_dump | grep -q 'Duplicate session'; then
@@ -3633,13 +3633,13 @@ tab_strip() {
   # Positive: a long press, then a move past the second tab.
   adb shell input motionevent DOWN "$x1" "$y1"
   sleep 1
-  adb shell input motionevent MOVE "$((x1 + 60))" "$y1"
+  adb shell input motionevent MOVE "$x1" "$((y1 + 60))"
   sleep 0.2
-  adb shell input motionevent MOVE "$((x2 + 60))" "$y1"
+  adb shell input motionevent MOVE "$x1" "$((y2 + 60))"
   sleep 0.2
-  adb shell input motionevent MOVE "$((x2 + 80))" "$y1"
+  adb shell input motionevent MOVE "$x1" "$((y2 + 80))"
   sleep 0.2
-  adb shell input motionevent UP "$((x2 + 80))" "$y1"
+  adb shell input motionevent UP "$x1" "$((y2 + 80))"
   sleep 2
   strip_expect_order saved "after a long press and a move" || status=1
   if strip_dump | grep -q 'Duplicate session'; then
@@ -3848,14 +3848,15 @@ seen, out = set(), []
 for node in re.findall(r"<node [^>]*>", x):
     words = " ".join(re.findall(r"(?:text|content-desc)=\"([^\"]*)\"", node))
     b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node)
-    if not b or "WSL via" not in words:
+    # A row of Open tabs, not its close button.
+    if not b or "WSL via" not in words or words.lstrip().startswith("Close "):
         continue
     l, t, r, bt = map(int, b.groups())
-    if t > 260 or (r - l) < 40 or (l, t, r, bt) in seen:
+    if (r - l) < 40 or (l, t, r, bt) in seen:
         continue
     seen.add((l, t, r, bt))
-    out.append(((l + r) // 2, (t + bt) // 2, l))
-for cx, cy, l in sorted(out, key=lambda c: c[2]):
+    out.append(((l + r) // 2, (t + bt) // 2, t))
+for cx, cy, t in sorted(out, key=lambda c: c[2]):
     print(cx, cy)
 '
 }

@@ -13,4 +13,5 @@ env:
 - tapOn:
     point: 50%, 40%
 - pressKey: Enter
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

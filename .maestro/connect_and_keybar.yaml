@@ -57,6 +57,7 @@ env:
 # key_bar_test.dart, "the default bar carries its modifiers and paging keys",
 # which fails if pgup leaves the default.
 
+- runFlow: show_bar.yaml
 # Close the session, so the next flow does not relaunch into a restored tab.
 # A tab left live survives the app being stopped and comes back on the strip
 # with its close button named after the host -- which is how the "dead tap"

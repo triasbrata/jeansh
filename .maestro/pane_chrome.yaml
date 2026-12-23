@@ -42,6 +42,7 @@ env:
 # One pane has no chrome at all.
 - assertNotVisible: "⠿"
 
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Split right"
 # Two panes: each carries its faint icon.
@@ -85,6 +86,7 @@ env:
     notVisible: "Close pane"
     timeout: 12000
 
+- runFlow: show_bar.yaml
 # The tab closed, which ends its tmux session, and the host as it was.
 - tapOn: "Close ${HOST_LABEL}.*"
 - tapOn: "Show menu"

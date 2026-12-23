@@ -132,5 +132,7 @@ env:
     timeout: 5000
 - takeScreenshot: chat-progress-followed
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

@@ -22,6 +22,7 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Duplicate session"
 - tapOn:
@@ -30,7 +31,10 @@ env:
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
     timeout: 30000
-# Two tabs: the second one's close button exists.
-- assertVisible:
-    text: "(?s)Close .*"
-    index: 1
+# To Open tabs, where a phone's tabs are moved, tagged and renamed.
+- runFlow: show_bar.yaml
+- assertVisible: "Open tabs, 2"
+- tapOn: "Open tabs, 2"
+- extendedWaitUntil:
+    visible: "Done"
+    timeout: 10000

@@ -1,21 +1,13 @@
-# Tabs: the host list is pinned and never closes, each open session gets its
-# own tab beside it, and switching between them keeps every session running.
+# Tabs on a phone (the CI emulator): Hosts has no tab strip. A tab fills the
+# screen over a bar (back, the tab with its close, the number open, +), and the
+# number open, there or in Hosts' header, leads to every tab.
 #
 # The point of the flow is that a session survives being switched away from —
 # which is why it closes the tab explicitly at the end rather than trusting
 # navigation to have thrown it away.
 #
-# Two things this flow used to get wrong, worth knowing before editing it:
-#
-# The pinned chip reads "Hosts" since the v2 shell (#617), where Home is a mode
-# of the bottom bar. While a session is showing, the chip drops to its bare
-# icon, and answers to "Hosts" as a semantics label.
-#
-# It then asserted "Host" on the host list, which passed by accident: Maestro
-# matches substrings, so "Host" matched the "Hosts" section header — itself
-# only drawn when there are hosts and the list is headed. A green assertion
-# matching the wrong widget is worse than a red one. The host's own row is what
-# actually proves the list is showing, so that is what it asserts now.
+# The two counts differ: the header's "Tabs, N open" counts Hosts too, the
+# bar's "Open tabs, N" does not.
 appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
@@ -44,20 +36,30 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 20000
 
-# The strip stays put, with a closable tab for the session on it. The tab
-# takes the title the remote reports once it connects, so it is matched on the
-# close button rather than on the host label.
-- assertVisible: "Hosts"
+# The bar under the tab, holding its close. The tab takes the title the remote
+# reports once it connects, so it is matched on the close button rather than on
+# the host label.
+- runFlow: show_bar.yaml
+- assertVisible: "Open tabs, 1"
 - assertVisible: "(?s)Close .*"
 
-# Back to the pinned host list — the session tab is still there, so nothing
-# was torn down by looking away from it.
-- tapOn: "Hosts"
+# Back to the host list by the bar's + -- the session is still there, so
+# nothing was torn down by looking away from it.
+- tapOn: "New tab"
 - assertVisible: '(?s).*${HOST_LABEL}.*\n.*'
-- assertVisible: "(?s)Close .*"
-
-# Closing the tab is the only thing that ends the session, and lands on the
-# host list because there is no tab to its left.
-- tapOn: "(?s)Close .*"
+- assertVisible: "Tabs, 2 open"
+# No strip on Hosts: no tab to close here by mistake.
 - assertNotVisible: "(?s)Close .*"
-- assertVisible: '(?s).*${HOST_LABEL}.*\n.*'
+
+# The count opens Open tabs. Closing the tab there is what ends the session,
+# and with none left the page gives way to the host list.
+- tapOn: "Tabs, 2 open"
+- extendedWaitUntil:
+    visible: "Done"
+    timeout: 10000
+- tapOn: "(?s)Close .*"
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 10000
+- assertVisible: "Tabs, 1 open"
+- assertNotVisible: "(?s)Close .*"

@@ -73,6 +73,15 @@ env:
           timeout: 30000
       - assertNotVisible: "Git mode"
       - assertNotVisible: "Profile Personal"
+      # The bar under the tab, and Open tabs from its count.
+      - runFlow: show_bar.yaml
+      - assertVisible: "Open tabs, 1"
+      - tapOn: "Open tabs, 1"
+      - extendedWaitUntil:
+          visible: "Done"
+          timeout: 10000
+      - takeScreenshot: v2-phone-open-tabs
+      - tapOn: "Done"
       # Back returns to Home, which lists the shell. Twice where the first
       # takes the keyboard down.
       - hideKeyboard

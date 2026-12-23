@@ -319,11 +319,13 @@ env:
       - assertNotVisible: "(?s).*Not answered.*"
       - takeScreenshot: chat-ask-watched-pane
 
+- runFlow: show_bar.yaml
 # No hideKeyboard: with none up it presses Back. The strip is reachable either
 # way.
 - tapOn:
     text: "(?s)Close .*Claude.*"
     optional: true
+- runFlow: show_bar.yaml
 - tapOn:
     text: "Close ${HOST_LABEL}.*"
     optional: true

@@ -6,6 +6,7 @@ appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
 ---
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - assertVisible: "Close pane"
 - assertVisible: "Move pane left"

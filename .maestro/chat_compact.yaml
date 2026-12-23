@@ -108,5 +108,7 @@ env:
 - assertNotVisible: "(?s).*context 85%.*"
 - takeScreenshot: chat-compact-4-recount
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

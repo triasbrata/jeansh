@@ -4,6 +4,7 @@ appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
 ---
+- runFlow: show_bar.yaml
 # Closing the tab ends its tmux session.
 - tapOn: "Close ${HOST_LABEL}.*"
 

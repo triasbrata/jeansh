@@ -17,5 +17,7 @@ env:
     timeout: 20000
 - assertNotVisible: "(?s).*${TEXT}.*"
 - takeScreenshot: chat-share-shell-empty
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
