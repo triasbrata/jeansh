@@ -107,7 +107,11 @@ class AgentSearch extends ChangeNotifier {
     this._open, {
     this.debounce = const Duration(milliseconds: 200),
     this.limit = 50,
+    this.only,
   });
+
+  /// The one conversation to search; null searches every agent of the host.
+  final ({String ws, String tab})? only;
 
   final AgentSearchOpen _open;
   final Duration debounce;
@@ -148,7 +152,15 @@ class AgentSearch extends ChangeNotifier {
     final run = ++_run;
     final hits = <AgentHit>[];
     try {
-      final channel = await _open(AgentCommands.search(q, limit: limit));
+      // One conversation is picked out of its workspace's hits here, so ask
+      // for the most the helper gives.
+      final channel = await _open(
+        AgentCommands.search(
+          q,
+          limit: only == null ? limit : 1000,
+          ws: only?.ws,
+        ),
+      );
       if (_disposed || run != _run) {
         channel.close();
         return;
@@ -181,7 +193,10 @@ class AgentSearch extends ChangeNotifier {
                   return;
                 }
                 final hit = AgentHit.fromJson(v);
-                if (hit != null) {
+                final wanted =
+                    only == null ||
+                    (hit?.tab == only!.tab && hit?.isMeta == false);
+                if (hit != null && wanted) {
                   hits.add(hit);
                   _set(
                     AgentSearchState(

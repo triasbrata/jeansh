@@ -33,15 +33,28 @@ Future<PaletteChoice?> showAgentPalette(
   BuildContext context, {
   required AgentSearch search,
   required List<PaletteRecent> recent,
+  bool conversation = false,
 }) => showDialog<PaletteChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
       .withValues(alpha: 0.25),
-  builder: (ctx) => AgentPalette(search: search, recent: recent),
+  builder: (ctx) => AgentPalette(
+    search: search,
+    recent: recent,
+    conversation: conversation,
+  ),
 );
 
 class AgentPalette extends StatefulWidget {
-  const AgentPalette({super.key, required this.search, required this.recent});
+  const AgentPalette({
+    super.key,
+    required this.search,
+    required this.recent,
+    this.conversation = false,
+  });
+
+  /// Searching one conversation: no recent agents and nothing to import.
+  final bool conversation;
 
   final AgentSearch search;
   final List<PaletteRecent> recent;
@@ -80,6 +93,7 @@ class _AgentPaletteState extends State<AgentPalette> {
   // "import claude sessions": with nothing typed Enter opens the first recent
   // agent, as it always did.
   bool get _importRow =>
+      !widget.conversation &&
       _typing &&
       'import claude sessions'.contains(_text.text.trim().toLowerCase());
 
@@ -141,11 +155,13 @@ class _AgentPaletteState extends State<AgentPalette> {
                   focusNode: _focus,
                   autofocus: true,
                   style: Theme.of(context).textTheme.bodyMedium,
-                  decoration: const InputDecoration(
-                    hintText: 'Search the agents of this host…',
+                  decoration: InputDecoration(
+                    hintText: widget.conversation
+                        ? 'Search this conversation…'
+                        : 'Search the agents of this host…',
                     border: InputBorder.none,
                     isDense: true,
-                    prefixIcon: Icon(Icons.search, size: 18),
+                    prefixIcon: const Icon(Icons.search, size: 18),
                   ),
                   onChanged: (v) {
                     widget.search.query(v);
@@ -176,9 +192,14 @@ class _AgentPaletteState extends State<AgentPalette> {
     final off = _importRow ? 1 : 0;
     if (!_typing) {
       if (widget.recent.isEmpty) {
-        return const Padding(
-          padding: EdgeInsets.all(16),
-          child: TuiText('Nothing opened lately.', tone: TuiTextTone.muted),
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: TuiText(
+            widget.conversation
+                ? 'Type to search what was said here.'
+                : 'Nothing opened lately.',
+            tone: TuiTextTone.muted,
+          ),
         );
       }
       return ListView(

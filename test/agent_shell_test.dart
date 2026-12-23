@@ -98,11 +98,13 @@ class _Harness {
   Widget app({
     PickFolder? pick,
     Widget? Function(PhoneTab pill)? phoneBar,
+    VoidCallback? onOpenTerminal,
   }) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       phoneBar: phoneBar,
+      onOpenTerminal: onOpenTerminal,
       onClose: () => closed.add(1),
       onReconnect: reconnect,
       recent: recent,
@@ -624,7 +626,7 @@ void main() {
     expect(find.byKey(const ValueKey('agent-details-button')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('agent-header-more')));
     await tester.pumpAndSettle();
-    expect(find.text('Search…'), findsOneWidget);
+    expect(find.text('Search'), findsOneWidget);
     expect(find.text('Wake sleeping agents…'), findsOneWidget);
     await _end(tester);
   });
@@ -1257,8 +1259,8 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('a phone keeps the drawer, with no tabs row, whatever the '
-      'choice', (tester) async {
+  testWidgets('a phone has no tabs row whatever the choice: Workspaces is a '
+      'sheet', (tester) async {
     tabPosition.value = TabPosition.left;
     final h = _Harness();
     _size(tester, const Size(400, 800));
@@ -1273,6 +1275,14 @@ void main() {
     await tester.tap(find.text('Workspaces'));
     await tester.pumpAndSettle();
     expect(find.text('WORKSPACES · on the server'), findsOneWidget);
+    // A switcher: picking a project shuts it.
+    expect(
+      find.byKey(const ValueKey('project-blur-media')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+    await tester.pumpAndSettle();
+    expect(find.text('WORKSPACES · on the server'), findsNothing);
     await _end(tester);
   });
 
@@ -1555,19 +1565,113 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('More’s Search… opens it too, which is how a phone does', (
-      tester,
-    ) async {
+    testWidgets('a phone’s Search looks through the conversation on show, '
+        'and only it', (tester) async {
       final h = _Harness();
       _size(tester, const Size(400, 800));
       await tester.pumpWidget(h.app());
       await tester.pumpAndSettle();
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('agent-header-more')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Search…'));
+      await tester.tap(find.text('Search'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
+      expect(find.text('Search this conversation…'), findsOneWidget);
+      expect(find.text('RECENT'), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'export',
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(h.searches.single, contains('search --ws blur --limit 1000 '));
+      expect(
+        find.textContaining('the export plan', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('old export question', findRichText: true),
+        findsNothing,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await _end(tester);
+    });
+
+    testWidgets('a phone’s ⋮ is a sheet headed by the agent, its items in '
+        'order, Reload only for an old helper and Remove asking first', (
+      tester,
+    ) async {
+      var ssh = 0;
+      final h = _Harness();
+      h.host.states['blur/media-ui'] = 'running';
+      _size(tester, const Size(400, 900));
+      await tester.pumpWidget(h.app(onOpenTerminal: () => ssh++));
+      await tester.pumpAndSettle();
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+      final more = find.byKey(const ValueKey('agent-header-more'));
+      Finder item(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(label),
+      );
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(item('ui'), findsOneWidget);
+      final labels = [
+        'Workspaces',
+        'New agent',
+        'Search',
+        'Show the terminal',
+        'SSH terminal',
+        'Wake sleeping agents…',
+        'Sleep when idle…',
+        'Rename…',
+        'Reset to automatic name',
+        'Remove agent…',
+      ];
+      final tops = [for (final l in labels) tester.getTopLeft(item(l)).dy];
+      expect(tops, [...tops]..sort());
+      expect(item('Reload agent…'), findsNothing);
+      await tester.tap(item('SSH terminal'));
+      await tester.pumpAndSettle();
+      expect(ssh, 1);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(item('Remove agent…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove ui?'), findsOneWidget);
+      expect(find.text('REMOVE'), findsOneWidget);
+      await tester.tap(find.text('KEEP IT'));
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedTabId, 'media-ui');
+      await _end(tester);
+
+      final old = _Harness();
+      old.host.states['blur/media-ui'] = 'running';
+      old.host.oldRelays.add('blur/media-ui');
+      await tester.pumpWidget(old.app());
+      await tester.pumpAndSettle();
+      old.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(item('Reload agent…')).dy,
+        greaterThan(tester.getTopLeft(item('Reset to automatic name')).dy),
+      );
+      await tester.tap(item('Reload agent…'));
+      await tester.pumpAndSettle();
+      expect(find.text('RELOAD UI?'), findsOneWidget);
+      await tester.tap(find.text('CANCEL'));
       await tester.pumpAndSettle();
       await _end(tester);
     });

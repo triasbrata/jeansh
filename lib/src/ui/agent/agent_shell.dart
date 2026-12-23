@@ -39,6 +39,7 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import '../git_diff_page.dart';
+import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
@@ -225,6 +226,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   void _setOpen(String id, bool open) {
     setState(() => open ? _expanded.add(id) : _expanded.remove(id));
+    _tick.value++; // the phone's workspace sheet
     _saveRail();
   }
 
@@ -2150,7 +2152,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           : 'Its conversation leaves this list. $running running '
                 '${running == 1 ? 'job' : 'jobs'} will stop.',
       confirmLabel: 'Remove',
-      cancelLabel: running == 0 ? 'Keep it' : 'Cancel',
+      cancelLabel: running == 0 || _phone(context) ? 'Keep it' : 'Cancel',
     );
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
@@ -2179,20 +2181,24 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _dropSubTabs('$wsId/');
   }
 
-  Future<void> _palette() async {
+  /// Search: every agent of the host, or [only] one conversation.
+  Future<void> _palette({({String ws, String tab})? only}) async {
     if (_paletteOpen) return;
     _paletteOpen = true;
     try {
-      await _showPalette();
+      await _showPalette(only);
     } finally {
       _paletteOpen = false;
     }
   }
 
-  Future<void> _showPalette() async {
-    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
+  Future<void> _showPalette(({String ws, String tab})? only) async {
+    final search = AgentSearch(
+      widget.searchOpen ?? widget.session.openChannel,
+      only: only,
+    );
     final recents = <PaletteRecent>[];
-    for (final r in await _recent.load()) {
+    for (final r in only == null ? await _recent.load() : const []) {
       final ws = _ws.workspaces.where((w) => w.id == r.ws).firstOrNull;
       final project = ws?.projectOfTab(r.tab);
       final tab = project?.tabs.where((t) => t.id == r.tab).firstOrNull;
@@ -2214,6 +2220,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       search: search,
       recent: recents,
+      conversation: only != null,
     );
     search.dispose();
     if (choice == importChoice) {
@@ -2275,10 +2282,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       autofocus: true,
       child: Scaffold(
         backgroundColor: p.bg,
-        drawer: Drawer(
-          backgroundColor: p.sidebar,
-          child: SafeArea(child: _rail(showAgents: false)),
-        ),
         body: SafeArea(
           bottom: bar == null,
           child: Column(
@@ -2357,7 +2360,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     ({AgentProject project, AgentTab tab})? sel,
   ) {
     final open = ws != null && sel != null;
-    final naming = _naming_();
     return Container(
       key: const ValueKey('agent-header'),
       padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
@@ -2396,61 +2398,98 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             logName: 'Agent details',
             onPressed: open ? _openDetails : null,
           ),
-          Builder(
-            builder: (inside) => TuiMenuButton<String>(
-              key: const ValueKey('agent-header-more'),
-              tooltip: 'More',
-              entries: [
-                const TuiMenuItem(value: 'workspaces', label: 'Workspaces'),
-                const TuiMenuItem(value: 'new', label: 'New agent'),
-                const TuiMenuItem(value: 'search', label: 'Search…'),
-                if (open)
-                  const TuiMenuItem(
-                    value: 'terminal',
-                    label: 'Project terminal',
-                  ),
-                if (widget.onOpenTerminal != null)
-                  const TuiMenuItem(
-                    value: 'ssh',
-                    label: 'SSH terminal',
-                    logName: 'Agent ssh terminal',
-                  ),
-                const TuiMenuItem(
-                  value: 'wake',
-                  label: 'Wake sleeping agents…',
-                  logName: 'Agent wake hooks',
-                ),
-                if (open) const TuiMenuDivider(),
-                if (open) ...naming.menu(_refOf(sel)),
-              ],
-              onSelected: (value) {
-                switch (value) {
-                  case 'workspaces':
-                    Scaffold.of(inside).openDrawer();
-                  case 'new':
-                    unawaited(_newAgent());
-                  case 'search':
-                    unawaited(_palette());
-                  case 'terminal':
-                    setState(() => _phoneTerminal = true);
-                  case 'ssh':
-                    widget.onOpenTerminal?.call();
-                  case 'wake':
-                    unawaited(_wakeHooksDialog());
-                  default:
-                    if (open) {
-                      naming.select(
-                        value,
-                        _refOf(sel),
-                        () => unawaited(_removeTab(ws, sel.tab)),
-                      );
-                    }
-                }
-              },
-            ),
+          TuiMenuButton<String>(
+            key: const ValueKey('agent-header-more'),
+            tooltip: 'More',
+            entries: const [],
+            onPressed: () => unawaited(_openMore(ws, sel)),
           ),
         ],
       ),
+    );
+  }
+
+  /// The header's ⋮: a sheet headed by the agent's name.
+  Future<void> _openMore(
+    Workspace? ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) async {
+    final open = ws != null && sel != null;
+    final naming = _naming_();
+    TuiMenuItem<VoidCallback> item(
+      String label,
+      VoidCallback run, {
+      String? logName,
+      bool destructive = false,
+    }) => TuiMenuItem(
+      value: run,
+      label: label,
+      logName: logName,
+      destructive: destructive,
+    );
+    final run = await showMenuSheet<VoidCallback>(context, [
+      item('Workspaces', _openWorkspaces),
+      item('New agent', () => unawaited(_newAgent())),
+      item(
+        'Search',
+        () => unawaited(
+          _palette(only: open ? (ws: ws.id, tab: sel.tab.id) : null),
+        ),
+      ),
+      if (open)
+        item('Show the terminal', () => setState(() => _phoneTerminal = true)),
+      if (widget.onOpenTerminal != null)
+        item(
+          'SSH terminal',
+          () => widget.onOpenTerminal?.call(),
+          logName: 'Agent ssh terminal',
+        ),
+      item(
+        'Wake sleeping agents…',
+        () => unawaited(_wakeHooksDialog()),
+        logName: 'Agent wake hooks',
+      ),
+      if (open) ...[
+        item('Sleep when idle…', () => naming.idle(_refOf(sel))),
+        item('Rename…', () => naming.dialog(_refOf(sel))),
+        item('Reset to automatic name', () => naming.reset(_refOf(sel))),
+        if (naming.outdated(_refOf(sel)))
+          item('Reload agent…', () => naming.reload(_refOf(sel))),
+        item(
+          'Remove agent…',
+          () => unawaited(_removeTab(ws, sel.tab)),
+          destructive: true,
+        ),
+      ],
+    ], title: open ? sel.tab.name : widget.session.host.displayName);
+    if (mounted) run?.call();
+  }
+
+  /// The workspaces and their projects in a sheet, shut once one is picked.
+  void _openWorkspaces() {
+    final before = (_ws.selectedId, _ws.selectedProjectId);
+    ModalRoute<Object?>? route;
+    void picked() {
+      if ((_ws.selectedId, _ws.selectedProjectId) != before &&
+          (route?.isCurrent ?? false)) {
+        route!.navigator?.pop();
+      }
+    }
+
+    _ws.addListener(picked);
+    unawaited(
+      showTuiSheet<void>(
+        context,
+        builder: (sheet) {
+          route = ModalRoute.of(sheet);
+          return Flexible(
+            child: ValueListenableBuilder(
+              valueListenable: _tick,
+              builder: (_, _, _) => _rail(showAgents: false),
+            ),
+          );
+        },
+      ).whenComplete(() => _ws.removeListener(picked)),
     );
   }
 

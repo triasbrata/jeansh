@@ -1090,7 +1090,7 @@ void main() {
       expect(h.tmux.created, isEmpty);
       await tester.tap(_k('agent-header-more'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Project terminal'));
+      await tester.tap(find.text('Show the terminal'));
       await _frames(tester, 10);
       expect(_k('terminal-dock-blur-svc'), findsOneWidget);
       expect(h.tmux.created, ['ade_blur_svc_1']);

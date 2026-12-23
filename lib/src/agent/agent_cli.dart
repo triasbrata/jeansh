@@ -234,8 +234,9 @@ class AgentCommands {
 
   /// Search of the conversations of this host's agents; [query] after `--`
   /// so a query that starts with a dash is a query.
-  static String search(String query, {int limit = 50}) =>
-      '$program search --limit $limit -- ${agentQuote(query)}';
+  static String search(String query, {int limit = 50, String? ws}) =>
+      '$program search ${ws == null ? '' : '--ws $ws '}--limit $limit '
+      '-- ${agentQuote(query)}';
 
   /// The File and Git panel's questions, answered by the agent running git
   /// itself, where there is no sh to run [gitProbeCommand]'s script (Windows).

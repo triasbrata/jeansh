@@ -1817,7 +1817,7 @@ void main() {
       // The project's terminal is one item away, and leaves again.
       await tester.tap(_k('agent-header-more'));
       await _frames(tester, 12);
-      await tester.tap(find.text('Project terminal'));
+      await tester.tap(find.text('Show the terminal'));
       await _frames(tester, 10);
       expect(_k('terminal-dock-blur-svc'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Show conversation'));

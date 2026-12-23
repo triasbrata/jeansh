@@ -374,7 +374,11 @@ class TuiMenuButton<T> extends StatelessWidget {
     this.tooltip = 'Menu',
     this.icon = '⋮',
     this.enabled = true,
+    this.onPressed,
   });
+
+  /// Jeansh: what a tap does instead of the popup, such as a phone's sheet.
+  final VoidCallback? onPressed;
 
   final List<TuiMenuEntry<T>> entries;
   final ValueChanged<T>? onSelected;
@@ -395,14 +399,15 @@ class TuiMenuButton<T> extends StatelessWidget {
           child: InkWell(
             onTap: !enabled
                 ? null
-                : () async {
-                    final selected = await showTuiMenu<T>(
-                      context,
-                      anchor: buttonContext,
-                      entries: entries,
-                    );
-                    if (selected != null) onSelected?.call(selected);
-                  },
+                : onPressed ??
+                      () async {
+                        final selected = await showTuiMenu<T>(
+                          context,
+                          anchor: buttonContext,
+                          entries: entries,
+                        );
+                        if (selected != null) onSelected?.call(selected);
+                      },
             hoverColor: p.selection,
             child: SizedBox(
               width: 36,
