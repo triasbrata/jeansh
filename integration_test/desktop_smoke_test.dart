@@ -28,6 +28,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
         AppBar,
+        Dialog,
         DropdownButton,
         IconButton,
         Icons,
@@ -7734,6 +7735,148 @@ touch '${done.path}'
         tester,
         inBody(find.textContaining('Search runs across')),
         'the content search',
+      );
+    },
+  );
+
+  // The v2 sidebar's Database mode adds a connection from a dialog over the
+  // window, edits it in the same one and deletes it after a question. The
+  // connection is a SQLite file on the job's host: saving one needs no server.
+  _test(
+    'agent mode: the sidebar Database adds, edits and deletes a connection in '
+    'a dialog',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('database-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder inDialog(Finder f) =>
+          find.descendant(of: find.byType(Dialog), matching: f);
+      Finder field(String label) => inDialog(
+        find.descendant(
+          of: find.ancestor(
+            of: _label(label),
+            matching: _kind('TuiField', 'TuiField'),
+          ),
+          matching: find.byType(TextField),
+        ),
+      );
+      Finder button(String label) => inDialog(_label(label));
+
+      await tester.tap(find.byTooltip('Database'));
+      await _until(
+        tester,
+        () => inBody(_label('No connections')).evaluate().isNotEmpty,
+        'the sidebar Database with no connection',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(inBody(_label('Add connection')).last);
+      await _until(
+        tester,
+        () => inDialog(_label('Add database')).evaluate().isNotEmpty,
+        'the editor as a dialog',
+      );
+      for (final kind in [
+        'postgres',
+        'mysql',
+        'mariadb',
+        'sqlite',
+        'mongo',
+        'redis',
+      ]) {
+        expect(
+          find.byKey(ValueKey('engine-$kind')),
+          findsOneWidget,
+          reason: 'the engine tile for $kind',
+        );
+      }
+      // The safety part sits to the right of the fields, not under them.
+      expect(
+        tester.getTopLeft(inDialog(_label('Safety'))).dx,
+        greaterThan(tester.getTopLeft(field('Name')).dx + 300),
+        reason: 'the safety part is not beside the fields',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(inDialog(_label('File on the host')), findsOneWidget);
+      expect(inDialog(_label('Password')), findsNothing);
+      // No file named: refused under the field, the dialog still up.
+      await tester.tap(button('Save'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(inDialog(_label('Name the file on the host')), findsOneWidget);
+
+      await tester.enterText(field('Name'), 'e2e cache');
+      await tester.enterText(field('File on the host'), '~/e2e/app.sqlite');
+      await tester.tap(button('Save'));
+      await _until(
+        tester,
+        () => inBody(_label('e2e cache · sqlite')).evaluate().isNotEmpty,
+        'the saved connection in the sidebar',
+      );
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
+      );
+
+      Future<void> edit() async {
+        await tester.tap(
+          inBody(_label('e2e cache · sqlite')),
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(_label('Edit…'));
+        await _until(
+          tester,
+          () => inDialog(_label('Edit database')).evaluate().isNotEmpty,
+          'the editor on the connection',
+        );
+      }
+
+      await edit();
+      expect(
+        tester.widget<TextField>(field('File on the host')).controller!.text,
+        '~/e2e/app.sqlite',
+        reason: 'the editor does not hold what was saved',
+      );
+      await tester.enterText(field('Name'), 'e2e cache 2');
+      await tester.tap(button('Save'));
+      await _until(
+        tester,
+        () => inBody(_label('e2e cache 2 · sqlite')).evaluate().isNotEmpty,
+        'the renamed connection',
+      );
+
+      await tester.tap(
+        inBody(_label('e2e cache 2 · sqlite')),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label('Edit…'));
+      await _until(
+        tester,
+        () => inDialog(_label('Delete')).evaluate().isNotEmpty,
+        'the editor with its Delete',
+      );
+      await tester.tap(button('Delete'));
+      await _until(
+        tester,
+        () => _label('Delete this database?').evaluate().isNotEmpty,
+        'the question before deleting',
+      );
+      await tester.tap(_label('Delete').last);
+      await _until(
+        tester,
+        () => inBody(_label('No connections')).evaluate().isNotEmpty,
+        'the connection gone',
+      );
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
       );
     },
   );

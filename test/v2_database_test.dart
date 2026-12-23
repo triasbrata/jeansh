@@ -328,13 +328,13 @@ void main() {
     expect(_said('Add a database to browse its tables.'), findsOneWidget);
     expect(_row('New query'), findsNothing);
     await _tap(tester, _said('ADD CONNECTION'));
-    expect(find.text('Add\ndatabase'), findsOneWidget);
+    expect(find.text('Add database'), findsOneWidget);
   });
 
   testWidgets('the + beside Connections adds one too', (tester) async {
     await _open(tester);
     await _tap(tester, find.bySemanticsLabel('Add connection'));
-    expect(find.text('Add\ndatabase'), findsOneWidget);
+    expect(find.text('Add database'), findsOneWidget);
   });
 
   testWidgets('with no host, a host is asked for first', (tester) async {
@@ -567,7 +567,8 @@ void main() {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    expect(find.text('Add\ndatabase'), findsNothing);
+    expect(find.text('Add database'), findsNothing);
+    expect(find.text('Edit database'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'shop'), findsOneWidget);
   });
 
@@ -1165,7 +1166,7 @@ void main() {
         greaterThanOrEqualTo(44),
       );
       await _tap(tester, _said('ADD CONNECTION'));
-      expect(find.text('Add\ndatabase'), findsOneWidget);
+      expect(find.text('Add database'), findsOneWidget);
     });
 
     testWidgets('with no host, its button too', (tester) async {
@@ -1339,6 +1340,280 @@ void main() {
       await _tap(tester, close);
       await _tap(tester, button('Discard'));
       expect(rig.sessions.dbTabs, isEmpty);
+    });
+  });
+
+  group('the connection editor', () {
+    const second = HostProfile(
+      id: 'two',
+      label: 'other box',
+      host: '10.0.0.6',
+      username: 'me',
+    );
+
+    Finder tile(String kind) => find.byKey(ValueKey('engine-$kind'));
+    // Labels are drawn in capitals; a field is found by the label it was given.
+    Finder field(String label) => find.descendant(
+      of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+      matching: find.byType(TextFormField),
+    );
+    Finder label(String text) => find.byWidgetPredicate(
+      (w) => w is Text && w.data?.toLowerCase() == text.toLowerCase(),
+    );
+    Finder dropdown(String label) =>
+        find.byWidgetPredicate((w) => w is TuiDropdown && w.label == label);
+    String valueOf(WidgetTester tester, String label) => tester
+        .widget<TextField>(
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (w) => w is TuiField && w.label == label,
+            ),
+            matching: find.byType(TextField),
+          ),
+        )
+        .controller!
+        .text;
+    Finder inDialog(Finder f) =>
+        find.descendant(of: find.byType(Dialog), matching: f);
+
+    Future<void> openAdd(WidgetTester tester) =>
+        _tap(tester, find.bySemanticsLabel('Add connection'));
+
+    testWidgets('on a desktop it is a dialog: engines, fields, safety', (
+      tester,
+    ) async {
+      await _open(tester);
+      await openAdd(tester);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(inDialog(find.text('Add database')), findsOneWidget);
+      expect(
+        inDialog(find.textContaining('Reached through a saved host')),
+        findsOneWidget,
+      );
+      expect(inDialog(find.text('IMPORT URI')), findsOneWidget);
+      for (final kind in DbKind.values) {
+        expect(tile(kind.name), findsOneWidget, reason: kind.name);
+      }
+      // Fields on the left, the safety part to their right.
+      final host = tester.getTopLeft(find.byType(DropdownField<String>));
+      final safety = tester.getTopLeft(find.text('SAFETY'));
+      expect(safety.dx, greaterThan(host.dx + 300));
+      expect(dropdown('Environment'), findsOneWidget);
+      expect(find.text('Read-only'), findsOneWidget);
+      expect(dropdown('Safe mode'), findsOneWidget);
+      expect(find.text('Trusted for good'), findsOneWidget);
+      expect(find.text('DELETE'), findsNothing, reason: 'nothing to delete');
+
+      await _tap(tester, inDialog(find.text('CANCEL')));
+      expect(find.byType(Dialog), findsNothing);
+      expect(await loadDatabases(), hasLength(1));
+    });
+
+    testWidgets('an engine takes its port, and SQLite asks for a file', (
+      tester,
+    ) async {
+      await _open(tester);
+      await openAdd(tester);
+      expect(valueOf(tester, 'Port'), '5432');
+      await _tap(tester, tile('mysql'));
+      expect(valueOf(tester, 'Port'), '3306');
+      await _tap(tester, tile('sqlite'));
+      expect(inDialog(label('File on the host')), findsOneWidget);
+      expect(inDialog(label('Address')), findsNothing);
+      expect(inDialog(label('Password')), findsNothing);
+      expect(find.text("Create the file if it doesn't exist"), findsOneWidget);
+      await _tap(tester, tile('mongo'));
+      expect(inDialog(label('Authentication database')), findsOneWidget);
+      await _tap(tester, tile('redis'));
+      expect(inDialog(label('Database number')), findsOneWidget);
+    });
+
+    testWidgets('Save with no host picked says so, in a toast and the field', (
+      tester,
+    ) async {
+      await _open(tester, hosts: [box, second]);
+      await openAdd(tester);
+      await _tap(tester, inDialog(find.text('SAVE')));
+      expect(find.text('Pick the host first.'), findsOneWidget);
+      expect(find.text('Pick a host'), findsWidgets);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(await loadDatabases(), hasLength(1));
+    });
+
+    testWidgets('a bad port and a bad Redis number are named under theirs', (
+      tester,
+    ) async {
+      await _open(tester);
+      await openAdd(tester);
+      await _tap(tester, tile('redis'));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '6379'),
+        '70000',
+      );
+      await tester.enterText(field('Database number'), 'cache');
+      await _tap(tester, inDialog(find.text('SAVE')));
+      expect(find.text('Port must be between 1 and 65535'), findsOneWidget);
+      expect(find.text('A number, like 0'), findsOneWidget);
+    });
+
+    testWidgets(
+      'Production opens read-only at level 3, trusted for a session',
+      (tester) async {
+        await _open(tester);
+        await openAdd(tester);
+        await _tap(tester, dropdown('Environment'));
+        await _tap(tester, find.text('Production').last);
+        expect(
+          find.text(
+            'Production connections can be trusted for a session only.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('3 · Confirm data changes'), findsOneWidget);
+        expect(
+          tester
+              .widget<TuiSwitch>(find.widgetWithText(TuiSwitch, 'Read-only'))
+              .value,
+          isTrue,
+        );
+        await tester.enterText(field('Name'), 'billing');
+        await _tap(tester, inDialog(find.text('SAVE')));
+        expect(find.byType(Dialog), findsNothing);
+        final saved = (await loadDatabases()).firstWhere(
+          (db) => db.name == 'billing',
+        );
+        expect(saved.safety.env, DbEnvironment.production);
+        expect(saved.safety.readOnly, isTrue);
+        expect(saved.safety.level, 3);
+        expect(_row('billing · postgres'), findsOneWidget);
+      },
+    );
+
+    testWidgets('Import URI fills the fields, and says why it refuses one', (
+      tester,
+    ) async {
+      await _open(tester);
+      await openAdd(tester);
+      await _tap(tester, inDialog(find.text('IMPORT URI')));
+      await tester.enterText(
+        field('URI'),
+        'mongodb+srv://u@cluster.example/app',
+      );
+      await _tap(tester, find.text('IMPORT'));
+      expect(find.textContaining('mongodb+srv'), findsWidgets);
+      expect(find.text('IMPORT'), findsOneWidget, reason: 'still asking');
+      await tester.enterText(field('URI'), 'mysql://app@db.local:3307/shop');
+      await _tap(tester, find.text('IMPORT'));
+      expect(valueOf(tester, 'Port'), '3307');
+      expect(valueOf(tester, 'Address'), 'db.local');
+      expect(valueOf(tester, 'User'), 'app');
+      expect(valueOf(tester, 'Database'), 'shop');
+    });
+
+    testWidgets('editing: Delete at the bottom left asks, then deletes', (
+      tester,
+    ) async {
+      await _open(tester);
+      await _rightClick(tester, _row('orders · postgres'));
+      await _tap(tester, find.text('Edit…'));
+      expect(inDialog(find.text('Edit database')), findsOneWidget);
+      final delete = tester.getTopLeft(inDialog(find.text('DELETE')));
+      final save = tester.getTopLeft(inDialog(find.text('SAVE')));
+      expect(delete.dx, lessThan(save.dx));
+      expect((delete.dy - save.dy).abs(), lessThan(8));
+
+      await _tap(tester, inDialog(find.text('DELETE')));
+      expect(find.text('Delete this database?'), findsOneWidget);
+      expect(
+        find.text(
+          'Its saved password goes too. Nothing changes on the server.',
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, find.text('CANCEL').last);
+      expect(await loadDatabases(), hasLength(1));
+      await _tap(tester, inDialog(find.text('DELETE')));
+      await _tap(tester, find.text('DELETE').last);
+      expect(await loadDatabases(), isEmpty);
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    group('on a phone', () {
+      const phone = Size(390, 780);
+
+      testWidgets('it is a page: back and Save above, engines two to a row', (
+        tester,
+      ) async {
+        await _open(tester, size: phone);
+        await _tap(tester, find.bySemanticsLabel('Add connection'));
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.text('Add database'), findsOneWidget);
+        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(find.text('Save'), findsOneWidget);
+        final y = {
+          for (final kind in DbKind.values)
+            kind.name: tester.getTopLeft(tile(kind.name)),
+        };
+        expect(y['postgres']!.dy, y['mysql']!.dy);
+        expect(y['mariadb']!.dy, y['sqlite']!.dy);
+        expect(y['mongo']!.dy, y['redis']!.dy);
+        expect(y['mariadb']!.dy, greaterThan(y['postgres']!.dy));
+        expect(y['mysql']!.dx, greaterThan(y['postgres']!.dx));
+        // Import URI above the engines; the safety part last.
+        expect(
+          tester.getTopLeft(find.text('IMPORT URI')).dy,
+          lessThan(y['postgres']!.dy),
+        );
+        await tester.dragUntilVisible(
+          find.text('Trusted for good'),
+          find.byType(SingleChildScrollView).last,
+          const Offset(0, -200),
+        );
+        expect(find.text('SAFETY'), findsOneWidget);
+        await _tap(tester, find.byTooltip('Back'));
+        expect(find.text('Add database'), findsNothing);
+      });
+
+      testWidgets('Import URI is a sheet that shows the refusal', (
+        tester,
+      ) async {
+        await _open(tester, size: phone);
+        await _tap(tester, find.bySemanticsLabel('Add connection'));
+        await _tap(tester, find.text('IMPORT URI'));
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.enterText(field('URI'), 'rediss://cache.example:6380/0');
+        await _tap(tester, find.text('IMPORT'));
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.textContaining('rediss'), findsWidgets);
+        await tester.enterText(field('URI'), 'redis://cache.example:6380/2');
+        await _tap(tester, find.text('IMPORT'));
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(valueOf(tester, 'Port'), '6380');
+        expect(valueOf(tester, 'Database number'), '2');
+      });
+
+      testWidgets('editing: Delete is the last item, and it asks', (
+        tester,
+      ) async {
+        await _open(tester, size: phone);
+        await tester.longPress(_row('orders · postgres'));
+        await _settle(tester);
+        await _tap(tester, find.widgetWithText(TuiSheetOption, 'Edit…'));
+        expect(find.text('Edit database'), findsOneWidget);
+        await tester.dragUntilVisible(
+          find.text('DELETE'),
+          find.byType(SingleChildScrollView).last,
+          const Offset(0, -200),
+        );
+        expect(
+          tester.getTopLeft(find.text('DELETE')).dy,
+          greaterThan(tester.getTopLeft(find.text('Trusted for good')).dy),
+        );
+        await _tap(tester, find.text('DELETE'));
+        expect(find.text('Delete this database?'), findsOneWidget);
+        await _tap(tester, find.text('DELETE').last);
+        expect(await loadDatabases(), isEmpty);
+      });
     });
   });
 }

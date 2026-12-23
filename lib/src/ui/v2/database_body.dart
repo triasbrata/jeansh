@@ -823,10 +823,19 @@ class _Model extends ChangeNotifier {
   Future<List<HostProfile>> _profileHosts() =>
       body.repository.inProfile(profileStore.activeId);
 
+  /// The editor over a desktop window, a page of its own on a phone.
+  DbEditorStyle get _style =>
+      touch ? DbEditorStyle.phone : DbEditorStyle.dialog;
+
   Future<void> add(BuildContext context) async {
     final hosts = await _profileHosts();
     if (!context.mounted) return;
-    await editDatabase(context, hosts: hosts, secrets: body.secrets);
+    await editDatabase(
+      context,
+      hosts: hosts,
+      secrets: body.secrets,
+      style: _style,
+    );
   }
 
   Future<void> _edit(BuildContext context, DbConnection db) async {
@@ -837,6 +846,7 @@ class _Model extends ChangeNotifier {
       hosts: hosts,
       secrets: body.secrets,
       existing: db,
+      style: _style,
     );
     // What it connects to may have changed.
     if (saved) _links.disconnect(db.id);
