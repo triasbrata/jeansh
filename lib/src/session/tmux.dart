@@ -347,6 +347,9 @@ class TmuxPane {
 
   final Terminal terminal;
 
+  /// What its program last named it, by OSC 0 or 2.
+  String? oscTitle;
+
   /// Where tmux has put it, in cells: its leaf of [TmuxSession.layout].
   TmuxLayout cells = const TmuxLayout(width: 0, height: 0, x: 0, y: 0);
 
@@ -767,6 +770,41 @@ class TmuxSession {
   /// The pane keystrokes go to: the one tmux calls active, or the one last
   /// tapped while tmux catches up.
   TmuxPane? get focused => _panes[_focused] ?? panes.firstOrNull;
+
+  /// What runs in each pane, by its id, null where that is a shell: as the
+  /// [_programSubscription] last said. No entry until it has, nor from a tmux
+  /// too old (before 3.2) to say.
+  final _programs = <int, String?>{};
+
+  static const _programSubscription = 'jeansh-program';
+
+  /// What the focused pane's program calls itself, its name where it says
+  /// nothing, and null at a shell: a tab's title, the host's name standing in
+  /// for null.
+  String? get title {
+    final pane = focused;
+    if (pane == null) return null;
+    if (!_programs.containsKey(pane.id)) return pane.oscTitle;
+    final program = _programs[pane.id];
+    return program == null ? null : pane.oscTitle ?? program;
+  }
+
+  /// `%subscription-changed jeansh-program $1 @1 0 %3 : top zsh`, the last
+  /// word the default shell's name.
+  void _onProgram(List<String> words, String line) {
+    final id = words.length > 5 ? _paneId(words[5]) : null;
+    final value = line.indexOf(' : ');
+    if (id == null || value < 0) return;
+    final said = line.substring(value + 3).split(' ');
+    final shell = said.removeLast();
+    final command = said.join(' ');
+    final atShell =
+        command.isEmpty || command == shell || _shells.contains(command);
+    _programs[id] = atShell ? null : command;
+    // The name a program gave its pane goes with it.
+    if (atShell) _panes[id]?.oscTitle = null;
+    onChanged();
+  }
 
   void _focusOn(int? id) {
     _focused = id;
@@ -1294,6 +1332,14 @@ class TmuxSession {
     switch (words.first) {
       case '%session-changed':
         unawaited(_sync());
+        // Said at once for every pane, then as each changes, at most once a
+        // second.
+        _client
+            .command(
+              'refresh-client -B "$_programSubscription:%*:'
+              '#{pane_current_command} #{b:default-shell}"',
+            )
+            .ignore();
         if (!_attached.isCompleted) {
           _attached.complete(true);
           unawaited(_recordPanes());
@@ -1307,6 +1353,9 @@ class TmuxSession {
       case '%window-pane-changed' when words.length > 2 && words[1] == _window:
         _focusOn(_paneId(words[2]));
         onChanged();
+      case '%subscription-changed'
+          when words.length > 1 && words[1] == _programSubscription:
+        _onProgram(words, line);
       case '%exit':
         if (words.length > 1) problem = words.skip(1).join(' ');
       default:
@@ -1391,6 +1440,10 @@ class TmuxSession {
       } else {
         _sendTo(pane, _transform(data));
       }
+    };
+    pane.terminal.onTitleChange = (title) {
+      pane.oscTitle = title.isEmpty ? null : title;
+      onChanged();
     };
     added.add(pane);
     return pane;

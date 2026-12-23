@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/system_fonts.dart';
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -150,8 +152,11 @@ class _Machine
   @override
   final status = ValueNotifier(SessionStatus.connected);
 
+  // A stream of its own each time, whose cancel ends in the test's zone: an
+  // empty one's never does there, and a reconnect would wait on it.
   @override
-  Stream<String> get output => const Stream.empty();
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
 
   @override
   String? get failure => null;
@@ -241,7 +246,9 @@ Future<void> _pumpSettings(WidgetTester tester) async {
   final fonts = systemFonts;
   systemFonts = () async => null;
   addTearDown(() => systemFonts = fonts);
-  await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'local')));
+  await tester.pumpWidget(
+    const MaterialApp(home: SettingsPage(initialSection: 'local')),
+  );
 }
 
 void main() {
@@ -516,6 +523,170 @@ void main() {
     expect(left.stdout, '${session.tmuxName} 0\n');
   }, skip: hasTmux ? false : 'tmux is not installed here');
 
+  test("a tmux tab takes the focused pane's program's name, and the host's "
+      'again when it ends — with a real tmux', () async {
+    final env = {
+      'HOME': dir.path,
+      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      'SHELL': '/bin/sh',
+      'TMUX_TMPDIR': dir.path,
+    };
+    final session = LiveSession(
+      host: localHost().copyWith(useTmux: true, recordPanes: false),
+      transport: (_, _) => LocalTransport(windows: false, environment: env),
+    );
+    addTearDown(session.dispose);
+    await session.connect(secrets: InMemorySecretStore());
+    // Its own session alone; the private server leaves with it.
+    addTearDown(
+      () => Process.run(
+        'tmux',
+        ['kill-session', '-t', '=${session.tmuxName}'],
+        environment: env,
+        includeParentEnvironment: false,
+      ),
+    );
+
+    Future<void> until(String title) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 8));
+      while (session.title != title) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('the title is "${session.title}", not "$title"');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    session.sendRaw('sleep 3\r');
+    await until('sleep');
+    await until('Local shell');
+    // A program that names its pane is called that, until it ends.
+    session.sendRaw("sh -c 'printf \"\\033]0;my job\\007\"; exec sleep 3'\r");
+    await until('my job');
+    await until('Local shell');
+  }, skip: hasTmux ? false : 'tmux is not installed here');
+
+  test('a Local shell is a pty and no SSH login: it connects with no socket '
+      'at all, so with no sshd running — with a real tmux', () async {
+    final env = {
+      'HOME': dir.path,
+      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      'SHELL': '/bin/sh',
+      'TMUX_TMPDIR': dir.path,
+    };
+    // What the Local card connects through, tmux or not.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final on in [false, true]) {
+      final shell = localShellFor(localHostId, tmux: (on: on, path: ''))!;
+      expect(
+        shell.transport((_) async => false, (_) {}),
+        isA<LocalTransport>(),
+      );
+    }
+    debugDefaultTargetPlatformOverride = null;
+    final sockets = <String>[];
+    await IOOverrides.runZoned(
+      () async {
+        // The plain shell needs the app's pty library, which no test process
+        // loads: e2e opens it. Here the tmux one, whole.
+        final session = LiveSession(
+          host: localHost().copyWith(useTmux: true, recordPanes: false),
+          transport: (_, _) => LocalTransport(windows: false, environment: env),
+        );
+        addTearDown(session.dispose);
+        await session.connect(secrets: InMemorySecretStore());
+        expect(session.error, isNull);
+        expect(session.tmux, isNotNull);
+        addTearDown(
+          () => Process.run(
+            'tmux',
+            ['kill-session', '-t', '=${session.tmuxName}'],
+            environment: env,
+            includeParentEnvironment: false,
+          ),
+        );
+      },
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        sockets.add('$host:$port');
+        throw const SocketException('no sockets for a Local shell');
+      },
+      socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+        sockets.add('$host:$port');
+        throw const SocketException('no sockets for a Local shell');
+      },
+    );
+    expect(sockets, isEmpty);
+  }, skip: hasTmux ? false : 'tmux is not installed here');
+
+  testWidgets('a tab that only ran plain starts a session after a relaunch, '
+      'with none to miss', (tester) async {
+    SharedPreferences.setMockInitialValues(_saved([]));
+    _quietPlatform(tester);
+    await _start(tester, over: _Machine());
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
+      ),
+    );
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 10));
+
+    // Relaunched, tmux working now and holding no session of that name.
+    final machine = _Machine(tmuxThere: false);
+    await _start(tester, over: machine);
+    await tester.tap(_onStrip(find.text('Local shell')));
+    await _settle(tester);
+    expect(find.textContaining('has ended'), findsNothing);
+    expect(machine.checked, isEmpty);
+    expect(machine.attached, hasLength(1));
+    expect(appLog.current, contains('tmux: not used, plain shell: tmux'));
+    await tester.pump(const Duration(seconds: 10));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a tab that fell back to plain reconnects plain, until the tmux '
+      'setting is changed', (tester) async {
+    SharedPreferences.setMockInitialValues(_saved([]));
+    _quietPlatform(tester);
+    final machine = _Machine();
+    await _start(tester, over: machine);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
+      ),
+    );
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 10));
+    expect(machine.attached, hasLength(1));
+
+    Future<void> endAndReconnect() async {
+      (machine.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.closed;
+      await _settle(tester);
+      expect(find.byTooltip('Reconnect'), findsOneWidget);
+      // Up again before the tap connects; nothing is rebuilt in between.
+      (machine.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.connected;
+      await tester.tap(find.byTooltip('Reconnect'));
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 10));
+    }
+
+    await endAndReconnect();
+    expect(machine.attached, hasLength(1), reason: 'it went looking for tmux');
+    expect(machine.connected.last, (localHostId, true));
+    expect(find.textContaining('has ended'), findsNothing);
+
+    addTearDown(() => localTmux.value = (on: true, path: ''));
+    localTmux.value = (on: false, path: '');
+    localTmux.value = (on: true, path: '');
+    await endAndReconnect();
+    expect(machine.attached, hasLength(2));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a Local shell asks for tmux, and where it gets none says so '
       'once, each shell after it opening plain straight away', (tester) async {
     SharedPreferences.setMockInitialValues(_saved([]));
@@ -651,7 +822,11 @@ void main() {
       await _settle(tester);
 
       expect(machine.attached, isEmpty);
-      expect(find.textContaining('sshbox-abc is no longer on'), findsWidgets);
+      expect(find.textContaining('sshbox-abc has ended'), findsWidgets);
+      expect(find.textContaining('restarted'), findsNothing);
+      // #the sheet says what it is, not an SSH login.
+      expect(find.textContaining('@localhost'), findsNothing);
+      expect(find.textContaining(' · tmux'), findsOneWidget);
       expect(find.bySemanticsLabel('Start a new session'), findsWidgets);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

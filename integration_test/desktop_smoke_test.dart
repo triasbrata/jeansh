@@ -85,6 +85,7 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
+import 'package:sshbox/src/ui/agent/composer_row.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -4814,14 +4815,7 @@ touch '${done.path}'
         )
         .last;
     final send = _label('Send').last;
-    final row = find
-        .ancestor(
-          of: button,
-          matching: find.byWidgetPredicate(
-            (w) => w is Row && w.children.any((c) => c is Expanded),
-          ),
-        )
-        .first;
+    final row = find.ancestor(of: button, matching: find.byType(ComposerRow));
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
@@ -7998,6 +7992,40 @@ touch '${done.path}'
           .position;
       expect(inner.axis, Axis.vertical);
       expect(inner.maxScrollExtent, greaterThan(0));
+    },
+  );
+
+  _test(
+    'agent mode: in a narrow window the message box keeps its width, the chips '
+    'under it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final chip = find.byKey(const ValueKey('info-chip'));
+      // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
+      // window is given. At 1000 the sidebar and the File and Git panel leave
+      // the conversation about 450.
+      tester.view.physicalSize = const Size(1000, 720);
+      await _until(
+        tester,
+        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        'the composer at 1000 px',
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        'why does the export of a long video stop halfway through ' * 3,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final field = tester.getRect(box);
+      debugPrint(
+        'composer at 1000 px: view ${tester.view.physicalSize}, '
+        'field $field, chip ${tester.getRect(chip)}',
+      );
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
     },
   );
 
@@ -14579,6 +14607,59 @@ touch '${done.path}'
         "the session to end with its tab's ✕",
       );
     },
+  );
+
+  // A shell on this machine is a pty, not an SSH login: it opens, plain and in
+  // tmux, without anything reaching for port 22, so a machine with no sshd has
+  // it. And a tmux one splits from its pane's own menu.
+  _test(
+    'a Local shell opens with no SSH, plain and in tmux, and splits from its '
+    'pane menu',
+    skip: Platform.isWindows
+        ? 'a Windows Local shell is PowerShell, with no tmux'
+        : Platform.isMacOS && Platform.environment['CI'] != 'true'
+        ? "off CI a Mac's tmux server is its user's own"
+        : null,
+    (tester) => IOOverrides.runZoned(
+      () async {
+        await _launch(tester);
+        for (final tmux in [false, true]) {
+          final view = await _localShell(tester, tmux: tmux);
+          _run(view, 'echo local-$tmux-\$((6 * 7))');
+          await _until(
+            tester,
+            () => _text(view).any((l) => l == 'local-$tmux-42'),
+            'the Local shell to answer, tmux $tmux',
+          );
+          if (tmux) {
+            await tester.tapAt(
+              tester.getCenter(find.byType(TerminalView).first),
+              kind: PointerDeviceKind.mouse,
+              buttons: kSecondaryMouseButton,
+            );
+            await _pick(tester, 'Split pane vertically');
+            await _until(
+              tester,
+              () => find.byType(TerminalView).evaluate().length == 2,
+              'the pane to split in two',
+            );
+          }
+          await _closeTabs(tester);
+        }
+      },
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        if (port == 22) fail('a Local shell connected to $host:22');
+        return Zone.root.run(
+          () => Socket.connect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+            timeout: timeout,
+          ),
+        );
+      },
+    ),
   );
 
   // #447. Closing a tmux tab and the reminder about many sessions, on a Local
