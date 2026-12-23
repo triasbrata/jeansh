@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -33,6 +34,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'prompt_pin.dart';
 import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
@@ -195,6 +197,19 @@ class _AgentTabViewState extends State<AgentTabView> {
   int _minBuilt = 1 << 30;
   int _maxBuilt = -1;
 
+  /// The entries the list was last built with.
+  List<ChatEntry> _shown = const [];
+
+  /// The prompt pinned over the list, changed only when what it says does.
+  final _pin = ValueNotifier<PromptPin?>(null);
+
+  /// The prompt a jump went to, and how far below the view's top it came to
+  /// rest; null until it has.
+  ({ChatEntry entry, double? top})? _jump;
+
+  /// Which walk of the list to a message is the current one.
+  int _walk = 0;
+
   AgentChat? get _chat => widget.tabContext.chat;
 
   @override
@@ -203,6 +218,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
+    HardwareKeyboard.instance.addHandler(_onJumpKey);
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -300,6 +316,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     final a = _anchor;
     if (a != null) _holdAnchor(a);
     _noteAnchor();
+    _notePin();
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
   }
 
@@ -357,6 +374,160 @@ class _AgentTabViewState extends State<AgentTabView> {
     p.jumpTo((p.pixels + drift).clamp(p.minScrollExtent, p.maxScrollExtent));
   }
 
+  // --- The pinned prompt ---------------------------------------------------
+
+  /// The rows built and on the list now, each with how far below [top] it
+  /// starts. A row kept alive off the list has no place to tell of.
+  Iterable<({ChatEntry entry, double y, double height})> _rows(
+    double top,
+  ) sync* {
+    for (final e in _boxes.entries) {
+      final box = e.value;
+      if (!box.attached || !box.hasSize) continue;
+      RenderObject? r = box;
+      while (r != null && r.parentData is! SliverMultiBoxAdaptorParentData) {
+        r = r.parent;
+      }
+      final data = r?.parentData;
+      if (data is SliverMultiBoxAdaptorParentData && data.keptAlive) continue;
+      yield (
+        entry: e.key,
+        y: box.localToGlobal(Offset.zero).dy - top,
+        height: box.size.height,
+      );
+    }
+  }
+
+  /// After each frame: which prompt the view is under. Only the rows built are
+  /// measured; the prompts around them are found in the entries.
+  void _notePin() {
+    final top = _listTop();
+    final jump = _jump;
+    // While a jump is walking there, the pin already says where it goes.
+    if (top == null || (jump != null && _restoring)) return;
+    ChatEntry? first;
+    var firstTop = double.infinity;
+    double? jumpTop;
+    for (final row in _rows(top)) {
+      if (identical(row.entry, jump?.entry)) jumpTop = row.y;
+      if (row.y + row.height > 0.5 && row.y < firstTop) {
+        first = row.entry;
+        firstTop = row.y;
+      }
+    }
+    final at = first == null ? -1 : _shown.indexOf(first);
+    if (at < 0) {
+      _pin.value = null;
+      return;
+    }
+    // Scrolled, or moved by what arrived: the jump is over.
+    if (jump != null &&
+        (jumpTop == null ||
+            jump.top == null ||
+            (jumpTop - jump.top!).abs() >= 1)) {
+      _jump = null;
+    }
+    _pin.value = pinFor(
+      _shown,
+      first: at,
+      firstTop: firstTop,
+      jumped: _jump?.entry,
+    );
+  }
+
+  /// How far up the pinned line is pushed: the next prompt's top takes it.
+  double _pinPush(ChatEntry pinned, double height) {
+    final top = _listTop();
+    if (top == null) return 0;
+    var push = 0.0;
+    for (final row in _rows(top)) {
+      if (row.y < -0.5 || promptOf(row.entry) == null) continue;
+      // Itself back on screen: nothing to say for it.
+      if (identical(row.entry, pinned)) return -height;
+      push = math.min(push, math.max(-height, row.y - height));
+    }
+    return push;
+  }
+
+  /// Brings [prompt] to the top of the view.
+  void _jumpToPrompt(ChatEntry prompt) {
+    final at = _shown.indexOf(prompt);
+    if (at < 0 || !_scroll.hasClients) return;
+    ChatEntry? around(int step) {
+      for (var k = at + step; k >= 0 && k < _shown.length; k += step) {
+        if (promptOf(_shown[k]) != null) return _shown[k];
+      }
+      return null;
+    }
+
+    setState(() {
+      if (_pinned) _baseSaid = _saidCount();
+      _pinned = false;
+    });
+    _anchor = null;
+    _jump = (entry: prompt, top: null);
+    // So that ↑ pressed again on the way goes on from here.
+    _pin.value = (
+      shown: true,
+      pinned: null,
+      previous: around(-1),
+      next: around(1),
+    );
+    _restoring = true;
+    _restoreTo(
+      prompt,
+      0,
+      0,
+      walk: ++_walk,
+      done: (top) => _jump = (entry: prompt, top: top),
+    );
+  }
+
+  /// ⌥↑ and ⌥↓ (Alt elsewhere): the prompt before, and after.
+  KeyEventResult _jumpKey(KeyEvent event) {
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (event is KeyUpEvent ||
+        !keys.isAltPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final state = _pin.value;
+    final to = key == LogicalKeyboardKey.arrowUp
+        ? state?.previous
+        : state?.next;
+    if (to != null) _jumpToPrompt(to);
+    return KeyEventResult.handled;
+  }
+
+  /// The same with no field holding the keys; the composer hears its own, and
+  /// a terminal or another field keeps theirs.
+  bool _onJumpKey(KeyEvent event) {
+    if (!mounted ||
+        !WindowKey.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        !TickerMode.getValuesNotifier(context).value.enabled) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    if (focus == _focus ||
+        (at != null &&
+            (at.widget is EditableText ||
+                at.findAncestorWidgetOfExactType<EditableText>() != null ||
+                at.findAncestorWidgetOfExactType<AgentTerminalView>() !=
+                    null))) {
+      return false;
+    }
+    return _jumpKey(event) == KeyEventResult.handled;
+  }
+
   @override
   void didUpdateWidget(AgentTabView old) {
     super.didUpdateWidget(old);
@@ -364,6 +535,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
       _seen = 0;
+      _jump = null;
+      _pin.value = null;
     }
     if (old.tabContext.revealUuid != widget.tabContext.revealUuid ||
         old.tabContext.chat != widget.tabContext.chat) {
@@ -444,6 +617,8 @@ class _AgentTabViewState extends State<AgentTabView> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
+    HardwareKeyboard.instance.removeHandler(_onJumpKey);
+    _pin.dispose();
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -579,13 +754,21 @@ class _AgentTabViewState extends State<AgentTabView> {
       _unseen = now > saved.said ? now - saved.said : 0;
     });
     _restoring = true;
-    _restoreTo(entry, saved.offset, 0);
+    _restoreTo(entry, saved.offset, 0, walk: ++_walk);
   }
 
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
   /// the top of the view.
-  void _restoreTo(ChatEntry entry, double offset, int tries) {
+  void _restoreTo(
+    ChatEntry entry,
+    double offset,
+    int tries, {
+    required int walk,
+    void Function(double top)? done,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // A newer walk has taken over.
+      if (walk != _walk) return;
       if (!mounted || !_scroll.hasClients) {
         _restoring = false;
         return;
@@ -595,13 +778,19 @@ class _AgentTabViewState extends State<AgentTabView> {
       final top = _listTop();
       if (box != null && box.attached && box.hasSize && top != null) {
         final y = box.localToGlobal(Offset.zero).dy - top;
-        if ((y - offset).abs() < 1 || tries > 12) {
+        final to = (p.pixels + y - offset).clamp(0.0, p.maxScrollExtent);
+        // As near as the list goes: at an end, nothing moves and no frame
+        // would come to look again.
+        if ((y - offset).abs() < 1 ||
+            (to - p.pixels).abs() < 0.5 ||
+            tries > 12) {
           _restoring = false;
+          done?.call(y);
           _onScroll();
           return;
         }
-        p.jumpTo((p.pixels + y - offset).clamp(0.0, p.maxScrollExtent));
-        _restoreTo(entry, offset, tries + 1);
+        p.jumpTo(to);
+        _restoreTo(entry, offset, tries + 1, walk: walk, done: done);
         return;
       }
       if (tries > 60) {
@@ -623,7 +812,9 @@ class _AgentTabViewState extends State<AgentTabView> {
       _minBuilt = 1 << 30;
       _maxBuilt = -1;
       p.jumpTo(to.clamp(0.0, p.maxScrollExtent));
-      _restoreTo(entry, offset, tries + 1);
+      // Rebuilt, so that which rows are built is known again.
+      setState(() {});
+      _restoreTo(entry, offset, tries + 1, walk: walk, done: done);
     });
   }
 
@@ -843,13 +1034,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   List<String> get _prompts {
     final out = <String>[];
     for (final e in _chat?.entries ?? const <ChatEntry>[]) {
-      String? p;
-      if (e is ChatSaid && e.mine) {
-        final t = e.text.trim();
-        if (t.isNotEmpty && !t.startsWith('<')) p = e.text;
-      } else if (e is ChatCommand) {
-        p = '/${e.name} ${e.args}'.trim();
-      }
+      final p = promptOf(e);
       if (p != null && (out.isEmpty || out.last != p)) out.add(p);
     }
     return out;
@@ -982,6 +1167,12 @@ class _AgentTabViewState extends State<AgentTabView> {
   KeyEventResult _onEnterKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || !_focus.hasFocus) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    // A message of several lines keeps ⌥↑ ⌥↓ for itself.
+    if (!_text.text.contains('\n') &&
+        !_mentionOpen &&
+        _jumpKey(event) == KeyEventResult.handled) {
+      return KeyEventResult.handled;
+    }
     final hist = _historyKey(event, key);
     if (hist != null) return hist;
     if (key != LogicalKeyboardKey.enter &&
@@ -1567,7 +1758,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
     }
     final p = TermulThemeData.of(context).palette;
-    final entries = chat.entries;
+    final entries = _shown = chat.entries;
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
@@ -1674,6 +1865,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                       );
                     },
                   ),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: PromptPinBar(
+                  pin: _pin,
+                  scroll: _scroll,
+                  push: _pinPush,
+                  onJump: _jumpToPrompt,
+                  touch: MediaQuery.sizeOf(context).width < composerSheetBelow,
                 ),
               ),
               if (!_pinned)
