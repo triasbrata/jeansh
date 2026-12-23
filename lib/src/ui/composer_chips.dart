@@ -152,6 +152,14 @@ String? resetsIn(DateTime at, DateTime now) {
   return '${math.max(1, d.inMinutes)}m';
 }
 
+/// `Mon 09:00`: the day and time of [at], here.
+String resetsOn(DateTime at) {
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  final l = at.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${days[l.weekday - 1]} ${two(l.hour)}:${two(l.minute)}';
+}
+
 String _count(int tokens) => ChatProgress.count(tokens);
 
 /// A popup anchored over [anchor] on a wide screen (right edge to the
@@ -252,79 +260,86 @@ Future<T?> showComposerPicker<T>(
   context,
   anchor: anchor,
   width: 380,
-  builder: (ctx, close) {
-    final p = TermulThemeData.of(ctx).palette;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+  builder: (ctx, close) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ..._choiceList(ctx, title, choices, close),
+      if (footer != null)
         Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: TuiText(title.toUpperCase(), size: 10, tone: TuiTextTone.dim),
+          padding: const EdgeInsets.only(top: 8, left: 10),
+          child: TuiText(footer, size: 11, tone: TuiTextTone.dim),
         ),
-        for (final c in choices)
-          Semantics(
-            container: true,
-            button: true,
-            selected: c.checked,
-            label: '${c.label}. ${c.line}',
-            excludeSemantics: true,
-            child: InkWell(
-              key: ValueKey('choice-${c.id}'),
-              hoverColor: p.selection,
-              onTap: () => close(c.value),
-              child: Container(
-                color: c.checked ? p.selection : null,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
-                child: Row(
-                  children: [
-                    if (c.icon != null) ...[
-                      Icon(c.icon, size: 16, color: c.danger ? p.red : p.dim),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+    ],
+  ),
+);
+
+/// A picker's heading and its rows.
+List<Widget> _choiceList<T>(
+  BuildContext context,
+  String title,
+  List<ComposerChoice<T>> choices,
+  void Function(T value) close,
+) {
+  final p = TermulThemeData.of(context).palette;
+  return [
+    Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TuiText(title.toUpperCase(), size: 10, tone: TuiTextTone.dim),
+    ),
+    for (final c in choices)
+      Semantics(
+        container: true,
+        button: true,
+        selected: c.checked,
+        label: '${c.label}. ${c.line}',
+        excludeSemantics: true,
+        child: InkWell(
+          key: ValueKey('choice-${c.id}'),
+          hoverColor: p.selection,
+          onTap: () => close(c.value),
+          child: Container(
+            color: c.checked ? p.selection : null,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Row(
+              children: [
+                if (c.icon != null) ...[
+                  Icon(c.icon, size: 16, color: c.danger ? p.red : p.dim),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: TuiText(
-                                  c.label,
-                                  size: 13,
-                                  tone: c.danger
-                                      ? TuiTextTone.red
-                                      : TuiTextTone.normal,
-                                ),
-                              ),
-                              if (c.badge != null) ...[
-                                const SizedBox(width: 8),
-                                TuiBadge(label: c.badge!),
-                              ],
-                            ],
+                          Flexible(
+                            child: TuiText(
+                              c.label,
+                              size: 13,
+                              tone: c.danger
+                                  ? TuiTextTone.red
+                                  : TuiTextTone.normal,
+                            ),
                           ),
-                          TuiText(c.line, size: 11, tone: TuiTextTone.dim),
+                          if (c.badge != null) ...[
+                            const SizedBox(width: 8),
+                            TuiBadge(label: c.badge!),
+                          ],
                         ],
                       ),
-                    ),
-                    if (c.checked) Icon(Icons.check, size: 16, color: p.accent),
-                  ],
+                      TuiText(c.line, size: 11, tone: TuiTextTone.dim),
+                    ],
+                  ),
                 ),
-              ),
+                if (c.checked) Icon(Icons.check, size: 16, color: p.accent),
+              ],
             ),
           ),
-        if (footer != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8, left: 10),
-            child: TuiText(footer, size: 11, tone: TuiTextTone.dim),
-          ),
-      ],
-    );
-  },
-);
+        ),
+      ),
+  ];
+}
 
 /// The icon of a mode.
 IconData modeIcon(ChatPermission mode) => switch (mode) {
@@ -487,6 +502,7 @@ class InfoChip extends StatelessWidget {
     this.onPickEffort,
     this.onCompact,
     this.onOpen,
+    this.split = false,
   });
 
   /// Redraws the chip and the popover it opens as the session reports.
@@ -499,13 +515,134 @@ class InfoChip extends StatelessWidget {
   /// Called when the details open: a caller refreshes what it can then.
   final VoidCallback? onOpen;
 
+  /// Agent mode's two buttons: the model chip, which picks the model and the
+  /// effort, and the context ring, which opens the SESSION card. There the
+  /// context turns red from [splitWarnFraction], and a weekly limit says the
+  /// day it resets.
+  final bool split;
+
   static const warnFraction = 0.85;
+  static const splitWarnFraction = 0.8;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: listenable,
-    builder: (context, _) => _chip(context, info()),
+    builder: (context, _) =>
+        split ? _buttons(context, info()) : _chip(context, info()),
   );
+
+  Widget _buttons(BuildContext context, ComposerInfo i) {
+    final p = TermulThemeData.of(context).palette;
+    final narrow = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    final name = i.modelName == null
+        ? 'Model'
+        : narrow
+        ? i.modelName!.split(' ').first
+        : i.modelName!;
+    final effort = i.effort == null
+        ? null
+        : ComposerInfo.shortEffort(i.effort!);
+    final fraction = i.fraction;
+    final percent = fraction == null ? null : (fraction * 100).round();
+    final limit = i.highestLimit;
+    final dot = limit == null || limit < 70
+        ? null
+        : limit >= 90
+        ? p.red
+        : p.yellow;
+    final canPick = split ? i.canPickModel : i.canPickModel || i.canPickEffort;
+    final context_ = [
+      if (percent != null) 'context $percent% used',
+      if (i.contextRecounting) 'context compacted, counted at the next reply',
+      if (limit != null) 'limit ${limit.round()}%',
+    ].join(' · ');
+    Widget button({
+      required Key key,
+      required String label,
+      required String tip,
+      required void Function(BuildContext anchor)? onTap,
+      required List<Widget> children,
+    }) => Builder(
+      builder: (anchor) => TuiTooltip(
+        message: tip,
+        excludeFromSemantics: true,
+        child: Semantics(
+          container: true,
+          button: onTap != null,
+          label: label,
+          excludeSemantics: true,
+          child: InkWell(
+            key: key,
+            hoverColor: p.selection,
+            onTap: onTap == null ? null : () => onTap(anchor),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 32, minWidth: 32),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: children),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: button(
+            key: const ValueKey('model-chip'),
+            label: 'Model ${[?i.modelName, ?effort].join(', ')}',
+            tip: canPick
+                ? i.modelId ?? 'Model'
+                : i.pickHint ?? 'Not attached to the agent.',
+            onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
+            children: [
+              TuiText(name, size: 12),
+              if (effort != null) ...[
+                _sep(p),
+                TuiText(effort, size: 12, tone: TuiTextTone.dim),
+              ],
+              if (canPick) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more, size: 14, color: p.dim),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        button(
+          key: const ValueKey('info-chip'),
+          label:
+              'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
+              'Details',
+          tip: context_.isEmpty ? 'Session details' : context_,
+          onTap: (anchor) => _open(context, anchor),
+          children: [
+            ContextGauge(
+              fraction: fraction ?? 0,
+              warn: fraction != null && fraction >= splitWarnFraction,
+              warnColor: p.red,
+            ),
+            if (dot != null) ...[
+              const SizedBox(width: 6),
+              Container(
+                key: const ValueKey('limit-dot'),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _chip(BuildContext context, ComposerInfo i) {
     final p = TermulThemeData.of(context).palette;
@@ -637,6 +774,7 @@ class InfoChip extends StatelessWidget {
             info: info(),
             close: close,
             canCompact: onCompact != null,
+            split: split,
           ),
         ),
       ),
@@ -653,7 +791,17 @@ class InfoChip extends StatelessWidget {
   }
 
   Future<void> _pickModel(BuildContext context, BuildContext anchor) async {
-    final i = info();
+    final picked = await showComposerPicker<String>(
+      context,
+      anchor: anchor,
+      title: 'Model',
+      footer: 'Applies to the next message · /model',
+      choices: _modelChoices(info()),
+    );
+    if (picked != null) onPickModel?.call(picked);
+  }
+
+  static List<ComposerChoice<String>> _modelChoices(ComposerInfo i) {
     // Where the picker puts the model's version, only the one in use is
     // known; the others show the alias's own name.
     const order = [
@@ -667,29 +815,22 @@ class InfoChip extends StatelessWidget {
         ChatModel.known(i.modelId) ??
         _family(i.modelId) ??
         ChatModel.known(i.modelName?.split(' ').first.toLowerCase());
-    final picked = await showComposerPicker<String>(
-      context,
-      anchor: anchor,
-      title: 'Model',
-      footer: 'Applies to the next message · /model',
-      choices: [
-        for (final (alias, line) in order)
-          ComposerChoice(
-            id: alias,
-            value: alias,
-            label: alias == current && i.modelName != null
-                ? i.modelName!
-                : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
-            line: line,
-            checked: alias == current,
-            // Said only where Claude reported the window of the model in use.
-            badge: alias == current && (i.contextWindow ?? 0) >= 1000000
-                ? '1M context'
-                : null,
-          ),
-      ],
-    );
-    if (picked != null) onPickModel?.call(picked);
+    return [
+      for (final (alias, line) in order)
+        ComposerChoice(
+          id: alias,
+          value: alias,
+          label: alias == current && i.modelName != null
+              ? i.modelName!
+              : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
+          line: line,
+          checked: alias == current,
+          // Said only where Claude reported the window of the model in use.
+          badge: alias == current && (i.contextWindow ?? 0) >= 1000000
+              ? '1M context'
+              : null,
+        ),
+    ];
   }
 
   static String? _family(String? id) {
@@ -698,7 +839,22 @@ class InfoChip extends StatelessWidget {
   }
 
   Future<void> _pickEffort(BuildContext context, BuildContext anchor) async {
-    final i = info();
+    final picked = await showComposerPicker<String>(
+      context,
+      anchor: anchor,
+      title: 'Effort',
+      footer: 'Applies to the next message · /effort',
+      choices: _effortChoices(info(), withDefault: split),
+    );
+    if (picked != null) onPickEffort?.call(picked);
+  }
+
+  /// [withDefault] is Agent mode's picker: a Default row, which takes a pick
+  /// back, and the levels capitalised.
+  static List<ComposerChoice<String>> _effortChoices(
+    ComposerInfo i, {
+    bool withDefault = false,
+  }) {
     const lines = {
       'low': ('Quick answers', null),
       'medium': ('Default balance', null),
@@ -706,24 +862,27 @@ class InfoChip extends StatelessWidget {
       'xhigh': ('Thinks much longer', 'slower · more tokens'),
       'max': ('Deepest thinking', 'slowest · most tokens'),
     };
-    final picked = await showComposerPicker<String>(
-      context,
-      anchor: anchor,
-      title: 'Effort',
-      footer: 'Applies to the next message · /effort',
-      choices: [
-        for (final level in ChatEffort.levels)
-          ComposerChoice(
-            id: level,
-            value: level,
-            label: level,
-            line: lines[level]!.$1,
-            badge: lines[level]!.$2,
-            checked: i.effort == level,
-          ),
-      ],
-    );
-    if (picked != null) onPickEffort?.call(picked);
+    return [
+      if (withDefault)
+        ComposerChoice(
+          id: 'default',
+          value: ChatEffort.defaultLabel,
+          label: ChatEffort.defaultLabel,
+          line: "The model's own",
+          checked: i.effort == null,
+        ),
+      for (final level in ChatEffort.levels)
+        ComposerChoice(
+          id: level,
+          value: level,
+          label: withDefault
+              ? '${level[0].toUpperCase()}${level.substring(1)}'
+              : level,
+          line: lines[level]!.$1,
+          badge: lines[level]!.$2,
+          checked: i.effort == level,
+        ),
+    ];
   }
 }
 
@@ -732,8 +891,10 @@ class _Details extends StatelessWidget {
     required this.info,
     required this.close,
     required this.canCompact,
+    this.split = false,
   });
 
+  final bool split;
   final ComposerInfo info;
   final void Function([String?]) close;
   final bool canCompact;
@@ -803,6 +964,10 @@ class _Details extends StatelessWidget {
           ),
         );
     final fraction = i.fraction;
+    final full =
+        fraction != null &&
+        fraction >=
+            (split ? InfoChip.splitWarnFraction : InfoChip.warnFraction);
     final windowNames = {
       'Session (5 h)': '5-hour limit',
       'Weekly': 'Weekly limit',
@@ -861,10 +1026,10 @@ class _Details extends StatelessWidget {
                   child: TuiText(
                     '${_count(i.contextTokens!)} of ${_count(i.contextWindow!)}',
                     size: 11,
-                    tone: TuiTextTone.dim,
+                    tone: split && full ? TuiTextTone.red : TuiTextTone.dim,
                   ),
                 ),
-                bar(fraction, warn: fraction >= InfoChip.warnFraction),
+                bar(fraction, warn: full),
               ],
             ),
           ),
@@ -897,7 +1062,9 @@ class _Details extends StatelessWidget {
                   child:
                       w.resetsAt != null && resetsIn(w.resetsAt!, now) != null
                       ? TuiText(
-                          'resets in ${resetsIn(w.resetsAt!, now)}',
+                          split && w.label.startsWith('Weekly')
+                              ? 'resets ${resetsOn(w.resetsAt!)}'
+                              : 'resets in ${resetsIn(w.resetsAt!, now)}',
                           size: 11,
                           tone: w.percent >= 90
                               ? TuiTextTone.red
@@ -907,7 +1074,9 @@ class _Details extends StatelessWidget {
                       ? TuiText(
                           'resets ${w.resetsText}',
                           size: 11,
-                          tone: TuiTextTone.dim,
+                          tone: split && w.percent >= 90
+                              ? TuiTextTone.red
+                              : TuiTextTone.dim,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         )
@@ -1020,10 +1189,18 @@ class ContextFullBar extends StatelessWidget {
 /// A ring that fills as the context window is used, in the warning colour
 /// from 80%.
 class ContextGauge extends StatelessWidget {
-  const ContextGauge({super.key, required this.fraction, required this.warn});
+  const ContextGauge({
+    super.key,
+    required this.fraction,
+    required this.warn,
+    this.warnColor,
+  });
 
   final double fraction;
   final bool warn;
+
+  /// The warning's colour where it is not the usual yellow.
+  final Color? warnColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1033,7 +1210,7 @@ class ContextGauge extends StatelessWidget {
       painter: _GaugePainter(
         fraction: fraction.clamp(0.0, 1.0),
         track: p.border,
-        fill: warn ? p.yellow : p.dim,
+        fill: warn ? warnColor ?? p.yellow : p.dim,
       ),
     );
   }

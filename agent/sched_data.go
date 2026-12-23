@@ -208,11 +208,39 @@ type schedRun struct {
 	Seq  uint64 `json:"seq"`
 	UUID string `json:"uuid,omitempty"`
 	Job  string `json:"job,omitempty"` // only on a run no job is known for
+	// How the turn went: the first line or so of its answer, and whether it
+	// failed. Both empty from a relay that did not record them.
+	Result string `json:"result,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
 }
 
 type schedFire struct {
-	at  time.Time
-	seq uint64
+	at     time.Time
+	seq    uint64
+	ended  bool // its turn's result has been seen
+	result string
+	failed bool
+}
+
+// turnResult reads a `result` event: the answer of the turn a fire began, which
+// comes between the fire's "started" and its "completed".
+func (c *sched) turnResult(line []byte) {
+	if len(c.fires) == 0 {
+		return
+	}
+	var ev struct {
+		Type, Subtype, Result string
+		IsError               bool `json:"is_error"`
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.Type != "result" {
+		return
+	}
+	for id, f := range c.fires {
+		if !f.ended {
+			f.ended, f.result, f.failed = true, peerPreview(ev.Result), ev.IsError || ev.Subtype != "success"
+			c.fires[id] = f
+		}
+	}
 }
 
 // lifecycle reads a system/command_lifecycle line. A fire starts with a state
@@ -248,6 +276,7 @@ func (c *sched) lifecycle(line []byte, now time.Time, seq uint64, read func(off 
 			return
 		}
 		delete(c.fires, ev.CommandUUID)
+		f.failed = f.failed || ev.State != "completed"
 		var lines []metaLine
 		if read != nil {
 			lines = read(c.metaOff)
@@ -263,7 +292,7 @@ func (c *sched) lifecycle(line []byte, now time.Time, seq uint64, read func(off 
 // fire's (a relay that is slow to read the stream still pairs them right).
 // Of several jobs with that prompt, the one due first.
 func (c *sched) fired(f schedFire, lines []metaLine) {
-	run := schedRun{At: f.at.UnixMilli(), Seq: f.seq}
+	run := schedRun{At: f.at.UnixMilli(), Seq: f.seq, Result: f.result, Failed: f.failed}
 	var hit *schedJob
 	for _, l := range lines {
 		for _, j := range c.jobs {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,10 @@ type peerView struct {
 	Count       int    `json:"count"`     // messages seen, both ways
 	LastPreview string `json:"last_preview"`
 	UUID        string `json:"uuid,omitempty"` // the transcript line of the newest
+	// The jeansh agent on this host that goes by that name, when exactly one
+	// does: a name alone does not survive two agents sharing it.
+	Ws  string `json:"ws,omitempty"`
+	Tab string `json:"tab,omitempty"`
 }
 
 type peerMsg struct {
@@ -254,7 +259,46 @@ func peersOf(session string) []peerView {
 	if out == nil {
 		out = []peerView{}
 	}
+	nameAgents(out, session)
 	return out
+}
+
+// nameAgents puts on each peer the workspace and tab of the jeansh agent of
+// this host that was started under its name, never the reader's own. Where two
+// share a name, the one still running is meant, if only one is.
+func nameAgents(peers []peerView, own string) {
+	if len(peers) == 0 {
+		return
+	}
+	type agent struct{ ws, tab string }
+	named := map[string][]agent{}
+	wss, _ := os.ReadDir(agentsRoot())
+	for _, w := range wss {
+		tabs, _ := os.ReadDir(filepath.Join(agentsRoot(), w.Name()))
+		for _, t := range tabs {
+			m, err := readMeta(agentDir(w.Name(), t.Name()))
+			if err != nil || m.Name == "" || m.SessionID == own || !validID(w.Name()) || !validID(t.Name()) {
+				continue
+			}
+			key := strings.ToLower(peerPreview(m.Name))
+			named[key] = append(named[key], agent{w.Name(), t.Name()})
+		}
+	}
+	for i := range peers {
+		all := named[strings.ToLower(peers[i].Name)]
+		if len(all) > 1 {
+			var live []agent
+			for _, a := range all {
+				if agentRunning(agentDir(a.ws, a.tab)) {
+					live = append(live, a)
+				}
+			}
+			all = live
+		}
+		if len(all) == 1 {
+			peers[i].Ws, peers[i].Tab = all[0].ws, all[0].tab
+		}
+	}
 }
 
 // cmdPeers prints {"peers":[…]} for one agent: who messaged it and whom it

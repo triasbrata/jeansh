@@ -45,9 +45,10 @@ env:
 - takeScreenshot: tmux-mouse-after-${MODE}
 
 - runFlow: show_bar.yaml
-# Closing the tab ends its tmux session, and the program with it.
-# The one tab there is: in tmux it is named after the program it runs.
-- tapOn: "(?s)Close .*"
+# Closing the tab ends its tmux session, and the program with it. The tab is
+# named for the program in its pane once tmux has said so ("python3"), the
+# host's name before: either, whichever the strip shows when this runs.
+- tapOn: "Close (${HOST_LABEL}|python3).*"
 
 # The host as it was: tmux off.
 - tapOn: "Show menu"
