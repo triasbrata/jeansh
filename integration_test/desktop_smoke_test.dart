@@ -7604,6 +7604,97 @@ touch '${done.path}'
     },
   );
 
+  // A host whose jeansh-agent holds no workspace: the sidebar says so, wide
+  // and narrow, and its button makes the first one on the host.
+  _test(
+    'agent mode: the sidebar says a host has no workspace and makes one, in a '
+    'wide window and a narrow one',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // The agent stays installed; what it kept goes.
+      await adeSh(
+        'pkill -x jeansh-agent; pkill -x claude; sleep 0.3; '
+        'rm -rf $adeHome/.local/state/jeansh; true',
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder header(String label) =>
+          inBody(find.widgetWithText(SidebarRow, label));
+      final title = inBody(find.text('No workspace yet'));
+      final detail = inBody(find.text('Create a workspace on $adeLabel.'));
+      final create = inBody(_label('Create a workspace'));
+
+      // The mode does not connect by itself where it knows of no workspace:
+      // the button does, and asks for one. Asked once, and cancelled.
+      var asked = false;
+      var shown = false;
+      await tester.tap(find.byTooltip('Files'));
+      await _until(
+        tester,
+        () async {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            await tester.tap(trust.first);
+            return false;
+          }
+          if (find.byType(TuiDialog).evaluate().isNotEmpty) {
+            shown = true;
+            await tester.tap(_label('Cancel').last);
+            await tester.pump(const Duration(milliseconds: 600));
+            return false;
+          }
+          if (!asked && create.hitTestable().evaluate().isNotEmpty) {
+            asked = true;
+            await tester.tap(create.first);
+            return false;
+          }
+          return shown && title.evaluate().isNotEmpty;
+        },
+        'the sidebar Files saying the host has no workspace',
+        timeout: const Duration(seconds: 70),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(header('No workspace · $adeLabel'), findsOneWidget);
+      expect(detail, findsOneWidget);
+      expect(
+        tester.getTopLeft(title).dx,
+        lessThan(40),
+        reason: 'a wide window says it at the sidebar\'s left',
+      );
+
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await adeWait(tester, title, 'the phone Files');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(header('No workspace'), findsOneWidget);
+      expect(header('No workspace · $adeLabel'), findsNothing);
+      expect(
+        tester.getCenter(title).dx,
+        closeTo(210, 2),
+        reason: 'a narrow window says it in the middle',
+      );
+      expect(tester.getSize(create).height, greaterThanOrEqualTo(44));
+
+      await tester.tap(create);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeFill(tester, 'beta', '$adeHome/other/beta');
+      await tester.tap(_label('Create'));
+      await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
+      expect(title, findsNothing);
+      expect(
+        await adeSh(
+          'grep -rl beta $adeHome/.local/state/jeansh | head -1; true',
+        ),
+        isNotEmpty,
+        reason: 'the workspace is not on the host',
+      );
+    },
+  );
+
   // The v2 sidebar's Git mode on a project of the job's host: the branch
   // switch asks first and refuses in the repository's words, and a change
   // opens its diff split on a wide page. Behind the agent window, which is
