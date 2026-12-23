@@ -275,6 +275,42 @@ void main() {
     expect(find.byKey(paletteKey), findsOneWidget);
   });
 
+  testWidgets('side tabs hold in a window the sidebar leaves narrow, and '
+      'their column gives way to the page', (tester) async {
+    tabPosition.value = TabPosition.left;
+    addTearDown(() => tabPosition.value = TabPosition.top);
+    final rig = await _open(tester, size: const Size(720, 800));
+    // The rail this width starts with, opened by one of its modes.
+    await _tap(tester, _named('Home'));
+    await rig.shell(mine);
+    await _settle(tester);
+    final handle = find.byKey(const ValueKey('tab-strip-handle'));
+    final panel = tester.getRect(find.byType(TabsShell));
+    expect(panel.width, lessThan(TabPositionSetting.narrowBelow));
+    double column() =>
+        tester.getRect(find.byType(TabStrip)).width +
+        tester.getRect(handle).width;
+    expect(handle, findsOneWidget, reason: 'still a side column');
+
+    // Wider than the panel has room for: held down, and kept as it was set.
+    rig.sessions.setSideWidth(480);
+    await _settle(tester);
+    final held = column();
+    expect(held, lessThanOrEqualTo(panel.width - 240 + 12));
+    await tester.tapAt(tester.getCenter(handle), kind: PointerDeviceKind.mouse);
+    await _settle(tester);
+    expect(rig.sessions.sideWidth, 480);
+
+    // A drag starts from the width seen.
+    await tester.drag(
+      handle,
+      const Offset(-50, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    expect(rig.sessions.sideWidth, panel.width - 240 - 50);
+  });
+
   group('on a phone', () {
     const phone = Size(400, 800);
     Finder bar(String mode) => _named('$mode mode');
