@@ -93,6 +93,7 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
+import 'package:sshbox/src/ui/agent/agent_panel.dart' show AgentRightPanel;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -5966,7 +5967,14 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      expect(adeStatus('AGENTS'), findsNothing);
+      // The sidebar's AGENTS divider; the right panel has a section so named.
+      Finder sideAgents() => find.byElementPredicate((e) {
+        final w = e.widget;
+        return w is Text &&
+            w.data == 'AGENTS' &&
+            e.findAncestorWidgetOfExactType<AgentRightPanel>() == null;
+      });
+      expect(sideAgents(), findsNothing);
       // The agent tab's menu no longer offers it: Settings does.
       await tester.tap(adeTabs().first, buttons: kSecondaryMouseButton);
       await tester.pump(const Duration(milliseconds: 500));
@@ -5996,20 +6004,20 @@ touch '${done.path}'
       await position('Left');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the AGENTS section',
       );
       await position('Top');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isEmpty,
+        () => sideAgents().evaluate().isEmpty,
         'the agents back on top',
       );
       expect(adeTabs(), findsWidgets);
       await position('Left');
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the AGENTS section again',
       );
       expect(adeStatus('WORKSPACES'), findsOneWidget);
@@ -6026,7 +6034,7 @@ touch '${done.path}'
       await adeInstall(tester);
       await _until(
         tester,
-        () => adeStatus('AGENTS').evaluate().isNotEmpty,
+        () => sideAgents().evaluate().isNotEmpty,
         'the side layout again',
       );
       expect(
@@ -7439,26 +7447,24 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: a file the agent wrote is listed as changed with its lines, a '
-    'refused write lists nothing, and the peek shows the change and the whole '
-    'file',
+    'agent mode: a file the agent wrote is listed as edited, a refused write '
+    'lists nothing, and the peek shows the change and the whole file',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha|beta|gamma');
       await adeAnswer(tester, 'wrote notes.txt');
-      final row = find.byKey(const ValueKey('changed-$adeAlpha/notes.txt'));
-      await adeWait(tester, row, 'Changed by the agent to list notes.txt');
+      final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
+      await adeWait(tester, row, 'FILES to list notes.txt');
       expect(
-        find.descendant(of: row, matching: find.text('+3')),
+        find.descendant(of: row, matching: find.text('edited')),
         findsOneWidget,
-        reason: 'three lines added',
       );
       // A refused write changed nothing: not listed, not on the host.
       await adeSend(tester, 'REFUSE blocked.txt');
       await adeAnswer(tester, 'refused blocked.txt');
       expect(
-        find.byKey(const ValueKey('changed-$adeAlpha/blocked.txt')),
+        find.byKey(const ValueKey('file-row-$adeAlpha/blocked.txt')),
         findsNothing,
       );
       expect(
@@ -7471,6 +7477,27 @@ touch '${done.path}'
       expect(inPanel('alpha'), findsWidgets, reason: 'the change shows');
       await tester.tap(_label('Full file'));
       await adeWait(tester, inPanel('gamma'), 'the whole file in the peek');
+    },
+  );
+
+  _test(
+    'agent mode: the panel lists a sub-agent the agent started, closes with its '
+    '× and comes back from the header',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'SUB 600 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await adeWait(tester, inPanel('inner says hi'), 'the sub-agent in AGENTS');
+      expect(inPanel('general-purpose'), findsOneWidget);
+      expect(inPanel('sub-agent'), findsOneWidget);
+      expect(inPanel('running'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('panel-close')));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(adePanel(), findsNothing);
+      expect(find.byKey(const ValueKey('agent-panel-rail')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('panel-reopen')));
+      await adeWait(tester, inPanel('inner says hi'), 'the panel back');
     },
   );
 
@@ -8321,7 +8348,7 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt first-body');
       await adeAnswer(tester, 'wrote notes.txt');
-      final row = find.byKey(const ValueKey('changed-$adeAlpha/notes.txt'));
+      final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
       await adeWait(tester, _label('Full file'), 'the peek');
@@ -8409,7 +8436,7 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt original-text');
       await adeAnswer(tester, 'wrote notes.txt');
-      final row = find.byKey(const ValueKey('changed-$adeAlpha/notes.txt'));
+      final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
       await adeWait(tester, _label('Open full'), 'the peek');
