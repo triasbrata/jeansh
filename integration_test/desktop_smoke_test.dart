@@ -6287,10 +6287,6 @@ touch '${done.path}'
           }
           await _xdo(['mouseup', '1']);
           await tester.pump(const Duration(milliseconds: 400));
-          // Away from where the "Copied" toast comes, or it waits for the
-          // pointer.
-          await _xdo(moveTo(const Offset(5, 500)));
-          await tester.pump(const Duration(milliseconds: 200));
         });
         await _until(
           tester,

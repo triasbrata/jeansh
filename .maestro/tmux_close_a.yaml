@@ -58,14 +58,10 @@ env:
     timeout: 15000
 
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
-- tapOn:
-    text: "Trust"
-    optional: true
-- extendedWaitUntil:
-    visible: "Upload a file to /tmp"
-    timeout: 30000
 
 # Two sessions on the host with a limit of 1: said, with a way to the list.
+# Looked for at once: the toast lasts 10 s, and a step in between that finds
+# nothing (a "Trust" already given by seed_host) takes most of them.
 - extendedWaitUntil:
     visible: "(?s).*has 2 tmux sessions running.*"
     timeout: 30000
