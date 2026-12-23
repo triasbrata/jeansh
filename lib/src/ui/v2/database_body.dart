@@ -852,16 +852,16 @@ class _Model extends ChangeNotifier {
       existing: db,
       style: _style,
     );
-    // What it connects to may have changed.
-    if (saved) _links.disconnect(db.id);
+    if (!saved) return;
+    // What it connects to may have changed, or the editor's Delete removed
+    // it: the connection and the open tabs follow what is saved now.
+    final now = (await loadDatabases()).where((d) => d.id == db.id).firstOrNull;
+    _sessions.databaseChanged(db.id, now);
   }
 
   Future<void> _remove(BuildContext context, DbConnection db) async {
     if (!await deleteDatabase(context, db, body.secrets, sheet: touch)) return;
-    _links.disconnect(db.id);
-    for (final tab in _sessions.dbTabs) {
-      if (tab.db.id == db.id) _sessions.closeDb(tab);
-    }
+    _sessions.databaseChanged(db.id, null);
   }
 }
 

@@ -44,6 +44,27 @@ DbSafety lvl(
 }) => DbSafety(env: env, level: l, readOnly: ro, alwaysTrusted: always);
 
 void main() {
+  group('adopt', () {
+    test('an edit saved while the tab is open becomes its settings, and '
+        'what the tab had lifted is asked again', () async {
+      final t = make(lvl(1, ro: true));
+      var told = 0;
+      t.gate.addListener(() => told++);
+      expect(await t.gate.disableReadOnly(), isTrue);
+      expect(t.gate.readOnly, isFalse);
+
+      final edited = connectionWith(
+        lvl(3, env: DbEnvironment.production, ro: true),
+      );
+      t.gate.adopt(edited);
+      expect(t.gate.connection, same(edited));
+      expect(t.gate.readOnly, isTrue, reason: 'the saved read-only is back');
+      expect(t.gate.level, 3);
+      expect(t.gate.safety.env, DbEnvironment.production);
+      expect(told, greaterThan(0));
+    });
+  });
+
   group('levels', () {
     test('1 asks nothing for anything but destructive', () async {
       final t = make(lvl(1));

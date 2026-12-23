@@ -314,6 +314,19 @@ class DbTablePage extends StatefulWidget {
 class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
   final _rows = GlobalKey<SqlWorkspaceState>();
   late final SafetyGate _gate = _gateFor(widget.tab, () => context);
+  late DbConnection _db;
+
+  @override
+  void didUpdateWidget(covariant DbTablePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // An edit saved from the sidebar: the safety settings and the address
+    // are the new ones, not what the tab was opened with.
+    if (!identical(_db, widget.tab.db)) {
+      _db = widget.tab.db;
+      _gate.adopt(_db);
+    }
+  }
+
   var _total = const SqlTotal.unknown();
   DbSession? _session;
   var _opened = false;
@@ -323,17 +336,20 @@ class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
   @override
   void initState() {
     super.initState();
+    _db = widget.tab.db;
     _gate.addListener(_tellReadOnly);
   }
 
   @override
   void dispose() {
     _gate.removeListener(_tellReadOnly);
+    // The shared connection goes back to read-only if this tab held it open.
+    _session?.releaseReadOnly(this);
     _gate.dispose();
     super.dispose();
   }
 
-  void _tellReadOnly() => _session?.setReadOnly(_gate.readOnly);
+  void _tellReadOnly() => _session?.claimReadOnly(this, _gate.readOnly);
 
   @override
   Future<bool> mayDrop() async => await _rows.currentState?.mayDrop() ?? true;
@@ -428,6 +444,19 @@ class DbQueryPage extends StatefulWidget {
 class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   final _editor = GlobalKey<SqlEditorState>();
   late final SafetyGate _gate = _gateFor(widget.tab, () => context);
+  late DbConnection _db;
+
+  @override
+  void didUpdateWidget(covariant DbQueryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // An edit saved from the sidebar: the safety settings and the address
+    // are the new ones, not what the tab was opened with.
+    if (!identical(_db, widget.tab.db)) {
+      _db = widget.tab.db;
+      _gate.adopt(_db);
+    }
+  }
+
   final FavoriteQueries _favorites = PrefsFavoriteQueries();
   DbSession? _session;
 
@@ -439,6 +468,7 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   @override
   void initState() {
     super.initState();
+    _db = widget.tab.db;
     _gate.addListener(_tellReadOnly);
     favoritesChanged.addListener(_read);
     unawaited(_read());
@@ -448,11 +478,13 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   void dispose() {
     favoritesChanged.removeListener(_read);
     _gate.removeListener(_tellReadOnly);
+    // The shared connection goes back to read-only if this tab held it open.
+    _session?.releaseReadOnly(this);
     _gate.dispose();
     super.dispose();
   }
 
-  void _tellReadOnly() => _session?.setReadOnly(_gate.readOnly);
+  void _tellReadOnly() => _session?.claimReadOnly(this, _gate.readOnly);
 
   /// Reads the saved query this tab holds: its text and name, or that it
   /// has gone.

@@ -220,7 +220,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
     final session = _session;
     if (session == null || _toldReadOnly == _gate.readOnly) return;
     _toldReadOnly = _gate.readOnly;
-    session.setReadOnly(_gate.readOnly);
+    session.claimReadOnly(this, _gate.readOnly);
   }
 
   @override
@@ -244,6 +244,17 @@ class DbBrowserPageState extends State<DbBrowserPage>
       unawaited(redis?.selectKey(asked.name));
     });
     WidgetsBinding.instance.scheduleFrame();
+  }
+
+  @override
+  void didUpdateWidget(covariant DbBrowserPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // An edit saved from the sidebar: its safety settings are the saved ones
+    // again; the next connect dials what is saved.
+    if (!identical(oldWidget.db, widget.db)) {
+      final gate = _gate;
+      if (gate is SafetyGate) gate.adopt(widget.db);
+    }
   }
 
   @override

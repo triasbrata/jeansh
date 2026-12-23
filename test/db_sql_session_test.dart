@@ -219,6 +219,61 @@ void main() {
     });
   });
 
+  test('SQLite: tabs sharing a session do not override each other\'s write '
+      'switch', () async {
+    if ((await Process.run('sh', ['-c', 'command -v sqlite3'])).exitCode != 0) {
+      return markTestSkipped('no sqlite3');
+    }
+    final dir = await Directory.systemTemp.createTemp('dbeng-share');
+    addTearDown(() => dir.delete(recursive: true));
+    final db = DbConnection(
+      id: 's',
+      kind: DbKind.sqlite,
+      hostId: 'h',
+      port: 0,
+      database: '${dir.path}/a.db',
+      createIfMissing: true,
+    );
+    final w = await DbSession.overSqlite(_localExec, db, readOnly: false);
+    addTearDown(w.close);
+    await w.run(
+      'CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); '
+      "INSERT INTO t VALUES (1, 'a')",
+    );
+    final s = await DbSession.overSqlite(_localExec, db);
+    addTearDown(s.close);
+
+    var n = 0;
+    Future<bool> saves() async {
+      final r = await s.run(await s.queryFor('main', 't'));
+      try {
+        await r.edit!.save(DbChanges()..set(r.rows, 0, 1, 'x${n++}'));
+        return true;
+      } on Exception {
+        return false;
+      }
+    }
+
+    final a = Object();
+    final b = Object();
+    expect(await saves(), isFalse, reason: 'read-only to begin with');
+    // Tab A unlocks writing; tab B opens read-only on the same session.
+    s.claimReadOnly(a, false);
+    s.claimReadOnly(b, true);
+    expect(await saves(), isTrue, reason: 'B must not close what A opened');
+    // B unlocking and relocking does not close it either.
+    s.claimReadOnly(b, false);
+    s.claimReadOnly(b, true);
+    expect(await saves(), isTrue);
+    // Once A locks again, or is gone, the file is read-only.
+    s.claimReadOnly(a, true);
+    expect(await saves(), isFalse);
+    s.claimReadOnly(a, false);
+    expect(await saves(), isTrue);
+    s.releaseReadOnly(a);
+    expect(await saves(), isFalse, reason: 'a closed tab holds nothing open');
+  });
+
   test('MySQL session: tree by database, tap, edit and save', () async {
     final port =
         int.tryParse(Platform.environment['JEANSH_MYSQL_PORT'] ?? '') ?? 53307;

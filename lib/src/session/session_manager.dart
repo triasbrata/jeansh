@@ -2224,7 +2224,9 @@ class DbTab {
   final int id = _nextId++;
   static int _nextId = 0;
 
-  final DbConnection db;
+  /// The saved connection as last read; an edit saved while the tab is open
+  /// replaces it ([SessionManager.databaseChanged]).
+  DbConnection db;
 
   /// What the tab is called: the database's name, or its kind and host; a
   /// table's or a saved query's name.
@@ -2641,6 +2643,22 @@ class SessionManager extends ChangeNotifier {
 
   /// A database tab's name or unsaved mark changed.
   void dbTabChanged() => notifyListeners();
+
+  /// The saved database [id] was edited, or removed when [now] is null: its
+  /// shared connection is let go, so the next one dials what is saved, and
+  /// its open tabs take the new settings, or close where it is gone.
+  void databaseChanged(String id, DbConnection? now) {
+    dbLinks.disconnect(id);
+    for (final tab in [..._dbTabs]) {
+      if (tab.db.id != id) continue;
+      if (now == null) {
+        closeDb(tab);
+      } else {
+        tab.db = now;
+      }
+    }
+    notifyListeners();
+  }
 
   /// Closes a database's tab, which lets its connection go. The one showing
   /// lands on its left-hand neighbour: the database before it, else the last
