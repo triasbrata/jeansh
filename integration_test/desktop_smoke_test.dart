@@ -108,6 +108,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_progress.dart' show TuiProgressBar;
 import 'package:sshbox/src/ui/termul/tui_text.dart' show TuiText;
 import 'package:sshbox/src/ui/termul/tui_side_list.dart' show TuiSideList;
 import 'package:sshbox/src/ui/settings_page.dart'
@@ -13723,7 +13724,34 @@ touch '${done.path}'
         () => find.text('5-hour limit').evaluate().isNotEmpty,
         'the details',
       );
-      expect(find.text('90%'), findsOneWidget);
+      // Each bar is filled to its figure, which the row says only on hover.
+      expect(find.text('90%'), findsNothing);
+      final bars = find.byWidgetPredicate(
+        (w) => w is TuiProgressBar && w.height == 4,
+      );
+      for (final (n, fraction) in const [0.85, 0.9].indexed) {
+        final track = tester.getSize(bars.at(n));
+        final fill = tester.getSize(
+          find.descendant(of: bars.at(n), matching: find.byType(ColoredBox)),
+        );
+        expect(fill.width, closeTo(track.width * fraction, 1), reason: '$n');
+        expect(fill.height, 4, reason: '$n');
+      }
+      Future<void> pointer(Offset at) => _realPointer(
+        () => _osMouse(tester, ['move ${at.dx} ${at.dy}']),
+      );
+      await pointer(tester.getCenter(bars.at(1)));
+      await _until(
+        tester,
+        () => find.text('90%').evaluate().isNotEmpty,
+        'the limit percentage on hover',
+      );
+      await pointer(const Offset(5, 5));
+      await _until(
+        tester,
+        () => find.text('90%').evaluate().isEmpty,
+        'the percentage to go with the pointer',
+      );
       expect(find.text(r'$0.42'), findsOneWidget);
       await _escape(tester);
       await _until(
