@@ -7847,6 +7847,48 @@ touch '${done.path}'
     },
   );
 
+  _test(
+    'agent mode: in a narrow window the message box keeps its width, the chips '
+    'under it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final window = await _window();
+      final rect = await _windowRect();
+      Future<void> resizeTo(double width) async {
+        await _xdo([
+          'windowsize',
+          '--sync',
+          window,
+          '${width.round()}',
+          '${rect.height.round()}',
+        ]);
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      addTearDown(() => resizeTo(rect.width));
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final chip = find.byKey(const ValueKey('info-chip'));
+      await resizeTo(650);
+      await _until(
+        tester,
+        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        'the composer at 650 px',
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        'why does the export of a long video stop halfway through ' * 3,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final field = tester.getRect(box);
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
+      debugPrint('composer at 650 px: the field is ${field.width.round()} px');
+    },
+  );
+
   // Typing with nothing focused goes into the composer, the first character
   // included; a shortcut and a focused terminal are left alone.
   _test(
