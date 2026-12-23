@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -461,6 +462,9 @@ Future<_Rig> _open(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  // A host that has had jeansh-agent put on it, as one in use.
+  await agentConsent.load();
+  await agentConsent.record('mine', '1.2.3');
   profileStore.reset();
   await profileStore.load();
   addTearDown(profileStore.reset);
@@ -1229,6 +1233,32 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('on a detached head the history comes back to what is checked '
+      'out', (tester) async {
+    late String sha;
+    final rig = await _open(
+      tester,
+      before: (host) {
+        released(host);
+        host.git('api', ['switch', '--quiet', '-c', 'other']);
+        host.commit('api', 'other.txt', 'o\n');
+        host.git('api', ['switch', '--quiet', 'main']);
+        host.git('api', ['switch', '--quiet', '--detach']);
+        sha = host.git('api', ['rev-parse', '--short', 'HEAD']);
+      },
+    );
+    await _tap(tester, _named('History of $sha'));
+    await _tap(tester, find.text('other'));
+    expect(_row('edit other.txt'), findsOneWidget);
+
+    await _tap(tester, _named('History of other'));
+    await _tap(tester, find.text('$sha (checked out)'));
+    expect(_named('History of $sha'), findsOneWidget);
+    expect(_row('edit other.txt'), findsNothing);
+    expect(rig.host.asked.where((c) => c.contains("'switch'")), isEmpty);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('on a phone the history picker and its rows take a thumb', (
     tester,
   ) async {
@@ -1736,6 +1766,17 @@ void main() {
       expect(said, everyElement(isFalse));
       expect(git.branch, 'main');
       expect(git.reading, isFalse);
+    });
+
+    test('lists the last 50 commits, as v1 does', () async {
+      for (var i = 1; i <= 52; i++) {
+        host.commit('api', 'n.txt', '$i\n');
+      }
+      final git = controller();
+
+      await git.refresh();
+
+      expect(git.log, hasLength(50));
     });
 
     test('a change made while it is reading leaves nothing spinning', () async {
@@ -2350,11 +2391,15 @@ void main() {
     final title = find.text('No workspace yet');
     final detail = find.text('Create a workspace on my box.');
 
-    /// The button asks for the new workspace, in today's dialog.
+    /// The button asks for the workspace's name, in the setup card.
     Future<void> asks(WidgetTester tester) async {
       await _tap(tester, _button('Create a workspace'));
-      expect(find.text('NEW WORKSPACE'), findsOneWidget);
-      await _tap(tester, _dialogButton('Cancel'));
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Cancel'),
+      );
+      expect(find.text('Name your workspace'), findsNothing);
     }
 
     testWidgets('the sidebar says so in Home, Files and Git, its switcher '

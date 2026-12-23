@@ -27,6 +27,7 @@ import 'tmux_panes.dart';
 import 'toast.dart';
 import 'tui.dart';
 import 'v2/shell_scope.dart';
+import 'v2/sidebar_mode.dart';
 
 /// Shows a [LiveSession]. Deliberately owns nothing that must survive
 /// navigation — the terminal, its scrollback and the SSH connection all belong
@@ -358,6 +359,38 @@ class _TerminalPageState extends State<TerminalPage> {
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
+  /// The key bar's Files and Git: on a phone the mode screen on the folder this
+  /// terminal is in, where the sidebar knows its project; else [panel], which
+  /// that screen opens too.
+  Future<void> _onFolder(SidebarMode mode, VoidCallback panel) async {
+    void open() {
+      if (mounted) panel();
+    }
+
+    final shown = await ShellScope.showSidebarFolder(
+      context,
+      mode,
+      _session.host.id,
+      _folder,
+      open,
+    );
+    if (!shown) open();
+  }
+
+  /// The folder of the program the terminal runs, or of its prompt; null
+  /// where the host cannot say.
+  Future<String?> _folder() async {
+    try {
+      final now = await _session.foregroundCommand().timeout(
+        const Duration(seconds: 3),
+      );
+      final cwd = now?.cwd;
+      return cwd == null || cwd.isEmpty ? null : cwd;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The git panel in the drawer: the same [GitPage] the tab holds, at the
   /// file tree's width, with a button to shut the drawer since there is no tab
   /// ✕ here to do it.
@@ -569,13 +602,17 @@ class _TerminalPageState extends State<TerminalPage> {
     );
     final gitButton = IconButton(
       tooltip: 'Git',
-      onPressed: (_session.isConnected && _session.canGit) ? _openGit : null,
+      onPressed: (_session.isConnected && _session.canGit)
+          ? () => unawaited(_onFolder(SidebarMode.git, _openGit))
+          : null,
       icon: const Icon(Icons.account_tree_outlined),
     );
     final filesButton = IconButton(
       tooltip: 'Browse files',
       onPressed: (_session.isConnected && _session.canBrowseFiles)
-          ? _openFiles
+          ? () => unawaited(
+              _onFolder(SidebarMode.files, () => unawaited(_openFiles())),
+            )
           : null,
       icon: const Icon(Icons.folder_outlined),
     );

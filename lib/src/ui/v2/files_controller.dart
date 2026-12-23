@@ -312,6 +312,24 @@ class FilesModeController extends ChangeNotifier {
     await _hang(folder);
   }
 
+  /// Hangs the tree of project [id], which holds [folder], from it: read or
+  /// not yet.
+  Future<void> hangAt(String id, String folder) {
+    // Not selectProject: it reads the project's own root, which a read of
+    // [folder] would then wait behind.
+    if (id != _projectId) {
+      _projectId = id;
+      nameText.clear();
+      selected = focused = null;
+      editing = null;
+      _changed();
+    }
+    if (root != null) return folder == root ? open() : setRoot(folder);
+    _moved[id] = folder;
+    _changed();
+    return open();
+  }
+
   /// Goes back to the folder the tree hung from before.
   Future<void> back() async {
     if (!canGoBack) return;
