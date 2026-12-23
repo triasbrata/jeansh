@@ -349,9 +349,10 @@ Future<void> showModeActions(
   Offset at,
   List<TuiMenuEntry<VoidCallback>> entries, {
   required bool sheet,
+  String? title,
 }) async {
   if (sheet) {
-    (await showMenuSheet<VoidCallback>(context, entries))?.call();
+    (await showMenuSheet<VoidCallback>(context, entries, title: title))?.call();
   } else {
     await showActionsAt(context, at, entries);
   }

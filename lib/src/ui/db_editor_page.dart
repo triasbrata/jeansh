@@ -79,6 +79,11 @@ typedef HostConnector = Future<dynamic> Function({
 /// What the editor closes with: the database saved, or the one deleted.
 typedef _Edit = ({DbConnection db, bool deleted});
 
+/// How the editor is laid out: v1's [page], v2's [dialog] over a desktop
+/// window with the safety part beside the fields, and v2's [phone] page with
+/// its back and Save along the top.
+enum DbEditorStyle { page, dialog, phone }
+
 /// The database editor, for a new database or [existing]. What it closes
 /// with is saved: the database and its password, or its deletion. True when
 /// anything changed.
@@ -88,17 +93,19 @@ Future<bool> editDatabase(
   required SecretStore secrets,
   DbConnection? existing,
   HostConnector? connect,
+  DbEditorStyle style = DbEditorStyle.page,
 }) async {
-  final edit = await Navigator.of(context).push<_Edit>(
-    MaterialPageRoute(
-      builder: (_) => _DbEditor(
-        hosts: hosts,
-        secrets: secrets,
-        existing: existing,
-        connect: connect,
-      ),
-    ),
+  Widget editor(BuildContext _) => _DbEditor(
+    hosts: hosts,
+    secrets: secrets,
+    existing: existing,
+    connect: connect,
+    style: style,
   );
+  final edit = style == DbEditorStyle.dialog
+      ? await showDialog<_Edit>(context: context, builder: editor)
+      : await Navigator.of(context)
+            .push<_Edit>(MaterialPageRoute(builder: editor));
   if (edit == null) return false;
   if (edit.deleted) {
     await _forget(edit.db, secrets);
@@ -169,8 +176,10 @@ class _DbEditor extends StatefulWidget {
     required this.secrets,
     this.existing,
     this.connect,
+    this.style = DbEditorStyle.page,
   });
 
+  final DbEditorStyle style;
   final List<HostProfile> hosts;
   final SecretStore secrets;
 
@@ -291,7 +300,13 @@ class _DbEditorState extends State<_DbEditor> {
   });
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    if (!_form.currentState!.validate()) {
+      // The field says it, and a form too long for a screen may have it off.
+      if (widget.style != DbEditorStyle.page && _hostId == null) {
+        showToast(context, 'Pick the host first.', type: TuiToastType.warning);
+      }
+      return;
+    }
     final address = _address.text.trim();
     final db = DbConnection(
       profileId: widget.existing == null
@@ -321,57 +336,134 @@ class _DbEditorState extends State<_DbEditor> {
     Navigator.of(context).pop<_Edit>((db: widget.existing!, deleted: true));
   }
 
+  /// The phone's Import URI: a sheet from the bottom, the reason a URI is
+  /// refused shown under its field.
+  Future<DbUri?> _importSheet() {
+    final uri = TextEditingController();
+    String? error;
+    return showTuiSheet<DbUri>(
+      Navigator.of(context, rootNavigator: true).context,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setSheet) {
+          void submit() {
+            try {
+              Navigator.of(sheet).pop(parseDbUri(uri.text));
+            } on FormatException catch (refused) {
+              setSheet(() => error = refused.message);
+            }
+          }
+
+          final p = TermulThemeData.of(sheet).palette;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Import URI',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.text,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TuiField(
+                  label: 'URI',
+                  controller: uri,
+                  autofocus: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  // It may hold a password.
+                  enableIMEPersonalizedLearning: false,
+                  keyboardType: TextInputType.url,
+                  hint: 'postgresql://user:password@localhost:5432/app',
+                  helper: _uriHelp,
+                  errorText: error,
+                  onSubmitted: (_) => submit(),
+                ),
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: TuiButton(
+                    label: 'Import',
+                    logName: 'Import',
+                    onPressed: submit,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  static const _uriHelp =
+      'A postgresql://, mysql://, mariadb://, sqlite://, mongodb:// or '
+      "redis:// URI fills in this database's fields.";
+
   /// Fills the fields from a connection URI the user pastes. One the app
   /// cannot read says why under it, and changes nothing. A URI with no
   /// password leaves the one typed here.
   Future<void> _importUri() async {
     final uri = TextEditingController();
     String? error;
-    final parsed = await showDialog<DbUri>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          void submit() {
-            try {
-              Navigator.of(context).pop(parseDbUri(uri.text));
-            } on FormatException catch (refused) {
-              setDialogState(() => error = refused.message);
-            }
-          }
+    final parsed = widget.style == DbEditorStyle.phone
+        ? await _importSheet()
+        : await showDialog<DbUri>(
+            context: context,
+            builder: (context) => StatefulBuilder(
+              builder: (context, setDialogState) {
+                void submit() {
+                  try {
+                    Navigator.of(context).pop(parseDbUri(uri.text));
+                  } on FormatException catch (refused) {
+                    setDialogState(() => error = refused.message);
+                  }
+                }
 
-          return TuiDialog(
-            title: 'Import URI',
-            maxWidth: 420,
-            actions: [
-              TuiButton(
-                label: 'Cancel',
-                logName: 'Cancel',
-                variant: TuiButtonVariant.ghost,
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              TuiButton(label: 'Import', logName: 'Import', onPressed: submit),
-            ],
-            child: TuiField(
-              label: 'URI',
-              controller: uri,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              // It may hold a password.
-              enableIMEPersonalizedLearning: false,
-              keyboardType: TextInputType.url,
-              hint: 'postgresql://user:password@localhost:5432/app',
-              helper:
-                  'A postgresql://, mysql://, mariadb://, sqlite://, '
-                  'mongodb:// or redis:// URI fills in this database\'s '
-                  'fields.',
-              errorText: error,
-              onSubmitted: (_) => submit(),
+                return TuiDialog(
+                  title: 'Import URI',
+                  maxWidth: 420,
+                  actions: [
+                    TuiButton(
+                      label: 'Cancel',
+                      logName: 'Cancel',
+                      variant: TuiButtonVariant.ghost,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    TuiButton(
+                      label: 'Import',
+                      logName: 'Import',
+                      onPressed: submit,
+                    ),
+                  ],
+                  child: TuiField(
+                    label: 'URI',
+                    controller: uri,
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    // It may hold a password.
+                    enableIMEPersonalizedLearning: false,
+                    keyboardType: TextInputType.url,
+                    hint: 'postgresql://user:password@localhost:5432/app',
+                    helper:
+                        'A postgresql://, mysql://, mariadb://, sqlite://, '
+                        'mongodb:// or redis:// URI fills in this database\'s '
+                        'fields.',
+                    errorText: error,
+                    onSubmitted: (_) => submit(),
+                  ),
+                );
+              },
             ),
           );
-        },
-      ),
-    );
     // Not disposed here: the dialog is still animating out with it.
     if (parsed == null || !mounted) return;
     setState(() {
@@ -384,8 +476,408 @@ class _DbEditorState extends State<_DbEditor> {
     });
   }
 
+  /// From the host down to the database's own field: the same fields in
+  /// every layout, one under the other with a [gap] between.
+  List<Widget> _fields(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    const gap = SizedBox(height: 16);
+    return [
+      DropdownField<String>(
+        label: 'Host',
+        initialValue: _hostId,
+        helper: widget.hosts.isEmpty
+            ? 'Add a host first: Add, then Host, on Home.'
+            : 'Reached through its SSH connection, and its '
+                  'jump host too.',
+        options: [
+          for (final host in widget.hosts)
+            TuiDropdownOption(
+              value: host.id,
+              label: host.displayName,
+              subtitle: host.host,
+            ),
+        ],
+        validator: (value) => value == null ? 'Pick a host' : null,
+        onChanged: (id) => setState(() => _hostId = id),
+      ),
+      gap,
+      TuiField(
+        label: 'Name',
+        controller: _name,
+        helper:
+            'Optional. Defaults to ${_kind.label} on the '
+            'host\'s name.',
+      ),
+      gap,
+      if (_kind != DbKind.sqlite) ...[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            Expanded(
+              flex: 3,
+              child: TuiField(
+                label: 'Address',
+                controller: _address,
+                hint: 'localhost',
+                helper:
+                    'As the host reaches it: localhost is the '
+                    'host itself.',
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: TuiField(
+                label: 'Port',
+                controller: _port,
+                keyboardType: TextInputType.number,
+                validator: PortMapping.portError,
+              ),
+            ),
+          ],
+        ),
+        gap,
+        TuiField(
+          label: 'User',
+          controller: _user,
+          hint: _kind.user.isEmpty ? 'None' : _kind.user,
+          autocorrect: false,
+        ),
+        gap,
+        TuiField(
+          label: 'Password',
+          controller: _password,
+          obscure: !_showPassword,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          helper: 'Kept in the device keystore.',
+          suffix: IconButton(
+            tooltip: _showPassword ? 'Hide password' : 'Show password',
+            color: p.dim,
+            icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => _showPassword = !_showPassword),
+          ),
+        ),
+        gap,
+      ],
+      TuiField(
+        label: switch (_kind) {
+          DbKind.postgres || DbKind.mysql || DbKind.mariadb => 'Database',
+          DbKind.sqlite => 'File on the host',
+          DbKind.mongo => 'Authentication database',
+          DbKind.redis => 'Database number',
+        },
+        controller: _database,
+        suffix: _kind == DbKind.sqlite
+            ? IconButton(
+                tooltip: 'Browse the host',
+                icon: const Icon(Icons.folder_open),
+                onPressed: _browsing ? null : _browse,
+              )
+            : null,
+        hint: _kind == DbKind.sqlite ? '~/data/app.sqlite' : _kind.database,
+        helper: _kind == DbKind.sqlite
+            ? 'The path on the host, or ~/ for its home. '
+                  'Read with the host\'s sqlite3. It opens '
+                  'read-only where the connection is.'
+            : null,
+        autocorrect: false,
+        keyboardType: _kind == DbKind.redis
+            ? TextInputType.number
+            : TextInputType.text,
+        validator: (value) =>
+            _kind == DbKind.sqlite && (value ?? '').trim().isEmpty
+            ? 'Name the file on the host'
+            : _kind == DbKind.redis &&
+                  (value ?? '').trim().isNotEmpty &&
+                  int.tryParse(value!.trim()) == null
+            ? 'A number, like 0'
+            : null,
+      ),
+      if (_kind == DbKind.sqlite) ...[
+        const SizedBox(height: 12),
+        TuiCheckboxRow(
+          key: const ValueKey('create-if-missing'),
+          value: _createIfMissing,
+          onChanged: (v) => setState(() => _createIfMissing = v ?? false),
+          child: const Text("Create the file if it doesn't exist"),
+        ),
+      ],
+    ];
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => switch (widget.style) {
+    DbEditorStyle.page => _page(context),
+    DbEditorStyle.dialog => _dialog(context),
+    DbEditorStyle.phone => _phonePage(context),
+  };
+
+  /// What the engine tiles in v2's layouts say apart from the page's.
+  Widget _engine(DbKind kind, Color accent) => TuiEngineTile(
+    key: ValueKey('engine-${kind.name}'),
+    name: kind.label,
+    subtitle: kind == DbKind.sqlite ? 'file on a host' : 'via SSH host',
+    selected: kind == _kind,
+    selectedColor: accent,
+    onTap: () => _pickKind(kind),
+  );
+
+  Widget _safetyPart(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'SAFETY',
+          style: Theme.of(context).textTheme.labelSmall!
+              .copyWith(color: p.muted, letterSpacing: 0.4),
+        ),
+        const SizedBox(height: 8),
+        DbSafetyForm(
+          dropdowns: true,
+          safety: _safety,
+          onChanged: (s) => setState(() => _safety = s),
+        ),
+      ],
+    );
+  }
+
+  Widget _deleteButton() => TuiButton(
+    label: 'Delete',
+    logName: 'Delete database',
+    variant: TuiButtonVariant.danger,
+    onPressed: _delete,
+  );
+
+  /// v2's window: one dialog over the sidebar, the fields on the left and
+  /// what keeps the connection safe on the right.
+  Widget _dialog(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    final editing = widget.existing != null;
+    Widget engines() => GridView(
+      key: const ValueKey('engine-picker'),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisExtent: 54,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
+      children: [for (final kind in DbKind.values) _engine(kind, p.accent)],
+    );
+    return Dialog(
+      backgroundColor: p.panel,
+      shape: const RoundedRectangleBorder(),
+      insetPadding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Form(
+            key: _form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              editing ? 'Edit database' : 'Add database',
+                              style: text.titleMedium!.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: p.text,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Reached through a saved host, as ssh -L does. '
+                            'The name is optional.',
+                            style: text.bodySmall!.copyWith(color: p.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    TuiButton(
+                      label: 'Import URI',
+                      logName: 'Import URI',
+                      variant: TuiButtonVariant.ghost,
+                      onPressed: _importUri,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final left = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            engines(),
+                            const SizedBox(height: 16),
+                            ..._fields(context),
+                          ],
+                        );
+                        final right = _safetyPart(context);
+                        // Too narrow for two columns, the safety part follows.
+                        if (box.maxWidth < 620) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [left, const SizedBox(height: 20), right],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 11, child: left),
+                            const SizedBox(width: 32),
+                            Expanded(flex: 8, child: right),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    if (editing) _deleteButton(),
+                    const Spacer(),
+                    TuiButton(
+                      label: 'Cancel',
+                      logName: 'Cancel',
+                      variant: TuiButtonVariant.ghost,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    const SizedBox(width: 8),
+                    TuiButton(label: 'Save', logName: 'Save', onPressed: _save),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// v2's phone: one scrolling page, back and Save along the top.
+  Widget _phonePage(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    final editing = widget.existing != null;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: 52,
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    icon: const Icon(Icons.chevron_left),
+                    color: p.text,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        editing ? 'Edit database' : 'Add database',
+                        style: text.titleMedium!.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                  ),
+                  TermulTextAction(label: 'Save', text: 'Save', onTap: _save),
+                  const SizedBox(width: 16),
+                ],
+              ),
+            ),
+            Expanded(
+              // Not a lazy list: a field scrolled off would be let go, and
+              // Save would then check only the ones on screen.
+              child: Form(
+                key: _form,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Reached through a saved host, as ssh -L does. The '
+                        'name is optional.',
+                        style: text.bodySmall!.copyWith(color: p.muted),
+                      ),
+                      const SizedBox(height: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: TuiButton(
+                          label: 'Import URI',
+                          logName: 'Import URI',
+                          variant: TuiButtonVariant.ghost,
+                          onPressed: _importUri,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      GridView(
+                        key: const ValueKey('engine-picker'),
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisExtent: 54,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                            ),
+                        children: [
+                          for (final kind in DbKind.values)
+                            _engine(kind, p.accent),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      ..._fields(context),
+                      const SizedBox(height: 20),
+                      _safetyPart(context),
+                      if (editing) ...[
+                        const SizedBox(height: 24),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: _deleteButton(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _page(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
     const gap = SizedBox(height: 16);
@@ -486,146 +978,7 @@ class _DbEditorState extends State<_DbEditor> {
                         ],
                       ),
                       gap,
-                      DropdownField<String>(
-                        label: 'Host',
-                        initialValue: _hostId,
-                        helper: widget.hosts.isEmpty
-                            ? 'Add a host first: Add, then Host, on Home.'
-                            : 'Reached through its SSH connection, and its '
-                                  'jump host too.',
-                        options: [
-                          for (final host in widget.hosts)
-                            TuiDropdownOption(
-                              value: host.id,
-                              label: host.displayName,
-                              subtitle: host.host,
-                            ),
-                        ],
-                        validator: (value) =>
-                            value == null ? 'Pick a host' : null,
-                        onChanged: (id) => setState(() => _hostId = id),
-                      ),
-                      gap,
-                      TuiField(
-                        label: 'Name',
-                        controller: _name,
-                        helper:
-                            'Optional. Defaults to ${_kind.label} on the '
-                            'host\'s name.',
-                      ),
-                      gap,
-                      if (_kind != DbKind.sqlite) ...[
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 12,
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TuiField(
-                                label: 'Address',
-                                controller: _address,
-                                hint: 'localhost',
-                                helper:
-                                    'As the host reaches it: localhost is the '
-                                    'host itself.',
-                                autocorrect: false,
-                                keyboardType: TextInputType.url,
-                              ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: TuiField(
-                                label: 'Port',
-                                controller: _port,
-                                keyboardType: TextInputType.number,
-                                validator: PortMapping.portError,
-                              ),
-                            ),
-                          ],
-                        ),
-                        gap,
-                        TuiField(
-                          label: 'User',
-                          controller: _user,
-                          hint: _kind.user.isEmpty ? 'None' : _kind.user,
-                          autocorrect: false,
-                        ),
-                        gap,
-                        TuiField(
-                          label: 'Password',
-                          controller: _password,
-                          obscure: !_showPassword,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          enableIMEPersonalizedLearning: false,
-                          helper: 'Kept in the device keystore.',
-                          suffix: IconButton(
-                            tooltip: _showPassword
-                                ? 'Hide password'
-                                : 'Show password',
-                            color: p.dim,
-                            icon: Icon(
-                              _showPassword
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                            ),
-                            onPressed: () =>
-                                setState(() => _showPassword = !_showPassword),
-                          ),
-                        ),
-                        gap,
-                      ],
-                      TuiField(
-                        label: switch (_kind) {
-                          DbKind.postgres ||
-                          DbKind.mysql ||
-                          DbKind.mariadb => 'Database',
-                          DbKind.sqlite => 'File on the host',
-                          DbKind.mongo => 'Authentication database',
-                          DbKind.redis => 'Database number',
-                        },
-                        controller: _database,
-                        suffix: _kind == DbKind.sqlite
-                            ? IconButton(
-                                tooltip: 'Browse the host',
-                                icon: const Icon(Icons.folder_open),
-                                onPressed: _browsing ? null : _browse,
-                              )
-                            : null,
-                        hint: _kind == DbKind.sqlite
-                            ? '~/data/app.sqlite'
-                            : _kind.database,
-                        helper: _kind == DbKind.sqlite
-                            ? 'The path on the host, or ~/ for its home. '
-                                  'Read with the host\'s sqlite3. It opens '
-                                  'read-only where the connection is.'
-                            : null,
-                        autocorrect: false,
-                        keyboardType: _kind == DbKind.redis
-                            ? TextInputType.number
-                            : TextInputType.text,
-                        validator: (value) =>
-                            _kind == DbKind.sqlite &&
-                                (value ?? '').trim().isEmpty
-                            ? 'Name the file on the host'
-                            : _kind == DbKind.redis &&
-                                  (value ?? '').trim().isNotEmpty &&
-                                  int.tryParse(value!.trim()) == null
-                            ? 'A number, like 0'
-                            : null,
-                      ),
-                      if (_kind == DbKind.sqlite) ...[
-                        const SizedBox(height: 12),
-                        TuiCheckboxRow(
-                          key: const ValueKey('create-if-missing'),
-                          value: _createIfMissing,
-                          onChanged: (v) =>
-                              setState(() => _createIfMissing = v ?? false),
-                          child: const Text(
-                            "Create the file if it doesn't exist",
-                          ),
-                        ),
-                      ],
+                      ..._fields(context),
                       const SizedBox(height: 20),
                       const TuiSectionLabel('Safety'),
                       const SizedBox(height: 10),
