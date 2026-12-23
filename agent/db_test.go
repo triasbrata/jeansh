@@ -493,8 +493,13 @@ func TestDBNever(t *testing.T) {
 	m := r.mcp()
 	m.wantError(m.query("shop", "select 1"), "Jeansh refused: that database is set to Never for AI access")
 	mac.quiet()
-	phone := r.device("phone", []map[string]any{summary(fpShop, "shop")})
+	// Even one that lists it as well is left alone.
+	both := r.device("both", []map[string]any{summary(fpShop, "shop")}, fpShop)
 	r.waitBridges(2)
+	m.wantError(m.query("shop", "select 1"), "Jeansh refused: that database is set to Never for AI access")
+	both.quiet()
+	phone := r.device("phone", []map[string]any{summary(fpShop, "shop")})
+	r.waitBridges(3)
 	n := m.query("shop", "delete from users")
 	phone.reply(phone.expect("check"), "checked", map[string]any{"class": "write"})
 	card := phone.expect("ask")
@@ -781,5 +786,18 @@ func TestDBAllowFromADeviceWithoutIt(t *testing.T) {
 	mac.reply(onMac, "result", map[string]any{"ok": true, "result": map[string]any{"affected": 1}})
 	if _, failed := m.result(n); failed {
 		t.Fatal("failed")
+	}
+}
+
+// An mcp-db that dies with a card up (claude killed) leaves no card behind.
+func TestDBAskerDies(t *testing.T) {
+	r := newRig(t)
+	mac := r.device("mac", []map[string]any{summary(fpShop, "shop")})
+	m := r.mcp()
+	m.call("list_connections", map[string]any{})
+	card := mac.expect("pick")
+	m.cmd.Process.Kill()
+	if got := mac.expect("cancelled"); got["id"] != card["id"] {
+		t.Fatalf("%v", got)
 	}
 }
