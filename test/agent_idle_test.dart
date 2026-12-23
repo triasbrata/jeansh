@@ -49,16 +49,35 @@ void main() {
       );
     });
 
-    test('counts background tasks and scheduled jobs together', () {
-      expect(agentIdleNote(_a(bg: 1, cron: 1), now: now), 'Idle · 2 running');
+    test('counts what runs and the schedules apart, with the next run', () {
+      expect(
+        agentIdleNote(_a(bg: 1, cron: 1), now: now),
+        'Idle · 1 running · 1 schedule',
+      );
       expect(
         agentIdleNote(
           _a(cron: 1, sleepAt: at(const Duration(minutes: 3))),
           now: now,
         ),
-        'Idle · 1 running',
+        'Idle · 1 schedule',
         reason: 'a job holds it: no time to sleep is shown',
       );
+      expect(
+        agentIdleNote(
+          _a(cron: 2),
+          now: now,
+          next: now.add(const Duration(minutes: 3, seconds: 20)),
+        ),
+        'Idle · 2 schedules · next in 4 min',
+      );
+    });
+
+    test('words the time to the next run', () {
+      expect(nextInWords(const Duration(seconds: 30)), 'next in <1 min');
+      expect(nextInWords(const Duration(minutes: 59)), 'next in 59 min');
+      expect(nextInWords(const Duration(minutes: 120)), 'next in 2 h');
+      expect(nextInWords(const Duration(minutes: 125)), 'next in 2 h 5 min');
+      expect(nextInWords(const Duration(hours: 50)), 'next in 2 d');
     });
 
     test('says "Never sleeps" for an agent set to Never', () {
@@ -77,7 +96,7 @@ void main() {
       );
       expect(
         agentIdleNote(_a(cron: 1, pending: 'plan'), now: now),
-        'Idle · 1 running · applies after 1 task finish',
+        'Idle · 1 schedule · applies after 1 task finish',
       );
     });
 

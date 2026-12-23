@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 
@@ -92,6 +93,7 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.prompts,
     this.pictures,
     this.taskTail,
     this.subAgents,
@@ -127,6 +129,27 @@ class AgentChat extends ChangeNotifier {
 
   /// What reads a picture a message was too big to carry.
   final AgentPictures? pictures;
+
+  /// Asks the host for the prompts of the agent's earlier sessions.
+  final Future<List<String>> Function(String ws, String tab)? prompts;
+
+  /// What was typed to this agent before its current session, oldest first;
+  /// empty until the host said, and for a helper that cannot.
+  List<String> get pastPrompts => _pastPrompts;
+  List<String> _pastPrompts = const [];
+
+  Future<void> _loadPastPrompts() async {
+    final ask = prompts;
+    if (ask == null) return;
+    try {
+      final list = await ask(ws, tab);
+      if (_disposed) return;
+      _pastPrompts = list;
+      notifyListeners();
+    } catch (e) {
+      appLog.add('agent chat $tab: no earlier prompts (${e.runtimeType})');
+    }
+  }
 
   /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
   /// oldest dropped; those on their way; and those that could not be had,
@@ -536,6 +559,58 @@ class AgentChat extends ChangeNotifier {
   final Map<String, ChatAsk> _asks = {};
   final Map<ChatAsk, String> _askHints = {};
 
+  static final _random = Random.secure();
+
+  static String _newUuid() {
+    final b = List.generate(16, (_) => _random.nextInt(256));
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    final h = [for (final x in b) x.toRadixString(16).padLeft(2, '0')].join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-'
+        '${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+
+  /// Messages sent while a turn ran, by uuid: those that may have to wait.
+  final Set<String> _midTurn = {};
+  final Map<String, List<ChatEntry>> _queued = {};
+
+  /// Messages Claude holds until it can read them: not in [entries] until it
+  /// does, and then at their end, where they were taken up.
+  List<ChatEntry> get queued => [for (final held in _queued.values) ...held];
+
+  /// Claude says what became of the message [ev] names
+  /// (`command_lifecycle`): `queued`, then `started`.
+  void _lifecycle(Map<String, dynamic> ev) {
+    final id = ev['command_uuid'];
+    if (id is! String) return;
+    if (ev['state'] == 'queued') {
+      if (!_midTurn.contains(id)) return;
+      final held = [
+        for (final e in _entries)
+          if (_uuids[e] == id) e,
+      ];
+      if (held.isEmpty) return;
+      _entries.removeWhere((e) => _uuids[e] == id);
+      for (final e in held) {
+        if (e is ChatSaid) e.delivery = Delivery.queued;
+      }
+      _queued[id] = held;
+    } else {
+      _midTurn.remove(id);
+      _release(id);
+    }
+  }
+
+  void _release(String id, {String? lost}) {
+    for (final e in _queued.remove(id) ?? const <ChatEntry>[]) {
+      if (e is ChatSaid) {
+        e.delivery = lost == null ? null : Delivery.failed;
+        e.why = lost;
+      }
+      _entries.add(e);
+    }
+  }
+
   /// The transcript uuid of the message an entry was made from, where the
   /// event or line carried one.
   final Map<ChatEntry, String> _uuids = {};
@@ -557,6 +632,9 @@ class AgentChat extends ChangeNotifier {
     }
     return null;
   }
+
+  /// The transcript line [entry] came from, when it is known.
+  String? uuidOf(ChatEntry entry) => _uuids[entry];
 
   ChatEntry? entryOfUuid(String uuid) {
     for (final e in _entries) {
@@ -727,6 +805,8 @@ class AgentChat extends ChangeNotifier {
   // ---- input ----------------------------------------------------------------
 
   bool _write(Map<String, Object?> line) {
+    // A message's name: Claude says by it when it takes one up.
+    if (line['type'] == 'user') line = {...line, 'uuid': _newUuid()};
     final channel = _channel;
     if (channel == null || _link != AgentLink.live) {
       appLog.add('agent chat $tab: write refused, link ${_link.name}');
@@ -802,9 +882,10 @@ class AgentChat extends ChangeNotifier {
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 
+  /// [ChatEffort.defaultLabel] takes a pick back: Claude's own again.
   bool setEffort(String level) {
     final known = ChatEffort.known(level);
-    if (known == null) return false;
+    if (known == null && level != ChatEffort.defaultLabel) return false;
     return _change('effort', {
       'subtype': 'apply_flag_settings',
       'settings': {'effortLevel': known},
@@ -1043,6 +1124,7 @@ class AgentChat extends ChangeNotifier {
         _replaying = true;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        unawaited(_loadPastPrompts());
       case 'gap':
         _onGap(ev);
       case 'live':
@@ -1050,6 +1132,10 @@ class AgentChat extends ChangeNotifier {
         _replaying = false;
         if (_gapped) _gapLive();
       case 'user':
+        final sent = ev['message'];
+        if (_working && sent is Map && sent['uuid'] is String) {
+          _midTurn.add(sent['uuid'] as String);
+        }
         _content(
           ev['message'] is Map<String, dynamic>
               ? {...(ev['message'] as Map<String, dynamic>), '_by': ev['by']}
@@ -1132,6 +1218,10 @@ class AgentChat extends ChangeNotifier {
           ),
         );
       case 'exited':
+        for (final id in _queued.keys.toList()) {
+          _release(id, lost: 'The agent stopped before it read this.');
+        }
+        _midTurn.clear();
         _working = false;
         _stopAsk = null;
         _sleep = null;
@@ -1158,13 +1248,15 @@ class AgentChat extends ChangeNotifier {
       case 'session_changed':
         final actual = ev['actual'];
         if (actual is String) sessionId = actual;
+        unawaited(_loadPastPrompts());
       case 'settings_changed':
         _permission =
             ChatPermission.reported(ev['permission_mode']) ?? _permission;
         final model = ev['model'];
         if (model is String) _modelAlias = model;
         final level = ev['effort'];
-        if (level is String) _effort = level;
+        // Empty: the pick was taken back.
+        if (level is String) _effort = level.isEmpty ? null : level;
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.
@@ -1368,7 +1460,8 @@ class AgentChat extends ChangeNotifier {
     final uuid = ev['uuid'];
     if (uuid is String && uuid.isNotEmpty) {
       for (var i = before; i < _entries.length; i++) {
-        _uuids[_entries[i]] = uuid;
+        // An entry taken up from the queue keeps its own message's.
+        _uuids.putIfAbsent(_entries[i], () => uuid);
       }
     }
   }
@@ -1509,6 +1602,8 @@ class AgentChat extends ChangeNotifier {
       }
     }
     switch (ev['type']) {
+      case 'command_lifecycle':
+        _lifecycle(ev);
       case 'assistant':
         _assistant(ev);
       case 'user':

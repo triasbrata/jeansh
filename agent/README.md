@@ -17,7 +17,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `version` | `{"version","protocol"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs |
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
-| `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited` |
+| `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
 | `stop --ws W --tab T` | closes claude's stdin, then TERM after 5 s, KILL after 8 s |
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
 | `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
@@ -310,7 +310,8 @@ unless the relay and the command run with `JEANSH_AGENT_TEST_SLEEP=1`.
 
 `list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
 a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it
-will sleep, absent while something holds it or it never does) and `restart_pending`.
+will sleep, absent while something holds it or it never does), `next_run` (unix ms its
+soonest scheduled job runs, absent when none says) and `restart_pending`.
 For a running one it also gives `turn` (true while a turn runs, false between turns)
 and `asking` (permission asks nobody has answered, absent when none). An agent
 started by an older jeansh-agent has no `turn`: it is not known whether it works.
@@ -334,7 +335,9 @@ job nor prompt. So when a fire completes the relay reads its prompt from the tra
 newest user line with `isMeta`, and gives the run (`at`, `seq`: the log's seq of the
 `started` event, which is where the turn begins; `uuid`: that transcript line) to the job
 with that prompt, the one due first if several have it; a fire it cannot match is kept
-in `unmatched_runs`. A one-shot job that has run, a cancelled one and one that expired go to
+in `unmatched_runs`. A run also says how its turn went, from the `result` event between
+`started` and `completed`: `result` (its answer, one line, at most 200 characters) and
+`failed` (an error, or a fire that was cancelled). A one-shot job that has run, a cancelled one and one that expired go to
 the history (`past`, the last 30, state `fired`, `cancelled`, `expired` or `ended`).
 Cancelling is claude's to do (`CronDelete`), so a device asks the agent in a message.
 
@@ -349,7 +352,9 @@ both directions: a user line with `origin` `{"kind":"peer","from":NAME}` is a me
 session sent it; an assistant `SendMessage` call whose answer was no error is one it sent
 (a broadcast to `*` is not a session and is left out). `peers --ws W --tab T [--limit N]`
 prints `{"peers":[{name, direction (in|out|both), last_at (unix ms), count (both ways),
-last_preview (200 characters, plain text), uuid (the newest message's transcript line)}]}`,
+last_preview (200 characters, plain text), uuid (the newest message's transcript line),
+ws, tab}]}` (`ws` and `tab` only where exactly one agent of this host was started under that
+name, or exactly one of those sharing it is running),
 newest first, at most 50, names compared without case. The relay says the same as
 `{"relay":"peers","peers":[…]}` when it changes (it rereads the transcript tail, at most twice
 a second and never holding its lock, when a turn begins and when one ends; a peer's message is
