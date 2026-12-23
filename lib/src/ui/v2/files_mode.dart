@@ -654,9 +654,18 @@ class _FilesModeState extends State<FilesMode> {
 
   void _follow(String folder) {
     final follow = widget.follow;
-    if (follow == null || !follow.follow) return;
+    if (follow == null || !follow.follow || _noShell(follow)) return;
     appLog.add('action files follow');
     follow.followTo(folder);
+  }
+
+  /// Says there is no shell to move, where there is none: ticked, nothing
+  /// else would tell.
+  bool _noShell(TerminalLink follow) {
+    final why = follow.missing?.call();
+    if (why == null) return false;
+    showToast(context, why, type: TuiToastType.warning);
+    return true;
   }
 
   /// Hangs the tree from [folder], the shell with it where it follows.
@@ -709,7 +718,10 @@ class _FilesModeState extends State<FilesMode> {
         ),
       if (follow != null)
         TuiMenuItem(
-          value: () => follow.follow = !follow.follow,
+          value: () {
+            follow.follow = !follow.follow;
+            if (follow.follow) _noShell(follow);
+          },
           label: 'Follow in terminal',
           logName: 'Follow in terminal',
           leading: Icon(Icons.terminal, size: 14, color: _p.muted),
