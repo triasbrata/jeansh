@@ -26,6 +26,7 @@ import '../../session/session_manager.dart';
 import '../agent_window.dart' show OtherDevicesInfo;
 import '../chat_page.dart' show FolderPicker;
 import '../ctrl_click.dart' show LinkCandidate, LinkKind;
+import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
@@ -37,6 +38,7 @@ import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
+import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
 import '../../files/local_file_browser.dart' show windowsLocalBrowser;
@@ -223,6 +225,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   // The files panel and the files opened in full.
   final List<_FileTab> _fileTabs = [];
   String? _activeFile;
+
+  /// Sub-agents opened in tabs of their own, and the one on show. Like file
+  /// tabs they are this window's alone: never saved, never listed.
+  final List<_SubTab> _subTabs = [];
+  String? _activeSub;
   final Map<String, AgentGit> _gits = {};
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
@@ -333,6 +340,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         existing.line = line;
       }
       _activeFile = path;
+      _activeSub = null;
     });
   }
 
@@ -396,8 +404,88 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_activeFile == path) _activeFile = null;
   });
 
+  /// The agent's own conversation, over any file or sub-agent tab.
+  void _showAgent() {
+    _activeFile = null;
+    _activeSub = null;
+  }
+
+  void _openSubTab(String wsId, String tabId, List<String> chain) {
+    final tab = _SubTab(wsId, tabId, chain);
+    setState(() {
+      final at = _subTabs.indexWhere((t) => t.key == tab.key);
+      if (at < 0) {
+        _subTabs.add(tab);
+      } else {
+        _subTabs[at] = tab;
+      }
+      _activeFile = null;
+      _activeSub = tab.key;
+    });
+  }
+
+  void _closeSubTab(String key) => setState(() {
+    _subTabs.removeWhere((t) => t.key == key);
+    if (_activeSub == key) _activeSub = null;
+  });
+
+  Future<void> _stopSubAgent(
+    AgentChat chat,
+    String agent,
+    PanelSubAgent sub,
+  ) async {
+    final yes = await confirmStopSubAgent(
+      context,
+      sub: sub.name,
+      agent: agent,
+      foreground: sub.foreground,
+    );
+    if (!yes || !mounted) return;
+    if (!chat.stopBackground(sub.taskId!)) {
+      showToast(context, 'Not stopped: no link to the agent just now.');
+    }
+  }
+
+  /// A link in a sub-agent's conversation: a path is peeked, the web opened.
+  void _subLink(String text, String? href, String title) {
+    final file = parseFileLink(href);
+    if (file != null) return _peekPath(file.path, file.line);
+    final url = Uri.tryParse(href ?? '');
+    if (url != null && url.hasScheme) unawaited(openUrl(context, url));
+  }
+
+  Widget _subView(_SubTab t) {
+    final chat = _chats['${t.ws}/${t.tab}'];
+    if (chat == null) {
+      return const Center(
+        child: TuiText('Reading the agent…', tone: TuiTextTone.muted),
+      );
+    }
+    final agent = _agentName(t.ws, t.tab);
+    return SubAgentTabView(
+      chat: chat,
+      agent: agent,
+      chain: t.chain,
+      onAgent: () => _openAgent((ws: t.ws, tab: t.tab)),
+      onLevel: (i) => _openSubTab(t.ws, t.tab, t.chain.sublist(0, i + 1)),
+      onClose: () => _closeSubTab(t.key),
+      onTapLink: _subLink,
+      onOpenSub: (id) => _openSubTab(t.ws, t.tab, [...t.chain, id]),
+    );
+  }
+
+  String _agentName(String wsId, String tabId) =>
+      _ws.workspaces
+          .where((w) => w.id == wsId)
+          .firstOrNull
+          ?.allTabs
+          .where((t) => t.id == tabId)
+          .firstOrNull
+          ?.name ??
+      'agent';
+
   void _selectAgentTab(String id) {
-    setState(() => _activeFile = null);
+    setState(_showAgent);
     _ws.selectTab(id);
   }
 
@@ -465,7 +553,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((p) => p.tabs.any((t) => t.id == agent.tab))
         .firstOrNull;
     if (project == null) return;
-    setState(() => _activeFile = null);
+    setState(_showAgent);
     _setOpen(agent.ws, true);
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
@@ -510,6 +598,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         _openAgent(agent);
       },
       onClose: () => _peekRequest = null,
+      chat: chat,
+      onTapLink: _subLink,
+      onOpenSubTab: (chain) {
+        if (fullPage) Navigator.of(context).pop();
+        _openSubTab(ws.id, sel.tab.id, chain);
+      },
+      onStopSub: chat == null
+          ? null
+          : (sub) => unawaited(_stopSubAgent(chat, sel.tab.name, sub)),
       recent: _recentOf(ws.id, sel.tab.id),
       git: git,
       // Folded, a tapped path goes to the Files page instead.
@@ -719,7 +816,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       showToast(context, 'That is gone.', type: TuiToastType.warning);
       return;
     }
-    setState(() => _activeFile = null);
+    setState(_showAgent);
     _setOpen(asked.workspace, true);
     _ws.selectProject(asked.workspace, asked.project);
     final tab = asked.tab;
@@ -1769,6 +1866,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _authRetried.remove('$wsId/$tabId');
     _authRetrying.remove('$wsId/$tabId');
     _chats.remove('$wsId/$tabId')?.dispose();
+    _dropSubTabs('$wsId/$tabId/');
+  }
+
+  void _dropSubTabs(String under) {
+    _subTabs.removeWhere((t) => t.key.startsWith(under));
+    if (_activeSub?.startsWith(under) ?? false) _activeSub = null;
   }
 
   void _dropChats(String wsId) {
@@ -1777,6 +1880,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _holdTimers.remove(key)?.cancel();
       _chats.remove(key)?.dispose();
     }
+    _dropSubTabs('$wsId/');
   }
 
   Future<void> _palette() async {
@@ -2184,7 +2288,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               Expanded(
                 child: _AgentsSection(
                   entries: _entries(),
-                  selectedId: _activeFile == null ? _ws.selectedTabId : null,
+                  selectedId: _activeFile == null && _activeSub == null
+                      ? _ws.selectedTabId
+                      : null,
                   showProject: _ws.selectedProjectId == null,
                   statusOf: (e) => statusOf(_ws.selectedId!, e.tab.id),
                   noteOf: (e) => noteOf(_ws.selectedId!, e.tab.id),
@@ -2288,13 +2394,20 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               ),
             ),
           );
-    final activeIndex = _activeFile == null
+    // 0 is the agent's conversation, then the file tabs, then the sub-agents'.
+    final fileAt = _activeFile == null
         ? -1
         : _fileTabs.indexWhere((t) => t.path == _activeFile);
-    final content = _fileTabs.isEmpty
+    final subAt = _subTabs.indexWhere((t) => t.key == _activeSub);
+    final shown = fileAt >= 0
+        ? fileAt + 1
+        : subAt >= 0
+        ? _fileTabs.length + subAt + 1
+        : 0;
+    final content = _fileTabs.isEmpty && _subTabs.isEmpty
         ? agentView
         : IndexedStack(
-            index: activeIndex + 1,
+            index: shown,
             children: [
               KeyedSubtree(key: const ValueKey('agent-view'), child: agentView),
               for (final f in _fileTabs)
@@ -2306,6 +2419,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     f.line,
                     () => _closeFile(f.path),
                   ),
+                ),
+              for (final t in _subTabs)
+                KeyedSubtree(
+                  key: ValueKey('subtab-${t.key}'),
+                  child: _subView(t),
                 ),
             ],
           );
@@ -2320,7 +2438,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (strip)
           _TabStrip(
             entries: _entries(),
-            selectedId: _activeFile == null ? _ws.selectedTabId : null,
+            selectedId: _activeFile == null && _activeSub == null
+                      ? _ws.selectedTabId
+                      : null,
             showProject: _ws.selectedProjectId == null,
             statusOf: (e) => statusOf(ws.id, e.tab.id),
             noteOf: (e) => noteOf(ws.id, e.tab.id),
@@ -2329,7 +2449,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             onRemove: (e) => _removeTab(ws, e.tab),
             modelOf: (e) => e.tab.model,
             naming: _naming_(),
-            extra: [for (final f in _fileTabs) _fileChip(f, side: false)],
+            extra: [
+              for (final f in _fileTabs) _fileChip(f, side: false),
+              for (final t in _subTabs) _subChip(t),
+            ],
           ),
         Expanded(child: _withTerminal(content, ws, sel, wide)),
       ],
@@ -2501,6 +2624,54 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// A file open in full, as a chip of the tab strip or a row of the side
   /// list: a name, a file mark and a close.
+  /// A sub-agent's tab in the strip.
+  Widget _subChip(_SubTab t) {
+    final p = TermulThemeData.of(context).palette;
+    final selected = _activeSub == t.key;
+    final chat = _chats['${t.ws}/${t.tab}'];
+    final name = chat == null ? 'agent' : subNameOf(chat, t.chain.last);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Sub-agent $name',
+      child: InkWell(
+        key: ValueKey('sub-tab-${t.key}'),
+        onTap: () => setState(() {
+          _activeFile = null;
+          _activeSub = t.key;
+        }),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected ? p.bg : null,
+            border: Border(
+              top: BorderSide(
+                color: selected ? p.green : Colors.transparent,
+                width: 2,
+              ),
+              right: BorderSide(color: p.border),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.smart_toy_outlined, size: 13, color: p.muted),
+              const SizedBox(width: 6),
+              TuiText(name, size: 12),
+              IconButton(
+                tooltip: 'Close $name',
+                visualDensity: VisualDensity.compact,
+                iconSize: 13,
+                icon: const Icon(Icons.close),
+                onPressed: () => _closeSubTab(t.key),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _fileChip(_FileTab f, {required bool side}) {
     final p = TermulThemeData.of(context).palette;
     final selected = _activeFile == f.path;
@@ -3522,6 +3693,16 @@ class _AgentsSection extends StatelessWidget {
 }
 
 /// A file opened in full beside the agents.
+/// A sub-agent in a tab: its agent, and the sub-agents down to it.
+class _SubTab {
+  _SubTab(this.ws, this.tab, this.chain);
+  final String ws;
+  final String tab;
+  final List<String> chain;
+
+  String get key => '$ws/$tab/${chain.last}';
+}
+
 class _FileTab {
   _FileTab(this.path, this.line);
   final String path;
