@@ -312,7 +312,6 @@ class _Rig {
   final terminals = <(String host, String folder, int? tab)>[];
   bool reachable = true;
   int connects = 0;
-  final shell = V2ShellController();
 
   /// Keeps a connection from being made until it is completed.
   Completer<void>? holdConnect;
@@ -345,7 +344,6 @@ class _Rig {
         onOpenHost: (_) async {},
         onDeleteProfile: (_) async {},
         home: home,
-        controller: shell,
         onOpenFile: (_, _, {line, highlight}) {},
         onOpenDiff: (_, diff) => opened.add(diff),
         onOpenGitTerminal: (host, folder, tab) async {
