@@ -42,8 +42,18 @@ env:
           visible: "(?s)Connections"
           timeout: 10000
       - tapOn: "Git mode"
+      # Git mode connects the host as it is first shown, and on a host with no
+      # jeansh-agent that asks to install it.
       - extendedWaitUntil:
-          visible: "(?s)A workspace holds .*"
+          visible: "(?si)not now|A workspace holds .*|Could not read Git status"
+          timeout: 30000
+      - runFlow:
+          when:
+            visible: "(?i)not now"
+          commands:
+            - tapOn: "(?i)not now"
+      - extendedWaitUntil:
+          visible: "(?s)(A workspace holds |Could not read Git status).*"
           timeout: 10000
       # The tab count is the way to the tabs, which Home lists.
       - tapOn: "Tabs, 0 open"
