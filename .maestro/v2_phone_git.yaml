@@ -1,0 +1,59 @@
+# The v2 phone's Git mode (#674, #681), as the review board S9 draws it.
+# u_v2_phone_git makes 0-v2-repo in the host's home; it swipes the diff this
+# flow leaves open and checks what got staged.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Home mode"
+    timeout: 15000
+- tapOn: "Home mode"
+- tapOn: "Create a workspace"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?s)Workspace name.*"
+    timeout: 40000
+- tapOn: "(?s)Workspace name.*"
+- inputText: "e2egit"
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "(?s)e2egit .*"
+    timeout: 30000
+- tapOn: "Git mode"
+- extendedWaitUntil:
+    visible: "(?s)Git · .*"
+    timeout: 40000
+- extendedWaitUntil:
+    visible: "(?s)long\\.txt.*"
+    timeout: 30000
+- assertVisible: "(?s)new\\.txt.*"
+- takeScreenshot: v2-git-status
+# The branch row's menu lists the remote's own branch too.
+- tapOn: "(?s)Branch main.*"
+- extendedWaitUntil:
+    visible: "(?s).*feature-remote.*"
+    timeout: 10000
+- assertVisible: "(?s)New branch….*"
+- takeScreenshot: v2-git-branches
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible: "(?s)New branch….*"
+    timeout: 10000
+- assertVisible: "(?s)History of main.*"
+- assertVisible: "(?s).*first e2e commit.*"
+- tapOn: "Stage All"
+- extendedWaitUntil:
+    visible: "(?s)Unstage new\\.txt.*"
+    timeout: 20000
+- tapOn: "(?s)long\\.txt.*"
+- extendedWaitUntil:
+    notVisible: "Git mode"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "(?s).*long\\.txt.*"
+    timeout: 20000
+- takeScreenshot: v2-git-diff
