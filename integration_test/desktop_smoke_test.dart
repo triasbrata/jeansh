@@ -7269,13 +7269,22 @@ touch '${done.path}'
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
       await tester.tap(find.byTooltip('Git'));
+      var connecting = false;
       await _until(
         tester,
         () {
-          // The sidebar's own connection: a host key to trust the first
-          // time, then the card that connects it when it is not up.
+          // The sidebar's own connection, which is not up after a start: its
+          // empty state offers to create a workspace, which connects first
+          // and creates none where the host has one; a host key to trust
+          // the first time; then the card that connects it when it is down.
           if (_label('Trust').evaluate().isNotEmpty) {
             tester.tap(_label('Trust'));
+            return false;
+          }
+          final create = inBody(_label('Create a workspace'));
+          if (!connecting && create.evaluate().isNotEmpty) {
+            connecting = true;
+            tester.tap(create.first);
             return false;
           }
           final retry = inBody(_label('Retry'));
