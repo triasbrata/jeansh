@@ -1745,4 +1745,58 @@ void main() {
       await _end(tester);
     });
   });
+
+  group('a reload', () {
+    testWidgets('lists each shell, sub-agent and schedule it stops, and counts '
+        'what only the host knows of', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.oldRelays.add('blur/svc-main');
+      // Four tasks and two scheduled jobs, by the host's listing.
+      h.host.holds['blur/svc-main'] = {'bg': 4, 'cron': 2};
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      h.wire.background('b2', 'bg2', 'tail -f api.log');
+      // Ended, so it is not stopped by anything.
+      h.wire.background('b3', 'bg3', 'npm test');
+      h.wire.updated('bg3', 'completed');
+      h.wire.subAgent('a1', 'Explore', 'map the routes');
+      h.wire.ev({
+        'relay': 'schedules',
+        'jobs': [
+          {
+            'id': 's1',
+            'kind': 'cron',
+            'recurring': true,
+            'human': 'Every 15 minutes',
+            'prompt': 'check the deploy',
+            'state': 'active',
+            'runs': <Object>[],
+          },
+        ],
+        'past': <Object>[],
+      });
+      await _frames(tester);
+      await tester.longPress(find.text('svc · main'));
+      await _frames(tester);
+      await tester.tap(find.text('Reload agent…'));
+      await _frames(tester);
+      expect(find.text('RELOAD MAIN?'), findsOneWidget);
+      for (final line in [
+        '• npm run dev',
+        '• tail -f api.log',
+        '• Sub-agent: d',
+        '• Schedule: check the deploy',
+        '• 1 more background task',
+        '• 1 more scheduled job',
+      ]) {
+        expect(find.text(line), findsOneWidget, reason: line);
+      }
+      expect(find.text('• npm test'), findsNothing);
+      await tester.tap(find.text('CANCEL'));
+      await _frames(tester);
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+  });
 }

@@ -279,6 +279,7 @@ Future<_Rig> _open(
   List<HostProfile> hosts = const [mine, other],
   Map<String, Object> prefs = const {},
   void Function(_Rig rig)? before,
+  bool agent = true,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -290,6 +291,11 @@ Future<_Rig> _open(
   profileStore.reset();
   await profileStore.load();
   addTearDown(profileStore.reset);
+  // Hosts that have had jeansh-agent put on them, as one that has been used.
+  await agentConsent.load();
+  for (final host in hosts) {
+    if (agent) await agentConsent.record(host.id, '1.2.3');
+  }
   final rig = _Rig();
   addTearDown(rig.sessions.closeAll);
   for (final host in hosts) {
@@ -347,6 +353,14 @@ Future<void> _fill(
   await _tap(tester, find.bySemanticsLabel(confirm));
 }
 
+/// The setup card from its name step: [name], then a folder, then Create.
+Future<void> _setup(WidgetTester tester, String name, String path) async {
+  await tester.enterText(find.byType(TextField).first, name);
+  await _tap(tester, find.text('CONTINUE'));
+  await tester.enterText(find.byType(TextField).first, path);
+  await _tap(tester, find.text('CREATE PROJECT'));
+}
+
 Future<Map<String, dynamic>> _kept() async => jsonDecode(
   (await SharedPreferences.getInstance()).getString(HomeStore.key)!,
 ) as Map<String, dynamic>;
@@ -372,24 +386,28 @@ void _shop(_Rig rig) {
 
 void main() {
   testWidgets('a host never read asks to create a workspace: the button '
-      'connects, asks, and what was made shows', (tester) async {
-    final rig = await _open(tester);
+      'opens the setup, connects, and what was made shows', (tester) async {
+    final rig = await _open(tester, agent: false);
     expect(_row('my box'), findsOneWidget);
     expect(_in('PROJECTS'), findsNothing);
     expect(find.textContaining('is disconnected'), findsNothing);
     expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
 
     await _tap(tester, find.text('CREATE A WORKSPACE'));
+    expect(rig.connects, isEmpty, reason: 'the card asks first');
+    expect(find.text('Set up my box for Agent mode'), findsOneWidget);
+    await _tap(tester, find.text('SET UP'));
     expect(rig.connects, ['mine']);
-    expect(find.text('NEW WORKSPACE'), findsOneWidget);
-    await _fill(tester, 'Shop', '/srv/shop', 'Create');
+    expect(find.text('Name your workspace'), findsOneWidget);
+    await _setup(tester, 'Shop', '/srv/shop');
 
     expect(rig.box.agent.files['shop']!['by'], 'here');
     expect(_row('Shop · my box'), findsOneWidget);
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
     expect(_in('AGENTS · SHOP'), findsOneWidget);
-    expect(_row('main'), findsOneWidget);
+    expect(_in('No agents yet'), findsOneWidget);
+    expect(_row('main'), findsNothing);
     expect(_in('TERMINALS · SHOP'), findsOneWidget);
     expect(_in('No terminals yet'), findsOneWidget);
     await rig.end(tester);
@@ -400,7 +418,17 @@ void main() {
       'it', (tester) async {
     final rig = await _open(tester, before: _shop);
     await _tap(tester, find.text('CREATE A WORKSPACE'));
-    expect(find.text('NEW WORKSPACE'), findsNothing);
+    expect(find.text('Name your workspace'), findsNothing);
+    expect(_row('shop · my box'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('a host with no agent known is set up first, and when it has '
+      'a workspace already that is all', (tester) async {
+    final rig = await _open(tester, agent: false, before: _shop);
+    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    await _tap(tester, find.text('SET UP'));
+    expect(find.text('Name your workspace'), findsNothing);
     expect(_row('shop · my box'), findsOneWidget);
     await rig.end(tester);
   });
@@ -488,6 +516,28 @@ void main() {
     expect(rig.opened, hasLength(before));
     expect(find.text('no server here'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
+    await rig.end(tester);
+  });
+
+  testWidgets('a project with no agent has a full-width New agent button on a '
+      'phone alone', (tester) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('web'));
+    expect(_in('No agents yet'), findsOneWidget);
+    Finder button() =>
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'New agent');
+    expect(button(), findsNothing, reason: 'a window has the page for it');
+
+    tester.view.physicalSize = const Size(400, 800);
+    await _settle(tester);
+    await _tap(tester, _named('Home mode'));
+    expect(_in('No agents yet'), findsOneWidget);
+    expect(button(), findsOneWidget);
+    expect(tester.getSize(button()).width, greaterThan(300));
+    await _tap(tester, button());
+    expect(rig.opened.last.focus.project, 'web');
+    expect(rig.opened.last.focus.newAgent, isTrue);
     await rig.end(tester);
   });
 
@@ -592,7 +642,7 @@ void main() {
 
     await _tap(tester, _row('lab · far box'));
     await _tap(tester, find.text('New workspace…'));
-    await _fill(tester, 'attic', '~', 'Create');
+    await _setup(tester, 'attic', '~');
     expect(_row('attic · far box'), findsOneWidget);
     final kept = await _kept();
     await rig.end(tester);
@@ -615,13 +665,6 @@ void main() {
       },
     );
     await _tap(tester, _in('Reconnect'));
-    await _tap(tester, _row('shop · my box'));
-    await _tap(tester, find.text('New workspace…'));
-    await _tap(tester, find.bySemanticsLabel('Choose folder…'));
-    expect(find.byType(FolderPicker), findsOneWidget);
-    Navigator.of(tester.element(find.byType(FolderPicker))).pop();
-    await _settle(tester);
-    await _tap(tester, find.bySemanticsLabel('Cancel'));
     await _tap(tester, _named('New project'));
     await _tap(tester, find.bySemanticsLabel('Choose folder…'));
     final picker = tester.widget<FolderPicker>(find.byType(FolderPicker));
@@ -1316,17 +1359,18 @@ void main() {
       final made = homeConnect(
         () => sessions,
         InMemorySecretStore(),
-        transport: (_, banner) => full
-            ? _FileShell()
-            : _Shell(cancel || signIn ? Completer<void>() : null, () {
-                if (signIn) {
-                  banner(
-                    'To authenticate, visit: https://login.tailscale.com/a/abc',
-                  );
-                }
-              }),
+        transportFor: (h) => h.id == localHostId
+            ? machine?.call()
+            : (_, banner) => full
+                  ? _FileShell()
+                  : _Shell(cancel || signIn ? Completer<void>() : null, () {
+                      if (signIn) {
+                        banner(
+                          'To authenticate, visit: https://login.tailscale.com/a/abc',
+                        );
+                      }
+                    }),
         ensure: (_, _) async => install,
-        machine: machine,
       )(context, host);
       await _settle(tester);
       // The sheet put away while it is still connecting.
@@ -1390,7 +1434,7 @@ void main() {
       final refused = homeConnect(
         () => sessions,
         InMemorySecretStore(),
-        machine: () =>
+        transportFor: (_) =>
             (_, _) => const RefusedTransport('No shell here.'),
       )(tester.element(find.byType(Scaffold)), localAgentHost());
       await tester.pump(const Duration(milliseconds: 300));

@@ -9,10 +9,14 @@ import 'home_mode.dart';
 import 'home_store.dart';
 import 'shell_scope.dart';
 
-/// The one way to a host's first workspace. Today's New workspace dialog; the
-/// setup flow of design D9b goes here once it is built.
-Future<void> createWorkspaceFor(BuildContext context, HomeStore store) =>
-    store.newWorkspace(context, onlyIfNone: true);
+/// The one way to a host's first workspace: the setup card, which installs
+/// jeansh-agent where it is not, names the workspace and makes its first
+/// project. Nothing is asked when the host has a workspace.
+Future<void> createWorkspaceFor(BuildContext context, HomeStore store) {
+  final host = store.host;
+  if (host == null) return Future.value();
+  return store.createWorkspaceFor(context, host, onlyIfNone: true);
+}
 
 /// What a mode that reads [HomeStore.host] shows where there is no workspace
 /// to read, for want of one or of a host: a screen of its own on a phone, rows
