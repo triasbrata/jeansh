@@ -308,7 +308,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     unawaited(_sayIfOpenCommandMissing());
     lastFault.addListener(_offerToReport);
     secretNotice.addListener(_saySecretNotice);
-    localTmux.addListener(_noTmux.clear);
+    localTmux.addListener(_askTmuxAgain);
     if (isDesktop) {
       FocusManager.instance.addEarlyKeyEventHandler(_onSettingsKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onNewWindowKey);
@@ -917,6 +917,16 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// last changed: see [_localShell].
   final _noTmux = <String>{};
 
+  /// The tmux setting changed: new tabs and plain ones reconnecting try it.
+  void _askTmuxAgain() {
+    _noTmux.clear();
+    for (final window in _windowSet.windows) {
+      for (final session in window.sessions.sessions) {
+        session.tryTmuxAgain();
+      }
+    }
+  }
+
   /// A fresh install waits for the first-run slides to be done: starting
   /// asks Android for leave to post, and its dialog would lie over them.
   Future<void> _startNotifications() async {
@@ -1520,7 +1530,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     _updateTimer?.cancel();
     lastFault.removeListener(_offerToReport);
     secretNotice.removeListener(_saySecretNotice);
-    localTmux.removeListener(_noTmux.clear);
+    localTmux.removeListener(_askTmuxAgain);
     FocusManager.instance.removeEarlyKeyEventHandler(_lockGuard);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSettingsKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onNewWindowKey);

@@ -82,11 +82,16 @@ class TuiChatBubble extends StatelessWidget {
         color: failed ? p.deep : p.accent,
         border: Border.all(color: failed ? p.deep : p.accent),
       ),
-      child: child != null
-          ? DefaultTextStyle.merge(style: bodyStyle, child: child!)
-          : selectable
-          ? SelectableText(text, style: bodyStyle)
-          : Text(text, style: bodyStyle),
+      // The theme's highlight is a tint of the accent, which on a bubble of
+      // the accent would not show: here it is a tint of the text's own colour.
+      child: DefaultSelectionStyle.merge(
+        selectionColor: bodyStyle.color!.withValues(alpha: .3),
+        child: child != null
+            ? DefaultTextStyle.merge(style: bodyStyle, child: child!)
+            : selectable
+            ? SelectableText(text, style: bodyStyle)
+            : Text(text, style: bodyStyle),
+      ),
     );
 
     return Align(
@@ -96,7 +101,13 @@ class TuiChatBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Opacity(opacity: pending ? 0.65 : 1, child: bubble),
+            Opacity(
+              opacity: pending ? 0.65 : 1,
+              // Around the whole bubble, so a drag may start at its edge.
+              child: child != null && selectable
+                  ? SelectionArea(child: bubble)
+                  : bubble,
+            ),
             if (note != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -136,9 +147,9 @@ class TuiChatAnswer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: SelectionArea(
+    return SelectionArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

@@ -97,10 +97,14 @@ class _MermaidBlockState extends State<MermaidBlock> {
         width: double.infinity,
         padding: const EdgeInsets.all(8),
         color: background,
-        child: SelectableText(
-          widget.source.trimRight(),
-          style: widget.codeStyle,
-        ),
+        // In a chat it is part of the reply's selection; a SelectableText
+        // would be an island in it.
+        child: SelectionContainer.maybeOf(context) != null
+            ? Text(widget.source.trimRight(), style: widget.codeStyle)
+            : SelectableText(
+                widget.source.trimRight(),
+                style: widget.codeStyle,
+              ),
       ),
       MermaidDrawable diagram => Scrollbar(
         controller: _scroll,

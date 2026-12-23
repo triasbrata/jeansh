@@ -529,9 +529,10 @@ class DotfilesSetting extends ValueNotifier<bool> {
 /// The app's one; `main` reads the saved choice into it. True shows them.
 final showDotfiles = DotfilesSetting();
 
-/// Whether a desktop terminal copies what the mouse selects the moment the
-/// button comes up, as iTerm2 and Claude Code's own fullscreen view do.
-/// Desktop alone: a phone's selection has its handles and its Copy.
+/// Whether a desktop terminal or agent conversation copies what the mouse
+/// selects the moment the button comes up, as iTerm2 and Claude Code's own
+/// fullscreen view do. Desktop alone: a phone's selection has its handles and
+/// its Copy.
 class CopyOnSelectSetting extends ValueNotifier<bool> {
   CopyOnSelectSetting() : super(true);
 
@@ -1796,8 +1797,9 @@ class _TerminalSectionState extends State<_TerminalSection> {
                       ),
                     ),
                     const _Note(
-                      'Text selected with the mouse goes to the clipboard as '
-                      'the button comes up.',
+                      'Text selected with the mouse, in a terminal or an agent '
+                      'conversation, goes to the clipboard as the button comes '
+                      'up.',
                     ),
                   ],
                 ),
