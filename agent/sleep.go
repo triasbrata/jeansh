@@ -103,9 +103,38 @@ func helloCmdValue(ws, tab, cmd, value string) map[string]any {
 	if err != nil {
 		return map[string]any{"ok": false, "error": "no answer from the agent"}
 	}
+	return parseReply(line)
+}
+
+// The codes a command's failure carries, for the app to act on.
+const (
+	codeUnknownCommand = "unknown_command" // the relay, to its caller
+	codeHelperTooOld   = "helper_too_old"  // what the caller tells the app
+)
+
+// parseReply reads a relay's answer to a command. A relay older than the
+// command either says it does not know it or, before that, took the caller for
+// a device and sent the attach banner.
+func parseReply(line []byte) map[string]any {
 	var r map[string]any
 	if json.Unmarshal(line, &r) != nil {
 		return map[string]any{"ok": false, "error": "unreadable answer"}
 	}
+	if _, attached := r["ev"]; attached || r["code"] == codeUnknownCommand {
+		return map[string]any{"ok": false, "code": codeHelperTooOld,
+			"error": "this agent runs an older helper; reload it"}
+	}
 	return r
+}
+
+// failReply ends a command with what the relay answered.
+func failReply(cmd string, r map[string]any) int {
+	msg, _ := r["error"].(string)
+	code, _ := r["code"].(string)
+	if code == "" {
+		return fail(1, "%s: %s", cmd, msg)
+	}
+	printJSON(map[string]any{"error": msg, "code": code})
+	fmt.Fprintln(os.Stderr, "jeansh-agent:", cmd+":", msg)
+	return 1
 }
