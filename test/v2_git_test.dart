@@ -2348,14 +2348,18 @@ void main() {
       final home = Platform.environment['HOME']!;
       await shell(tester, rig, '$home/code');
       expect(find.text('~/code'), findsOneWidget);
-      final down = rig.sessions.open(
-        localHost(),
-        transport: (_, _) => _Browsing(rig.host),
-      );
+      final other = _Browsing(rig.host);
+      rig.host.cwd[other] = rig.host.path('api');
+      final down = rig.sessions.open(localHost(), transport: (_, _) => other);
       await _settle(tester);
       expect(down.isConnected, isFalse);
       expect(closes, findsNWidgets(2));
       expect(find.text('~/code'), findsOneWidget);
+      // Up, it says its folder at once, not at the next look.
+      await tester.runAsync(() => down.connect(secrets: rig.secrets));
+      await _settle(tester);
+      expect(find.text('~/code'), findsOneWidget);
+      expect(find.text(rig.host.path('api')), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -2386,8 +2390,17 @@ void main() {
       rig.home.opened('mine');
       expect(rig.home.host?.id, 'mine');
       expect(rig.home.otherHosts.map((h) => h.id), [localHostId]);
-      rig.home.opened('elsewhere');
+      await tester.runAsync(
+        () => rig.repository.upsert(mine.copyWith(id: 'two', label: 'Two')),
+      );
+      rig.home.show(profileStore.activeId, [
+        mine,
+        mine.copyWith(id: 'two', label: 'Two'),
+      ]);
+      // Only the switcher moves between saved hosts.
+      rig.home.opened('two');
       expect(rig.home.host?.id, 'mine');
+      rig.home.show(profileStore.activeId, [mine]);
       rig.home.opened(localHostId);
 
       await _settle(tester);
@@ -2397,6 +2410,8 @@ void main() {
       await _tap(tester, _dialogButton('Cancel'));
       expect(rig.home.known, isTrue);
       expect(rig.home.connectsUnasked, isTrue);
+      // Named alone, asked and found without one.
+      expect(find.text('This machine'), findsOneWidget);
 
       // Saved nowhere, and kept all the same.
       rig.home.prune(const {});

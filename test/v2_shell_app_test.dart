@@ -28,6 +28,7 @@ import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -728,10 +729,20 @@ void main() {
       expect(home.host!.label, 'This machine');
       expect(find.text('This machine'), findsWidgets);
 
-      // A host asked for takes the sidebar back.
+      // A host asked for takes the sidebar back, and Resume session… on the
+      // Local shell's card brings this computer again.
       home.opened(theirs.id);
       await _settle(tester);
       expect(home.host!.id, theirs.id);
+      final page = tester.widget<HostsPage>(
+        find.byType(HostsPage, skipOffstage: false),
+      );
+      unawaited(page.onResumeLocal!());
+      await _settle(tester);
+      expect(home.host!.id, localHostId);
+      _navigator(tester).pop();
+      await _settle(tester);
+      home.opened(theirs.id);
       final mine = home.machine!(localHostId)!;
 
       for (final session in [..._sessions(tester).sessions]) {
