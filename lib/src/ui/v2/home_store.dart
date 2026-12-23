@@ -7,18 +7,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart';
 import '../../agent/agent_install.dart';
+import '../../agent/agent_wake_hooks.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
 import '../agent/agent_shell.dart' show agentDeviceName;
 import '../chat_page.dart' show FolderPicker;
 import '../connect_sheet.dart';
 import '../toast.dart';
+import 'workspace_setup.dart';
 
 /// One connection to a host for the sidebar: what runs jeansh-agent and tmux
 /// there.
@@ -60,44 +63,109 @@ typedef HomeConnect = Future<HomeLink?> Function(
   HostProfile host,
 );
 
+/// [HomeConnect] that shows the install on a card of the app, [ui], in place
+/// of the install dialog and its toast.
+typedef HomeConnectUi = Future<HomeLink?> Function(
+  BuildContext context,
+  HostProfile host,
+  AgentInstallUi ui,
+);
+
 /// The connection the app makes: a session of its own, never a tab, with
 /// jeansh-agent on the host.
 HomeConnect homeConnect(
   SessionManager Function() sessions,
   SecretStore secrets, {
   TransportMaker? transport,
+  TransportMaker? Function(HostProfile host)? transportFor,
   @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
-}) => (context, host) async {
+}) {
+  final connect = _connector(
+    sessions,
+    secrets,
+    transport: transport,
+    transportFor: transportFor,
+    ensure: ensure,
+  );
+  return (context, host) => connect(context, host, null);
+}
+
+/// [homeConnect] for the workspace setup card.
+HomeConnectUi homeConnectUi(
+  SessionManager Function() sessions,
+  SecretStore secrets, {
+  TransportMaker? transport,
+  TransportMaker? Function(HostProfile host)? transportFor,
+  @visibleForTesting
+  Future<AgentInstall> Function(LiveSession session, BuildContext context)?
+  ensure,
+}) => _connector(
+  sessions,
+  secrets,
+  transport: transport,
+  transportFor: transportFor,
+  ensure: ensure,
+);
+
+Future<HomeLink?> Function(BuildContext, HostProfile, AgentInstallUi?)
+_connector(
+  SessionManager Function() sessions,
+  SecretStore secrets, {
+  TransportMaker? transport,
+  TransportMaker? Function(HostProfile host)? transportFor,
+  Future<AgentInstall> Function(LiveSession session, BuildContext context)?
+  ensure,
+}) => (context, host, ui) async {
   final session = sessions().create(
     host,
-    transport: transport,
+    transport: transport ?? transportFor?.call(host),
     agentWindow: true,
   );
-  final kept = await connectInSheet(
-    context,
-    session,
-    secrets: secrets,
-    inTab: (_) {},
-  );
-  if (!kept || !session.isConnected || !context.mounted) {
+  if (host.id == localHostId) {
+    // This machine: no address to reach, no host key, no sign-in.
+    await session.connect(secrets: secrets);
+    if (!session.isConnected) {
+      final why = session.error ?? 'A shell on this machine could not start.';
+      session.dispose();
+      if (ui != null) {
+        ui.failed(why);
+      } else if (context.mounted) {
+        showToast(context, why, type: TuiToastType.warning);
+      }
+      return null;
+    }
+  } else {
+    final kept = await connectInSheet(
+      context,
+      session,
+      secrets: secrets,
+      inTab: (_) {},
+    );
+    if (!kept || !session.isConnected || !context.mounted) {
+      session.dispose();
+      return null;
+    }
+  }
+  if (!context.mounted) {
     session.dispose();
     return null;
   }
-  final install = await (ensure ?? ((s, c) => ensureAgent(s, ctx: c)))(
+  final install = await (ensure ?? ((s, c) => ensureAgent(s, ctx: c, ui: ui)))(
     session,
     context,
   );
   if (install.status != AgentStatus.installed) {
     session.dispose();
     final why = install.message;
-    if (install.status == AgentStatus.failed && context.mounted) {
-      showToast(
-        context,
-        why ?? 'jeansh-agent could not be set up on this host.',
-        type: TuiToastType.warning,
-      );
+    if (install.status == AgentStatus.failed) {
+      final said = why ?? 'jeansh-agent could not be set up on this host.';
+      if (ui != null) {
+        ui.failed(said);
+      } else if (context.mounted) {
+        showToast(context, said, type: TuiToastType.warning);
+      }
     }
     return null;
   }
@@ -203,16 +271,31 @@ class _Live {
 class HomeStore extends ChangeNotifier {
   HomeStore({
     required this.connect,
+    this.connectUi,
     this.pollEvery = const Duration(seconds: 5),
   });
 
   static const key = 'sshbox.v2.home';
 
   final HomeConnect connect;
+
+  /// [connect] that shows an install on the setup card; null falls back to
+  /// [connect], which asks in its own dialog.
+  final HomeConnectUi? connectUi;
   final Duration pollEvery;
 
   String _profile = '';
   List<HostProfile> _hosts = const [];
+
+  /// Hosts the sidebar was given that no profile lists, such as this machine
+  /// once Agent mode was set up on it; for this run.
+  final Map<String, HostProfile> _extra = {};
+
+  List<HostProfile> get _all => [
+    ..._hosts,
+    for (final h in _extra.values)
+      if (!_hosts.any((s) => s.id == h.id)) h,
+  ];
 
   /// The host picked, by profile.
   final Map<String, String> _picked = {};
@@ -290,14 +373,17 @@ class HomeStore extends ChangeNotifier {
   /// The host whose workspaces show: the one picked, else the first with
   /// Agent mode on, else the first.
   HostProfile? get host =>
-      _hosts.where((h) => h.id == _picked[_profile]).firstOrNull ??
+      _all.where((h) => h.id == _picked[_profile]).firstOrNull ??
       _hosts.where((h) => h.agentMode).firstOrNull ??
       _hosts.firstOrNull;
 
   List<HostProfile> get otherHosts => [
-    for (final h in _hosts)
+    for (final h in _all)
       if (h.id != host?.id) h,
   ];
+
+  /// The profile's saved hosts, for the setup card's other machines.
+  List<HostProfile> get hosts => List.unmodifiable(_hosts);
 
   _Memo get _memo => _memos.putIfAbsent(host?.id ?? '', _Memo.new);
   _Live? get _here => _live[host?.id];
@@ -474,16 +560,48 @@ class HomeStore extends ChangeNotifier {
     await load();
     final host = this.host;
     if (host == null || !context.mounted) return false;
+    return connectHost(context, host);
+  }
+
+  /// Whether the sidebar holds a live connection to [hostId].
+  bool isLive(String hostId) => _live[hostId]?.link.isConnected() ?? false;
+
+  /// Whether [hostId] was read, as it was last time, and had no workspace.
+  bool knownEmpty(String hostId) => _memos[hostId]?.cache?.isEmpty ?? false;
+
+  /// Whether the connected [hostId] has a workspace.
+  bool hasWorkspaces(String hostId) =>
+      _live[hostId]?.model.workspaces.isNotEmpty ?? false;
+
+  /// For picking a folder on [hostId]; null where it is not connected or its
+  /// files cannot be read.
+  FileBrowser? browserOf(String hostId) => _live[hostId]?.link.browser;
+
+  /// The folders already used by [hostId]'s projects, newest last read first.
+  List<String> foldersOf(String hostId) => [
+    for (final w in _live[hostId]?.model.workspaces ?? const <Workspace>[])
+      for (final p in w.projects) p.path,
+  ];
+
+  /// Connects [host], over [ui] when the setup card shows the install.
+  Future<bool> connectHost(
+    BuildContext context,
+    HostProfile host, {
+    AgentInstallUi? ui,
+  }) async {
     if (_live[host.id]?.link.isConnected() ?? false) return true;
     if (!_connecting.add(host.id)) return false;
     _tell();
     try {
-      final link = await connect(context, host);
+      final link = ui != null && connectUi != null
+          ? await connectUi!(context, host, ui)
+          : await connect(context, host);
       if (link == null) return false;
       if (_disposed) {
         link.close();
         return false;
       }
+      if (!_hosts.any((h) => h.id == host.id)) _extra[host.id] = host;
       _live.remove(host.id)?.dispose();
       final live = _Live(host, link);
       live.listener = () => _linkChanged(live);
@@ -581,6 +699,83 @@ class HomeStore extends ChangeNotifier {
         home: home,
       ),
     );
+  }
+
+  /// The "Create a workspace" and "New workspace…" of every mode: the setup
+  /// card for [host], which installs jeansh-agent where it is not and asks
+  /// for the workspace's name and its first project. With [onlyIfNone],
+  /// nothing is made when connecting shows that the host has a workspace.
+  Future<void> createWorkspaceFor(
+    BuildContext context,
+    HostProfile host, {
+    bool onlyIfNone = false,
+  }) => showWorkspaceSetup(context, this, host, onlyIfNone: onlyIfNone);
+
+  /// Picks [host] and the workspace just made on it, and makes the project
+  /// its default; the toast says so. Null when the host would not.
+  Future<Workspace?> createFirst(
+    BuildContext context,
+    HostProfile host, {
+    required String name,
+    required String path,
+    required String projectName,
+  }) async {
+    final live = _live[host.id];
+    if (live == null) return null;
+    final ws = await _guard(
+      context,
+      live,
+      () => live.model.create(
+        name: name,
+        path: path,
+        projectName: projectName,
+        firstAgent: false,
+      ),
+    );
+    if (ws == null) return null;
+    _picked[_profile] = host.id;
+    _memos.putIfAbsent(host.id, _Memo.new).workspace = ws.id;
+    final project = ws.projects.first;
+    if (!context.mounted) return ws;
+    await _guard(context, live, () async {
+      await live.model.setPref(
+        ws.id,
+        WorkspaceChange.defaultProject,
+        project.id,
+      );
+      return null;
+    });
+    _changed();
+    if (context.mounted) {
+      showToast(
+        context,
+        'Default set: ${ws.name} / ${project.name}',
+        type: TuiToastType.success,
+        logAs: 'default set',
+      );
+    }
+    return ws;
+  }
+
+  /// Adds the hooks that wake a sleeping agent, as installing it means to
+  /// do; a refusal is a toast and nothing more.
+  Future<void> installWakeHooks(BuildContext context, HostProfile host) async {
+    final live = _live[host.id];
+    if (live == null) return;
+    try {
+      await live.model.cli.hookInstall();
+      await AgentWakeHooks.remember(host.id, 'installed');
+    } catch (_) {
+      if (context.mounted) {
+        showToast(
+          context,
+          'The wake hooks could not be added on ${host.displayName}. '
+          'Add them with the alarm button in the agent window.',
+          type: TuiToastType.warning,
+          logAs: 'wake hooks',
+        );
+      }
+    }
   }
 
   /// New workspace…; with [onlyIfNone], nothing is asked when connecting

@@ -34,6 +34,10 @@ class FakeRemote implements AgentRemote {
   final List<String> modes = [];
   String afterInstall = '1.2.3';
 
+  /// Set to have the download wait, and to hear that it began.
+  Completer<void>? hold;
+  Completer<void>? started;
+
   @override
   Future<String> exec(
     String command, {
@@ -45,7 +49,13 @@ class FakeRemote implements AgentRemote {
       return installed == null ? 'none\n' : '{"version":"$installed"}\n';
     }
     if (command == agentInstallScript()) {
-      modes.add(stdin.split('\n').first);
+      final mode = stdin.split('\n').first;
+      modes.add(mode);
+      if (mode == 'clean') return 'cleaned\n';
+      if (mode == 'fetch') {
+        started?.complete();
+        await hold?.future;
+      }
       installed = afterInstall;
       return 'installed\n';
     }
@@ -104,6 +114,69 @@ class ShellRemote implements AgentRemote {
     if (target.existsSync()) throw StateError('exists');
     File(localPath).copySync(remotePath);
   }
+}
+
+/// What a card of the app is told while an install goes on.
+class RecordingUi implements AgentInstallUi {
+  RecordingUi({this.yes = true});
+
+  final bool yes;
+  @override
+  final AgentCancel cancel = AgentCancel();
+  final steps = <AgentStep>[];
+  final counts = <(int?, int?)>[];
+  final asked = <String>[];
+  final failures = <String>[];
+
+  @override
+  Future<bool> ask({
+    required String hostName,
+    required AgentTarget target,
+    required int? size,
+    bool local = false,
+    String? windowsDir,
+  }) async {
+    asked.add(hostName);
+    return yes;
+  }
+
+  @override
+  void step(AgentStep step, {int? done, int? total}) {
+    steps.add(step);
+    if (step == AgentStep.download) counts.add((done, total));
+  }
+
+  @override
+  void failed(String message) => failures.add(message);
+}
+
+/// A host whose answers wait on [gate] for the install script, as a download
+/// that is still going does; nothing reaches the real host before it opens.
+class GatedRemote implements AgentRemote {
+  GatedRemote(this.inner);
+  final AgentRemote inner;
+  final gate = Completer<void>();
+  bool waiting = false;
+
+  @override
+  Future<String> exec(
+    String command, {
+    String stdin = '',
+    Duration timeout = const Duration(seconds: 150),
+  }) async {
+    if (command == agentInstallScript() && stdin.startsWith('fetch')) {
+      waiting = true;
+      await gate.future;
+    }
+    return inner.exec(command, stdin: stdin, timeout: timeout);
+  }
+
+  @override
+  Future<String> home() => inner.home();
+
+  @override
+  Future<void> upload(String localPath, String remotePath) =>
+      inner.upload(localPath, remotePath);
 }
 
 void main() {
@@ -274,6 +347,7 @@ void main() {
         if (body == null) {
           request.response.statusCode = 404;
         } else {
+          request.response.contentLength = body.length;
           request.response.add(body);
         }
         request.response.close();
@@ -289,7 +363,7 @@ void main() {
       dir.deleteSync(recursive: true);
     });
 
-    AgentInstaller installer(ShellRemote remote) =>
+    AgentInstaller installer(AgentRemote remote) =>
         AgentInstaller(remote: remote, release: release);
 
     String binary() => '$home/.local/share/jeansh/jeansh-agent';
@@ -313,6 +387,152 @@ void main() {
       expect(leftovers(), isEmpty);
       expect(remote.uploads, 0);
       expect(await installer(remote).installedVersion(), '1.2.3');
+    });
+
+    test('an install told to report says each step, in order', () async {
+      final ui = RecordingUi();
+      await installer(ShellRemote(home)).install(target, ui: ui);
+      expect(ui.steps, [
+        AgentStep.download,
+        AgentStep.verify,
+        AgentStep.install,
+      ]);
+    });
+
+    test('over SFTP the app counts the bytes it has downloaded', () async {
+      final bin = Directory('${dir.path}/bin')..createSync();
+      for (final tool in [
+        'sh',
+        'uname',
+        'od',
+        'tr',
+        'cut',
+        'mktemp',
+        'chmod',
+        'mv',
+        'rm',
+        'mkdir',
+        'cat',
+        'rmdir',
+        'sha256sum',
+        'shasum',
+        'echo',
+        'test',
+        'env',
+      ]) {
+        final found = await Process.run('/bin/sh', ['-c', 'command -v $tool']);
+        final path = '${found.stdout}'.trim();
+        if (found.exitCode == 0 && path.startsWith('/')) {
+          Link('${bin.path}/$tool').createSync(path);
+        }
+      }
+      final ui = RecordingUi();
+      await installer(ShellRemote(home, path: bin.path))
+          .install(target, ui: ui);
+      expect(ui.steps.first, AgentStep.download);
+      final last = ui.counts.last;
+      expect(last.$1, _fakeAgent.length, reason: 'all of it came down');
+      expect(last.$2, _fakeAgent.length, reason: 'of the size the host said');
+      expect(ui.steps, contains(AgentStep.verify));
+      expect(ui.steps.last, AgentStep.install);
+    });
+
+    test('told to stop, the install ends with nothing installed', () async {
+      final remote = GatedRemote(ShellRemote(home));
+      final ui = RecordingUi();
+      final run = installer(remote).install(target, ui: ui);
+      final ended = expectLater(run, throwsA(isA<AgentInstallCancelled>()));
+      while (!remote.waiting) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      ui.cancel.cancel();
+      await ended;
+      expect(File(binary()).existsSync(), isFalse);
+    });
+
+    test(
+      'clean takes the temp files off the host and keeps the agent',
+      () async {
+        final remote = ShellRemote(home);
+        await installer(remote).install(target);
+        final folder = '$home/.local/share/jeansh';
+        File('$folder/jeansh-agent.abc123').writeAsStringSync('half');
+        File('$folder/jeansh-agent.XYZ789').writeAsStringSync('half');
+        File('$folder/workspaces-note').writeAsStringSync('mine');
+        await installer(remote).clean();
+        expect(leftovers(), ['workspaces-note']);
+        expect(File(binary()).readAsStringSync(), _fakeAgent);
+      },
+    );
+
+    test('clean ends a download the host is still making, which would '
+        'otherwise finish and install what was stopped', () async {
+      final bin = Directory('${dir.path}/bin')..createSync();
+      for (final tool in [
+        'sh',
+        'uname',
+        'od',
+        'tr',
+        'cut',
+        'mktemp',
+        'chmod',
+        'mv',
+        'rm',
+        'mkdir',
+        'cat',
+        'sleep',
+        'sha256sum',
+        'shasum',
+        'echo',
+      ]) {
+        final found = await Process.run('/bin/sh', ['-c', 'command -v $tool']);
+        final path = '${found.stdout}'.trim();
+        if (found.exitCode == 0 && path.startsWith('/')) {
+          Link('${bin.path}/$tool').createSync(path);
+        }
+      }
+      // A curl that takes its time, and writes the file only at its end.
+      File('${bin.path}/curl')
+        ..writeAsStringSync(
+          '#!/bin/sh\nwhile [ \$# -gt 0 ]; do '
+          '[ "\$1" = -o ] && out=\$2; shift; done\n'
+          'sleep 3\ncat \'${bin.path}/payload\' > "\$out"\n',
+        )
+        ..createSync();
+      File('${bin.path}/payload').writeAsStringSync(_fakeAgent);
+      Process.runSync('chmod', ['755', '${bin.path}/curl']);
+      final remote = ShellRemote(home, path: bin.path);
+      final ui = RecordingUi();
+      final run = installer(remote).install(target, ui: ui);
+      final ended = expectLater(run, throwsA(isA<AgentInstallCancelled>()));
+      final fetching = File('$home/.local/share/jeansh/.fetching');
+      while (!fetching.existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      ui.cancel.cancel();
+      await ended;
+      await installer(remote).clean();
+      expect(fetching.existsSync(), isFalse);
+      await Future<void>.delayed(const Duration(seconds: 4));
+      expect(File(binary()).existsSync(), isFalse);
+      expect(leftovers(), isEmpty);
+    });
+
+    test(
+      'clean says nothing and touches nothing where no folder exists',
+      () async {
+        await installer(ShellRemote(home)).clean();
+        expect(Directory('$home/.local').existsSync(), isFalse);
+      },
+    );
+
+    test('clean will not walk a folder that is a link', () async {
+      final elsewhere = Directory('${dir.path}/elsewhere')..createSync();
+      File('${elsewhere.path}/jeansh-agent.keep').writeAsStringSync('x');
+      Directory('$home/.local/share').createSync(recursive: true);
+      Link('$home/.local/share/jeansh').createSync(elsewhere.path);
+      await installer(ShellRemote(home)).clean();
+      expect(File('${elsewhere.path}/jeansh-agent.keep').existsSync(), isTrue);
     });
 
     test(
@@ -810,6 +1030,121 @@ void main() {
       final again = await run();
       expect(again.status, AgentStatus.installed);
       expect(find.text('INSTALL', findRichText: true), findsNothing);
+    });
+  });
+
+  group('ensureAgent on a card of the app', () {
+    late AgentConsent consent;
+    late LiveSession session;
+    late AgentRelease release;
+    const key = 'me@box.example:22|SHA256:one';
+    const host = HostProfile(
+      id: 'h1',
+      label: 'box',
+      host: 'box.example',
+      username: 'me',
+    );
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      consent = AgentConsent();
+      await consent.load();
+      release = AgentRelease(
+        version: '1.2.3',
+        baseUrl: 'http://127.0.0.1:1/v1.2.3/',
+      );
+      agentPinsFor = (host) async => [
+        (
+          host: host.host,
+          port: host.port,
+          keyType: 'ed25519',
+          fingerprint: 'SHA256:one',
+        ),
+      ];
+      session = SessionManager().create(host);
+    });
+
+    tearDown(() => agentPinsFor = null);
+
+    Future<BuildContext> mount(WidgetTester tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              ctx = c;
+              return const Scaffold(body: SizedBox());
+            },
+          ),
+        ),
+      );
+      return ctx;
+    }
+
+    Future<AgentInstall> run(
+      BuildContext ctx,
+      FakeRemote remote,
+      RecordingUi ui,
+    ) => ensureAgent(
+      session,
+      ctx: ctx,
+      release: release,
+      installer: AgentInstaller(
+        remote: remote,
+        release: release,
+        fetch: (uri, {required maxBytes}) async => Uint8List.fromList(
+          utf8.encode('${'a' * 64}  ${AgentTarget.linuxAmd64.asset}\n'),
+        ),
+        size: (_) async => 3 * 1024 * 1024,
+      ),
+      consent: consent,
+      ui: ui,
+    );
+
+    testWidgets('the card is asked, not a dialog, and told each step', (
+      tester,
+    ) async {
+      final ctx = await mount(tester);
+      final remote = FakeRemote();
+      final ui = RecordingUi();
+      final done = await run(ctx, remote, ui);
+      expect(done.status, AgentStatus.installed, reason: '${done.message}');
+      expect(ui.asked, ['box']);
+      expect(find.byType(Dialog), findsNothing);
+      expect(ui.steps.first, AgentStep.download);
+      expect(ui.steps.last, AgentStep.start);
+      expect(consent.accepted(key), isTrue);
+    });
+
+    testWidgets('a no on the card installs nothing and is asked again next '
+        'time', (tester) async {
+      final ctx = await mount(tester);
+      final remote = FakeRemote();
+      final no = RecordingUi(yes: false);
+      expect((await run(ctx, remote, no)).status, AgentStatus.declined);
+      expect(remote.modes, isEmpty);
+      expect(consent.accepted(key), isFalse);
+      expect(consent.declinedThisRun(key), isFalse);
+      final again = RecordingUi();
+      expect((await run(ctx, remote, again)).status, AgentStatus.installed);
+      expect(again.asked, ['box'], reason: 'asked again, not turned away');
+    });
+
+    testWidgets('stopped while it downloads: the temp files are cleaned off '
+        'and the yes is taken back', (tester) async {
+      final ctx = await mount(tester);
+      final remote = FakeRemote()
+        ..hold = Completer<void>()
+        ..started = Completer<void>();
+      final ui = RecordingUi();
+      final result = run(ctx, remote, ui);
+      await remote.started!.future;
+      expect(consent.accepted(key), isTrue);
+      ui.cancel.cancel();
+      expect((await result).status, AgentStatus.declined);
+      expect(remote.modes, ['fetch', 'clean']);
+      expect(consent.accepted(key), isFalse);
+      expect(consent.installedVersion('h1'), isNull);
     });
   });
 

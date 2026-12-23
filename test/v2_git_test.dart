@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -461,6 +462,9 @@ Future<_Rig> _open(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  // A host that has had jeansh-agent put on it, as one in use.
+  await agentConsent.load();
+  await agentConsent.record('mine', '1.2.3');
   profileStore.reset();
   await profileStore.load();
   addTearDown(profileStore.reset);
@@ -2350,11 +2354,15 @@ void main() {
     final title = find.text('No workspace yet');
     final detail = find.text('Create a workspace on my box.');
 
-    /// The button asks for the new workspace, in today's dialog.
+    /// The button asks for the workspace's name, in the setup card.
     Future<void> asks(WidgetTester tester) async {
       await _tap(tester, _button('Create a workspace'));
-      expect(find.text('NEW WORKSPACE'), findsOneWidget);
-      await _tap(tester, _dialogButton('Cancel'));
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Cancel'),
+      );
+      expect(find.text('Name your workspace'), findsNothing);
     }
 
     testWidgets('the sidebar says so in Home, Files and Git, its switcher '

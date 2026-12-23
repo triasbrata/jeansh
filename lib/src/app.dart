@@ -528,7 +528,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     connect: homeConnect(
       () => _window.sessions,
       _secrets,
-      transport: widget.transport,
+      transportFor: _agentTransport,
+    ),
+    connectUi: homeConnectUi(
+      () => _window.sessions,
+      _secrets,
+      transportFor: _agentTransport,
     ),
   );
 
