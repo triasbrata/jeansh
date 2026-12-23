@@ -9,6 +9,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/notifications/notify_key.dart';
 import 'package:sshbox/src/system_fonts.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/settings_index.dart' show settingsIndex;
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -189,6 +190,23 @@ void main() {
     expect(clipboardWrite.value, ClipboardWrite.always);
     clipboardWrite.value = ClipboardWrite.ask;
   });
+
+  testWidgets('Copy on select says it is for terminals and agent '
+      'conversations', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 3000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
+    expect(
+      find.textContaining('in a terminal or an agent conversation'),
+      findsOneWidget,
+    );
+    expect(
+      settingsIndex.firstWhere((e) => e.id == 'terminal.copy_select').help,
+      contains('a terminal or an agent conversation'),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('lists every font in its own face, and saves the one picked', (
     tester,
