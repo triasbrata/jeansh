@@ -186,22 +186,28 @@ func expandHome(p string) string {
 }
 
 type meta struct {
-	Ws            string `json:"ws"`
-	Tab           string `json:"tab"`
-	SessionID     string `json:"session_id"`
-	Cwd           string `json:"cwd"`
-	Name          string `json:"name,omitempty"`
-	Model         string `json:"model,omitempty"`
-	PermMode      string `json:"permission_mode,omitempty"`
-	Effort        string `json:"effort,omitempty"`
-	Started       string `json:"started"`
+	Ws        string `json:"ws"`
+	Tab       string `json:"tab"`
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	Name      string `json:"name,omitempty"`
+	Model     string `json:"model,omitempty"`
+	PermMode  string `json:"permission_mode,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Started   string `json:"started"`
+	// The jeansh-agent the relay runs; none from a relay older than reloads.
+	HelperVersion string `json:"helper_version,omitempty"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
 	ClaudePath    string `json:"claude_path,omitempty"`
 	ClaudeSource  string `json:"claude_source,omitempty"`
-	Pid           int    `json:"pid,omitempty"`
-	ClaudePid     int    `json:"claude_pid,omitempty"`
-	State         string `json:"state,omitempty"` // running | sleeping | waking | exited
-	Idle          string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
+	// Commands running under a supervisor.
+	Jobs int `json:"jobs,omitempty"`
+	// The installed claude, when it is no longer the running one.
+	ClaudeInstalled string `json:"claude_installed,omitempty"`
+	Pid             int    `json:"pid,omitempty"`
+	ClaudePid       int    `json:"claude_pid,omitempty"`
+	State           string `json:"state,omitempty"` // running | sleeping | waking | exited
+	Idle            string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
 	// This agent's own "sleep when idle for": "" follows the host's, "0s" is never.
 	IdleOverride string `json:"idle_override,omitempty"`
 	// What keeps it awake and when it sleeps, kept current by the relay for `list`.

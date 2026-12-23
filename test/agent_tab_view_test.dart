@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -23,7 +24,9 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/composer_row.dart';
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
+import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
@@ -1804,6 +1807,99 @@ void main() {
     });
   });
 
+  group('the composer in a narrow window', () {
+    Finder key(String k) => find.byKey(ValueKey(k));
+
+    Future<AgentChat> open(
+      WidgetTester tester,
+      double width, {
+      bool mode = true,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': 'claude-opus-5-5',
+        if (mode) 'permissionMode': 'auto',
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'model': 'claude-opus-5-5',
+          'content': [
+            {'type': 'text', 'text': 'done'},
+          ],
+          'usage': {'input_tokens': 72000, 'output_tokens': 10},
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byType(TuiInput),
+        'why does the export of a long video stop halfway through ' * 2,
+      );
+      await tester.pump();
+      return chat;
+    }
+
+    for (final (width, oneLine) in const [
+      (1400.0, true),
+      (900.0, true),
+      (650.0, false),
+      (420.0, false),
+      (320.0, false),
+    ]) {
+      testWidgets('at $width px the field has room and the chips sit '
+          '${oneLine ? 'beside' : 'under'} it', (tester) async {
+        final chat = await open(tester, width);
+        final field = tester.getRect(find.byType(TuiInput));
+        final mode = tester.getRect(key('mode-chip'));
+        final info = tester.getRect(key('info-chip'));
+        final send = tester.getRect(find.widgetWithText(TuiButton, 'SEND'));
+        final plus = tester.getRect(key('attach-button'));
+        final row = width - 32;
+        expect(field.width, greaterThanOrEqualTo(math.min(280, row * 0.6)));
+        expect(send.right, width - 16);
+        if (oneLine) {
+          expect(mode.left, greaterThan(field.right));
+          expect(info.left, greaterThan(mode.right));
+          expect(send.left, greaterThan(info.right));
+          expect(mode.center.dy, moreOrLessEquals(field.center.dy));
+        } else {
+          expect(field.right, width - 16);
+          expect(mode.top, greaterThanOrEqualTo(field.bottom));
+          expect(mode.left, plus.left);
+          expect(info.left, greaterThan(mode.right));
+          expect(send.left, greaterThanOrEqualTo(info.right));
+          expect(send.center.dy, moreOrLessEquals(info.center.dy));
+        }
+        // What the row would be is what it is.
+        final box = tester.renderObject<RenderBox>(find.byType(ComposerRow));
+        expect(box.getDryLayout(box.constraints), box.size);
+        // A chip is still pressed where it now is.
+        await tester.tap(key('mode-chip'));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(key('choice-plan'), findsOneWidget);
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
+    testWidgets('an agent that has said no mode has its model under the field '
+        'all the same', (tester) async {
+      final chat = await open(tester, 650, mode: false);
+      expect(key('mode-chip'), findsNothing);
+      final field = tester.getRect(find.byType(TuiInput));
+      expect(field.right, 634);
+      expect(tester.getRect(key('info-chip')).top, greaterThan(field.bottom));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('typing goes into the composer', () {
     String text(WidgetTester tester) => tester
         .widget<EditableText>(find.byType(EditableText).first)
@@ -3058,6 +3154,423 @@ void main() {
       expect(find.byType(MermaidBlock), findsOneWidget);
       await end(tester, chat);
     });
+  });
+
+  group('selecting what was said', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final copied = <String>[];
+    setUp(() {
+      copied.clear();
+      copyOnSelect.value = true;
+    });
+
+    Map<String, dynamic> said(String text) => {
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
+    };
+
+    /// A conversation: what was sent, when [prompt] is given, then [answers].
+    Future<(AgentChat, _Wire)> show(
+      WidgetTester tester, {
+      String? prompt = 'Compare the two limiters',
+      List<String> answers = const [],
+    }) async {
+      _big(tester);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(
+        RepaintBoundary(key: const ValueKey('shot'), child: _view(chat)),
+      );
+      if (prompt != null) {
+        wire.relay('user', {
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'message': {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': prompt},
+              ],
+            },
+          },
+        });
+      }
+      for (final answer in answers) {
+        wire.ev(said(answer));
+      }
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return (chat, wire);
+    }
+
+    Future<void> end(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    RenderParagraph paragraph(WidgetTester tester, String words) =>
+        tester.renderObject<RenderParagraph>(
+          find.textContaining(words, findRichText: true).first,
+        );
+
+    Rect box(RenderParagraph para, int from, int to) => para
+        .getBoxesForSelection(TextSelection(baseOffset: from, extentOffset: to))
+        .first
+        .toRect()
+        .shift(para.localToGlobal(Offset.zero));
+
+    /// Where a drag starts and ends to cover [words].
+    (Offset, Offset) ends(WidgetTester tester, String words) {
+      final para = paragraph(tester, words);
+      final from = para.text.toPlainText().indexOf(words);
+      return (
+        box(para, from, from + 1).centerLeft + const Offset(1, 0),
+        box(para, from + words.length - 1, from + words.length).centerRight -
+            const Offset(1, 0),
+      );
+    }
+
+    Future<void> drag(WidgetTester tester, Offset from, Offset to) async {
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.moveTo(Offset.lerp(from, to, 0.5)!);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.moveTo(to);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.up();
+      await tester.pump();
+      // Gone, or a "Copied" toast that appears under it would wait for it.
+      await g.removePointer();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    /// Until the "Copied" toast, which lies over the top of the view, is gone.
+    Future<void> toastGone(WidgetTester tester) async {
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Copied'), findsNothing);
+    }
+
+    Future<Color> pixel(WidgetTester tester, Offset at) async {
+      final shot = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('shot')),
+      );
+      return (await tester.runAsync(() async {
+        final image = await shot.toImage();
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final i = (at.dy.floor() * image.width + at.dx.floor()) * 4;
+        image.dispose();
+        return Color.fromARGB(
+          255,
+          data.getUint8(i),
+          data.getUint8(i + 1),
+          data.getUint8(i + 2),
+        );
+      }))!;
+    }
+
+    // The test font draws every letter as a solid box, so it is the space
+    // between two words that shows what is behind them.
+    for (final (where, prompt, answer, words) in [
+      ('a sent prompt', 'Compare the two limiters', null, 'Compare the'),
+      ('inline code', null, 'Run `git status` now.', 'git status'),
+      ('a code block', null, '```sh\necho one\n```\n', 'echo one'),
+      (
+        'code in a table cell',
+        null,
+        '| A | B |\n|---|---|\n| `left side` | x |\n',
+        'left side',
+      ),
+      ('code in a sent prompt', 'Run `git log` please', null, 'git log'),
+    ]) {
+      testWidgets('the highlight shows in $where', (tester) async {
+        // No "Copied" toast over what is being looked at.
+        copyOnSelect.value = false;
+        addTearDown(() => copyOnSelect.value = true);
+        final (chat, _) = await show(
+          tester,
+          prompt: prompt,
+          answers: [?answer],
+        );
+        final para = paragraph(tester, words);
+        final space =
+            para.text.toPlainText().indexOf(words) + words.indexOf(' ');
+        final at = box(para, space, space + 1).center;
+        final before = await pixel(tester, at);
+        final (from, to) = ends(tester, words);
+        await drag(tester, from, to);
+        final after = await pixel(tester, at);
+        final moved = [
+          (after.r - before.r).abs(),
+          (after.g - before.g).abs(),
+          (after.b - before.b).abs(),
+        ].reduce((a, b) => a > b ? a : b);
+        expect(moved * 255, greaterThan(12), reason: '$before → $after');
+        await end(tester, chat);
+      }, variant: mac);
+    }
+
+    testWidgets('a drag over part of a sent prompt copies it as the button '
+        'comes up, and says so', (tester) async {
+      final (chat, _) = await show(tester);
+      final (from, to) = ends(tester, 'the two');
+      await drag(tester, from, to);
+      expect(copied, ['the two']);
+      expect(find.text('Copied'), findsOneWidget);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a drag from the bubble\'s own edge selects its words', (
+      tester,
+    ) async {
+      final (chat, _) = await show(tester);
+      final (from, _) = ends(tester, 'Compare');
+      final (_, to) = ends(tester, 'the');
+      await drag(tester, from - const Offset(7, 0), to);
+      expect(copied, ['Compare the']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a table is copied as rows of tab-separated cells', (
+      tester,
+    ) async {
+      final (chat, _) = await show(
+        tester,
+        answers: [
+          'Before.\n\n| File | Change |\n|---|---|\n| a.rs | plus |\n'
+              '| `b.rs` | minus |\n',
+        ],
+      );
+      final (from, _) = ends(tester, 'File');
+      final (_, to) = ends(tester, 'minus');
+      await drag(tester, from, to);
+      expect(copied, ['File\tChange\na.rs\tplus\nb.rs\tminus']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a double click copies the word; a click elsewhere copies '
+        'nothing', (tester) async {
+      final (chat, _) = await show(tester);
+      final (from, to) = ends(tester, 'limiters');
+      final at = Offset.lerp(from, to, 0.5)!;
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(copied, ['limiters']);
+      copied.clear();
+      await toastGone(tester);
+      await tester.tapAt(
+        ends(tester, 'Compare').$1,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(copied, isEmpty);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a drag beside the messages does not copy the older selection '
+        'again', (tester) async {
+      final (chat, _) = await show(tester);
+      final (from, to) = ends(tester, 'the two');
+      await drag(tester, from, to);
+      expect(copied, ['the two']);
+      copied.clear();
+      await toastGone(tester);
+      await drag(tester, const Offset(10, 500), const Offset(200, 560));
+      expect(copied, isEmpty);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('Copy code after a selection leaves the code on the '
+        'clipboard', (tester) async {
+      final (chat, _) = await show(
+        tester,
+        prompt: null,
+        answers: ['Some words first.\n\n```sh\necho one\n```\n'],
+      );
+      final (from, to) = ends(tester, 'words first');
+      await drag(tester, from, to);
+      copied.clear();
+      await toastGone(tester);
+      await tester.tap(
+        find.byTooltip('Copy code'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(copied, ['echo one']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a Shift+click copies from the last click to it', (
+      tester,
+    ) async {
+      final (chat, _) = await show(tester);
+      final (from, _) = ends(tester, 'Compare');
+      final (_, to) = ends(tester, 'two');
+      await tester.tapAt(from, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(copied, isEmpty);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tapAt(to, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(copied, ['Compare the two']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a tablet\'s mouse copies nothing by itself', (tester) async {
+      final (chat, _) = await show(tester);
+      final (from, to) = ends(tester, 'the two');
+      await drag(tester, from, to);
+      expect(copied, isEmpty);
+      await end(tester, chat);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a code block has one fill behind it', (tester) async {
+      final (chat, _) = await show(
+        tester,
+        prompt: null,
+        answers: ['```sh\necho one\n```\n'],
+      );
+      final para = paragraph(tester, 'echo one');
+      final space = box(para, 4, 5).center;
+      // Its own padding, left of the code.
+      final beside = space.translate(
+        para.localToGlobal(Offset.zero).dx - space.dx - 4,
+        0,
+      );
+      expect(await pixel(tester, space), await pixel(tester, beside));
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('with Copy on select off a drag copies nothing, and the chord '
+        'still does', (tester) async {
+      addTearDown(() => copyOnSelect.value = true);
+      final (chat, _) = await show(tester);
+      final (a, b) = ends(tester, 'Compare');
+      await drag(tester, a, b);
+      expect(copied, ['Compare']);
+      copied.clear();
+      copyOnSelect.value = false;
+      await toastGone(tester);
+      final (from, to) = ends(tester, 'the two');
+      await drag(tester, from, to);
+      expect(copied, isEmpty);
+      expect(find.text('Copied'), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(copied, ['the two']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('what a tool was given is copied on select too', (
+      tester,
+    ) async {
+      final (chat, wire) = await show(tester, prompt: null);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 't1',
+              'name': 'Bash',
+              'input': {'command': 'echo selected'},
+            },
+          ],
+        },
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.textContaining('echo selected').first);
+      await tester.pump(const Duration(seconds: 1));
+      final field = tester.state<EditableTextState>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is EditableText && w.controller.text.contains('echo selected'),
+        ),
+      );
+      final area = field.renderEditable;
+      final line = area.localToGlobal(Offset.zero) & area.size;
+      await drag(
+        tester,
+        line.centerLeft + const Offset(1, 0),
+        line.centerRight - const Offset(1, 0),
+      );
+      expect(copied, ['echo selected']);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a drag while the answer is still arriving keeps its place', (
+      tester,
+    ) async {
+      final (chat, wire) = await show(
+        tester,
+        prompt: null,
+        answers: [
+          for (var i = 0; i < 40; i++) 'line number $i',
+          'the last words said',
+        ],
+      );
+      final (from, to) = ends(tester, 'last words');
+      final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      wire.ev(said('more\n\nand more\n\nand more still'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await g.moveTo(to);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.up();
+      await tester.pump();
+      expect(copied, ['last words']);
+      // The button up, it follows the end again.
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('and more still'), findsOneWidget);
+      await end(tester, chat);
+    }, variant: mac);
+
+    testWidgets('a drag runs from an answer into a diagram\'s source', (
+      tester,
+    ) async {
+      final (chat, _) = await show(
+        tester,
+        prompt: null,
+        answers: ['See this.\n\n```mermaid\ngraph TD\n  A-->B\n```\n'],
+      );
+      await tester.tap(find.byKey(const ValueKey('mermaid-source')));
+      await tester.pump(const Duration(milliseconds: 100));
+      final (from, _) = ends(tester, 'See this');
+      final (_, to) = ends(tester, 'graph TD');
+      await drag(tester, from, to);
+      expect(copied, ['See this.\ngraph TD']);
+      await end(tester, chat);
+    }, variant: mac);
   });
 }
 

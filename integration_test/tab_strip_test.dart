@@ -549,6 +549,14 @@ Future<void> _choose(WidgetTester tester, String position) async {
 Rect _handle(WidgetTester tester) =>
     tester.getRect(find.byKey(const ValueKey('tab-strip-handle')));
 
+/// Where the strip's own column starts: the window's edge on v1, the
+/// sidebar's right edge in v2, where the side list sits beside it.
+double _edge(WidgetTester tester) =>
+    tester.getTopLeft(find.byType(TabStrip).first).dx;
+
+/// How wide the side list is, from its own left edge to its divider.
+double _listWidth(WidgetTester tester) => _handle(tester).right - _edge(tester);
+
 /// s1: Left, the list at the edge, the width by its divider, a reorder in it.
 Future<void> _s1(WidgetTester tester) async {
   await _threeShells(tester);
@@ -561,12 +569,12 @@ Future<void> _s1(WidgetTester tester) async {
   );
   var chips = _chips(tester);
   expect(
-    chips.first.left,
+    chips.first.left - _edge(tester),
     lessThan(2),
     reason: 'the list is not at the left edge',
   );
   expect(
-    (_handle(tester).right - 200).abs(),
+    (_listWidth(tester) - 200).abs(),
     lessThan(4),
     reason: 'the list is not 200 wide: ${_handle(tester)}',
   );
@@ -588,13 +596,13 @@ Future<void> _s1(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 2));
   // Whether the real mouse did it: the rest runs either way, from a gesture
   // of the test's own where it did not, and the phase says so at its end.
-  final realDragWorked = (_handle(tester).right - 320).abs() < 6;
+  final realDragWorked = (_listWidth(tester) - 320).abs() < 6;
   // What the app kept of it, and what is drawn.
   final kept = (jsonDecode(await _savedTabs()) as Map)['sideWidth'];
   _trace(
     's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
   );
-  if ((_handle(tester).right - 320).abs() >= 6) {
+  if ((_listWidth(tester) - 320).abs() >= 6) {
     // The same real drag from other places on the handle.
     for (final from in [
       Offset(_handle(tester).left + 1, 130),
@@ -603,10 +611,10 @@ Future<void> _s1(WidgetTester tester) async {
       await _drag(tester, from, from + const Offset(120, 0));
       await tester.pump(const Duration(seconds: 1));
       _trace('s1: a real drag from $from gives ${_handle(tester).right}');
-      if ((_handle(tester).right - 320).abs() < 6) break;
+      if ((_listWidth(tester) - 320).abs() < 6) break;
     }
   }
-  if ((_handle(tester).right - 320).abs() >= 6) {
+  if ((_listWidth(tester) - 320).abs() >= 6) {
     // A mouse drag the test makes itself, in Flutter's own events: whether
     // the handle takes a mouse at all.
     final mouse = await tester.startGesture(
@@ -623,7 +631,7 @@ Future<void> _s1(WidgetTester tester) async {
       's1: a mouse drag of 120 px made by the test gives ${_handle(tester).right}',
     );
   }
-  if ((_handle(tester).right - 320).abs() >= 6) {
+  if ((_listWidth(tester) - 320).abs() >= 6) {
     // Said before failing: whether the app answers a drag of its handle at
     // all, from a gesture the test makes itself.
     await tester.drag(
@@ -637,12 +645,12 @@ Future<void> _s1(WidgetTester tester) async {
   }
   await _until(
     tester,
-    () => (_handle(tester).right - 320).abs() < 6,
+    () => (_listWidth(tester) - 320).abs() < 6,
     'the list to widen to 320',
   );
   _trace('s1: the divider drag set the width to ${_handle(tester).right}');
   await tester.pump(const Duration(seconds: 1));
-  _note('width').writeAsStringSync('${_handle(tester).right}');
+  _note('width').writeAsStringSync('${_listWidth(tester)}');
 
   // Reorder in the list: the first tab dragged down past the third.
   expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3']);
@@ -677,11 +685,11 @@ Future<void> _s2(WidgetTester tester) async {
   );
   final width = double.parse(_note('width').readAsStringSync());
   expect(
-    (_handle(tester).right - width).abs(),
+    (_listWidth(tester) - width).abs(),
     lessThan(4),
     reason: 'the width was not kept: ${_handle(tester)} was $width',
   );
-  expect(_chips(tester).first.left, lessThan(2));
+  expect(_chips(tester).first.left - _edge(tester), lessThan(2));
   _trace('s2: restarted, Left and ${_handle(tester).right} wide kept');
 }
 

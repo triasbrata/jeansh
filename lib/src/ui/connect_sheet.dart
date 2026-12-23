@@ -7,6 +7,7 @@ import '../data/secret_store.dart';
 import '../models/host_profile.dart';
 import '../net/wol.dart';
 import '../session/auth_prompt.dart';
+import '../session/local_transport.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../platform.dart';
@@ -497,7 +498,9 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       child: TuiSheet(
         title: 'Connect',
         message: host.displayName,
-        detail: '${host.username}@${host.host}:${host.port}',
+        detail: isLocalHostId(host.id)
+            ? localShellDetail(host)
+            : '${host.username}@${host.host}:${host.port}',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

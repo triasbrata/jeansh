@@ -292,6 +292,96 @@ void main() {
       await _end(tester);
     });
 
+    Future<void> pickNever(WidgetTester tester) async {
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep when idle…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NEVER').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+    }
+
+    List<String> stopsAndStarts(_Harness h) => [
+      for (final c in h.host.commands)
+        if (c.contains("--tab 'media-tests'"))
+          if (c.contains(' stop --ws'))
+            'stop'
+          else if (c.contains(' start --ws'))
+            'start',
+    ];
+
+    testWidgets('an agent whose helper is too old says Update needed, and '
+        'Reload agent stops it, starts it and applies the setting', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.oldRelays.add('blur/media-tests');
+      h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1, 'jobs': 1};
+      await _pump(tester, h);
+      expect(find.text('Update needed'), findsWidgets);
+      final before = stopsAndStarts(h).length;
+      await pickNever(tester);
+      expect(
+        find.text(
+          'Update needed: this agent runs an older helper. Reload agent.',
+        ),
+        findsOneWidget,
+      );
+      // What the reload stops is listed before anything is stopped.
+      expect(find.text('What will stop:'), findsOneWidget);
+      expect(find.text('• 1 running job'), findsOneWidget);
+      expect(find.text('• 2 background tasks'), findsOneWidget);
+      expect(find.text('• 1 scheduled job'), findsOneWidget);
+      expect(stopsAndStarts(h), hasLength(before));
+      expect(h.host.idleSet, isEmpty);
+
+      h.host.holds.clear();
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
+      expect(h.host.idleSet, {'blur/media-tests': 'never'});
+      expect(find.text('Update needed'), findsNothing);
+      expect(find.text('Never sleeps'), findsWidgets);
+      await _end(tester);
+    });
+
+    testWidgets('Cancel on Update needed stops nothing, and the menu offers '
+        'the reload only for such an agent', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      await _pump(tester, h);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sleep when idle…'), findsOneWidget);
+      expect(find.text('Reload agent…'), findsNothing);
+      await _end(tester);
+
+      final old = _Harness();
+      old.host.states['blur/media-tests'] = 'running';
+      old.host.oldRelays.add('blur/media-tests');
+      await _pump(tester, old);
+      await tester.longPress(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reload agent…'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Nothing listed. An older helper may not report everything.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('CANCEL'));
+      await tester.pumpAndSettle();
+      expect(old.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      expect(old.host.oldRelays, {'blur/media-tests'});
+      await _end(tester);
+    });
+
     testWidgets('a host with no idle time is given this device\'s; one that '
         'has one keeps it', (tester) async {
       await agentDefaults.setIdle('30m');

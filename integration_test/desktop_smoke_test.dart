@@ -85,7 +85,7 @@ import 'package:sshbox/src/agent/agent_ensure.dart'
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
-import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -123,6 +123,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         tmuxSessionLimit,
         maxFontSize,
         terminalFonts,
+        copyOnSelect,
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
@@ -1079,6 +1080,15 @@ Finder get _signInCancel => find.descendant(
   matching: _label('Cancel'),
 );
 
+/// The chat tab's chip on the strip, "host · Claude". v2's sidebar lists the
+/// tab again under "Open tabs", and its row says the same.
+Finder get _chatChip => find
+    .descendant(
+      of: find.byType(TabStrip),
+      matching: find.textContaining('Claude'),
+    )
+    .first;
+
 Finder get _signInField => find.descendant(
   of: find.byType(AuthPromptForm),
   matching: find.byType(TextField),
@@ -1088,7 +1098,15 @@ bool get _signInHasTerminal => find.byType(TerminalView).evaluate().isNotEmpty;
 
 /// Opens the Git panel from a Local shell and picks [repo] in it.
 Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
-  await tester.tap(find.byTooltip('Git'));
+  // The key bar's own Git button: v2's sidebar has one of that name too, in
+  // its mode bar. A Local shell has no host in the sidebar, so the key bar's
+  // opens the Git panel as a tab, as it did.
+  await tester.tap(
+    find.descendant(
+      of: find.byType(TerminalKeyBar),
+      matching: find.byTooltip('Git'),
+    ),
+  );
   await _pickRepo(tester, repo);
 }
 
@@ -3317,11 +3335,16 @@ touch '${done.path}'
       // File tabs on the strip (a hidden page is not built, so the pages
       // themselves cannot be counted): their chips read "host · file".
       int tabs() => find
-          .byWidgetPredicate(
-            (w) =>
-                w is Tooltip &&
-                (w.message ?? '').startsWith('Close ') &&
-                (w.message ?? '').contains(' · '),
+          .descendant(
+            // The strip's chips alone: v2's sidebar lists a file tab again
+            // under "Open tabs", with a ✕ of its own.
+            of: find.byType(TabStrip),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Tooltip &&
+                  (w.message ?? '').startsWith('Close ') &&
+                  (w.message ?? '').contains(' · '),
+            ),
           )
           .evaluate()
           .length;
@@ -3619,11 +3642,16 @@ touch '${done.path}'
         }
 
         int tabs() => find
-            .byWidgetPredicate(
-              (w) =>
-                  w is Tooltip &&
-                  (w.message ?? '').startsWith('Close ') &&
-                  (w.message ?? '').contains(' · '),
+            .descendant(
+              // The strip's chips alone: v2's sidebar lists a file tab again
+              // under "Open tabs", with a ✕ of its own.
+              of: find.byType(TabStrip),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Tooltip &&
+                    (w.message ?? '').startsWith('Close ') &&
+                    (w.message ?? '').contains(' · '),
+              ),
             )
             .evaluate()
             .length;
@@ -6297,6 +6325,150 @@ touch '${done.path}'
     },
   );
 
+  // Selecting in a conversation, with the real X pointer: part of a sent
+  // prompt and part of a table in the answer (the fake claude echoes the
+  // message, table and all) are on the X clipboard as the button comes up,
+  // the table as tab-separated rows; with Copy on select off a drag leaves
+  // the clipboard alone and Ctrl+C copies what it selected.
+  _test(
+    'agent mode: a drag over a sent prompt and over a table copies them, and '
+    'with Copy on select off only Ctrl+C does',
+    skip: adeSkip,
+    (tester) async {
+      addTearDown(() => copyOnSelect.value = true);
+      copyOnSelect.value = true;
+      await adeStart(tester);
+      await adeSend(
+        tester,
+        'compare these limiters\n\n| File | Change |\n|---|---|\n'
+        '| a.rs | plus |\n| b.rs | minus |',
+      );
+      await _until(
+        tester,
+        () => _textHas('minus').evaluate().length >= 2,
+        'the message and the echoed table',
+        timeout: const Duration(seconds: 40),
+      );
+      // The real window's own size from here, as tall as the screen so the
+      // prompt stays in view: the pointer is a real one.
+      final appWindow = await _window();
+      final was = await _windowRect();
+      addTearDown(
+        () => _xdo([
+          'windowsize',
+          '--sync',
+          appWindow,
+          '${was.width.round()}',
+          '${was.height.round()}',
+        ]),
+      );
+      await _xdo(['windowsize', '--sync', appWindow, '1280', '900']);
+      tester.view.reset();
+      await tester.pump(const Duration(milliseconds: 800));
+
+      /// The box of [words] in the paragraph [found] picks of those holding
+      /// them.
+      (Offset, Offset) ends(String words, Finder Function(Finder) found) {
+        final para = tester.renderObject<RenderParagraph>(
+          found(
+            find.byWidgetPredicate(
+              (w) => w is RichText && w.text.toPlainText().contains(words),
+            ),
+          ),
+        );
+        final at = para.text.toPlainText().indexOf(words);
+        final boxes = para.getBoxesForSelection(
+          TextSelection(baseOffset: at, extentOffset: at + words.length),
+        );
+        final origin = para.localToGlobal(Offset.zero);
+        return (
+          boxes.first.toRect().shift(origin).centerLeft + const Offset(1, 0),
+          boxes.last.toRect().shift(origin).centerRight - const Offset(1, 0),
+        );
+      }
+
+      Future<void> drag(Offset from, Offset to) async {
+        final window = await _windowRect();
+        final ratio = tester.view.devicePixelRatio;
+        final frame = (window.width - tester.view.physicalSize.width) / 2;
+        List<String> moveTo(Offset at) => [
+          'mousemove',
+          '${(window.left + frame + at.dx * ratio).round()}',
+          '${(window.top + frame + at.dy * ratio).round()}',
+        ];
+        await _xdo(['windowfocus', '--sync', await _window()]);
+        await _realPointer(() async {
+          await _xdo(moveTo(from));
+          await tester.pump(const Duration(milliseconds: 300));
+          await _xdo(['mousedown', '1']);
+          await tester.pump(const Duration(milliseconds: 200));
+          for (var i = 1; i <= 6; i++) {
+            await _xdo(moveTo(Offset.lerp(from, to, i / 6)!));
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          await _xdo(['mouseup', '1']);
+          await tester.pump(const Duration(milliseconds: 400));
+          // Away from where the "Copied" toast comes, or it waits for the
+          // pointer.
+          await _xdo(moveTo(const Offset(5, 500)));
+          await tester.pump(const Duration(milliseconds: 200));
+        });
+        await _until(
+          tester,
+          () => find.text('Copied').evaluate().isEmpty,
+          'the toast to go',
+        );
+      }
+
+      Future<String> clipboard() async =>
+          '${(await Process.run('xclip', ['-selection', 'clipboard', '-o'])).stdout}';
+      Future<void> put(String text) async {
+        final done = await Process.run('sh', [
+          '-c',
+          r'printf %s "$1" | xclip -selection clipboard -i >/dev/null 2>&1',
+          'sh',
+          text,
+        ]);
+        expect(done.exitCode, 0);
+      }
+
+      Future<void> clipboardIs(String want, String step) async {
+        var got = '';
+        for (var i = 0; i < 40; i++) {
+          got = await clipboard();
+          if (got == want) return;
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        fail('$step: the clipboard holds "$got", not "$want"');
+      }
+
+      // The message is above the answer that echoes it.
+      (Offset, Offset) prompt() => ends('these limiters', (f) => f.first);
+      await put('untouched');
+      var (from, to) = prompt();
+      await drag(from, to);
+      await clipboardIs('these limiters', 'part of the sent prompt');
+
+      (from, _) = ends('a.rs', (f) => f.last);
+      (_, to) = ends('minus', (f) => f.last);
+      await drag(from, to);
+      await clipboardIs('a.rs\tplus\nb.rs\tminus', 'part of the table');
+
+      copyOnSelect.value = false;
+      await put('untouched');
+      (from, to) = prompt();
+      await drag(from, to);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await clipboard(), 'untouched', reason: 'Copy on select is off');
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      await _realPointer(() async {
+        await _xdo(['key', 'ctrl+c']);
+        await tester.pump(const Duration(milliseconds: 500));
+      });
+      await clipboardIs('these limiters', 'Ctrl+C on the selection');
+    },
+  );
+
   // The agent's own init event lists its slash commands, and "/" in the box
   // shows them (the fake claude lists compact, clear, login, model and two
   // skills): the dialogs and /login are not offered.
@@ -7215,6 +7387,166 @@ touch '${done.path}'
     },
   );
 
+  // The v2 sidebar's Git mode on a project of the job's host: the branch
+  // switch asks first and refuses in the repository's words, and a change
+  // opens its diff split on a wide page. Behind the agent window, which is
+  // what the helpers above drive: the app is started again to be at Hosts,
+  // with its sidebar.
+  _test(
+    'agent mode: the sidebar Git switches branch after a question, refuses '
+    'with changes, and a change opens its diff split',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'cd $adeAlpha && git init -q -b main && '
+            "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
+            'git add base.txt && '
+            'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init && '
+            'git branch e2e-other',
+      );
+      await adeSh(
+        "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('git-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      await tester.tap(find.byTooltip('Git'));
+      var connecting = false;
+      await _until(
+        tester,
+        () {
+          // The sidebar's own connection, which is not up after a start: its
+          // empty state offers to create a workspace, which connects first
+          // and creates none where the host has one; a host key to trust
+          // the first time; then the card that connects it when it is down.
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final create = inBody(_label('Create a workspace'));
+          if (!connecting && create.evaluate().isNotEmpty) {
+            connecting = true;
+            tester.tap(create.first);
+            return false;
+          }
+          final retry = inBody(_label('Retry'));
+          if (retry.evaluate().isNotEmpty) {
+            tester.tap(retry.first);
+            return false;
+          }
+          return find.bySemanticsLabel('Branch main').evaluate().isNotEmpty;
+        },
+        'the sidebar Git on the host, its branch main',
+        timeout: const Duration(seconds: 70),
+      );
+
+      // The changed file opens its diff, the old line level with the new on
+      // the left: the page beside the sidebar is past 900 dp.
+      await _until(
+        tester,
+        () => inBody(find.text('base.txt')).evaluate().isNotEmpty,
+        'base.txt under Changes',
+      );
+      await tester.tap(inBody(find.text('base.txt')).first);
+      final before = find.textContaining('before-e2e', findRichText: true);
+      final after = find.textContaining('after-e2e', findRichText: true);
+      await _until(
+        tester,
+        () => before.evaluate().isNotEmpty && after.evaluate().isNotEmpty,
+        'the diff in a tab',
+      );
+      expect(
+        tester.getSize(find.byType(GitDiffPage)).width,
+        greaterThanOrEqualTo(900),
+        reason: 'the page beside the sidebar is not a wide one',
+      );
+      expect(
+        find.byTooltip('Unified view'),
+        findsOneWidget,
+        reason: 'a wide page did not open split',
+      );
+      expect(
+        tester.getCenter(before.first).dy,
+        closeTo(tester.getCenter(after.first).dy, 1),
+        reason: 'the changed line is not level with what replaced it',
+      );
+      expect(
+        tester.getCenter(before.first).dx,
+        lessThan(tester.getCenter(after.first).dx),
+        reason: 'the old line is not on the left',
+      );
+
+      Future<void> pickOther() async {
+        await tester.tap(find.bySemanticsLabel('Branch main'));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.text('e2e-other'));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      Finder dialog(String button) => find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.bySemanticsLabel(button),
+      );
+      Future<String> branchNow() async =>
+          (await adeSh('cd $adeAlpha && git branch --show-current')).trim();
+
+      // Asked first, naming both; Cancel leaves the checkout alone.
+      await pickOther();
+      await _until(
+        tester,
+        () => find.text('Switch from main to e2e-other?').evaluate().isNotEmpty,
+        'the question naming both branches',
+      );
+      await tester.tap(dialog('Cancel'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Switch from main to e2e-other?'), findsNothing);
+      expect(await branchNow(), 'main');
+      expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
+
+      // Confirmed with a change in the tree, the repository refuses.
+      await pickOther();
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question again',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => inBody(
+          find.textContaining('Cannot switch: 1 uncommitted change'),
+        ).evaluate().isNotEmpty,
+        "the repository's refusal under the branch",
+      );
+      expect(await branchNow(), 'main');
+
+      // Clean, a confirmed switch goes through.
+      await adeSh('cd $adeAlpha && git checkout -- base.txt');
+      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _until(
+        tester,
+        () => inBody(find.text('base.txt')).evaluate().isEmpty,
+        'the change gone from Changes',
+      );
+      await pickOther();
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question for the clean tree',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => find.bySemanticsLabel('Branch e2e-other').evaluate().isNotEmpty,
+        'the header naming the branch switched to',
+      );
+      expect(await branchNow(), 'e2e-other');
+    },
+  );
+
   _test(
     'agent mode: a git project shows its branch, a changed and a new file, a '
     'click opens the diff, and a folder that is no repository has no Git '
@@ -7942,6 +8274,40 @@ touch '${done.path}'
           .position;
       expect(inner.axis, Axis.vertical);
       expect(inner.maxScrollExtent, greaterThan(0));
+    },
+  );
+
+  _test(
+    'agent mode: in a narrow window the message box keeps its width, the chips '
+    'under it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final chip = find.byKey(const ValueKey('info-chip'));
+      // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
+      // window is given. At 1000 the sidebar and the File and Git panel leave
+      // the conversation about 450.
+      tester.view.physicalSize = const Size(1000, 720);
+      await _until(
+        tester,
+        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        'the composer at 1000 px',
+      );
+      await tester.enterText(
+        find.descendant(of: box, matching: find.byType(EditableText)),
+        'why does the export of a long video stop halfway through ' * 3,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      final field = tester.getRect(box);
+      debugPrint(
+        'composer at 1000 px: view ${tester.view.physicalSize}, '
+        'field $field, chip ${tester.getRect(chip)}',
+      );
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
     },
   );
 
@@ -13312,11 +13678,12 @@ touch '${done.path}'
         );
         await tester.pump(const Duration(milliseconds: 300));
         final before = close.evaluate().length;
+        // The newest tab's chip, which the strip keeps in view: in v2 the strip
+        // is 256 px narrower, so by the fourth tab the first chip has scrolled
+        // out and its centre is over the sidebar.
         await tester.tapAt(
           tester.getCenter(
-            find
-                .ancestor(of: close.first, matching: find.byType(InkWell))
-                .first,
+            find.ancestor(of: close.last, matching: find.byType(InkWell)).first,
           ),
           kind: PointerDeviceKind.mouse,
           buttons: kSecondaryMouseButton,
@@ -14084,7 +14451,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _chatAnswered(tester);
-      final chip = find.textContaining('Claude').first;
+      final chip = _chatChip;
       await tester.tapAt(
         tester.getCenter(chip),
         buttons: kSecondaryButton,
@@ -14150,10 +14517,7 @@ touch '${done.path}'
       // The tab's menu is still there, from the chat's chip. (The answer's
       // text takes a right-click for its own Copy, as on main.)
       await _escape(tester);
-      await _realRightClick(
-        tester,
-        tester.getCenter(find.textContaining('Claude').first),
-      );
+      await _realRightClick(tester, tester.getCenter(_chatChip));
       await _until(
         tester,
         () => find.text('Group with…').evaluate().isNotEmpty,
@@ -14439,6 +14803,59 @@ touch '${done.path}'
         "the session to end with its tab's ✕",
       );
     },
+  );
+
+  // A shell on this machine is a pty, not an SSH login: it opens, plain and in
+  // tmux, without anything reaching for port 22, so a machine with no sshd has
+  // it. And a tmux one splits from its pane's own menu.
+  _test(
+    'a Local shell opens with no SSH, plain and in tmux, and splits from its '
+    'pane menu',
+    skip: Platform.isWindows
+        ? 'a Windows Local shell is PowerShell, with no tmux'
+        : Platform.isMacOS && Platform.environment['CI'] != 'true'
+        ? "off CI a Mac's tmux server is its user's own"
+        : null,
+    (tester) => IOOverrides.runZoned(
+      () async {
+        await _launch(tester);
+        for (final tmux in [false, true]) {
+          final view = await _localShell(tester, tmux: tmux);
+          _run(view, 'echo local-$tmux-\$((6 * 7))');
+          await _until(
+            tester,
+            () => _text(view).any((l) => l == 'local-$tmux-42'),
+            'the Local shell to answer, tmux $tmux',
+          );
+          if (tmux) {
+            await tester.tapAt(
+              tester.getCenter(find.byType(TerminalView).first),
+              kind: PointerDeviceKind.mouse,
+              buttons: kSecondaryMouseButton,
+            );
+            await _pick(tester, 'Split pane vertically');
+            await _until(
+              tester,
+              () => find.byType(TerminalView).evaluate().length == 2,
+              'the pane to split in two',
+            );
+          }
+          await _closeTabs(tester);
+        }
+      },
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        if (port == 22) fail('a Local shell connected to $host:22');
+        return Zone.root.run(
+          () => Socket.connect(
+            host,
+            port,
+            sourceAddress: sourceAddress,
+            sourcePort: sourcePort,
+            timeout: timeout,
+          ),
+        );
+      },
+    ),
   );
 
   // #447. Closing a tmux tab and the reminder about many sessions, on a Local
@@ -22065,8 +22482,13 @@ sequenceDiagram
     check('2', row('Security').evaluate().isEmpty, 'the sections still show');
     await tester.ensureVisible(row('Terminal font'));
     await tester.pump(const Duration(milliseconds: 300));
+    // Timed: the row stays lit for 1.6 s of the clock, and the frames of the
+    // v2 window, a sidebar and a strip round the page, are slow under a CI
+    // runner's software GL, so a long wait before looking can miss it.
+    final sincePick = Stopwatch()..start();
     await tester.tap(row('Terminal font'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
     check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
     check('2', section('security').evaluate().isEmpty, 'Security still open');
     check('2', typed().isEmpty, 'the search was not cleared: "${typed()}"');
@@ -22079,7 +22501,12 @@ sequenceDiagram
             .color;
     check('2', lit.evaluate().isNotEmpty, 'no Font anchor');
     if (lit.evaluate().isNotEmpty) {
-      check('2', colour() == palette.selection, 'the Font row is not lit');
+      check(
+        '2',
+        colour() == palette.selection,
+        'the Font row is not lit, ${sincePick.elapsedMilliseconds} ms after '
+            'the pick',
+      );
       await tester.pump(const Duration(milliseconds: 2400));
       check('2', colour() != palette.selection, 'the Font row stays lit');
     }

@@ -92,8 +92,10 @@ env:
       - extendedWaitUntil:
           visible: "Start the chat in"
           timeout: 10000
+      # The path box, the only text in the dialog that starts with a slash.
       - tapOn:
-          point: 50%, 24%
+          text: "/.*"
+          below: "Start the chat in"
       - repeat:
           times: 60
           commands:

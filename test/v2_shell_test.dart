@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
@@ -172,6 +173,7 @@ Future<_Rig> _open(
   List<HostProfile> hosts = const [mine, theirs],
   Map<String, Object> prefs = const {},
   Widget? child,
+  bool toasts = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -202,6 +204,7 @@ Future<_Rig> _open(
   }
   await tester.pumpWidget(
     MaterialApp(
+      builder: toasts ? (context, child) => ToastLayer(child: child!) : null,
       home: V2Shell(
         repository: rig.repository,
         secrets: rig.secrets,
@@ -274,6 +277,27 @@ void main() {
     expect(rig.controller.openPalette(), isTrue);
     await _settle(tester);
     expect(find.byKey(paletteKey), findsOneWidget);
+  });
+
+  testWidgets('a window of 600 is the phone layout, 720 has the sidebar', (
+    tester,
+  ) async {
+    // The several-windows e2e phases once sized their windows 600 wide and
+    // waited for a tab's ✕ after opening a host: on a phone the new tab can
+    // stay unshown, the page stays, and no strip is over it. This keeps the
+    // narrow path in view.
+    await _open(tester, size: const Size(600, 450));
+    expect(V2Shell.narrowBelow, 720);
+    expect(find.byType(HomeMode), findsNothing);
+    expect(find.byType(PhoneModeBar), findsOneWidget);
+    expect(find.byType(HostsPage), findsOneWidget);
+
+    tester.view.physicalSize = const Size(720, 450);
+    await _settle(tester);
+    // Beside the sidebar, the rail at this width, and no mode bar under.
+    expect(find.byType(PhoneModeBar), findsNothing);
+    expect(find.byType(HostsPage), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, greaterThan(0));
   });
 
   testWidgets('side tabs hold in a window the sidebar leaves narrow, and '
@@ -1041,6 +1065,76 @@ void main() {
     titleBar.value = (inset: 100, height: before.height);
     await _settle(tester);
     expect(tester.getTopLeft(find.byType(TabsShell)).dx, 92);
+  });
+
+  group('a toast keeps to the page, not the sidebar', () {
+    /// A toast that stays up, long enough to be a wide one.
+    void say(WidgetTester tester) => showToast(
+      tester.element(find.byType(V2Shell)),
+      'Not found: /tmp/a-path-long-enough-to-make-the-card-wide/ghost',
+      duration: const Duration(minutes: 5),
+    );
+
+    Rect card(WidgetTester tester) =>
+        tester.getRect(find.byType(TuiToastCard).first);
+
+    testWidgets('beside the sidebar it starts right of it, centred in the '
+        'rest, and Settings\' back button is still reachable', (tester) async {
+      await _open(tester, size: const Size(1280, 720), toasts: true);
+      say(tester);
+      await _settle(tester);
+      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.width));
+      expect(card(tester).center.dx, closeTo((1280 + V2Shell.width) / 2, 1));
+      // The toast's own width is four fifths of what is left.
+      expect(card(tester).width, closeTo((1280 - V2Shell.width) * 0.8, 1));
+
+      await _tap(tester, _named('Settings'));
+      final back = find.byTooltip('Back');
+      expect(back, findsWidgets);
+      expect(card(tester).overlaps(tester.getRect(back.last)), isFalse);
+      expect(back.last.hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('over the rail it keeps clear of the rail alone', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        size: const Size(1280, 720),
+        prefs: {V2Shell.collapsedKey: true},
+        toasts: true,
+      );
+      say(tester);
+      await _settle(tester);
+      // However wide the rail is drawn, the Mac's window buttons making it so.
+      final rail = tester.getTopLeft(find.byType(TabsShell)).dx;
+      expect(rail, lessThan(V2Shell.width));
+      expect(card(tester).left, greaterThanOrEqualTo(rail));
+      expect(card(tester).center.dx, closeTo((1280 + rail) / 2, 1));
+    });
+
+    testWidgets('a toast already up follows the sidebar folding and a window '
+        'made narrow, where there is no sidebar to keep clear of', (
+      tester,
+    ) async {
+      await _open(tester, size: const Size(1280, 720), toasts: true);
+      say(tester);
+      await _settle(tester);
+      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.width));
+
+      await _tap(tester, _named('Hide sidebar'));
+      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.railWidth));
+      expect(card(tester).left, lessThan(V2Shell.width));
+
+      tester.view.physicalSize = const Size(600, 720);
+      await _settle(tester);
+      expect(card(tester).center.dx, closeTo(300, 1));
+      expect(card(tester).width, closeTo(600 * 0.8, 1));
+
+      tester.view.physicalSize = const Size(1280, 720);
+      await _settle(tester);
+      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.railWidth));
+    });
   });
 
   testWidgets('every kind of tab is listed and shown from its line', (
