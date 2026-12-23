@@ -63,6 +63,7 @@ class V2Shell extends StatefulWidget {
     required this.onOpenAgent,
     required this.onOpenFile,
     required this.onOpenDiff,
+    this.onOpenGitTerminal,
     this.fileActions,
     required this.child,
     this.controller,
@@ -91,6 +92,9 @@ class V2Shell extends StatefulWidget {
 
   /// Opens a diff in a tab, from the sidebar's Git mode.
   final OpenSidebarDiff onOpenDiff;
+
+  /// The sidebar Git's terminal button; null leaves it out.
+  final OpenGitTerminal? onOpenGitTerminal;
 
   /// What Files mode's menus ask of the window; null leaves them out.
   final SidebarFileActions? fileActions;
@@ -191,6 +195,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             noHosts: _noHosts,
             onAddHost: _addHost,
             onOpenDiff: widget.onOpenDiff,
+            onOpenTerminal: widget.onOpenGitTerminal,
           ),
           SidebarMode.database => DatabaseModeBody(
             store: widget.home,

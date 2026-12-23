@@ -504,6 +504,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
     onOpenDiff: (host, diff) => unawaited(_openSidebarDiff(window, host, diff)),
+    onOpenGitTerminal: (host, folder, tab) =>
+        _openGitTerminal(window, host, folder, tab),
     fileActions: (
       openTerminal: (host, folder) =>
           unawaited(_openSidebarTerminal(window, host, folder)),
@@ -513,6 +515,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           unawaited(_openSidebarHtml(window, host, path)),
       removed: (host, path) => _sidebarRemoved(window, host, path),
       renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
+      follow: (host, folder) =>
+          unawaited(_followSidebarFolder(window, host, folder)),
+      saveRoot: _saveSidebarRoot,
     ),
     child: tabs,
   );
@@ -1299,16 +1304,45 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// Files' Open in terminal: a new shell, which starts by going there.
-  Future<void> _openSidebarTerminal(
+  Future<LiveSession?> _openSidebarTerminal(
     AppWindow window,
     HostProfile host,
     String folder,
   ) async {
     final input = duplicateInput(cwd: folder);
-    if (input == null) return _refusePath(window);
+    if (input == null) {
+      _refusePath(window);
+      return null;
+    }
     final session = await _newTerminal(window, host);
     // Held until the shell is up, where it is still at a sign-in.
     session?.sendRaw(input);
+    return session;
+  }
+
+  /// The sidebar Git's Open in terminal: [tab], the shell it opened before,
+  /// taken to [folder] as the Git panel does it (nothing typed while a program
+  /// holds the shell), else a new one. The tab's id.
+  Future<int?> _openGitTerminal(
+    AppWindow window,
+    HostProfile host,
+    String folder,
+    int? tab,
+  ) async {
+    final open = window.sessions
+        .sessionsFor(host.id)
+        .where((s) => s.id == tab && s.isConnected)
+        .firstOrNull;
+    if (open == null) {
+      return (await _openSidebarTerminal(window, host, folder))?.id;
+    }
+    window.sessions.select(open.id);
+    final why = await open.changeDirectory(folder);
+    final context = window.navigator.currentContext;
+    if (why != null && context != null && context.mounted) {
+      showToast(context, why, type: TuiToastType.warning);
+    }
+    return open.id;
   }
 
   /// Files' Type path: at the prompt of the shell showing, else of the
@@ -1319,18 +1353,43 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     String path,
   ) async {
     if (LiveSession.hasControl(path)) return _refusePath(window);
-    final sessions = window.sessions;
-    // One with a shell: a files-only connection has nothing to type at.
+    final session =
+        _shellOf(window.sessions, host) ?? await _newTerminal(window, host);
+    if (session == null) return;
+    window.sessions.select(session.id);
+    session.sendRaw('${LiveSession.shellQuote(path)} ');
+  }
+
+  /// The shell of [host]'s showing, else its newest. A files-only connection
+  /// is none: it has nothing to type at.
+  LiveSession? _shellOf(SessionManager sessions, HostProfile host) {
     final up = sessions
         .sessionsFor(host.id)
         .where((s) => s.isConnected && !s.filesOnly);
-    final session =
-        up.where((s) => s.id == sessions.activeId).firstOrNull ??
-        up.lastOrNull ??
-        await _newTerminal(window, host);
-    if (session == null) return;
-    sessions.select(session.id);
-    session.sendRaw('${LiveSession.shellQuote(path)} ');
+    return up.where((s) => s.id == sessions.activeId).firstOrNull ??
+        up.lastOrNull;
+  }
+
+  /// Files' Follow: that shell goes to [folder] where it is at its prompt, as
+  /// the v1 drawer's did. None is opened for it.
+  Future<void> _followSidebarFolder(
+    AppWindow window,
+    HostProfile host,
+    String folder,
+  ) async {
+    final why = await _shellOf(window.sessions, host)?.changeDirectory(folder);
+    final context = window.navigator.currentContext;
+    if (why == null || context == null || !context.mounted) return;
+    showToast(context, why, type: TuiToastType.warning);
+  }
+
+  /// Files' Save root: into the saved host, and to every window's sessions on
+  /// it, so their next reconnect starts there.
+  Future<void> _saveSidebarRoot(HostProfile host, String root) async {
+    final updated = await _repository.saveFileRoot(host.id, root);
+    for (final window in _windowSet.windows) {
+      window.sessions.updateHost(updated);
+    }
   }
 
   void _refusePath(AppWindow window) {

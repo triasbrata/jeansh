@@ -13,6 +13,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
 import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/workspace.dart';
@@ -25,6 +26,7 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/composer_row.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
@@ -84,7 +86,7 @@ class _Wire {
   );
 }
 
-Future<(AgentChat, _Wire)> _chat() async {
+Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
   final wire = _Wire();
   final chat = AgentChat(
     open: (_) async => wire.channel,
@@ -92,6 +94,7 @@ Future<(AgentChat, _Wire)> _chat() async {
     tab: 'p-main',
     device: 'mac',
     reconnectDelay: const Duration(days: 1),
+    pictures: pictures,
   );
   await chat.connect();
   wire.relay('attached');
@@ -109,6 +112,7 @@ Widget _view(
   Future<({String path, String name})?> Function()? clipboardPicture,
   Widget Function(BuildContext, AgentTabContext)? terminal,
   void Function(String, int?)? onPeek,
+  VoidCallback? onUpdateNeeded,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -136,6 +140,7 @@ Widget _view(
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
           onPeek: onPeek,
+          onUpdateNeeded: onUpdateNeeded,
         ),
         terminal: terminal,
       ),
@@ -160,7 +165,240 @@ Map<String, dynamic> _ask(String id) => {
   },
 };
 
+/// A turn begins, as the relay tells every device.
+void _turn(_Wire wire) => wire.logged('user', {
+  'message': {
+    'type': 'user',
+    'message': {'role': 'user', 'content': 'go'},
+  },
+});
+
+List<Map<String, dynamic>> _stops(_Wire wire) => [
+  for (final l in wire.written)
+    if (l['request'] case {'subtype': 'interrupt'}) l,
+];
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+Map<String, dynamic> _task(
+  String id,
+  String type,
+  String desc, {
+  bool bg = true,
+}) => {
+  'type': 'system',
+  'subtype': 'task_started',
+  'task_id': id,
+  'tool_use_id': 'call-$id',
+  'task_type': type,
+  'description': desc,
+  'is_backgrounded': bg,
+};
+
+/// A tab with a turn running.
+Future<(AgentChat, _Wire)> _working(
+  WidgetTester tester, {
+  VoidCallback? onUpdateNeeded,
+  Widget Function(BuildContext, AgentTabContext)? terminal,
+}) async {
+  _big(tester);
+  final (chat, wire) = await _chat();
+  await tester.pumpWidget(
+    _view(chat, onUpdateNeeded: onUpdateNeeded, terminal: terminal),
+  );
+  _turn(wire);
+  await _settle(tester);
+  return (chat, wire);
+}
+
+Future<void> _close(WidgetTester tester, AgentChat chat) async {
+  chat.dispose();
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 6));
+}
+
+Finder get _stopButton => find.bySemanticsLabel('Stop');
+Finder get _sendButton => find.bySemanticsLabel('Send');
+
 void main() {
+  group('stopping a turn', () {
+    testWidgets('while a turn runs an empty box has Stop, a written one Send, '
+        'which queues; the note says Interrupted and the text stays', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      expect(_sendButton, findsOneWidget);
+      expect(_stopButton, findsNothing);
+      _turn(wire);
+      await _settle(tester);
+      expect(_stopButton, findsOneWidget);
+      expect(_sendButton, findsNothing);
+      await tester.enterText(find.byType(TextField), 'and this too');
+      await _settle(tester);
+      expect(_stopButton, findsNothing);
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(wire.written.single['message']['content'], 'and this too');
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(_stops(wire), hasLength(1));
+      expect(_stops(wire).single['request_id'], isNotEmpty);
+      expect(find.text('Stopping…'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'kept for later');
+      wire.relay('interrupted', {'by': 'mac'});
+      await _settle(tester);
+      expect(find.text('Interrupted'), findsOneWidget);
+      expect(find.text('Stopping…'), findsNothing);
+      expect(find.text('Working…'), findsNothing);
+      expect(find.text('kept for later'), findsOneWidget);
+      expect(_sendButton, findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Esc stops from an empty box and from outside it, never from a '
+        'box with something written, nor with no turn', (tester) async {
+      final (chat, wire) = await _working(tester);
+      Future<void> esc() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await _settle(tester);
+      }
+
+      await tester.tap(find.byType(TextField));
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(1));
+      await tester.enterText(find.byType(TextField), 'half a thought');
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(1), reason: 'the box has text');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(2), reason: 'the cursor is not in it');
+      expect(find.text('half a thought'), findsOneWidget);
+      wire.relay('interrupted', {'by': 'mac'});
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(2), reason: 'no turn');
+      await _close(tester, chat);
+    });
+
+    testWidgets('Esc in another field being typed into leaves the turn alone', (
+      tester,
+    ) async {
+      final (chat, wire) = await _working(
+        tester,
+        terminal: (_, _) => const TextField(key: ValueKey('other-field')),
+      );
+      await tester.tap(find.byKey(const ValueKey('other-field')));
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(_stops(wire), isEmpty);
+      await _close(tester, chat);
+    });
+
+    testWidgets('with a background sub-agent Stop, and Esc, ask first: Cancel '
+        'stops nothing, Stop anyway stops', (tester) async {
+      final (chat, wire) = await _working(tester);
+      wire.ev(_task('t1', 'local_bash', 'the dev server'));
+      wire.ev(_task('t2', 'local_agent', 'Review the diff'));
+      wire.ev(_task('t3', 'local_agent', 'part of the turn', bg: false));
+      // What the helper is doing now is not what it is called.
+      wire.ev({
+        'type': 'system',
+        'subtype': 'task_progress',
+        'task_id': 't2',
+        'description': 'Running the tests',
+      });
+      await _settle(tester);
+      const question =
+          'Stopping also ends 1 background helper: Review the diff. '
+          'Background shells, jobs, schedules and wakeups keep running.';
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(find.text(question), findsOneWidget);
+      expect(_stops(wire), isEmpty);
+      await tester.tap(find.text('CANCEL'));
+      await _settle(tester);
+      expect(find.text(question), findsNothing);
+      expect(_stops(wire), isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.text(question), findsOneWidget);
+      await tester.tap(find.text('STOP ANYWAY'));
+      await _settle(tester);
+      expect(_stops(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('with only a background shell, Stop stops at once', (
+      tester,
+    ) async {
+      final (chat, wire) = await _working(tester);
+      wire.ev(_task('t1', 'local_bash', 'the dev server'));
+      await _settle(tester);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(find.text('Stop the agent?'), findsNothing);
+      expect(_stops(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('a helper from before Stop: the reload is offered, and its '
+        'refusal is not put in the conversation', (tester) async {
+      var offered = 0;
+      final (chat, wire) = await _working(
+        tester,
+        onUpdateNeeded: () => offered++,
+      );
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('rejected', {
+        'request_id': _stops(wire).single['request_id'],
+        'reason': 'this control request is not forwarded',
+      });
+      await _settle(tester);
+      expect(offered, 1);
+      expect(find.text('this control request is not forwarded'), findsNothing);
+      expect(find.text('Stopping…'), findsNothing);
+      // Any other refusal is still said.
+      wire.relay('rejected', {'request_id': 'x', 'reason': 'unknown model'});
+      await _settle(tester);
+      expect(find.text('unknown model'), findsOneWidget);
+      expect(offered, 1);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a Stop that did not work is said and the turn goes on; one '
+        'with nothing to stop gives Send back', (tester) async {
+      final (chat, wire) = await _working(tester);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('interrupt_failed', {
+        'reason': 'Claude did not stop within 5s; it is still running.',
+      });
+      await _settle(tester);
+      expect(
+        find.text('Claude did not stop within 5s; it is still running.'),
+        findsOneWidget,
+      );
+      expect(_stopButton, findsOneWidget);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('interrupt_idle');
+      await _settle(tester);
+      expect(_sendButton, findsOneWidget);
+      await _close(tester, chat);
+    });
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('an agent that starts after its tab is open still follows the '
@@ -1577,6 +1815,48 @@ void main() {
       await close(tester);
     });
 
+    // Beside an expanded File and Git panel, the terminal under it: narrow and
+    // short, so walking back to the place takes many steps.
+    testWidgets('in a narrow, short view, away and back: the same message at '
+        'the same place', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(451, 350);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 400; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'text',
+                'text': [
+                  'msg $i',
+                  for (var k = 1; k < 1 + (i * 7) % 6; k++)
+                    'line $k of message $i',
+                ].join('\n\n'),
+              },
+            ],
+          },
+        });
+      }
+      await settle(tester);
+      for (final up in [3000.0, 14000.0]) {
+        list(tester).jumpTo(list(tester).maxScrollExtent - up);
+        await settle(tester);
+        final before = first(tester);
+        await close(tester);
+        await tester.pumpWidget(_view(chat));
+        await settle(tester);
+        final after = first(tester);
+        expect(after.text, before.text, reason: '$up up');
+        expect(after.dy, closeTo(before.dy, 2), reason: '$up up');
+      }
+      chat.dispose();
+      await close(tester);
+    });
+
     testWidgets('across an app restart: the conversation read again from the '
         'relay, the place from the device', (tester) async {
       final (chat, _) = await open(tester, 800);
@@ -2134,6 +2414,190 @@ void main() {
       await tester.pump();
     }
 
+    TextEditingController input(WidgetTester tester) => box(tester).controller;
+
+    /// Types [value] with the caret at [at], its end by default.
+    Future<void> type(WidgetTester tester, String value, [int? at]) async {
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: at ?? value.length),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('in a draft wrapped over several lines ↑ and ↓ move the caret '
+        'between them; history starts only above the first', (tester) async {
+      final (chat, _) = await open(tester);
+      // One line of text, drawn as several.
+      final draft = 'alpha ' * 80;
+      await type(tester, draft);
+      final field = tester.state<EditableTextState>(
+        find.byType(EditableText).first,
+      );
+      double line() => field.renderEditable
+          .getLocalRectForCaret(input(tester).selection.extent)
+          .top;
+      final last = line();
+
+      var ups = 0;
+      while (true) {
+        final before = line();
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        if (text(tester) != draft) break;
+        expect(line(), lessThan(before), reason: 'up one line');
+        expect(++ups, lessThan(10));
+      }
+      expect(ups, greaterThanOrEqualTo(2), reason: 'it was wrapped');
+      expect(text(tester), '/compact', reason: 'from the first line');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(line(), last, reason: 'back at its end');
+
+      // Down inside a recalled prompt's wrapped lines moves, too.
+      await type(tester, draft, 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(input(tester).selection.extentOffset, greaterThan(0));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a selection is moved by ↑, not replaced by history', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'keep me',
+          selection: TextSelection(baseOffset: 0, extentOffset: 4),
+        ),
+      );
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'keep me');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('editing a recalled prompt loses neither the draft nor the '
+        'edit, and Esc over an edit leaves it', (tester) async {
+      final (chat, _) = await open(tester);
+      await type(tester, 'half written', 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await type(tester, '/compact now', 0);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), '/compact now');
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'second prompt');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), '/compact now', reason: 'the edit was kept');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), 'half written', reason: 'and so was the draft');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a recalled prompt that is sent leaves the draft in the box', (
+      tester,
+    ) async {
+      final (chat, wire) = await open(tester);
+      await type(tester, 'half written', 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((wire.written.last['message'] as Map)['content'], 'second prompt');
+      expect(text(tester), 'half written');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone the list gives the draft back too', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await type(tester, 'half written');
+      Future<void> pick(String key) async {
+        await tester.tap(find.byKey(const ValueKey('history-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await pick('history-0');
+      expect(text(tester), 'first prompt');
+      await pick('history-draft');
+      expect(text(tester), 'half written');
+      // Back on the draft, the list has no row for it.
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('history-draft')), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('what is attached to the draft goes and comes with it, and '
+        'history waits while a file uploads', (tester) async {
+      Future<void> realIo() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      _big(tester);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('history'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/f1.txt');
+      await tester.runAsync(() => file.writeAsString('notes'));
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: file.path, name: 'f1.txt')],
+        ),
+      );
+      said(wire, 'first prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo();
+      // Uploading: the box is left alone.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), '');
+      browser.holdUpload!.complete();
+      await realIo();
+      final draft = text(tester);
+      expect(draft, contains('@.jeansh/uploads/'));
+      final chip = find.byKey(const ValueKey('attach-f1.txt'));
+      expect(chip, findsOneWidget);
+
+      await type(tester, draft, 0);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'first prompt');
+      expect(chip, findsNothing, reason: 'it is not the recalled prompt\'s');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(text(tester), draft);
+      expect(chip, findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('↑ on an empty box goes back through the prompts, ↓ forward, '
         'and past the newest the draft returns exactly', (tester) async {
       final (chat, _) = await open(tester);
@@ -2169,8 +2633,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Esc restores the draft; an edit ends the browsing; Enter '
-        'sends a recalled prompt as a new message', (tester) async {
+    testWidgets('Esc restores the draft; Enter sends a recalled prompt, edited '
+        'or not, as a new message', (tester) async {
       final (chat, wire) = await open(tester);
       await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.arrowUp);
@@ -2196,6 +2660,25 @@ void main() {
         'first prompt, edited',
       );
       expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('⌥↑ is the pinned prompt\'s key, never history', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      Future<void> altUp() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      }
+
+      await altUp();
+      expect(text(tester), '');
+      await type(tester, 'one\ntwo', 2);
+      await altUp();
+      expect(text(tester), 'one\ntwo');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -2589,6 +3072,102 @@ void main() {
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets(
+      'pictures a message was too big to carry are asked of the host: two '
+      'thumbnails, each opening large; one no longer kept says so',
+      (tester) async {
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone
+            ? const Size(420, 900)
+            : const Size(1200, 900);
+        addTearDown(tester.view.reset);
+        final asked = <String>[];
+        var updates = 0;
+        final (chat, wire) = await _chat(
+          pictures: (ref) async {
+            asked.add(ref);
+            if (ref == 'gone') throw StateError('no longer kept');
+            if (ref == 'old') {
+              throw const AgentCliException(
+                'older',
+                code: AgentCliException.helperTooOld,
+              );
+            }
+            return base64Decode(_px);
+          },
+        );
+        await tester.pumpWidget(_view(chat, onUpdateNeeded: () => updates++));
+        void sent(List<String> refs) => wire.logged('user', {
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'message': {
+              'role': 'user',
+              'content': [
+                for (final ref in refs)
+                  {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': 'image/png',
+                      'data': '',
+                      'omitted': true,
+                      'ref': ref,
+                    },
+                  },
+                {'type': 'text', 'text': 'look'},
+              ],
+            },
+          },
+        });
+        sent(['one', 'two']);
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.textContaining('not shown here'), findsNothing);
+        for (final name in ['image1', 'image2']) {
+          expect(
+            find.descendant(
+              of: find.byKey(ValueKey('attach-$name')),
+              matching: find.byType(Image),
+            ),
+            findsOneWidget,
+          );
+        }
+        expect(asked, ['one', 'two'], reason: 'each asked for once');
+        await tester.tap(find.byKey(const ValueKey('attach-image2')));
+        // A page is offstage on its first frame: a second shows it.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        // A dialog over a window, the whole screen on a phone.
+        expect(find.byType(PictureView), findsOneWidget);
+        if (phone) {
+          await tester.tap(find.byTooltip('Close'));
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        }
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(PictureView), findsNothing);
+
+        sent(['gone', 'old']);
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('picture no longer available'), findsNWidgets(2));
+        expect(updates, 0);
+        await tester.tap(find.text('picture no longer available').last);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(updates, 1, reason: 'an older helper offers the reload');
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 10));
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.android,
+      }),
+    );
 
     testWidgets('a sent message shows its attachments the same way: three '
         'and +2, each opening its preview', (tester) async {
@@ -3259,12 +3838,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await g.up();
       await tester.pump();
-      // Gone, or a "Copied" toast that appears under it would wait for it.
       await g.removePointer();
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    /// Until the "Copied" toast, which lies over the top of the view, is gone.
+    /// Until the "Copied" toast is gone, so the next one is told apart.
     Future<void> toastGone(WidgetTester tester) async {
       for (var i = 0; i < 30; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -3307,7 +3885,7 @@ void main() {
       ('code in a sent prompt', 'Run `git log` please', null, 'git log'),
     ]) {
       testWidgets('the highlight shows in $where', (tester) async {
-        // No "Copied" toast over what is being looked at.
+        // No "Copied" toast drawn over what is being looked at.
         copyOnSelect.value = false;
         addTearDown(() => copyOnSelect.value = true);
         final (chat, _) = await show(
@@ -3580,6 +4158,9 @@ class _Browser implements FileBrowser {
   final uploaded = <(String, String)>[];
   String? failWith;
 
+  /// While set, an upload waits for it.
+  Completer<void>? holdUpload;
+
   @override
   Future<void> makeDirectory(String path) async => made.add(path);
 
@@ -3601,6 +4182,7 @@ class _Browser implements FileBrowser {
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
   }) async {
+    await holdUpload?.future;
     if (failWith != null) throw FileBrowserException(failWith!);
     uploaded.add((localPath, path));
   }

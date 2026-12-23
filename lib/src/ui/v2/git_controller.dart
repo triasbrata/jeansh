@@ -48,8 +48,17 @@ class GitModeController extends ChangeNotifier {
   Map<String, GitCounts> unstagedCounts = const {};
   String branch = '';
 
-  /// The local branches only: the menu switches between those.
+  /// Local and remote.
   List<GitBranch> branches = const [];
+
+  /// The ref whose history is listed; null for the checkout's own.
+  String? viewing;
+
+  /// The other branch [viewing] names, null when it is the one checked out.
+  GitBranch? get viewed => _viewed(branches);
+
+  GitBranch? _viewed(List<GitBranch> branches) =>
+      branches.where((b) => b.ref == viewing && !b.current).firstOrNull;
   GitSync? sync;
   List<GitCommitEntry> log = const [];
   String? userName;
@@ -165,9 +174,9 @@ class GitModeController extends ChangeNotifier {
     final stagedCounts = await repo.counts(staged: true);
     final unstagedCounts = await repo.counts(staged: false);
     final branch = await repo.branch();
-    final branches = await _localBranches(repo);
+    final branches = await _branches(repo);
     final sync = await repo.sync();
-    final log = await repo.log(limit: 30);
+    final log = await repo.log(limit: 30, ref: _viewed(branches)?.ref);
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
@@ -175,6 +184,8 @@ class GitModeController extends ChangeNotifier {
     this.unstagedCounts = unstagedCounts;
     this.branch = branch;
     this.branches = branches;
+    // A branch gone, or checked out since, is no other branch to look at.
+    if (_viewed(branches) == null) viewing = null;
     this.sync = sync;
     this.log = log;
     this.userName = userName;
@@ -195,6 +206,7 @@ class GitModeController extends ChangeNotifier {
     log = const [];
     branch = '';
     branches = const [];
+    viewing = null;
     sync = null;
     committed = null;
     userName = null;
@@ -211,12 +223,9 @@ class GitModeController extends ChangeNotifier {
     nameError = null;
   }
 
-  static Future<List<GitBranch>> _localBranches(GitRepo repo) async {
+  static Future<List<GitBranch>> _branches(GitRepo repo) async {
     try {
-      return [
-        for (final branch in await repo.branches())
-          if (branch.ref.startsWith('refs/heads/')) branch,
-      ];
+      return await repo.branches();
     } on GitException {
       return const [];
     }
@@ -271,6 +280,15 @@ class GitModeController extends ChangeNotifier {
     return why;
   }
 
+  /// Lists [branch]'s history, without switching to it.
+  Future<void> view(GitBranch branch) async {
+    viewing = branch.current ? null : branch.ref;
+    // Not the last branch's commits under this one's name.
+    log = const [];
+    await refresh();
+  }
+
+  Future<String?> stageAll() => _act((repo) => repo.stageAll());
   Future<String?> stage(String path) => _act((repo) => repo.stage(path));
   Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
 
@@ -329,13 +347,18 @@ class GitModeController extends ChangeNotifier {
     });
   }
 
-  Future<void> switchTo(GitBranch target) async {
-    if (target.current) return;
+  /// Whether [target] is now checked out.
+  Future<bool> switchTo(GitBranch target) async {
+    if (target.current || repo == null || acting) return false;
     branchError = null;
     // The refusals are the repository's own, as v1 gave them: a merge or
     // rebase half done, and changes not committed, counted on the host now
     // rather than by the last read.
-    final why = await _act((repo) => repo.switchTo(target));
+    final why = await _act((repo) async {
+      await repo.switchTo(target);
+      // What was being looked at is now the checkout.
+      viewing = null;
+    });
     if (why != null) {
       branchError = 'Cannot switch: ${_reason(why)}';
     } else {
@@ -344,6 +367,7 @@ class GitModeController extends ChangeNotifier {
       syncError = null;
     }
     _tell();
+    return why == null;
   }
 
   void startBranch() {
@@ -410,6 +434,18 @@ class GitModeController extends ChangeNotifier {
       '${repo.root}:$path${staged ? ':staged' : ''}';
 
   static String commitKey(GitRepo repo, String sha) => '${repo.root}:$sha';
+
+  static String compareKey(GitRepo repo, String ref) =>
+      '${repo.root}:HEAD...$ref';
+
+  /// What [other] changed since it parted from the branch checked out.
+  GitDiff compareDiff(GitRepo repo, GitBranch other) => GitDiff(
+    key: compareKey(repo, other.ref),
+    title: '${other.name} · diff',
+    subtitle: 'since it parted from $branch',
+    read: () => repo.compare(other.ref),
+    blob: repo.blob,
+  );
 
   GitDiff fileDiff(GitRepo repo, String path, {required bool staged}) =>
       GitDiff(

@@ -508,34 +508,7 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
     final root = _root;
     final save = widget.onSaveRoot;
     if (root == null || save == null) return;
-
-    final confirmed = await showTuiConfirmDialog(
-      context,
-      title: 'file tree root',
-      message: 'Update SSH config?',
-      detail:
-          'The file tree for ${widget.title} will open at\n\n$root\n\n'
-          'every time you connect. This changes the saved host, not just '
-          'this session.',
-      confirmLabel: 'Update',
-      cancelLabel: 'Cancel',
-      confirmVariant: TuiButtonVariant.primary,
-    );
-    if (!confirmed || !mounted) return;
-
-    try {
-      await save(root);
-      if (mounted) {
-        _say(
-          '${widget.title} now opens its files at $root',
-          TuiToastType.success,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        _say('Could not update the host config: $error', TuiToastType.error);
-      }
-    }
+    await confirmSaveFileRoot(context, widget.title, root, save);
   }
 
   Future<void> _promptRename(RemoteEntry entry) async {
@@ -1081,6 +1054,48 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
       ],
     );
     action?.call();
+  }
+}
+
+/// Asks, then writes [root] into the saved host [title] as the folder its file
+/// tree opens at.
+Future<void> confirmSaveFileRoot(
+  BuildContext context,
+  String title,
+  String root,
+  Future<void> Function(String root) save,
+) async {
+  final confirmed = await showTuiConfirmDialog(
+    context,
+    title: 'file tree root',
+    message: 'Update SSH config?',
+    detail:
+        'The file tree for $title will open at\n\n$root\n\n'
+        'every time you connect. This changes the saved host, not just '
+        'this session.',
+    confirmLabel: 'Update',
+    cancelLabel: 'Cancel',
+    confirmVariant: TuiButtonVariant.primary,
+  );
+  if (!confirmed || !context.mounted) return;
+
+  try {
+    await save(root);
+    if (context.mounted) {
+      showToast(
+        context,
+        '$title now opens its files at $root',
+        type: TuiToastType.success,
+      );
+    }
+  } catch (error) {
+    if (context.mounted) {
+      showToast(
+        context,
+        'Could not update the host config: $error',
+        type: TuiToastType.error,
+      );
+    }
   }
 }
 

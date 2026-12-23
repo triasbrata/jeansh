@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
 
 /// Old line 11 replaced by three, between a line kept above and one below.
 const _diff = '''
@@ -44,27 +45,83 @@ void main() {
     WidgetTester tester, {
     required double width,
     String diff = _diff,
+    bool phone = false,
   }) async {
     await tester.binding.setSurfaceSize(Size(width, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: GitDiffPage(
-          diff: GitDiff(
-            key: 'repo:src/A.kt',
-            title: 'A.kt · diff',
-            subtitle: 'src/A.kt · repo',
-            read: () async => diff,
-            blob: (id) async {
-              blobsRead.add(id);
-              return _old;
-            },
-          ),
-        ),
+    final page = GitDiffPage(
+      diff: GitDiff(
+        key: 'repo:src/A.kt',
+        title: 'A.kt · diff',
+        subtitle: 'src/A.kt · repo',
+        read: () async => diff,
+        blob: (id) async {
+          blobsRead.add(id);
+          return _old;
+        },
       ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: phone ? ShellScope(beside: false, child: page) : page),
     );
     await tester.pumpAndSettle();
   }
+
+  final long = 'val long = ${'x' * 120} needle';
+  final longDiff = _diff.replaceFirst('+new two', '+$long');
+
+  testWidgets('on a phone a long line is not wrapped but scrolled to, the '
+      'headers staying put', (tester) async {
+    await pump(tester, width: 400, diff: longDiff, phone: true);
+
+    double height(String text) => tester.getSize(_code(text)).height;
+    expect(height(long), height('new one'));
+    expect(find.textContaining('+3 −1  src/A.kt · repo'), findsOneWidget);
+
+    final header = find.text('src/A.kt');
+    final hunk = find.text('@@ -10,3 +10,5 @@ class A {');
+    final at = (tester.getTopLeft(header), tester.getTopLeft(hunk));
+    final line = tester.getTopLeft(_code('new one')).dx;
+    // From a point on the screen: the line's own middle is off it.
+    await tester.dragFrom(
+      Offset(300, tester.getCenter(_code('new one')).dy),
+      const Offset(-200, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(_code('new one')).dx, lessThan(line - 100));
+    expect((tester.getTopLeft(header), tester.getTopLeft(hunk)), at);
+  });
+
+  testWidgets('on a phone Find goes sideways to a match off the page', (
+    tester,
+  ) async {
+    await pump(tester, width: 400, diff: longDiff, phone: true);
+    // The page's own, not the find field's.
+    double across() => tester
+        .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
+        .firstWhere((v) => v.scrollDirection == Axis.horizontal)
+        .controller!
+        .offset;
+
+    await tester.tap(find.byTooltip('Find'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'new one');
+    await tester.pumpAndSettle();
+    expect(across(), 0);
+    await tester.enterText(find.byType(TextField), 'needle');
+    await tester.pumpAndSettle();
+    expect(across(), greaterThan(500));
+  });
+
+  testWidgets('a page not on a phone wraps as before', (tester) async {
+    await pump(tester, width: 400, diff: longDiff);
+
+    expect(
+      tester.getSize(_code(long)).height,
+      greaterThan(tester.getSize(_code('new one')).height),
+    );
+    expect(find.text('src/A.kt · repo'), findsOneWidget);
+  });
 
   testWidgets('wide, the old version sits beside the new, each with its own '
       'numbers, and a filler keeps what follows level', (tester) async {

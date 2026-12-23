@@ -45,6 +45,7 @@ class SidebarRow extends StatelessWidget {
     this.subtitle,
     this.selected = false,
     this.bold = false,
+    this.caps = false,
     this.tone,
     this.onTap,
     this.logName,
@@ -93,6 +94,10 @@ class SidebarRow extends StatelessWidget {
 
   final bool selected;
   final bool bold;
+
+  /// The label drawn in small capitals, as a section's heading on a phone;
+  /// [label] is still what is read aloud.
+  final bool caps;
 
   /// The label's colour when it is not the usual one.
   final Color? tone;
@@ -181,15 +186,27 @@ class SidebarRow extends StatelessWidget {
         Row(
           children: [
             Flexible(
-              child: Text.rich(
-                _marked(
-                  base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
-                ),
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: base,
-              ),
+              child: caps
+                  ? Text(
+                      label.toUpperCase(),
+                      semanticsLabel: label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: base.copyWith(fontSize: 11),
+                    )
+                  : Text.rich(
+                      _marked(
+                        base.copyWith(
+                          color: p.accent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: base,
+                    ),
             ),
             if (after != null) ...[const SizedBox(width: 8), after!],
             if (detail != null) ...[
@@ -343,10 +360,14 @@ class SidebarAction extends StatelessWidget {
     required this.logName,
     required this.onPressed,
     this.touch = false,
+    this.words = false,
   });
 
   final IconData icon;
   final String tooltip;
+
+  /// [tooltip] written in the accent stands where the icon would.
+  final bool words;
   final String logName;
   final VoidCallback? onPressed;
 
@@ -380,11 +401,26 @@ class SidebarAction extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(5),
-              child: Icon(
-                icon,
-                size: touch ? 18 : 14,
-                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
-              ),
+              child: words
+                  ? Text(
+                      tooltip,
+                      // The button's own label says it.
+                      semanticsLabel: '',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: onPressed == null
+                            ? p.accent.withValues(alpha: 0.4)
+                            : p.accent,
+                      ),
+                    )
+                  : Icon(
+                      icon,
+                      size: touch ? 18 : 14,
+                      color: onPressed == null
+                          ? p.dim.withValues(alpha: 0.4)
+                          : p.dim,
+                    ),
             ),
           ),
         ),

@@ -15,6 +15,14 @@ import 'sidebar_mode.dart';
 /// Opens a diff of [host]'s repository in a tab.
 typedef OpenSidebarDiff = void Function(HostProfile host, GitDiff diff);
 
+/// Shows a terminal of [host] in [folder]: the tab [tab], where it is still
+/// up, else a new one. Answers with the tab's id.
+typedef OpenGitTerminal = Future<int?> Function(
+  HostProfile host,
+  String folder,
+  int? tab,
+);
+
 /// The sidebar's Git mode on the host, workspace and project Home picks: the
 /// header, then [GitMode] with a controller for each project, kept while the
 /// window is.
@@ -25,6 +33,7 @@ class GitModeBody extends SidebarModeBody {
     required this.noHosts,
     required this.onAddHost,
     required this.onOpenDiff,
+    this.onOpenTerminal,
   });
 
   static const bodyKey = ValueKey('git-body');
@@ -37,8 +46,38 @@ class GitModeBody extends SidebarModeBody {
   final VoidCallback onAddHost;
   final OpenSidebarDiff onOpenDiff;
 
+  /// Null leaves the header's terminal button out.
+  final OpenGitTerminal? onOpenTerminal;
+
+  /// The tab the button opened for each project, keyed as [_controllers]: the
+  /// only one it types into again.
+  final Map<String, int> _terminals = {};
+
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
+
+  /// The hosts this mode has shown. One whose connection is down when it is
+  /// first shown is connected by the mode; a connection that failed or
+  /// dropped later is Retry's, not asked again at every build.
+  final Set<String> _shown = {};
+
+  /// Connects [host] the first time the mode shows it, as a terminal's Git
+  /// button does: after the frame, a connection tells its listeners. True
+  /// while that is to come or under way and nothing of the host is known
+  /// yet, so the mode says it is connecting and not that there is no
+  /// workspace.
+  bool _connecting(BuildContext context, HostProfile? host) {
+    if (host == null) return false;
+    final first = _shown.add(host.id);
+    if (store.connected) return false;
+    if (first) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) unawaited(store.ensureConnected(context));
+      });
+      return !store.known;
+    }
+    return store.connecting && !store.known;
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -48,6 +87,7 @@ class GitModeBody extends SidebarModeBody {
       final workspace = store.workspace;
       final project = store.project;
       final touch = ShellScope.phone(context);
+      final waiting = _connecting(context, host);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -62,7 +102,23 @@ class GitModeBody extends SidebarModeBody {
               onPressed: onAddHost,
             ),
           if (host != null) HostHeader(store: store, quiet: true, touch: touch),
-          if (host != null && workspace == null)
+          if (host != null && waiting)
+            GitHostCard.connecting(hostName: host.displayName),
+          // Never read, and not reachable: what a project's own Git says.
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              !store.known &&
+              !store.connected)
+            GitHostCard.failed(
+              hostName: host.displayName,
+              phone: touch,
+              onRetry: () => unawaited(store.ensureConnected(context)),
+            ),
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              (store.known || store.connected))
             SidebarEmpty(
               touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
@@ -117,6 +173,12 @@ class GitModeBody extends SidebarModeBody {
         if (context.mounted) await store.ensureConnected(context);
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
+      onOpenTerminal: onOpenTerminal == null
+          ? null
+          : (folder) => unawaited(() async {
+              final tab = await onOpenTerminal!(host, folder, _terminals[key]);
+              if (tab != null) _terminals[key] = tab;
+            }()),
       activeKey: _shownDiff(host),
     );
   }

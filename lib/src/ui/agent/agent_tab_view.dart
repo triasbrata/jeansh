@@ -36,6 +36,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'agent_dialogs.dart' show confirmStop;
 import 'composer_row.dart';
 import 'prompt_pin.dart';
 import 'allow_scope_menu.dart';
@@ -70,6 +71,8 @@ class AgentTabContext {
     this.startError,
     this.onRetry,
     this.onChangeFolder,
+    this.outdated,
+    this.onUpdateNeeded,
     this.onHoldWait,
     this.onHoldFork,
     this.onHoldStop,
@@ -124,6 +127,11 @@ class AgentTabContext {
   final VoidCallback? onRetry;
   final VoidCallback? onChangeFolder;
 
+  /// Whether the agent's relay is older than the helper on the host, and what
+  /// offers to reload it.
+  final bool Function()? outdated;
+  final VoidCallback? onUpdateNeeded;
+
   /// A session that runs in the background elsewhere (the chat's `hold`): what
   /// the banner's three buttons do, and whether Wait was pressed.
   final VoidCallback? onHoldWait;
@@ -139,6 +147,9 @@ class AgentTabContext {
   /// card offers, so a password is only ever typed there.
   final void Function(String text)? onTypeInTerminal;
 }
+
+/// What the box holds: its words and what is attached to them.
+typedef _Held = ({String text, List<ComposerAttachment> attached});
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -226,6 +237,8 @@ class _AgentTabViewState extends State<AgentTabView> {
     _text.addListener(_onText);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
     HardwareKeyboard.instance.addHandler(_onJumpKey);
+    HardwareKeyboard.instance.addHandler(_onStopKey);
+    _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -636,6 +649,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
+    HardwareKeyboard.instance.removeHandler(_onStopKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -691,8 +705,109 @@ class _AgentTabViewState extends State<AgentTabView> {
     return true;
   }
 
+  // --- Stop ------------------------------------------------------------------
+
+  /// Nothing written and nothing attached: the button stops rather than sends.
+  bool get _composerEmpty => _text.text.trim().isEmpty && _attached.isEmpty;
+
+  /// Refusals of a Stop already answered with the Update needed dialog.
+  int _stopRefused = 0;
+
+  /// The dialog about the helpers a Stop would end is open.
+  bool _confirmingStop = false;
+
+  /// Esc stops the turn, as in Claude Code, unless it is in the composer with
+  /// something written (where it closes the lists and leaves the history), in
+  /// another field being typed into, or in a terminal.
+  bool _onStopKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !mounted ||
+        !_composerShown ||
+        !(_chat?.working ?? false)) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed) {
+      return false;
+    }
+    if (!Visibility.of(context) ||
+        !WindowKey.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    if (focus == _focus) {
+      final composing = _text.value.composing;
+      if (!_composerEmpty || composing.isValid && !composing.isCollapsed) {
+        return false;
+      }
+    } else if (at != null) {
+      final field = at.widget is EditableText
+          ? at.widget as EditableText
+          : at.findAncestorWidgetOfExactType<EditableText>();
+      // Text that is only selected is not a field being typed into.
+      if (field != null && !field.readOnly ||
+          at.findAncestorWidgetOfExactType<AgentTerminalView>() != null) {
+        return false;
+      }
+    }
+    unawaited(_stop());
+    return true;
+  }
+
+  /// Stops the turn, asking first when that would also end sub-agents working
+  /// in the background.
+  Future<void> _stop() async {
+    final chat = _chat;
+    if (chat == null || !chat.working || _confirmingStop) return;
+    final helpers = [
+      for (final t in chat.runningHelpers)
+        _helperName(t.name.isEmpty ? t.description : t.name),
+    ];
+    if (helpers.isNotEmpty) {
+      _confirmingStop = true;
+      final yes = await confirmStop(context, helpers);
+      _confirmingStop = false;
+      // The turn may have ended while the question was open.
+      if (!yes || !mounted || !chat.working) return;
+    }
+    if (!chat.interrupt() && mounted) {
+      showToast(
+        context,
+        'Not stopped: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
+  static String _helperName(String description) {
+    final d = description.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (d.isEmpty) return 'a sub-agent';
+    return d.length > 60 ? '${d.substring(0, 60)}…' : d;
+  }
+
   void _onChat() {
     if (!mounted) return;
+    final refused = _chat?.stopUnsupported ?? 0;
+    if (refused > _stopRefused) {
+      _stopRefused = refused;
+      final reload = widget.tabContext.onUpdateNeeded;
+      if (reload != null) {
+        reload();
+      } else {
+        showToast(
+          context,
+          'Not stopped: this agent runs an older helper. Reload the agent.',
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+      }
+    }
     _applySaved();
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
@@ -775,12 +890,15 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
-  /// the top of the view.
+  /// the top of the view. The [tries] of the walk and the [moves] that settle
+  /// it there are counted apart: a long walk, in a short and narrow view, is
+  /// no reason to stop one move short of the place.
   void _restoreTo(
     ChatEntry entry,
     double offset,
     int tries, {
     required int walk,
+    int moves = 0,
     void Function(double top)? done,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -800,14 +918,21 @@ class _AgentTabViewState extends State<AgentTabView> {
         // would come to look again.
         if ((y - offset).abs() < 1 ||
             (to - p.pixels).abs() < 0.5 ||
-            tries > 12) {
+            moves > 12) {
           _restoring = false;
           done?.call(y);
           _onScroll();
           return;
         }
         p.jumpTo(to);
-        _restoreTo(entry, offset, tries + 1, walk: walk, done: done);
+        _restoreTo(
+          entry,
+          offset,
+          tries,
+          walk: walk,
+          moves: moves + 1,
+          done: done,
+        );
         return;
       }
       if (tries > 60) {
@@ -831,7 +956,14 @@ class _AgentTabViewState extends State<AgentTabView> {
       p.jumpTo(to.clamp(0.0, p.maxScrollExtent));
       // Rebuilt, so that which rows are built is known again.
       setState(() {});
-      _restoreTo(entry, offset, tries + 1, walk: walk, done: done);
+      _restoreTo(
+        entry,
+        offset,
+        tries + 1,
+        walk: walk,
+        moves: moves,
+        done: done,
+      );
     });
   }
 
@@ -955,12 +1087,6 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _onText() {
     _syncTokens();
-    if (_recall != null && _text.text != _recalled) {
-      // An edit: what is in the box is now the reader's own.
-      _recall = null;
-      _recalled = null;
-      _draft = '';
-    }
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -1035,14 +1161,12 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   // --- Prompt history, as Claude Code's own ↑ ------------------------------
 
-  /// Where in [_prompts] the box is, or null when it holds the reader's own
-  /// text; and what that was before the first ↑.
+  /// Where in [_prompts] the box is, or null when it holds what is being
+  /// written. That, and a recalled prompt as it was left, edits and all, are
+  /// kept until the reader is back or has sent something.
   int? _recall;
-  String _draft = '';
-
-  /// What the box held as a recalled prompt was put in it: any other text is
-  /// an edit, which ends the browsing.
-  String? _recalled;
+  _Held? _draft;
+  final Map<int, _Held> _edited = {};
 
   /// This agent's own prompts, oldest first, as every device sees them: what
   /// the user typed, slash commands included, a run of the same prompt once.
@@ -1057,24 +1181,55 @@ class _AgentTabViewState extends State<AgentTabView> {
     return out;
   }
 
-  bool get _caretOnFirstLine {
-    final v = _text.value;
-    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
-    return !v.text.substring(0, v.selection.baseOffset).contains('\n');
+  /// Whether the caret, with nothing selected, stands on the same line of the
+  /// box as [offset]: a line as drawn, a wrapped one counting as its own.
+  bool _caretOnLineOf(int offset) {
+    final selection = _text.selection;
+    final box = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>()
+        ?.renderEditable;
+    if (box == null || !selection.isValid || !selection.isCollapsed) {
+      return false;
+    }
+    final caret = box.getLocalRectForCaret(selection.extent);
+    final other = box.getLocalRectForCaret(TextPosition(offset: offset));
+    return (caret.top - other.top).abs() < caret.height / 2;
   }
 
-  bool get _caretOnLastLine {
-    final v = _text.value;
-    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
-    return !v.text.substring(v.selection.baseOffset).contains('\n');
+  /// Puts prompt [to] in the box, or for null the draft, keeping what is
+  /// there now: its text and what is attached to it.
+  void _step(int? to, List<String> all, {required bool atEnd}) {
+    final here = (text: _text.text, attached: [..._attached]);
+    if (_recall == null) {
+      _draft = here;
+    } else {
+      _edited[_recall!] = here;
+    }
+    final there = to == null
+        ? _draft!
+        : _edited[to] ?? (text: all[to], attached: const []);
+    _recall = to;
+    if (to == null) _forgetHistory();
+    _put(there, atEnd: atEnd);
+    setState(() {});
   }
 
-  void _show(String text, {required bool atEnd}) {
-    _recalled = text;
+  void _put(_Held held, {required bool atEnd}) {
+    // First, so that the text's tokens find what they name.
+    _attached
+      ..clear()
+      ..addAll(held.attached);
     _text.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: atEnd ? text.length : 0),
+      text: held.text,
+      selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
     );
+    _attachTick.poke();
+  }
+
+  void _forgetHistory() {
+    _recall = null;
+    _draft = null;
+    _edited.clear();
   }
 
   /// ↑ ↓ and Esc as the CLI has them; null for a key that is not these now.
@@ -1089,57 +1244,43 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final composing = _text.value.composing;
     if (composing.isValid && !composing.isCollapsed) return null;
-    if (key == LogicalKeyboardKey.escape && _recall != null) {
-      if (event is KeyDownEvent) _leaveHistory(restore: true);
+    // An upload writes its path into the box when it is done: the box stays.
+    if (_attached.any((a) => a.uploading)) return null;
+    final at = _recall;
+    if (key == LogicalKeyboardKey.escape && at != null) {
+      // Over an edit Esc is not history: what was typed stays.
+      final all = _prompts;
+      if (at >= all.length || _text.text != all[at]) return null;
+      if (event is KeyDownEvent) _step(null, all, atEnd: true);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowUp && _caretOnFirstLine) {
+    if (key == LogicalKeyboardKey.arrowUp && _caretOnLineOf(0)) {
       final all = _prompts;
-      final at = _recall == null ? all.length : _recall!;
-      if (at <= 0) return null;
-      if (event is KeyDownEvent) {
-        if (_recall == null) _draft = _text.text;
-        _recall = at - 1;
-        _show(all[at - 1], atEnd: false);
-        setState(() {});
-      }
+      final from = at ?? all.length;
+      if (from <= 0) return null;
+      if (event is KeyDownEvent) _step(from - 1, all, atEnd: false);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown &&
-        _recall != null &&
-        _caretOnLastLine) {
+        at != null &&
+        _caretOnLineOf(_text.text.length)) {
       if (event is KeyDownEvent) {
         final all = _prompts;
-        final next = _recall! + 1;
-        if (next >= all.length) {
-          _leaveHistory(restore: true);
-        } else {
-          _recall = next;
-          _show(all[next], atEnd: true);
-          setState(() {});
-        }
+        _step(at + 1 < all.length ? at + 1 : null, all, atEnd: true);
       }
       return KeyEventResult.handled;
     }
     return null;
   }
 
-  /// Back to the reader's own text, as it was before the first ↑.
-  void _leaveHistory({required bool restore}) {
-    if (restore) {
-      _show(_draft, atEnd: true);
-    }
-    _recall = null;
-    _recalled = null;
-    _draft = '';
-    setState(() {});
-  }
-
   /// The history list a phone opens, where there is no ↑.
   Future<void> _historyList(BuildContext anchor) async {
-    final all = _prompts.reversed.toList();
-    if (all.isEmpty) return;
-    final picked = await showComposerPopup<String>(
+    final all = _prompts;
+    if (all.isEmpty || _attached.any((a) => a.uploading)) return;
+    // A phone has no ↓ to come back by: what was being written is listed too.
+    final draft = _draft;
+    // A prompt's place in [all], or -1 for the draft.
+    final picked = await showComposerPopup<int>(
       context,
       anchor: anchor,
       builder: (ctx, close) {
@@ -1153,10 +1294,25 @@ class _AgentTabViewState extends State<AgentTabView> {
               padding: const EdgeInsets.only(bottom: 8),
               child: TuiText('PROMPT HISTORY', size: 10, tone: TuiTextTone.dim),
             ),
-            for (final (i, text) in all.take(30).indexed)
+            if (draft != null &&
+                (draft.text.isNotEmpty || draft.attached.isNotEmpty))
+              InkWell(
+                key: const ValueKey('history-draft'),
+                onTap: () => close(-1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Your draft: ${draft.text}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.accent, fontSize: 13),
+                  ),
+                ),
+              ),
+            for (final (i, text) in all.reversed.take(30).indexed)
               InkWell(
                 key: ValueKey('history-$i'),
-                onTap: () => close(text),
+                onTap: () => close(all.length - 1 - i),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
@@ -1172,10 +1328,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       },
     );
     if (picked == null || !mounted) return;
-    _recall = null;
-    _recalled = null;
-    _show(picked, atEnd: true);
-    _recalled = null;
+    _step(picked < 0 ? null : picked, all, atEnd: true);
     _focus.requestFocus();
   }
 
@@ -1467,9 +1620,10 @@ class _AgentTabViewState extends State<AgentTabView> {
         _mention = null;
       });
       _attachTick.poke();
-      _recall = null;
-      _recalled = null;
-      _draft = '';
+      // A recalled prompt was sent: what was being written comes back.
+      final draft = _draft;
+      _forgetHistory();
+      if (draft != null) _put(draft, atEnd: true);
       // What was just sent is seen, wherever the reader was.
       _pinned = true;
       _stickNext = true;
@@ -1622,22 +1776,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// names by `@.jeansh/uploads/…`, opened as the composer's own.
   List<AttachItem> _sentItems(ChatSaid said) => [
     for (final (i, pic) in said.pictures.indexed)
-      if (pic.bytes != null)
-        AttachItem(
-          name: 'image${i + 1}',
-          subtitle: humanSize(pic.bytes!.length),
-          thumb: pic.bytes,
-          onOpen: () => unawaited(
-            showAttachmentPreview(
-              context,
-              AttachmentSource(
-                name: 'image${i + 1}',
-                size: pic.bytes!.length,
-                imageBytes: pic.bytes,
-              ),
-            ),
-          ),
-        ),
+      _sentPicture('image${i + 1}', pic),
     for (final path in uploadMentions(said.text))
       AttachItem(
         name: path.split('/').last,
@@ -1645,6 +1784,56 @@ class _AgentTabViewState extends State<AgentTabView> {
         onOpen: () => unawaited(_previewUpload(path)),
       ),
   ];
+
+  /// A sent picture's chip: its bytes from the message, else from the host,
+  /// which is asked when the chip is first built.
+  AttachItem _sentPicture(String name, ChatPicture pic) {
+    final ref = pic.ref;
+    final kept = pic.bytes == null && ref != null
+        ? widget.tabContext.chat?.pictureOf(ref)
+        : null;
+    final bytes = pic.bytes ?? kept?.bytes;
+    final gone = bytes == null && (kept == null || kept.gone);
+    return AttachItem(
+      name: name,
+      subtitle: bytes != null
+          ? humanSize(bytes.length)
+          : gone
+          ? 'picture no longer available'
+          : 'loading…',
+      thumb: bytes,
+      loading: bytes == null && !gone,
+      onOpen: () {
+        if (bytes != null) {
+          unawaited(
+            showAttachmentPreview(
+              context,
+              AttachmentSource(
+                name: name,
+                size: bytes.length,
+                imageBytes: bytes,
+              ),
+            ),
+          );
+        } else if (gone) {
+          final update = widget.tabContext.onUpdateNeeded;
+          final old =
+              (kept?.tooOld ?? false) ||
+              (widget.tabContext.outdated?.call() ?? false);
+          if (old && update != null) {
+            update();
+            return;
+          }
+          if (ref != null) widget.tabContext.chat?.retryPicture(ref);
+          showToast(
+            context,
+            'Picture no longer available.',
+            type: TuiToastType.warning,
+          );
+        }
+      },
+    );
+  }
 
   /// On a desktop, files dropped on the tab are attached, as the button does.
   Widget _dropTarget(Widget child) {
@@ -2093,10 +2282,21 @@ class _AgentTabViewState extends State<AgentTabView> {
                       ),
                     ],
                   ),
-                  send: TuiButton(
-                    label: 'Send',
-                    logName: 'Agent send',
-                    onPressed: _send,
+                  // While a turn runs an empty box stops it; with something
+                  // written it sends, queued behind the turn.
+                  send: ListenableBuilder(
+                    listenable: _text,
+                    builder: (context, _) => chat.working && _composerEmpty
+                        ? TuiButton(
+                            label: 'Stop',
+                            logName: 'Agent stop',
+                            onPressed: () => unawaited(_stop()),
+                          )
+                        : TuiButton(
+                            label: 'Send',
+                            logName: 'Agent send',
+                            onPressed: _send,
+                          ),
                   ),
                 ),
               ),
@@ -2504,6 +2704,9 @@ class _StatusLine extends StatelessWidget {
           text = 'Sleeping. A message wakes it.';
         } else if (chat.sleep == 'waking') {
           text = 'Waking up…';
+          tone = TuiTextTone.yellow;
+        } else if (chat.stopping) {
+          text = 'Stopping…';
           tone = TuiTextTone.yellow;
         } else if (chat.working) {
           text = 'Working…';

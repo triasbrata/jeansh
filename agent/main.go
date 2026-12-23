@@ -62,6 +62,8 @@ func run(args []string) int {
 		return cmdSearch(rest)
 	case "transcript":
 		return cmdTranscript(rest)
+	case "picture":
+		return cmdPicture(rest)
 	case "tasktail":
 		return cmdTaskTail(rest)
 	case "taskfollow":

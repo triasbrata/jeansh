@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../chat/chat_ask.dart';
+import 'settings_page.dart' show chatEnterSends;
 import 'tui.dart';
 
 /// A question Claude asked with AskUserQuestion, as a card: each question
@@ -66,6 +69,61 @@ class _ChatAskCardState extends State<ChatAskCard> {
     return true;
   }
 
+  /// Whether Send would send: every question has an answer and none is being
+  /// typed.
+  bool get _ready => _complete && !widget.ask.sending;
+
+  /// Enter in a field of one's own, by the composer's rule: ⌘ (Apple) or Ctrl
+  /// with it sends; with "Enter sends" on it sends by itself too, and Shift
+  /// makes the new line. Otherwise it is a new line.
+  KeyEventResult _enterKey(TextEditingController field, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (event.logicalKey != LogicalKeyboardKey.enter &&
+        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    // A word being composed (an IME) is finished by Enter.
+    final composing = field.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    final chord = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS || TargetPlatform.iOS => keys.isMetaPressed,
+      _ => keys.isControlPressed,
+    };
+    if (chord ||
+        (chatEnterSends.value &&
+            !keys.isShiftPressed &&
+            !keys.isControlPressed &&
+            !keys.isMetaPressed &&
+            !keys.isAltPressed)) {
+      if (event is KeyDownEvent && _ready) _send();
+      return KeyEventResult.handled;
+    }
+    _newLine(field);
+    return KeyEventResult.handled;
+  }
+
+  /// A new line over the selection, typed as the field's own editing is, so
+  /// that it scrolls to the caret.
+  void _newLine(TextEditingController field) {
+    final editable = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    if (editable == null) return;
+    final value = field.value;
+    final at = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    editable.userUpdateTextEditingValue(
+      TextEditingValue(
+        text: value.text.replaceRange(at.start, at.end, '\n'),
+        selection: TextSelection.collapsed(offset: at.start + 1),
+      ),
+      SelectionChangedCause.keyboard,
+    );
+  }
+
   void _pick(int q, int option, bool on) => setState(() {
     final question = widget.ask.questions[q];
     if (question.multiSelect) {
@@ -120,7 +178,7 @@ class _ChatAskCardState extends State<ChatAskCard> {
     final asking = ask.answerable || atTerminal;
     final sending = ask.sending;
     final failure = ask.failure;
-    final ready = _complete && !sending;
+    final ready = _ready;
     final footer = asking || answered != null
         ? null
         : ask.declined
@@ -142,6 +200,14 @@ class _ChatAskCardState extends State<ChatAskCard> {
             for (var q = 0; q < ask.questions.length; q++) ...[
               if (q > 0) const SizedBox(height: 12),
               _question(context, q, answered, asking),
+            ],
+            if (atTerminal && _other.any((c) => c.text.contains('\n'))) ...[
+              const SizedBox(height: 8),
+              const TuiText(
+                'Typed into the session’s terminal as one line.',
+                tone: TuiTextTone.dim,
+                size: 12,
+              ),
             ],
             if (asking) ...[
               const SizedBox(height: 10),
@@ -242,22 +308,39 @@ class _ChatAskCardState extends State<ChatAskCard> {
           if (asking)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: TextField(
-                controller: _other[q],
-                onChanged: (text) => setState(() {
-                  // One answer: words of one's own let go of a pick.
-                  if (!question.multiSelect && text.isNotEmpty) {
-                    _picked[q].clear();
-                  }
-                }),
-                decoration: InputDecoration(
-                  isDense: true,
-                  prefixText: '❯ ',
-                  prefixStyle: TextStyle(
-                    fontFamily: TermulFonts.mono,
-                    color: p.accent,
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onKeyEvent: (_, event) => _enterKey(_other[q], event),
+                child: TextField(
+                  controller: _other[q],
+                  // Wraps and grows with the answer, then scrolls.
+                  minLines: 1,
+                  maxLines: 6,
+                  keyboardType: TextInputType.multiline,
+                  // The soft keyboard's Enter: a new line, or Send when
+                  // Enter is what sends.
+                  textInputAction: chatEnterSends.value
+                      ? TextInputAction.send
+                      : TextInputAction.newline,
+                  onSubmitted: (_) {
+                    if (_ready) _send();
+                  },
+                  onChanged: (text) => setState(() {
+                    // One answer: words of one's own let go of a pick.
+                    if (!question.multiSelect && text.isNotEmpty) {
+                      _picked[q].clear();
+                    }
+                  }),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixText: '❯ ',
+                    prefixStyle: TextStyle(
+                      fontFamily: TermulFonts.mono,
+                      color: p.accent,
+                    ),
+                    hintText: 'Other…',
                   ),
-                  hintText: 'Other…',
                 ),
               ),
             ),

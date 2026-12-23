@@ -190,6 +190,55 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  testWidgets('removing an agent, a project or a workspace says how many '
+      'running jobs stop with it', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final h = _Harness();
+    h.host.states['blur/media-tests'] = 'sleeping';
+    h.host.states['blur/media-old'] = 'sleeping';
+    h.host.holds['blur/svc-auth-backend'] = {'jobs': 1};
+    h.host.holds['blur/media-ui'] = {'jobs': 1};
+    h.host.holds['blur/media-tests'] = {'jobs': 2};
+    await _pump(tester, h);
+
+    Future<void> asks(Finder row, String item, Matcher says) async {
+      await tester.longPress(row);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+      final asked = find.textContaining('stopped');
+      expect(tester.widgetList<Text>(asked).map((t) => t.data).join(), says);
+      await tester.tap(find.text('KEEP IT'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+    await tester.pumpAndSettle();
+    await asks(
+      _tab('media-ui'),
+      'Remove agent…',
+      endsWith('every device.\n\n1 running job will stop.'),
+    );
+    await asks(
+      _tab('media-tests'),
+      'Remove agent…',
+      endsWith('2 running jobs will stop.'),
+    );
+    await asks(_tab('media-old'), 'Remove agent…', endsWith('every device.'));
+    await asks(
+      find.byKey(const ValueKey('project-blur-media')),
+      'Remove project…',
+      endsWith('its files stay.\n\n3 running jobs will stop.'),
+    );
+    await asks(
+      find.byKey(const ValueKey('workspace-blur')),
+      'Delete…',
+      endsWith('their files stay.\n\n4 running jobs will stop.'),
+    );
+    expect(h.host.commands.where((c) => c.contains(' stop ')), isEmpty);
+    await _end(tester);
+  });
+
   group('sleep when idle', () {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
@@ -350,6 +399,32 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('a Stop an old helper refused offers the same reload', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.view = (context, t) => TextButton(
+        onPressed: t.onUpdateNeeded,
+        child: Text('refused ${t.tab.name}'),
+      );
+      await _pump(tester, h);
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('refused tests'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Update needed: this agent runs an older helper. Reload agent.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      expect(stopsAndStarts(h).where((c) => c == 'stop'), hasLength(1));
+      await _end(tester);
+    });
+
     testWidgets('Cancel on Update needed stops nothing, and the menu offers '
         'the reload only for such an agent', (tester) async {
       final h = _Harness();
@@ -370,9 +445,7 @@ void main() {
       await tester.tap(find.text('Reload agent…'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Nothing listed. An older helper may not report everything.',
-        ),
+        find.text('Nothing listed. An older helper may not report everything.'),
         findsOneWidget,
       );
       await tester.tap(find.text('CANCEL'));

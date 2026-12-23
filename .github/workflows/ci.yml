@@ -78,6 +78,9 @@ jobs:
       - name: macOS signing flag
         run: tool/test_apple_signing.sh
 
+      - name: Rerun of jobs GitHub gave no runner
+        run: python3 tool/test_rerun_unacquired.py
+
       # Every feature the user has passed in CLAUDE.md must say what guards it
       # in e2e/coverage.yaml, so none can quietly lose its guard. Red here
       # means a row reads "UAT passed" with no entry: add one in the same
