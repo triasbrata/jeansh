@@ -889,6 +889,29 @@ void main() {
   group('on a phone', () {
     const screen = Size(390, 844);
 
+    testWidgets('the path opens what acts on the folder, in a sheet', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await _tap(tester, find.byKey(const ValueKey('files-path')));
+      await _tap(tester, option('Search file contents…'));
+
+      expect(fixture.controller.mode, FilesSearchMode.content);
+    });
+
+    testWidgets('the header types the row last touched, else the folder', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await _tap(tester, find.byTooltip('Type path in terminal'));
+      await _tap(tester, _rowNamed('dev'));
+      await _tap(tester, find.byTooltip('Type path in terminal'));
+
+      expect(fixture.typed, [_root, '$_root/dev']);
+    });
+
     double height(WidgetTester tester, Finder finder) =>
         tester.getSize(finder).height;
 
@@ -898,17 +921,12 @@ void main() {
       await _pump(tester, phone: screen);
 
       expect(height(tester, _rowNamed('notes.txt')), 44);
-      for (final button in [
-        'New file',
-        'New folder',
-        'Upload here',
-        'Open in browser tab',
-        'Refresh',
-        'Collapse all',
-      ]) {
+      for (final button in ['Type path in terminal', 'Refresh']) {
         expect(tester.getSize(find.byTooltip(button)), const Size(44, 44));
       }
-      expect(height(tester, find.byKey(const ValueKey('files-dotfiles'))), 44);
+      // No tree toolbar on a phone.
+      expect(find.byTooltip('New file'), findsNothing);
+      expect(find.byKey(const ValueKey('files-dotfiles')), findsNothing);
       expect(height(tester, find.byKey(const ValueKey('files-path'))), 44);
       expect(tester.takeException(), isNull);
       expect(

@@ -349,6 +349,8 @@ class _FilesModeState extends State<FilesMode> {
 
   /// The project's name, which switches project; ‹ while the tree was moved;
   /// and the folder it hangs from, which opens everything about that folder.
+  /// The tree's toolbar is under it on a desktop. A phone has none: Type path
+  /// and Refresh stay in this row there.
   Widget _header() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
@@ -449,13 +451,38 @@ class _FilesModeState extends State<FilesMode> {
                   ),
                 ),
               ),
+              if (widget.phone && widget.onTypePath != null) _typePathButton(),
+              if (widget.phone) _refreshButton(),
             ],
           ),
         ),
-        _toolbar(),
+        if (!widget.phone) _toolbar(),
       ],
     );
   }
+
+  /// The row last touched, else the tree's folder.
+  Widget _typePathButton() {
+    final path = _files.focused ?? _files.root;
+    return _iconButton(
+      Icons.keyboard_outlined,
+      'Type path in terminal',
+      path == null
+          ? null
+          : () {
+              appLog.add('action files type path');
+              widget.onTypePath!(path);
+            },
+    );
+  }
+
+  Widget _refreshButton() => _files.reading
+      ? const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
+      : _iconButton(
+          Icons.refresh,
+          'Refresh',
+          () => unawaited(_files.refresh()),
+        );
 
   /// [path], its front given way where [width] has no room for all of it: the
   /// folder's own name is what tells one root from another.
@@ -525,14 +552,7 @@ class _FilesModeState extends State<FilesMode> {
             'Open in browser tab',
             page == null ? null : () => html(page),
           ),
-        if (_files.reading)
-          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
-        else
-          _iconButton(
-            Icons.refresh,
-            'Refresh',
-            () => unawaited(_files.refresh()),
-          ),
+        _refreshButton(),
         _iconButton(Icons.unfold_less, 'Collapse all', _files.collapseAll),
         const Spacer(),
         _dotfilesToggle(dotfiles),
