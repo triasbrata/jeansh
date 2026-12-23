@@ -328,6 +328,7 @@ func main() {
 		if len(line) > 0 {
 			var m struct {
 				Type     string                `json:"type"`
+				UUID     string                `json:"uuid"`
 				Message  struct{ Content any } `json:"message"`
 				Response struct {
 					RequestID string         `json:"request_id"`
@@ -368,7 +369,12 @@ func main() {
 						cmu.Unlock()
 					}
 					remember(text)
-					go handle(text, memory, askFor, result, runCmd)
+					take := memory
+					// As Claude Code 2.1.357: a message with a uuid that arrives
+					// while a turn hangs waits, and is taken up once a Stop ends it.
+					if !queueBehind(m.UUID, func() { handle(text, take, askFor, result, runCmd) }) {
+						go handle(text, take, askFor, result, runCmd)
+					}
 				}
 			}
 		}

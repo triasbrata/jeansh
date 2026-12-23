@@ -261,6 +261,87 @@ void main() {
       await _close(tester, chat);
     });
 
+    testWidgets('a message sent mid-turn waits above the box as Queued, and '
+        'turns into the next turn when Claude takes it up', (tester) async {
+      final (chat, wire) = await _working(tester);
+      Map<String, dynamic> echo(String text) {
+        chat.send(text);
+        final line = wire.written.last;
+        wire.logged('user', {'by': 'mac', 'message': line});
+        return line;
+      }
+
+      void life(String state, Object id) => wire.ev({
+        'type': 'command_lifecycle',
+        'state': state,
+        'command_uuid': id,
+        'uuid': 'the-events-own',
+      });
+      final waiting = find.byKey(const ValueKey('queued-messages'));
+      final id = echo('and this too')['uuid'] as String;
+      expect(
+        id,
+        matches(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+          r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      );
+      life('queued', id);
+      await _settle(tester);
+      final words = find.textContaining('and this too', findRichText: true);
+      expect(find.descendant(of: waiting, matching: words), findsWidgets);
+      expect(
+        chat.entries.whereType<ChatSaid>().map((e) => e.text),
+        isNot(contains('and this too')),
+      );
+      expect(find.textContaining('Queued:'), findsOneWidget);
+
+      wire.relay('interrupted', {'by': 'mac'});
+      life('cancelled', 'the-stopped-turns');
+      life('started', id);
+      await _settle(tester);
+      expect(waiting, findsNothing);
+      expect(find.textContaining('Queued:'), findsNothing);
+      final last = chat.entries.last as ChatSaid;
+      expect(last.text, 'and this too');
+      expect(chat.idOf(last), 'u:$id');
+      expect(
+        tester.getTopLeft(words.last).dy,
+        greaterThan(tester.getTopLeft(find.text('Interrupted')).dy),
+      );
+
+      // One Claude never got to: it is said so, in the conversation.
+      wire.ev({'type': 'system', 'subtype': 'init'});
+      life('queued', echo('lost words')['uuid'] as String);
+      wire.relay('exited', {'code': 1});
+      await _settle(tester);
+      expect(waiting, findsNothing);
+      final lost = chat.entries.whereType<ChatSaid>().last;
+      expect(lost.text, 'lost words');
+      expect(lost.delivery, Delivery.failed);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a message that starts a turn is never shown as Queued', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      chat.send('first words');
+      final line = wire.written.last;
+      wire.logged('user', {'by': 'mac', 'message': line});
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': line['uuid'],
+      });
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('queued-messages')), findsNothing);
+      expect((chat.entries.last as ChatSaid).text, 'first words');
+      await _close(tester, chat);
+    });
+
     testWidgets('Esc stops from an empty box and from outside it, never from a '
         'box with something written, nor with no turn', (tester) async {
       final (chat, wire) = await _working(tester);

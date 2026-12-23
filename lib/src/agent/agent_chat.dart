@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 
@@ -503,6 +504,58 @@ class AgentChat extends ChangeNotifier {
   final Map<String, ChatAsk> _asks = {};
   final Map<ChatAsk, String> _askHints = {};
 
+  static final _random = Random.secure();
+
+  static String _newUuid() {
+    final b = List.generate(16, (_) => _random.nextInt(256));
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    final h = [for (final x in b) x.toRadixString(16).padLeft(2, '0')].join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-'
+        '${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+
+  /// Messages sent while a turn ran, by uuid: those that may have to wait.
+  final Set<String> _midTurn = {};
+  final Map<String, List<ChatEntry>> _queued = {};
+
+  /// Messages Claude holds until it can read them: not in [entries] until it
+  /// does, and then at their end, where they were taken up.
+  List<ChatEntry> get queued => [for (final held in _queued.values) ...held];
+
+  /// Claude says what became of the message [ev] names
+  /// (`command_lifecycle`): `queued`, then `started`.
+  void _lifecycle(Map<String, dynamic> ev) {
+    final id = ev['command_uuid'];
+    if (id is! String) return;
+    if (ev['state'] == 'queued') {
+      if (!_midTurn.contains(id)) return;
+      final held = [
+        for (final e in _entries)
+          if (_uuids[e] == id) e,
+      ];
+      if (held.isEmpty) return;
+      _entries.removeWhere((e) => _uuids[e] == id);
+      for (final e in held) {
+        if (e is ChatSaid) e.delivery = Delivery.queued;
+      }
+      _queued[id] = held;
+    } else {
+      _midTurn.remove(id);
+      _release(id);
+    }
+  }
+
+  void _release(String id, {String? lost}) {
+    for (final e in _queued.remove(id) ?? const <ChatEntry>[]) {
+      if (e is ChatSaid) {
+        e.delivery = lost == null ? null : Delivery.failed;
+        e.why = lost;
+      }
+      _entries.add(e);
+    }
+  }
+
   /// The transcript uuid of the message an entry was made from, where the
   /// event or line carried one.
   final Map<ChatEntry, String> _uuids = {};
@@ -694,6 +747,8 @@ class AgentChat extends ChangeNotifier {
   // ---- input ----------------------------------------------------------------
 
   bool _write(Map<String, Object?> line) {
+    // A message's name: Claude says by it when it takes one up.
+    if (line['type'] == 'user') line = {...line, 'uuid': _newUuid()};
     final channel = _channel;
     if (channel == null || _link != AgentLink.live) {
       appLog.add('agent chat $tab: write refused, link ${_link.name}');
@@ -1017,6 +1072,10 @@ class AgentChat extends ChangeNotifier {
         _replaying = false;
         if (_gapped) _gapLive();
       case 'user':
+        final sent = ev['message'];
+        if (_working && sent is Map && sent['uuid'] is String) {
+          _midTurn.add(sent['uuid'] as String);
+        }
         _content(
           ev['message'] is Map<String, dynamic>
               ? {...(ev['message'] as Map<String, dynamic>), '_by': ev['by']}
@@ -1097,6 +1156,10 @@ class AgentChat extends ChangeNotifier {
           ),
         );
       case 'exited':
+        for (final id in _queued.keys.toList()) {
+          _release(id, lost: 'The agent stopped before it read this.');
+        }
+        _midTurn.clear();
         _working = false;
         _stopAsk = null;
         _sleep = null;
@@ -1333,7 +1396,8 @@ class AgentChat extends ChangeNotifier {
     final uuid = ev['uuid'];
     if (uuid is String && uuid.isNotEmpty) {
       for (var i = before; i < _entries.length; i++) {
-        _uuids[_entries[i]] = uuid;
+        // An entry taken up from the queue keeps its own message's.
+        _uuids.putIfAbsent(_entries[i], () => uuid);
       }
     }
   }
@@ -1474,6 +1538,8 @@ class AgentChat extends ChangeNotifier {
       }
     }
     switch (ev['type']) {
+      case 'command_lifecycle':
+        _lifecycle(ev);
       case 'assistant':
         _assistant(ev);
       case 'user':
