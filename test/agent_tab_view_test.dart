@@ -2638,10 +2638,53 @@ void main() {
       expect(text(tester), 'first prompt');
       await pick('history-draft');
       expect(text(tester), 'half written');
-      // Back on the draft, the list has no row for it.
-      await tester.tap(find.byKey(const ValueKey('history-button')));
+      // Typed text is offered back before anything is recalled from it too,
+      // and a tap outside the card changes nothing.
+      Future<void> open() async {
+        await tester.tap(find.byKey(const ValueKey('history-button')));
+        await tester.pumpAndSettle();
+      }
+
+      await type(tester, 'typed again');
+      await open();
+      expect(find.text('Your draft: typed again'), findsOneWidget);
+      final card = tester.getRect(find.byKey(const ValueKey('history-list')));
+      final field = tester.getRect(find.byType(EditableText).first);
+      expect(card.left, greaterThanOrEqualTo(0));
+      expect(card.right, lessThanOrEqualTo(420));
+      expect(card.bottom, lessThan(field.top), reason: 'over the composer');
+      await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('history-list')), findsNothing);
+      expect(text(tester), 'typed again');
+      // An empty box has no draft row.
+      await type(tester, '');
+      await open();
       expect(find.byKey(const ValueKey('history-draft')), findsNothing);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      // Left of the shield, where there is one.
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'permissionMode': 'acceptEdits',
+      });
+      await tester.pump(const Duration(milliseconds: 200));
+      final history = tester.getRect(
+        find.byKey(const ValueKey('history-button')),
+      );
+      final shield = tester.getRect(find.byKey(const ValueKey('mode-chip')));
+      expect(history.right, lessThanOrEqualTo(shield.left));
+      expect(find.byKey(const ValueKey('info-chip')), findsOneWidget);
+      expect(find.byKey(const ValueKey('model-chip')), findsNothing);
+      // The model is picked from the card instead.
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('detail-Model')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('choice-haiku')));
+      await tester.pumpAndSettle();
+      expect((wire.written.last['request'] as Map)['model'], 'haiku');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -3422,6 +3465,38 @@ void main() {
       await tester.tap(find.byTooltip('Close'));
       await settle();
       expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+
+      // A phone: the whole screen, turned by swiping, with no arrows.
+      tester.view.physicalSize =
+          const Size(420, 900) * tester.view.devicePixelRatio;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      expect(find.byTooltip('Next picture'), findsNothing);
+      final picture = find.byKey(const ValueKey('gallery-picture'));
+      expect(tester.getSize(picture).width, 420);
+      Future<void> swipe(Offset by) async {
+        await tester.drag(picture, by);
+        await settle();
+      }
+
+      await swipe(const Offset(-200, 0));
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      await swipe(const Offset(0, -200));
+      await swipe(const Offset(-30, 0));
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      await swipe(const Offset(200, 0));
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      await swipe(const Offset(200, 0));
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsNothing);
+
+      _big(tester);
+      await tester.pump(const Duration(milliseconds: 500));
 
       // The file is its own chip; it opens the text read from the host.
       await tester.tap(file);

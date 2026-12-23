@@ -171,9 +171,11 @@ Future<T?> showComposerPopup<T>(
   required Widget Function(BuildContext context, void Function([T?]) close)
   builder,
   double width = 380,
+  // A card over [anchor] on a phone too, not a sheet.
+  bool card = false,
 }) {
   final screen = MediaQuery.sizeOf(context);
-  if (screen.width < composerSheetBelow) {
+  if (!card && screen.width < composerSheetBelow) {
     return showTuiSheet<T>(
       context,
       builder: (ctx) => Flexible(
@@ -187,6 +189,10 @@ Future<T?> showComposerPopup<T>(
   final box = anchor.findRenderObject()! as RenderBox;
   final top = box.localToGlobal(Offset.zero);
   final right = top.dx + box.size.width;
+  // A card keeps under the status bar with the keyboard up.
+  final tallest = card
+      ? math.max(80.0, top.dy - 6 - MediaQuery.paddingOf(context).top)
+      : screen.height - 24;
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
@@ -199,11 +205,15 @@ Future<T?> showComposerPopup<T>(
       return Stack(
         children: [
           Positioned(
-            right: math.max(8, screen.width - right),
+            // Never off the left edge, as under a button near it.
+            right: math.max(
+              8,
+              math.min(screen.width - right, screen.width - w - 8),
+            ),
             bottom: screen.height - top.dy + 6,
             width: w,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: screen.height - 24),
+              constraints: BoxConstraints(maxHeight: tallest),
               child: Material(
                 color: p.panel,
                 shape: RoundedRectangleBorder(
@@ -594,27 +604,29 @@ class InfoChip extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(
-          child: button(
-            key: const ValueKey('model-chip'),
-            label: 'Model ${[?i.modelName, ?effort].join(', ')}',
-            tip: canPick
-                ? i.modelId ?? 'Model'
-                : i.pickHint ?? 'Not attached to the agent.',
-            onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
-            children: [
-              TuiText(name, size: 12),
-              if (effort != null) ...[
-                _sep(p),
-                TuiText(effort, size: 12, tone: TuiTextTone.dim),
+        // A phone's row has the ring alone: the card's Model row picks.
+        if (!narrow)
+          Flexible(
+            child: button(
+              key: const ValueKey('model-chip'),
+              label: 'Model ${[?i.modelName, ?effort].join(', ')}',
+              tip: canPick
+                  ? i.modelId ?? 'Model'
+                  : i.pickHint ?? 'Not attached to the agent.',
+              onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
+              children: [
+                TuiText(name, size: 12),
+                if (effort != null) ...[
+                  _sep(p),
+                  TuiText(effort, size: 12, tone: TuiTextTone.dim),
+                ],
+                if (canPick) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more, size: 14, color: p.dim),
+                ],
               ],
-              if (canPick) ...[
-                const SizedBox(width: 4),
-                Icon(Icons.expand_more, size: 14, color: p.dim),
-              ],
-            ],
+            ),
           ),
-        ),
         const SizedBox(width: 8),
         button(
           key: const ValueKey('info-chip'),
