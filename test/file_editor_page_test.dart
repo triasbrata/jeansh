@@ -1991,6 +1991,78 @@ After it.
       await tester.pumpAndSettle();
     });
 
+    testWidgets('an edit makes again only the lines it touched, and the '
+        'source holds the same text', (tester) async {
+      // More than one of re_editor's segments of 256 lines.
+      final lines = [for (var i = 0; i < 700; i++) 'line $i'];
+      final file = lines.join('\n');
+      final browser = FakeFileBrowser()..contents['/home/me/long.md'] = file;
+      await _pumpEditor(tester, browser, path: '/home/me/long.md');
+      await tester.showKeyboard(_richFinder);
+
+      final source = _editor(tester);
+      CodeLine first() => source.codeLines[0];
+      CodeLine far() => source.codeLines[source.codeLines.length - 1];
+
+      Future<void> type(String Function(String) edit) async {
+        final next = edit(_rich(tester).text);
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: next.length),
+          ),
+        );
+        await tester.pump();
+        expect(source.text, next);
+        expect([
+          for (final l in source.codeLines.toList()) l.text,
+        ], next.split('\n'));
+      }
+
+      final untouched = (first(), far());
+      await type((t) => t.replaceFirst('line 300', 'line 300!'));
+      expect(identical(first(), untouched.$1), isTrue);
+      expect(identical(far(), untouched.$2), isTrue);
+      await type((t) => t.replaceFirst('line 255\n', 'line 255\nnew\n\n'));
+      expect(identical(far(), untouched.$2), isTrue);
+      await type((t) => t.replaceFirst(RegExp('line 100\n[^]*line 600\n'), ''));
+      await type((t) => '# top\n$t');
+      await type((t) => '$t\nend\n');
+      await type((t) => t.substring(t.indexOf('\n') + 1));
+      await type((t) => t.substring(0, t.length - 1));
+      await type((t) => '$t$t');
+      await type((_) => '');
+      await type((_) => 'again\nand again');
+
+      // The lines shared with what came before are not changed under it.
+      source.undo();
+      await tester.pump();
+      expect(source.text, '');
+    });
+
+    testWidgets('a block folded in Source survives an edit in Rich text', (
+      tester,
+    ) async {
+      final browser = FakeFileBrowser()
+        ..contents['/home/me/fold.md'] = 'a\nb\nc';
+      await _pumpEditor(tester, browser, path: '/home/me/fold.md');
+      final source = _editor(tester);
+      source.codeLines = CodeLines.of(const [
+        CodeLine('a', [CodeLine('b')]),
+        CodeLine('c'),
+      ]);
+      await tester.pump();
+      await tester.showKeyboard(_richFinder);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'a\nb\nc!',
+          selection: TextSelection.collapsed(offset: 6),
+        ),
+      );
+      await tester.pump();
+      expect(source.text, 'a\nb\nc!');
+    });
+
     testWidgets('Find from Rich text finds in Source', (tester) async {
       await pumpReadme(tester, '# Title\n');
 
