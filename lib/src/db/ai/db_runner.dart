@@ -40,6 +40,13 @@ PlannedCommand dbPlanned(DbConnection db, String statement) =>
 /// Spaces, comments and opening parentheses before a statement's first word.
 final _lead = RegExp(r'^(\s+|--[^\n]*(\n|$)|/\*.*?\*/|\()+', dotAll: true);
 
+final _changes = RegExp(
+  r'^(?:UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?([^\s;]+)',
+  caseSensitive: false,
+);
+
+final _planRows = RegExp(r'rows=(\d+)');
+
 final _reading = RegExp(
   r'^(SELECT|VALUES|TABLE|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|HELP|PRAGMA)\b',
   caseSensitive: false,
@@ -124,6 +131,35 @@ class DbRunner {
   final Future<DbSession> Function(DbConnection db) _session;
 
   Future<void> _tail = Future.value();
+  SqlEngine? _running;
+
+  /// Stops the statement running now, where the engine can.
+  Future<void> cancel() async {
+    final engine = _running;
+    if (engine != null && engine.canCancel) await engine.cancel();
+  }
+
+  /// About how many rows a PostgreSQL UPDATE or DELETE would change, by its
+  /// plan, which runs nothing: `About 1,204 rows in orders`. Blank for
+  /// anything else, or when the server will not say.
+  Future<String> impact(DbConnection db, String statement) => _one(() async {
+    if (db.kind != DbKind.postgres) return '';
+    final all = splitSqlStatements(statement);
+    final table = all.length == 1
+        ? _changes.firstMatch(all.single.replaceFirst(_lead, ''))?.group(1)
+        : null;
+    if (table == null) return '';
+    try {
+      final plan = await (await _session(db)).sql!.explain(all.single);
+      // The first line is the write itself; the one under it, what it reads.
+      final rows = _planRows.allMatches(plan).skip(1).firstOrNull?.group(1);
+      if (rows == null) return '';
+      final n = int.parse(rows);
+      return 'About ${thousands(n)} row${n == 1 ? '' : 's'} in $table';
+    } catch (_) {
+      return '';
+    }
+  });
 
   /// One at a time: a session has one transaction and one read-only switch.
   Future<T> _one<T>(Future<T> Function() job) {
@@ -217,6 +253,7 @@ class DbRunner {
     }
 
     final engine = session.sql!;
+    _running = engine;
     if (engine is SqliteEngine) engine.readOnly = !write;
     final sqlite = engine.dialect == engines.SqlDialect.sqlite;
     final begin = write || sqlite
@@ -233,6 +270,7 @@ class DbRunner {
       // A server with autocommit off would keep the write to itself.
       if (write && !sqlite) await engine.run('COMMIT');
     } finally {
+      _running = null;
       // No transaction outlives the call, whether it failed or not.
       if (!sqlite) {
         await engine.run('ROLLBACK').then<void>((_) {}, onError: (_) {});

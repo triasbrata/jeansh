@@ -94,6 +94,10 @@ String? dbFingerprint(DbConnection db, {required String? hostPin}) {
   return sha256.convert(utf8.encode(lines.join('\n'))).toString();
 }
 
+/// How an environment is written for the host: `STAGING`, or nothing.
+String envWord(DbEnvironment env) =>
+    env == DbEnvironment.none ? '' : env.label.toUpperCase();
+
 /// The environment a label from the host names; none for any other.
 DbEnvironment envOfLabel(Object? label) => DbEnvironment.values.firstWhere(
   (e) => e.label.toLowerCase() == '$label'.toLowerCase(),
@@ -111,6 +115,7 @@ class DbGrant {
     this.port,
     this.database = '',
     this.user = '',
+    this.via = '',
     this.mask = const [],
   });
 
@@ -122,10 +127,45 @@ class DbGrant {
   final int? port;
   final String database;
   final String user;
+
+  /// The SSH host's pinned key, where the address only means something there.
+  final String via;
   final List<String> mask;
 
   /// `orders · postgres`.
   String get label => '$name · $engine';
+
+  /// What is told of [db] once it is allowed; no secret is in it.
+  static DbGrant of(
+    DbConnection db, {
+    required String fp,
+    required String name,
+    String? hostPin,
+  }) => DbGrant(
+    fp: fp,
+    name: name,
+    engine: engineName(db.kind),
+    env: db.safety.env,
+    host: db.kind == DbKind.sqlite ? '' : _hostOf(db.address),
+    port: db.kind == DbKind.sqlite ? null : db.port,
+    database: db.database.trim(),
+    user: db.user,
+    via: needsHostPin(db) ? hostPin ?? '' : '',
+    mask: db.maskedColumns,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'fp': fp,
+    'name': name,
+    'engine': engine,
+    'env': envWord(env),
+    'host': host,
+    'port': ?port,
+    'database': database,
+    'user': user,
+    'via': via,
+    'mask': mask,
+  };
 
   /// Null for anything that is not a grant: the file is on a host, and is
   /// read as untrusted.
@@ -144,6 +184,7 @@ class DbGrant {
       port: port is int ? port : null,
       database: text('database'),
       user: text('user'),
+      via: text('via'),
       mask: [
         if (json['mask'] case final List list) ...list.whereType<String>(),
       ],

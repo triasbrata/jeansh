@@ -603,9 +603,6 @@ class _DbResultPanelState extends State<DbResultPanel> {
   }
 }
 
-/// Where a question to the user stands.
-enum DbAskState { asking, running, done, denied, elsewhere, gone, failed }
-
 /// A statement that waits for the user: a write, which is asked every time, or
 /// with [read] the one question safe mode asks before an agent session reads.
 class DbAskCard extends StatelessWidget {
@@ -623,7 +620,7 @@ class DbAskCard extends StatelessWidget {
     this.read = false,
     this.wide = false,
     this.impact = '',
-    this.here = true,
+    this.blocked = '',
     this.result,
     this.deniedElsewhere = false,
     this.error = '',
@@ -648,8 +645,8 @@ class DbAskCard extends StatelessWidget {
   /// This device's estimate, as `About 412 rows in orders`.
   final String impact;
 
-  /// False where this device has no such connection: it can only deny.
-  final bool here;
+  /// Why this device cannot allow it, when it cannot; it can still deny.
+  final String blocked;
 
   /// What the write did, once it has run, here or on another device.
   final DbAiResult? result;
@@ -660,6 +657,7 @@ class DbAskCard extends StatelessWidget {
 
   String get _status => switch (state) {
     DbAskState.asking => 'waiting for you',
+    DbAskState.allowed => 'sending',
     DbAskState.running => 'running',
     DbAskState.done => switch (result) {
       final result? => 'done · ${took(result.ms)}',
@@ -732,7 +730,7 @@ class DbAskCard extends StatelessWidget {
         logName: 'Database allow',
         variant: allow,
         centered: true,
-        onPressed: here ? onAllow : null,
+        onPressed: blocked.isEmpty ? onAllow : null,
       ),
     );
     return [
@@ -759,14 +757,10 @@ class DbAskCard extends StatelessWidget {
             ],
           ),
         ),
-      if (!here)
+      if (blocked.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text(
-            "This database's settings aren't on this device. Answer on "
-            'another device.',
-            style: muted,
-          ),
+          child: Text(blocked, style: muted),
         ),
       if (wide)
         Row(
@@ -813,6 +807,7 @@ class DbAskCard extends StatelessWidget {
     };
     return switch (state) {
       DbAskState.asking => _asking(context),
+      DbAskState.allowed => [Text('Sending…', style: muted)],
       DbAskState.running => [
         Text('Running…', style: muted),
         const SizedBox(height: 8),
