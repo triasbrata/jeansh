@@ -52,6 +52,17 @@ func (r *rig) schedules(ws, tab string) env {
 	return env{Ev: m}
 }
 
+// listed is the one agent `list` gives.
+func (r *rig) listed() map[string]any {
+	out, _ := r.run(nil, "list")
+	var l struct{ Agents []map[string]any }
+	json.Unmarshal([]byte(out), &l)
+	if len(l.Agents) != 1 {
+		r.t.Fatalf("list: %s", out)
+	}
+	return l.Agents[0]
+}
+
 func TestSchedulesKeepEachJobsFactsAndItsRuns(t *testing.T) {
 	r := newRig(t, "JEANSH_AGENT_IDLE=0", "FAKE_CLAUDE_CRON_PERIOD=2")
 	r.start("w", "t")
