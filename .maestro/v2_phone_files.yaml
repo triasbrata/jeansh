@@ -55,7 +55,8 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "(?s)0-v2-made.*"
     timeout: 20000
-- hideKeyboard
+# No hideKeyboard: the name field takes the keyboard with it, and a Back
+# with none up leaves the app (run 51340010382).
 # Board 3: a folder's long press.
 - longPressOn: "(?s)0-v2-dir.*"
 - extendedWaitUntil:
