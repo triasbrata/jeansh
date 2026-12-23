@@ -7570,6 +7570,12 @@ touch '${done.path}'
       // It runs on the minute.
       final run = find.byKey(const ValueKey('schedule-run-0'));
       await adeWait(tester, run, 'its first run', seconds: 90);
+      // The helper says how the turn went, on the run's own row.
+      await adeWait(
+        tester,
+        find.descendant(of: run, matching: _textHas('ran: watch')),
+        'what the run said, in its history row',
+      );
       await tester.tap(run);
       await tester.pump(const Duration(milliseconds: 600));
       await adeWait(tester, _textHas('ran: watch'), 'the turn it ran');
