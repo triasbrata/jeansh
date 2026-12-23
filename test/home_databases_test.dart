@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_links.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/wire.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -200,6 +201,25 @@ void main() {
       expect(closeTab, findsNothing);
       expect(card, findsOneWidget);
 
+      // The sidebar's tree holds a connection of its own, on the old
+      // settings: an edit from the card lets it go, and so does a delete.
+      DbLinkState link() => sessions.dbLinks.of(saved.id).state;
+      Future<void> connect() async {
+        await sessions.dbLinks.connect(saved.id, (_) async => _FakeSession());
+        await tester.pump();
+        expect(link(), DbLinkState.on);
+      }
+
+      await connect();
+      await tester.tap(find.byType(TuiMenuButton<VoidCallback>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save'));
+      await tester.pumpAndSettle();
+      expect(link(), DbLinkState.off);
+
+      await connect();
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>).last);
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Delete'));
@@ -209,6 +229,22 @@ void main() {
       expect(find.text('DATABASES'), findsNothing);
       expect(await loadDatabases(), isEmpty);
       expect(await secrets.read(DbConnection.passwordKey(saved.id)), isNull);
+      expect(link(), DbLinkState.off);
+
+      // Added elsewhere, as the sidebar and the palette do: Hosts shows it.
+      await repository.upsert(
+        const HostProfile(
+          id: 'new',
+          label: 'added box',
+          host: 'new.example',
+          username: 'me',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('added box'), findsOneWidget);
+      await saveDatabases([saved]);
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget);
     });
   }
 }
