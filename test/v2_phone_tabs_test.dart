@@ -293,6 +293,27 @@ void main() {
     expect(find.byType(PhoneHeader), findsNothing);
   });
 
+  testWidgets('a window of 600 or more with the tabs chosen down a side has '
+      'them there, not in a bar', (tester) async {
+    tabPosition.value = TabPosition.left;
+    addTearDown(() => tabPosition.value = TabPosition.top);
+    final rig = await _open(tester, size: const Size(650, 800));
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(_bar, findsNothing);
+    final strip = tester.getRect(find.byType(TabStrip));
+    expect((strip.left, strip.width < 325), (0, true));
+
+    // Under 600 the bar is back, and on top chosen it is there from the start.
+    tester.view.physicalSize = const Size(590, 800);
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
+    tester.view.physicalSize = const Size(650, 800);
+    tabPosition.value = TabPosition.top;
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
+  });
+
   testWidgets('Open tabs filters, switches, closes a tab and makes a new one', (
     tester,
   ) async {
@@ -589,27 +610,6 @@ void main() {
       tester.view.viewInsets = FakeViewPadding.zero;
       await _settle(tester);
     }
-  });
-
-  testWidgets('a window of 600 or more with the tabs chosen down a side has '
-      'them there, not in a bar', (tester) async {
-    tabPosition.value = TabPosition.left;
-    addTearDown(() => tabPosition.value = TabPosition.top);
-    final rig = await _open(tester, size: const Size(650, 800));
-    await rig.shell(mine);
-    await _settle(tester);
-    expect(_bar, findsNothing);
-    final strip = tester.getRect(find.byType(TabStrip));
-    expect((strip.left, strip.width < 325), (0, true));
-
-    // Under 600 the bar is back, and on top chosen it is there from the start.
-    tester.view.physicalSize = const Size(590, 800);
-    await _settle(tester);
-    expect(_bar, findsOneWidget);
-    tester.view.physicalSize = const Size(650, 800);
-    tabPosition.value = TabPosition.top;
-    await _settle(tester);
-    expect(_bar, findsOneWidget);
   });
 
   testWidgets('a duplicate from Open tabs comes to the front, and a window '
