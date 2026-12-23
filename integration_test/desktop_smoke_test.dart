@@ -28,6 +28,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
         AppBar,
+        BottomSheet,
         Dialog,
         DropdownButton,
         IconButton,
@@ -7889,9 +7890,15 @@ touch '${done.path}'
             await tester.tap(trust.first);
             return false;
           }
-          if (find.byType(TuiDialog).evaluate().isNotEmpty) {
+          // The setup card: the host has the agent, so it asks for the name.
+          if (find.text('Name your workspace').evaluate().isNotEmpty) {
             shown = true;
-            await tester.tap(_label('Cancel').last);
+            await tester.tap(
+              find.descendant(
+                of: find.byType(Dialog),
+                matching: _label('Cancel'),
+              ),
+            );
             await tester.pump(const Duration(milliseconds: 600));
             return false;
           }
@@ -7935,9 +7942,34 @@ touch '${done.path}'
       expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
 
       await tester.tap(create);
-      await tester.pump(const Duration(milliseconds: 600));
-      await adeFill(tester, 'beta', '$adeHome/other/beta');
-      await tester.tap(_label('Create'));
+      await adeWait(
+        tester,
+        find.text('No workspace on $adeLabel'),
+        'the sheet for a host that has the agent',
+      );
+      Finder sheetField(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.descendant(
+          of: find.ancestor(
+            of: _label(label),
+            matching: _kind('TuiField', 'TuiField'),
+          ),
+          matching: find.byType(TextField),
+        ),
+      );
+      Finder sheetButton(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: _label(label),
+      );
+      await tester.tap(sheetButton('Continue'));
+      await adeWait(tester, sheetField('Workspace name'), 'the name step');
+      await tester.enterText(sheetField('Workspace name'), 'beta');
+      await tester.pump();
+      await tester.tap(sheetButton('Continue'));
+      await adeWait(tester, sheetField('Folder on the host'), 'the project step');
+      await tester.enterText(sheetField('Folder on the host'), '$adeHome/other/beta');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(sheetButton('Create project'));
       await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
       expect(title, findsNothing);
       expect(
