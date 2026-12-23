@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../db/db_session.dart' show DbAiAccess;
 import '../db/safety/safety_gate.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
@@ -14,6 +17,177 @@ String levelLabel(int level) => switch (level) {
 
 String trustLabel(TrustKind k) =>
     k == TrustKind.data ? 'data changes' : 'structure changes';
+
+/// The connection editor's AI part (#548): whether an agent may ask for this
+/// connection, and the columns whose values it never sees.
+class DbAiAccessForm extends StatelessWidget {
+  const DbAiAccessForm({
+    super.key,
+    required this.access,
+    required this.masked,
+    required this.production,
+    required this.onAccess,
+    required this.onMasked,
+    required this.addColumn,
+    this.phone = false,
+  });
+
+  final DbAiAccess access;
+  final List<String> masked;
+  final bool production;
+  final ValueChanged<DbAiAccess> onAccess;
+  final ValueChanged<List<String>> onMasked;
+
+  /// Asks for one more column's name; null when given up.
+  final Future<String?> Function() addColumn;
+  final bool phone;
+
+  Future<void> _add() async {
+    final name = (await addColumn())?.trim() ?? '';
+    final lower = name.toLowerCase();
+    if (name.isEmpty || masked.any((m) => m.toLowerCase() == lower)) return;
+    onMasked([...masked, name]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final note = TextStyle(color: p.muted, fontSize: 12, height: 1.4);
+    final head = TextStyle(color: p.text, fontWeight: FontWeight.w700);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('AI access', style: head),
+        const SizedBox(height: 4),
+        Text(
+          phone
+              ? 'Never hides it from agents.'
+              : 'Ask: agents can request it. Never: hidden from them.',
+          style: note,
+        ),
+        const SizedBox(height: 8),
+        TuiSelect<DbAiAccess>(
+          options: const [(DbAiAccess.ask, 'Ask'), (DbAiAccess.never, 'Never')],
+          value: access,
+          onChanged: onAccess,
+        ),
+        if (production && access == DbAiAccess.ask) ...[
+          const SizedBox(height: 12),
+          Container(
+            key: const ValueKey('ai-production-warning'),
+            padding: const EdgeInsets.all(12),
+            color: p.red.withValues(alpha: 0.14),
+            child: Text(
+              phone
+                  ? 'Production database. If you allow it, query results are '
+                        'sent to Claude.'
+                  : 'Production database. If an agent may use it, query '
+                        'results are sent to Claude.',
+              style: TextStyle(
+                color: p.red,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+        if (access == DbAiAccess.ask) ...[
+          const SizedBox(height: 16),
+          Text('Masked columns', style: head),
+          const SizedBox(height: 4),
+          Text(
+            phone
+                ? 'Replaced with •••••• before Claude sees them.'
+                : 'Values in these columns are replaced with •••••• before '
+                      'Claude sees them.',
+            style: note,
+          ),
+          // Masking goes by column name, and the owner must not read it as
+          // more than that.
+          Text(
+            'An alias or an expression can get past name masking.',
+            style: note,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final column in masked)
+                _MaskChip(
+                  column,
+                  touch: phone,
+                  onRemove: () => onMasked([
+                    for (final m in masked)
+                      if (m != column) m,
+                  ]),
+                ),
+              TuiButton(
+                label: '+ Add column',
+                logName: 'Add masked column',
+                variant: TuiButtonVariant.ghost,
+                onPressed: () => unawaited(_add()),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(Icons.shield_outlined, size: 14, color: p.muted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Results are sent to Anthropic with this conversation.',
+                style: note,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One masked column, with its way off the list.
+class _MaskChip extends StatelessWidget {
+  const _MaskChip(this.column, {required this.onRemove, required this.touch});
+
+  final String column;
+  final VoidCallback onRemove;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      button: true,
+      label: 'Remove masked column $column',
+      excludeSemantics: true,
+      onTap: onRemove,
+      child: InkWell(
+        key: ValueKey('mask-$column'),
+        onTap: onRemove,
+        child: Container(
+          // A finger's height on a phone.
+          constraints: BoxConstraints(minHeight: touch ? 44 : 28),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(border: Border.all(color: p.border)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(column, style: TextStyle(color: p.text, fontSize: 12)),
+              const SizedBox(width: 8),
+              Icon(Icons.close, size: 13, color: p.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The connection editor's safety part: the environment tag, read-only, the
 /// safe-mode level, and what is trusted for good (each revocable).
