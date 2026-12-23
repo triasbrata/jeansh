@@ -8,6 +8,20 @@ import 'dart:convert';
 import '../safety/safety_gate.dart';
 import 'db_identity.dart';
 
+/// Where a question to the user stands.
+enum DbAskState {
+  asking,
+
+  /// Tapped here; waiting to hear whether this tap was first.
+  allowed,
+  running,
+  done,
+  denied,
+  elsewhere,
+  gone,
+  failed,
+}
+
 /// The word a masked value is replaced with.
 const maskedValue = '••••••';
 
@@ -70,7 +84,7 @@ class DbAiResult {
     'connection': connection,
     'name': name,
     'engine': engine,
-    'env': env == DbEnvironment.none ? '' : env.label.toUpperCase(),
+    'env': envWord(env),
     'statement': statement,
     'class': write ? 'write' : 'read',
     if (columns case final columns?) ...{

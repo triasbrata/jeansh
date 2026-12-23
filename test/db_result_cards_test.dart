@@ -277,7 +277,7 @@ void main() {
     var allowed = 0, denied = 0, cancelled = 0, opened = 0;
     Future<void> show(
       DbAskState state, {
-      bool here = true,
+      String blocked = '',
       DbAiResult? result,
     }) => _pump(
       tester,
@@ -288,7 +288,7 @@ void main() {
         statement: "UPDATE orders SET status = 'cancelled'",
         impact: 'About 1,204 rows in orders',
         state: state,
-        here: here,
+        blocked: blocked,
         result: result,
         error: 'ERROR: deadlock',
         onAllow: () => allowed++,
@@ -304,7 +304,7 @@ void main() {
     await tester.tap(_button('Deny'));
     expect((allowed, denied), (1, 1));
 
-    await show(DbAskState.asking, here: false);
+    await show(DbAskState.asking, blocked: 'Answer on another device.');
     expect(tester.widget<TuiButton>(_button('Allow')).onPressed, isNull);
     expect(find.textContaining('Answer on another device'), findsOneWidget);
     await tester.tap(_button('Deny'));
