@@ -7861,6 +7861,95 @@ touch '${done.path}'
     },
   );
 
+  // With no workspace, the sidebar's Git looks where the open terminal is, as
+  // v1 did, on a host that has no jeansh-agent and is not to get one.
+  _test(
+    'agent mode: the sidebar Git follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed && cd $adeHome/work/followed && '
+        'git init -q -b main && '
+        'git -c user.name=e2e -c user.email=e2e@example.com '
+        'commit -q --allow-empty -m first && echo one > followed.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('git-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      // The key bar has a Git button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Git'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Git').evaluate().contains(e),
+        ),
+      );
+      await _until(
+        tester,
+        () async {
+          // The sidebar's own connection asks to install its helper: no.
+          final no = _label('Not now').hitTestable();
+          if (no.evaluate().isNotEmpty) {
+            await tester.tap(no.first);
+            return false;
+          }
+          // Read before the cd had run, so asked again.
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (inBody(find.text('followed.txt')).evaluate().isEmpty &&
+              refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return inBody(find.text('followed.txt')).evaluate().isNotEmpty;
+        },
+        "the terminal's repository in the sidebar",
+        timeout: const Duration(seconds: 70),
+      );
+      expect(inBody(find.textContaining('Git · followed')), findsOneWidget);
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
+      );
+    },
+  );
+
   // The v2 sidebar's Database mode adds a connection from a dialog over the
   // window, edits it in the same one and deletes it after a question. The
   // connection is a SQLite file on the job's host: saving one needs no server.
