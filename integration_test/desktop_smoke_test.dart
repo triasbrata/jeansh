@@ -7844,11 +7844,8 @@ touch '${done.path}'
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
-      expect(
-        find.textContaining('flowchart TD'),
-        findsNothing,
-        reason: 'drawn, not shown as text',
-      );
+      expect(find.textContaining('flowchart TD'), findsNothing,
+          reason: 'drawn, not shown as text');
       await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
       await adeWait(
         tester,
@@ -8594,8 +8591,9 @@ touch '${done.path}'
       await _paste(tester);
       await _until(
         tester,
-        () =>
-            RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(_text(view).join()),
+        () => RegExp(
+          r'/tmp/\S*pasted-\d{8}-\d{6}',
+        ).hasMatch(_text(view).join()),
         'the pasted picture\'s path at the prompt',
         timeout: const Duration(seconds: 40),
       );
@@ -8676,7 +8674,10 @@ touch '${done.path}'
         ];
       }
 
-      Future<void> until(List<int> want, String what) async {
+      Future<void> until(
+        List<int> want,
+        String what,
+      ) async {
         var got = await panes();
         for (var i = 0; i < 40 && got.join() != want.join(); i++) {
           await tester.pump(const Duration(milliseconds: 500));
@@ -8721,7 +8722,10 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 500));
         await tester.tap(find.byTooltip('Close pane').last);
         await tester.pumpAndSettle();
-        await until(left == 2 ? [2, 1, 2] : [1, 1, 1], 'a pane\'s × closes it');
+        await until(
+          left == 2 ? [2, 1, 2] : [1, 1, 1],
+          'a pane\'s × closes it',
+        );
       }
     },
   );
@@ -13914,8 +13918,9 @@ touch '${done.path}'
         expect(fill.width, closeTo(track.width * fraction, 1), reason: '$n');
         expect(fill.height, 4, reason: '$n');
       }
-      Future<void> pointer(Offset at) =>
-          _realPointer(() => _osMouse(tester, ['move ${at.dx} ${at.dy}']));
+      Future<void> pointer(Offset at) => _realPointer(
+        () => _osMouse(tester, ['move ${at.dx} ${at.dy}']),
+      );
       await pointer(tester.getCenter(bars.at(1)));
       await _until(
         tester,
