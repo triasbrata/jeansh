@@ -2149,6 +2149,29 @@ class _AgentTabViewState extends State<AgentTabView> {
               loading: _filesLoading && _projectFiles == null,
               failed: _projectFiles == null ? _filesError : null,
             ),
+          if (chat.queued.isNotEmpty)
+            ConstrainedBox(
+              key: const ValueKey('queued-messages'),
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: SingleChildScrollView(
+                reverse: true,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final e in chat.queued)
+                      _withSent(
+                        e,
+                        drawAgentEntry(
+                          _withoutPictures(e),
+                          header: _sentTiles(e),
+                          onTapLink: _link,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           AttachStrip(items: _composerItems, changes: _attachTick),
           Focus(
             canRequestFocus: false,
