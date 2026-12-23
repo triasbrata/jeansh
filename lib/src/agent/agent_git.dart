@@ -258,7 +258,7 @@ String gitDiffCommand(String folder, String file) =>
     "sh -c '$_cdFolder"
     r'cd "$d" 2>/dev/null || exit 1; '
     r'git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv '
-    r'HEAD -- "$2" 2>&1 | head -c 400000'
+    r'--src-prefix=a/ --dst-prefix=b/ HEAD -- "$2" 2>&1 | head -c 400000'
     "' sh ${agentQuote(folder)} ${agentQuote(file)}";
 
 /// What the host runs to list what git status finds under [dir], one path a

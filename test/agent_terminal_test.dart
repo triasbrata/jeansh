@@ -842,8 +842,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('on a phone the minimize button opens the folded dock and '
-        'folds it again', (tester) async {
+    testWidgets('in a narrow window the minimize button opens the folded dock '
+        'and folds it again', (tester) async {
       final h = _Harness();
       await _pump(tester, h, size: const Size(400, 800));
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
@@ -855,7 +855,7 @@ void main() {
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
       await _end(tester);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('a minimize button folds the dock to its bar and opens it '
         'again, its icon and tooltip following', (tester) async {
@@ -1073,11 +1073,30 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a phone starts with it folded', (tester) async {
+    testWidgets('a narrow window starts with it folded', (tester) async {
       final h = _Harness();
       await _pump(tester, h, size: const Size(400, 800));
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
       expect(h.tmux.created, isEmpty);
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a phone has no dock until Project terminal asks for it', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h, size: const Size(400, 800));
+      expect(_k('terminal-dock-blur-svc'), findsNothing);
+      expect(h.tmux.created, isEmpty);
+      await tester.tap(_k('agent-header-more'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show the terminal'));
+      await _frames(tester, 10);
+      expect(_k('terminal-dock-blur-svc'), findsOneWidget);
+      expect(h.tmux.created, ['ade_blur_svc_1']);
+      await tester.tap(find.bySemanticsLabel('Show conversation'));
+      await _frames(tester);
+      expect(_k('terminal-dock-blur-svc'), findsNothing);
       await _end(tester);
     });
   });

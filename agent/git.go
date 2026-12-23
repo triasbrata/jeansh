@@ -100,7 +100,8 @@ func cmdGitDiff(args []string) int {
 		return 1
 	}
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "diff", "--no-color",
-		"--no-ext-diff", "--no-textconv", "HEAD", "--", *file)
+		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+		"HEAD", "--", *file)
 	cmd.Dir = dir
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

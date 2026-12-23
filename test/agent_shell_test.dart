@@ -22,12 +22,14 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
+import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 
 import 'fake_agent_host.dart';
 
@@ -94,10 +96,16 @@ class _Harness {
   final recent = AgentRecent('box-test');
   final reveals = <String?>[];
 
-  Widget app({PickFolder? pick}) => MaterialApp(
+  Widget app({
+    PickFolder? pick,
+    Widget? Function(PhoneTab pill)? phoneBar,
+    VoidCallback? onOpenTerminal,
+  }) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
+      phoneBar: phoneBar,
+      onOpenTerminal: onOpenTerminal,
       onClose: () => closed.add(1),
       onReconnect: reconnect,
       recent: recent,
@@ -608,15 +616,19 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('on a phone the search is an icon with a tooltip and the chip '
-      'is gone', (tester) async {
+  testWidgets('on a phone the header has no search or chip: the search is '
+      'under More', (tester) async {
     final h = _Harness();
     _size(tester, const Size(400, 800));
     await tester.pumpWidget(h.app());
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('agent-search')), findsNothing);
-    expect(find.byTooltip('Search agents and conversations'), findsOneWidget);
     expect(find.byKey(const ValueKey('agent-status-chip')), findsNothing);
+    expect(find.byKey(const ValueKey('agent-details-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Search'), findsOneWidget);
+    expect(find.text('Wake sleeping agents…'), findsOneWidget);
     await _end(tester);
   });
 
@@ -1248,9 +1260,8 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('a phone keeps the drawer and the tabs row whatever the choice', (
-    tester,
-  ) async {
+  testWidgets('a phone has no tabs row whatever the choice: Workspaces is a '
+      'sheet', (tester) async {
     tabPosition.value = TabPosition.left;
     final h = _Harness();
     _size(tester, const Size(400, 800));
@@ -1259,10 +1270,45 @@ void main() {
     expect(agentLayout.place, AgentTabsPlace.side);
     expect(find.text('AGENTS'), findsNothing);
     expect(find.text('WORKSPACES · on the server'), findsNothing);
-    expect(_tab('svc-auth-backend'), findsOneWidget);
-    await tester.tap(find.byTooltip('Workspaces'));
+    expect(find.byKey(const ValueKey('agent-new')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Workspaces'));
     await tester.pumpAndSettle();
     expect(find.text('WORKSPACES · on the server'), findsOneWidget);
+    // A switcher: picking a project shuts it.
+    expect(
+      find.byKey(const ValueKey('project-blur-media')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+    await tester.pumpAndSettle();
+    expect(find.text('WORKSPACES · on the server'), findsNothing);
+    await _end(tester);
+  });
+
+  testWidgets('a phone’s tab bar is under the agent, and gone while the '
+      'keyboard is up', (tester) async {
+    final h = _Harness();
+    _size(tester, const Size(400, 800));
+    final pills = <String>[];
+    await tester.pumpWidget(
+      h.app(
+        phoneBar: (pill) {
+          pills.add(pill.title);
+          return const Material(
+            key: ValueKey('phone-bar'),
+            child: SizedBox(height: 50, width: double.infinity),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('phone-bar')), findsOneWidget);
+    expect(pills.last, 'backend');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('phone-bar')), findsNothing);
     await _end(tester);
   });
 
@@ -1520,17 +1566,145 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the search button opens it too, which is how a phone does', (
-      tester,
-    ) async {
+    testWidgets('a phone’s Search finds every agent’s hits, the one on show '
+        'first, each group under its heading', (tester) async {
       final h = _Harness();
       _size(tester, const Size(400, 800));
       await tester.pumpWidget(h.app());
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Search agents and conversations'));
+      // The helper sends this one's hit after the other's.
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-old');
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      // A screen of its own, with what was opened lately before typing.
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        tester.getSize(find.byType(AgentPalette)),
+        const Size(400, 800),
+      );
+      expect(find.text('RECENT'), findsOneWidget);
+      // ‹ goes back to the agent.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AgentPalette), findsNothing);
+      expect(find.byKey(const ValueKey('agent-header')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'export',
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(h.searches.single, contains('search --limit 1000 -- '));
+      double top(String text) =>
+          tester.getTopLeft(find.textContaining(text, findRichText: true)).dy;
+      final order = [
+        top('THIS AGENT'),
+        top('old export question'),
+        top('OTHER AGENTS'),
+        top('the export plan'),
+      ];
+      expect(order, [...order]..sort());
+      // Each hit is headed by its agent's name.
+      for (final (name, line) in [
+        ('old', 'old export question'),
+        ('ui', 'the export plan'),
+      ]) {
+        final title = find.descendant(
+          of: find.byType(AgentPalette),
+          matching: find.text(name),
+        );
+        expect(tester.getTopLeft(title).dy, lessThan(top(line)));
+      }
+      // The other agent's hit opens that agent at that message.
+      await tester.tap(
+        find.textContaining('the export plan', findRichText: true),
+      );
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedTabId, 'media-ui');
+      expect(h.reveals, contains('u-77'));
+      await _end(tester);
+    });
+
+    testWidgets('a phone’s ⋯ is a sheet headed by the agent, its items in '
+        'order, Reload only for an old helper and Remove asking first', (
+      tester,
+    ) async {
+      var ssh = 0;
+      final h = _Harness();
+      h.host.states['blur/media-ui'] = 'running';
+      _size(tester, const Size(400, 900));
+      await tester.pumpWidget(h.app(onOpenTerminal: () => ssh++));
+      await tester.pumpAndSettle();
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+      final more = find.byKey(const ValueKey('agent-header-more'));
+      Finder item(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(label),
+      );
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(item('ui'), findsOneWidget);
+      final labels = [
+        'Workspaces',
+        'New agent',
+        'Search',
+        'Show the terminal',
+        'SSH terminal',
+        'Wake sleeping agents…',
+        'Sleep when idle…',
+        'Rename…',
+        'Reset to automatic name',
+        'Remove agent…',
+      ];
+      final tops = [for (final l in labels) tester.getTopLeft(item(l)).dy];
+      expect(tops, [...tops]..sort());
+      expect(item('Reload agent…'), findsNothing);
+      await tester.tap(item('SSH terminal'));
+      await tester.pumpAndSettle();
+      expect(ssh, 1);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(item('Remove agent…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove ui?'), findsOneWidget);
+      expect(find.text('REMOVE'), findsOneWidget);
+      await tester.tap(find.text('KEEP IT'));
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedTabId, 'media-ui');
+      await _end(tester);
+
+      final old = _Harness();
+      old.host.states['blur/media-ui'] = 'running';
+      old.host.oldRelays.add('blur/media-ui');
+      await tester.pumpWidget(old.app());
+      await tester.pumpAndSettle();
+      old.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(item('Reload agent…')).dy,
+        greaterThan(tester.getTopLeft(item('Reset to automatic name')).dy),
+      );
+      await tester.tap(item('Reload agent…'));
+      await tester.pumpAndSettle();
+      expect(find.text('RELOAD UI?'), findsOneWidget);
+      await tester.tap(find.text('CANCEL'));
       await tester.pumpAndSettle();
       await _end(tester);
     });

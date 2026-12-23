@@ -49,6 +49,7 @@ import 'ui/tabs_shell.dart';
 import 'git/git_diff.dart';
 import 'ui/v2/followed_shell.dart';
 import 'ui/v2/home_store.dart';
+import 'ui/v2/phone_tabs.dart';
 import 'ui/v2/shell.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
@@ -1194,8 +1195,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// The Agent mode page of [host], on [from]'s sessions.
-  Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
-      AgentWindowPage(
+  Widget _agentPage(
+    AppWindow from,
+    HostProfile host,
+    VoidCallback onClose, {
+    Widget? Function(PhoneTab pill)? phoneBar,
+  }) => AgentWindowPage(
         host: host,
         sessions: from.sessions,
         secrets: _secrets,
@@ -1205,6 +1210,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             unawaited(_openGitOf(from, host, workspace, project, file)),
         focus: _focusOf(host.id),
         onClose: onClose,
+        phoneBar: phoneBar,
       );
 
   Future<void> _openAgentWindow(
@@ -1227,12 +1233,32 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
     final context = from.navigator.currentContext;
     if (context == null || !context.mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (page) =>
-            _agentPage(from, host, () => Navigator.of(page).maybePop()),
+    late final MaterialPageRoute<void> route;
+    // Closes this page, whatever is over it.
+    void leave() {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    }
+
+    route = MaterialPageRoute(
+      builder: (page) => _agentPage(
+        from,
+        host,
+        () => Navigator.of(page).maybePop(),
+        // On a phone, the tabs' own bar under the screen.
+        phoneBar: (pill) {
+          final sidebar = _sidebarOf(from);
+          return sidebar.tabs.phoneBar(
+            pill,
+            leave: leave,
+            onBack: () {
+              leave();
+              sidebar.shell.showModes();
+            },
+          );
+        },
       ),
     );
+    await Navigator.of(context).push<void>(route);
   }
 
   /// Resume session… on this machine's own shell or a WSL distro's: the tmux

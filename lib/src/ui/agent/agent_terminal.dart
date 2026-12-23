@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../../agent/agent_focus.dart';
-import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_program.dart' show windowsShellCommand;
@@ -33,7 +32,6 @@ import '../tui.dart';
 import 'agent_dialogs.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
-import 'sub_agent_view.dart' show shortSpan;
 
 /// How long the terminal waits after its view's size last changed before it
 /// tells the pty (a test makes it short).
@@ -1053,7 +1051,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   Flexible(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: _Outcome(process),
+                      child: ProcessOutcome(process),
                     ),
                   ),
                 if (widget.windows && process == null && !schedules)
@@ -1239,43 +1237,3 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 }
 
 /// `running · 41s`, counting while it runs.
-class _Outcome extends StatefulWidget {
-  const _Outcome(this.process);
-  final AgentProcess process;
-
-  @override
-  State<_Outcome> createState() => _OutcomeState();
-}
-
-class _OutcomeState extends State<_Outcome> {
-  Timer? _tick;
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final process = widget.process;
-    if (process.running) {
-      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else {
-      _tick?.cancel();
-      _tick = null;
-    }
-    return TuiText(
-      process.outcome(DateTime.now(), shortSpan),
-      key: const ValueKey('process-outcome'),
-      size: 11,
-      tone: process.status == BgStatus.failed
-          ? TuiTextTone.red
-          : TuiTextTone.muted,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-  }
-}

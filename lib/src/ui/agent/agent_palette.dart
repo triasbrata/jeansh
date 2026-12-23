@@ -28,20 +28,44 @@ class PaletteRecent {
 }
 
 /// Cmd+P: a palette at the top of the window to find a message in any agent of
-/// this host, or, with nothing typed, to switch to one opened lately.
+/// this host, or, with nothing typed, to switch to one opened lately. On a
+/// phone it is a [page] of its own, ‹ going back.
 Future<PaletteChoice?> showAgentPalette(
   BuildContext context, {
   required AgentSearch search,
   required List<PaletteRecent> recent,
-}) => showDialog<PaletteChoice>(
-  context: context,
-  barrierColor: TermulThemeData.of(context).palette.text
-      .withValues(alpha: 0.25),
-  builder: (ctx) => AgentPalette(search: search, recent: recent),
-);
+  ({String ws, String tab})? first,
+  bool page = false,
+}) {
+  Widget palette(BuildContext context) =>
+      AgentPalette(search: search, recent: recent, first: first, page: page);
+  if (page) {
+    return Navigator.of(context)
+        .push<PaletteChoice>(MaterialPageRoute(builder: palette));
+  }
+  return showDialog<PaletteChoice>(
+    context: context,
+    barrierColor: TermulThemeData.of(context).palette.text
+        .withValues(alpha: 0.25),
+    builder: palette,
+  );
+}
 
 class AgentPalette extends StatefulWidget {
-  const AgentPalette({super.key, required this.search, required this.recent});
+  const AgentPalette({
+    super.key,
+    required this.search,
+    required this.recent,
+    this.first,
+    this.page = false,
+  });
+
+  /// A phone's: the whole screen, each hit headed by its agent's name.
+  final bool page;
+
+  /// The agent on show, on a phone: its hits come first, under a heading of
+  /// their own, and every other agent's below under another.
+  final ({String ws, String tab})? first;
 
   final AgentSearch search;
   final List<PaletteRecent> recent;
@@ -83,9 +107,18 @@ class _AgentPaletteState extends State<AgentPalette> {
       _typing &&
       'import claude sessions'.contains(_text.text.trim().toLowerCase());
 
+  bool _isFirst(AgentHit h) =>
+      h.ws == widget.first?.ws && h.tab == widget.first?.tab;
+
+  /// The hits in the order listed.
+  List<AgentHit> get _hits {
+    final hits = widget.search.state.hits;
+    if (widget.first == null) return hits;
+    return [...hits.where(_isFirst), ...hits.where((h) => !_isFirst(h))];
+  }
+
   int get _count =>
-      (_importRow ? 1 : 0) +
-      (_typing ? widget.search.state.hits.length : widget.recent.length);
+      (_importRow ? 1 : 0) + (_typing ? _hits.length : widget.recent.length);
 
   void _move(int by) {
     if (_count == 0) return;
@@ -99,7 +132,7 @@ class _AgentPaletteState extends State<AgentPalette> {
       i -= 1;
     }
     if (_typing) {
-      final h = widget.search.state.hits[i];
+      final h = _hits[i];
       Navigator.pop(context, (
         ws: h.ws,
         tab: h.tab,
@@ -115,6 +148,81 @@ class _AgentPaletteState extends State<AgentPalette> {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final state = widget.search.state;
+    final field = TextField(
+      key: const ValueKey('palette-field'),
+      controller: _text,
+      focusNode: _focus,
+      autofocus: true,
+      style: Theme.of(context).textTheme.bodyMedium,
+      decoration: const InputDecoration(
+        hintText: 'Search the agents of this host…',
+        border: InputBorder.none,
+        isDense: true,
+        prefixIcon: Icon(Icons.search, size: 18),
+      ),
+      onChanged: (v) {
+        widget.search.query(v);
+        setState(() => _index = 0);
+      },
+    );
+    final body = CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
+        const SingleActivator(LogicalKeyboardKey.enter): () => _choose(_index),
+        // A dialog closes on Escape by itself; a page does not.
+        if (widget.page)
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.pop(context),
+      },
+      child: Column(
+        mainAxisSize: widget.page ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: widget.page
+                ? Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Back',
+                        icon: const Icon(Icons.arrow_back, size: 18),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                      Expanded(child: field),
+                    ],
+                  )
+                : field,
+          ),
+          Divider(height: 1, color: p.border),
+          if (_importRow)
+            _Row(
+              key: const ValueKey('palette-import'),
+              selected: _index == 0,
+              onTap: () => _choose(0),
+              icon: Icons.download_outlined,
+              title: const Text('Import Claude sessions…'),
+              subtitle:
+                  'Bring sessions Claude Code already has into a workspace',
+            ),
+          if (widget.page)
+            Expanded(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: _list(context, state),
+              ),
+            )
+          else
+            Flexible(child: _list(context, state)),
+        ],
+      ),
+    );
+    if (widget.page) {
+      return Scaffold(
+        backgroundColor: p.bg,
+        body: SafeArea(child: body),
+      );
+    }
     return Dialog(
       alignment: Alignment.topCenter,
       insetPadding: const EdgeInsets.fromLTRB(16, 56, 16, 16),
@@ -122,52 +230,7 @@ class _AgentPaletteState extends State<AgentPalette> {
       shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 520),
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
-            const SingleActivator(LogicalKeyboardKey.enter): () =>
-                _choose(_index),
-          },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: TextField(
-                  key: const ValueKey('palette-field'),
-                  controller: _text,
-                  focusNode: _focus,
-                  autofocus: true,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  decoration: const InputDecoration(
-                    hintText: 'Search the agents of this host…',
-                    border: InputBorder.none,
-                    isDense: true,
-                    prefixIcon: Icon(Icons.search, size: 18),
-                  ),
-                  onChanged: (v) {
-                    widget.search.query(v);
-                    setState(() => _index = 0);
-                  },
-                ),
-              ),
-              Divider(height: 1, color: p.border),
-              if (_importRow)
-                _Row(
-                  key: const ValueKey('palette-import'),
-                  selected: _index == 0,
-                  onTap: () => _choose(0),
-                  icon: Icons.download_outlined,
-                  title: const Text('Import Claude sessions…'),
-                  subtitle:
-                      'Bring sessions Claude Code already has into a workspace',
-                ),
-              Flexible(child: _list(context, state)),
-            ],
-          ),
-        ),
+        child: body,
       ),
     );
   }
@@ -215,10 +278,21 @@ class _AgentPaletteState extends State<AgentPalette> {
         ),
       );
     }
+    final hits = _hits;
+    final mine = widget.first == null ? 0 : hits.where(_isFirst).length;
     return ListView(
       shrinkWrap: true,
       children: [
-        for (final (i, h) in state.hits.indexed)
+        for (final (i, h) in hits.indexed) ...[
+          if (widget.first != null && (i == 0 || i == mine))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: TuiText(
+                i < mine ? 'THIS AGENT' : 'OTHER AGENTS',
+                tone: TuiTextTone.muted,
+                size: 11,
+              ),
+            ),
           _Row(
             key: ValueKey('palette-row-$i'),
             selected: i + off == _index,
@@ -228,12 +302,27 @@ class _AgentPaletteState extends State<AgentPalette> {
               'assistant' => Icons.auto_awesome_outlined,
               _ => Icons.label_outline,
             },
-            title: _Highlighted(h.snippet, h.match),
+            // On a phone the agent's name comes first, where a long
+            // workspace name cannot cut it off.
+            title: widget.page
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TuiText(
+                        h.tabName,
+                        bold: true,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      _Highlighted(h.snippet, h.match),
+                    ],
+                  )
+                : _Highlighted(h.snippet, h.match),
             subtitle: [
-              h.where,
+              widget.page ? '${h.wsName} › ${h.projectName}' : h.where,
               if (h.time != null) agentAgo(h.time),
             ].join(' · '),
           ),
+        ],
         if (state.truncated)
           const Padding(
             padding: EdgeInsets.all(10),

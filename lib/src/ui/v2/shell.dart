@@ -56,6 +56,9 @@ class V2ShellController {
     String? file,
   ) async =>
       await _state?._openGit(hostId, workspaceId, projectId, file) ?? false;
+
+  /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
+  void showModes() => _state?._showModes();
 }
 
 /// The v2 window: the sidebar, and the tabs in a panel beside it. A narrow
@@ -314,6 +317,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       }
     });
   }
+
+  void _showModes() => setState(() {
+    _tabsShown = false;
+    _revealed = null;
+    _from = null;
+  });
 
   void _uncover() {
     if (_tabsShown) return;
@@ -848,11 +857,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       headed: chrome,
                       showGit: _showGit,
                       showFolder: _showFolder,
-                      toModes: () => setState(() {
-                        _tabsShown = false;
-                        _revealed = null;
-                        _from = null;
-                      }),
+                      toModes: _showModes,
                       child: widget.child,
                     ),
                   ),

@@ -20,6 +20,8 @@ import '../../agent/agent_idle.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_peers.dart';
 import '../../agent/agent_working.dart';
+import '../../git/git_diff.dart';
+import '../../platform.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/agent_focus.dart';
@@ -36,7 +38,11 @@ import '../toast.dart';
 import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
+import '../git_diff_page.dart';
+import '../v2/menu_sheet.dart';
+import '../v2/phone_tabs.dart';
 import 'agent_defaults.dart';
+import 'agent_details.dart';
 import 'agent_dialogs.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
@@ -85,6 +91,7 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onReconnect,
     this.onOpenTerminal,
     this.onOpenGit,
+    this.phoneBar,
     this.focus,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
@@ -113,6 +120,10 @@ class AgentWorkspaceView extends StatefulWidget {
   /// named. Null leaves "Open in Git" out.
   final void Function(String workspaceId, String projectId, String? file)?
   onOpenGit;
+
+  /// The shell's tab bar under a phone's agent screen, [pill] on it; null
+  /// where there is none.
+  final Widget? Function(PhoneTab pill)? phoneBar;
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
@@ -215,6 +226,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   void _setOpen(String id, bool open) {
     setState(() => open ? _expanded.add(id) : _expanded.remove(id));
+    _tick.value++; // the phone's workspace sheet
     _saveRail();
   }
 
@@ -320,6 +332,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// A path tapped in the conversation, or a file picked in the panel's list
   /// from the outside: the panel peeks at it.
   void _peekPath(String path, int? line) {
+    if (_phone(context)) return _openFull(path, line);
     // A path tapped in the conversation brings a closed panel back.
     if (agentLayout.panel == AgentPanelState.closed && !_panelFolded) {
       unawaited(agentLayout.setPanel(AgentPanelState.normal));
@@ -585,17 +598,31 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     bool fullPage = false,
     double room = double.infinity,
     void Function(String path, int? line)? onOpenFull,
+    VoidCallback? closeDetails,
   }) {
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
     final browser = _browser;
     if (ws == null || sel == null || browser == null) return null;
     final key = '${ws.id}/${sel.tab.id}';
-    if (!fullPage && agentLayout.panel == AgentPanelState.closed) return null;
+    final details = closeDetails != null;
+    if (!fullPage &&
+        !details &&
+        agentLayout.panel == AgentPanelState.closed) {
+      return null;
+    }
+    // What takes the user back to the conversation from a page of its own.
+    final leave = fullPage
+        ? () => Navigator.of(context).pop()
+        : closeDetails;
     final git = _gitFor(sel.project);
     final chat = _chats[key];
     return AgentRightPanel(
-      key: ValueKey('panel-$key${fullPage ? '-page' : ''}'),
+      key: ValueKey(
+        'panel-$key${fullPage ? '-page' : ''}${details ? '-details' : ''}',
+      ),
+      details: details,
+      onOpenDiff: (file) => _openPhoneDiff(git, file),
       browser: browser,
       root: sel.project.path,
       changed: changedFiles(chat?.entries ?? const [], root: sel.project.path),
@@ -605,14 +632,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           ? const []
           : _peersOf(chat, (ws: ws.id, tab: sel.tab.id)),
       onOpenAgent: (agent) {
-        // From the phone's Files page, back to the conversation first.
-        if (fullPage) Navigator.of(context).pop();
+        // From the Files page or Details, back to the conversation first.
+        leave?.call();
         _openAgent(agent);
       },
       onClose: () => _peekRequest = null,
       chat: chat,
       onTapLink: _subLink,
       onOpenSubTab: (chain) {
+        if (details) return _openSubScreen(chat!, sel.tab.name, chain.last);
         if (fullPage) Navigator.of(context).pop();
         _openSubTab(ws.id, sel.tab.id, chain);
       },
@@ -624,13 +652,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenInGit: widget.onOpenGit == null
           ? null
           : (file) {
-              if (fullPage) Navigator.of(context).pop();
+              leave?.call();
               widget.onOpenGit!(ws.id, sel.project.id, file);
             },
       // Folded, a tapped path goes to the Files page instead.
-      request: !fullPage && _panelFolded ? null : _peekRequest,
+      request: details || (!fullPage && _panelFolded) ? null : _peekRequest,
       fullPage: fullPage,
-      folded: !fullPage && _panelFolded,
+      folded: !fullPage && !details && _panelFolded,
       onUnfold: () => unawaited(_openFilesPage()),
       room: room,
       onOpenFull: onOpenFull ?? _openFull,
@@ -723,6 +751,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!terminal && panel != keys.isShiftPressed) return false;
     if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (_phone(context)) {
+      if (terminal) {
+        setState(() => _phoneTerminal = !_phoneTerminal);
+        return true;
+      }
+      if (panel) {
+        if (_ws.selectedTab != null) _openDetails();
+        return true;
+      }
+    }
     if (terminal) {
       final now = agentLayout.terminal;
       unawaited(
@@ -1233,6 +1271,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Types [text] into the project's terminal for the person, opening the
   /// terminal if it is folded. No Enter: they press it.
   void _typeInTerminal(String wsId, String projectId, String text) {
+    if (_phone(context)) setState(() => _phoneTerminal = true);
     if (agentLayout.terminal == AgentTerminalSize.folded) {
       unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
     }
@@ -1870,6 +1909,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     setState(() {
       _showAgent();
+      _phoneTerminal = false;
       _revealKey = '$wsId/$tabId';
       _revealUuid = uuid;
     });
@@ -2112,7 +2152,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           : 'Its conversation leaves this list. $running running '
                 '${running == 1 ? 'job' : 'jobs'} will stop.',
       confirmLabel: 'Remove',
-      cancelLabel: running == 0 ? 'Keep it' : 'Cancel',
+      cancelLabel: running == 0 || _phone(context) ? 'Keep it' : 'Cancel',
     );
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
@@ -2141,18 +2181,24 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _dropSubTabs('$wsId/');
   }
 
-  Future<void> _palette() async {
+  /// Search: every agent of the host, the hits of [first] ahead of the rest.
+  Future<void> _palette({({String ws, String tab})? first}) async {
     if (_paletteOpen) return;
     _paletteOpen = true;
     try {
-      await _showPalette();
+      await _showPalette(first);
     } finally {
       _paletteOpen = false;
     }
   }
 
-  Future<void> _showPalette() async {
-    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
+  Future<void> _showPalette(({String ws, String tab})? first) async {
+    final search = AgentSearch(
+      widget.searchOpen ?? widget.session.openChannel,
+      // As many as the helper gives, so the agent on show is not crowded out
+      // of its own group by newer matches elsewhere.
+      limit: first == null ? 50 : 1000,
+    );
     final recents = <PaletteRecent>[];
     for (final r in await _recent.load()) {
       final ws = _ws.workspaces.where((w) => w.id == r.ws).firstOrNull;
@@ -2176,6 +2222,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       search: search,
       recent: recents,
+      first: first,
+      page: _phone(context),
     );
     search.dispose();
     if (choice == importChoice) {
@@ -2217,11 +2265,328 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(_attach(wsId, tabId));
   }
 
+  // ---- a phone (D10p) -------------------------------------------------------
+
+  bool _phone(BuildContext context) => agentPhone(context);
+
+  /// The project's terminal shows on a phone only when asked for.
+  bool _phoneTerminal = false;
+
+  /// The agent's name and status over its conversation, with the shell's tab
+  /// bar under it. The right panel and the dock are behind Details.
+  Widget _phoneScreen(TermulPalette p) {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    // Gone while the keyboard is up, so the conversation keeps its rows.
+    final bar = MediaQuery.viewInsetsOf(context).bottom > 0
+        ? null
+        : widget.phoneBar?.call(_pill(ws, sel));
+    return Focus(
+      autofocus: true,
+      child: Scaffold(
+        backgroundColor: p.bg,
+        body: SafeArea(
+          bottom: bar == null,
+          child: Column(
+            children: [
+              _phoneHeader(p, ws, sel),
+              if (widget.onReconnect != null && !widget.session.isConnected)
+                _reconnectBar(),
+              Expanded(child: _main(strip: false)),
+              ?bar,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _asking(String wsId, String tabId) {
+    final status = statusOf(wsId, tabId);
+    return (status == AgentTabStatus.running ||
+            status == AgentTabStatus.working) &&
+        (_ws.infoOf(wsId, tabId)?.asking ?? 0) > 0;
+  }
+
+  /// `Working · svc-auth`.
+  String _phoneStatus(Workspace ws, ({AgentProject project, AgentTab tab}) sel) {
+    final word = _asking(ws.id, sel.tab.id)
+        ? 'Needs you'
+        : noteOf(ws.id, sel.tab.id) ??
+              switch (statusOf(ws.id, sel.tab.id)) {
+                AgentTabStatus.working => 'Working',
+                AgentTabStatus.running => 'Idle',
+                AgentTabStatus.sleeping => 'Sleeping',
+                AgentTabStatus.waking => 'Waking',
+                AgentTabStatus.exited => 'Stopped',
+                AgentTabStatus.notStarted => 'Not started',
+              };
+    return '$word · ${sel.project.name}';
+  }
+
+  /// The agent as the tab bar's pill: the tab that is showing.
+  PhoneTab _pill(Workspace? ws, ({AgentProject project, AgentTab tab})? sel) {
+    final open = ws != null && sel != null;
+    final name = open ? sel.tab.name : widget.session.host.displayName;
+    final state = !open
+        ? TabState.none
+        : _asking(ws.id, sel.tab.id)
+        ? TabState.needsYou
+        : switch (statusOf(ws.id, sel.tab.id)) {
+            AgentTabStatus.working => TabState.working,
+            AgentTabStatus.exited => TabState.disconnected,
+            _ => TabState.none,
+          };
+    return PhoneTab(
+      icon: Icons.smart_toy_outlined,
+      name: () => name,
+      closeLabel: () => 'Close agent screen',
+      about: () => (open ? _phoneStatus(ws, sel) : 'Agent mode', state),
+      changes: _tick,
+      selected: true,
+      menu: [
+        if (open) ('Rename…', () => _renameTabDialog(_refOf(sel))),
+        if (open)
+          ('Reload agent…', () => unawaited(_reloadDialog(ws.id, sel.tab.id))),
+      ],
+      onTap: () {},
+      onClose: () => unawaited(Navigator.of(context).maybePop()),
+    );
+  }
+
+  AgentEntryRef _refOf(({AgentProject project, AgentTab tab}) sel) =>
+      (project: sel.project, tab: sel.tab);
+
+  Widget _phoneHeader(
+    TermulPalette p,
+    Workspace? ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) {
+    final open = ws != null && sel != null;
+    return Container(
+      key: const ValueKey('agent-header'),
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TuiText(
+                  open ? sel.tab.name : widget.session.host.displayName,
+                  size: 14,
+                  bold: true,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                TuiText(
+                  open ? _phoneStatus(ws, sel) : 'Agent mode',
+                  key: const ValueKey('agent-phone-status'),
+                  size: 11,
+                  tone: TuiTextTone.muted,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TuiButton(
+            key: const ValueKey('agent-details-button'),
+            label: 'Details',
+            variant: TuiButtonVariant.ghost,
+            logName: 'Agent details',
+            onPressed: open ? _openDetails : null,
+          ),
+          TuiMenuButton<String>(
+            key: const ValueKey('agent-header-more'),
+            tooltip: 'More',
+            icon: '⋯',
+            entries: const [],
+            onPressed: () => unawaited(_openMore(ws, sel)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The header's ⋮: a sheet headed by the agent's name.
+  Future<void> _openMore(
+    Workspace? ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) async {
+    final open = ws != null && sel != null;
+    final naming = _naming_();
+    TuiMenuItem<VoidCallback> item(
+      String label,
+      VoidCallback run, {
+      String? logName,
+      bool destructive = false,
+    }) => TuiMenuItem(
+      value: run,
+      label: label,
+      logName: logName,
+      destructive: destructive,
+    );
+    final run = await showMenuSheet<VoidCallback>(context, [
+      item('Workspaces', _openWorkspaces),
+      item('New agent', () => unawaited(_newAgent())),
+      item(
+        'Search',
+        () => unawaited(
+          _palette(first: open ? (ws: ws.id, tab: sel.tab.id) : null),
+        ),
+      ),
+      if (open)
+        item('Show the terminal', () => setState(() => _phoneTerminal = true)),
+      if (widget.onOpenTerminal != null)
+        item(
+          'SSH terminal',
+          () => widget.onOpenTerminal?.call(),
+          logName: 'Agent ssh terminal',
+        ),
+      item(
+        'Wake sleeping agents…',
+        () => unawaited(_wakeHooksDialog()),
+        logName: 'Agent wake hooks',
+      ),
+      if (open) ...[
+        item('Sleep when idle…', () => naming.idle(_refOf(sel))),
+        item('Rename…', () => naming.dialog(_refOf(sel))),
+        item('Reset to automatic name', () => naming.reset(_refOf(sel))),
+        if (naming.outdated(_refOf(sel)))
+          item('Reload agent…', () => naming.reload(_refOf(sel))),
+        item(
+          'Remove agent…',
+          () => unawaited(_removeTab(ws, sel.tab)),
+          destructive: true,
+        ),
+      ],
+    ], title: open ? sel.tab.name : widget.session.host.displayName);
+    if (mounted) run?.call();
+  }
+
+  /// The workspaces and their projects in a sheet, shut once one is picked.
+  void _openWorkspaces() {
+    final before = (_ws.selectedId, _ws.selectedProjectId);
+    ModalRoute<Object?>? route;
+    void picked() {
+      if ((_ws.selectedId, _ws.selectedProjectId) != before &&
+          (route?.isCurrent ?? false)) {
+        route!.navigator?.pop();
+      }
+    }
+
+    _ws.addListener(picked);
+    unawaited(
+      showTuiSheet<void>(
+        context,
+        builder: (sheet) {
+          route = ModalRoute.of(sheet);
+          return Flexible(
+            child: ValueListenableBuilder(
+              valueListenable: _tick,
+              builder: (_, _, _) => _rail(showAgents: false),
+            ),
+          );
+        },
+      ).whenComplete(() => _ws.removeListener(picked)),
+    );
+  }
+
+  void _openDetails() {
+    final sel = _ws.selectedTab;
+    if (sel != null) unawaited(_gitFor(sel.project).refresh());
+    unawaited(
+      showTuiSheet<void>(
+        context,
+        builder: (sheet) => Flexible(
+          child: ValueListenableBuilder(
+            valueListenable: _tick,
+            builder: (_, _, _) => _details(sheet),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _details(BuildContext sheet) {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    if (ws == null || sel == null) return const SizedBox.shrink();
+    void close() => Navigator.of(sheet).pop();
+    final schedules = _schedules(ws, sel);
+    return AgentDetails(
+      working: _panel(closeDetails: close) ?? const SizedBox.shrink(),
+      processes: _processes(ws, sel),
+      schedules: schedules == null
+          ? null
+          : DockSchedules(
+              jobs: schedules.jobs,
+              history: schedules.history,
+              cancelling: schedules.cancelling,
+              onCancel: schedules.onCancel,
+              onRun: (run) {
+                close();
+                schedules.onRun(run);
+              },
+            ),
+      onProcess: (process) => unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ProcessScreen(
+              id: process.id,
+              listenable: _tick,
+              processes: () => _processes(ws, sel),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SubAgentScreen(
+          agent: agent,
+          chat: chat,
+          id: id,
+          onTapLink: _subLink,
+        ),
+      ),
+    ),
+  );
+
+  /// A change's diff as the phone's Git mode shows one.
+  void _openPhoneDiff(AgentGit? git, GitFile file) {
+    if (git == null) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (page) => GitDiffPage(
+            diff: GitDiff(
+              key: 'agent:${git.folder}:${file.path}',
+              title: file.path.split('/').last,
+              subtitle: file.path,
+              read: () => git.diff(file.path),
+            ),
+            onClose: () => unawaited(Navigator.of(page).maybePop()),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ---- drawing --------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    if (_phone(context)) return _phoneScreen(p);
     final wide =
         MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
     final side = wide && agentLayout.place == AgentTabsPlace.side;
@@ -2751,7 +3116,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final docked = sel?.project ?? _ws.selectedProject;
     final current = docked == null ? null : '${ws.id}/${docked.id}';
     final chosen = agentLayout.terminalChosen;
-    final size = !wide && !chosen
+    final phone = _phone(context);
+    if (phone && !_phoneTerminal) return content;
+    final size = phone
+        ? AgentTerminalSize.maximized
+        : !wide && !chosen
         ? AgentTerminalSize.folded
         : agentLayout.terminal;
     final run = widget.terminalRun ?? LiveAgentRemote(widget.session).exec;
@@ -2804,9 +3173,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                             label: 'Show conversation',
                             variant: TuiButtonVariant.ghost,
                             logName: 'Agent restore terminal',
-                            onPressed: () => agentLayout.setTerminal(
-                              AgentTerminalSize.normal,
-                            ),
+                            onPressed: () => phone
+                                ? setState(() => _phoneTerminal = false)
+                                : unawaited(
+                                    agentLayout.setTerminal(
+                                      AgentTerminalSize.normal,
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
@@ -3038,6 +3411,25 @@ String _word(AgentTabStatus s) => switch (s) {
   AgentTabStatus.exited => 'stopped',
   AgentTabStatus.notStarted => 'not started',
 };
+
+/// A phone, where the agent's screen is D10p's.
+bool agentPhone(BuildContext context) =>
+    !isDesktop &&
+    MediaQuery.sizeOf(context).width < AgentLayoutSetting.narrowBelow;
+
+/// The host's place on a phone's tab bar while no agent is on the screen.
+PhoneTab agentPill(String name, VoidCallback onClose, {Listenable? changes}) =>
+    PhoneTab(
+      icon: Icons.smart_toy_outlined,
+      name: () => name,
+      closeLabel: () => 'Close agent screen',
+      about: () => ('Agent mode', TabState.none),
+      changes: changes,
+      selected: true,
+      menu: const [],
+      onTap: () {},
+      onClose: onClose,
+    );
 
 /// What the tab strip and the agents list do to an agent's name: the menu's
 /// Rename… (a dialog, also what a phone's long press reaches), a double-click

@@ -1603,6 +1603,20 @@ class TabsShellController {
   /// Shows a phone's Open tabs. False where the tabs are a strip, as they
   /// are on a desktop however narrow.
   bool openTabs() => _state?._stripKey.currentState?.openTabs() ?? false;
+
+  /// The bar under a tab (S8) for a page pushed over the tabs, [pill] in its
+  /// middle: the count and + are the tabs' own. [leave] closes the page,
+  /// before a tab picked or a new one shows; [onBack] is ‹. Null where the
+  /// tabs are a strip.
+  Widget? phoneBar(
+    PhoneTab pill, {
+    required VoidCallback leave,
+    required VoidCallback onBack,
+  }) => _state?._stripKey.currentState?.barOver(
+    pill,
+    leave: leave,
+    onBack: onBack,
+  );
 }
 
 /// A tab as the v2 sidebar and its palette list it.
@@ -1854,11 +1868,50 @@ class _TabStripState extends State<TabStrip> {
   late List<Widget> Function(String filter) _openRows;
   List<String> _openIds = const [];
 
+  /// Told after a build, for a bar over another page.
+  final _barTick = ValueNotifier(0);
+  bool Function() _needsYou = () => false;
+
+  /// Leaves the page Open tabs was opened over, before what was picked shows.
+  VoidCallback? _leave;
+
+  Widget? barOver(
+    PhoneTab pill, {
+    required VoidCallback leave,
+    required VoidCallback onBack,
+  }) {
+    if (!_phone) return null;
+    return ValueListenableBuilder(
+      valueListenable: _barTick,
+      builder: (context, _, _) => PhoneTabBar(
+        tab: pill,
+        count: _openIds.length,
+        needsYou: () => _needsYou(),
+        changes: pill.changes,
+        position: 0,
+        positions: 1,
+        onBack: onBack,
+        onCount: () {
+          // None to list: Hosts, as the header's count goes.
+          if (!openTabs(leave: leave)) {
+            leave();
+            widget.onSelect(null);
+          }
+        },
+        onNew: () {
+          leave();
+          widget.onSelect(null);
+        },
+        onSwipe: (_) {},
+      ),
+    );
+  }
+
   /// The tabs Open tabs was opened on: another one coming to the front, such
   /// as a duplicate, takes its place.
   Set<String> _idsAtOpen = const {};
 
-  bool openTabs() {
+  bool openTabs({VoidCallback? leave}) {
     // With none to list, the header's count goes to Home as before.
     if (!_phone || _openRoute != null || _openIds.isEmpty) return false;
     appLog.add('action open tabs');
@@ -1880,14 +1933,17 @@ class _TabStripState extends State<TabStrip> {
           onDone: _closeOpenTabs,
           onNew: () {
             _closeOpenTabs();
+            _leaveNow();
             widget.onSelect(null);
           },
         ),
       ),
     );
+    _leave = leave;
     setState(() => _openRoute = route);
     unawaited(
       Navigator.of(context).push(route).whenComplete(() {
+        if (identical(_openRoute, route)) _leave = null;
         if (!mounted || !identical(_openRoute, route)) return;
         setState(() {
           _openRoute = null;
@@ -1896,6 +1952,12 @@ class _TabStripState extends State<TabStrip> {
       }),
     );
     return true;
+  }
+
+  void _leaveNow() {
+    final leave = _leave;
+    _leave = null;
+    leave?.call();
   }
 
   void _closeOpenTabs() {
@@ -1944,6 +2006,7 @@ class _TabStripState extends State<TabStrip> {
     _tappedTimer?.cancel();
     _scroll.dispose();
     _openScroll.dispose();
+    _barTick.dispose();
     titleBar.removeListener(_onTitleBar);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
     super.dispose();
@@ -2259,6 +2322,7 @@ class _TabStripState extends State<TabStrip> {
         menu: tab.menu,
         onTap: () {
           _closeOpenTabs();
+          _leaveNow();
           tab.onTap();
         },
         onClose: tab.onClose,
@@ -2324,6 +2388,9 @@ class _TabStripState extends State<TabStrip> {
       return rows;
     };
 
+    // For a bar over another page, where every tab is another one.
+    _needsYou = () =>
+        phoneTabs.values.any((tab) => tab.about().$2 == TabState.needsYou);
     if (activeSlot == null) return const SizedBox.shrink();
     // Whether a tab other than the one showing has an agent asking.
     final others = [
@@ -3365,6 +3432,11 @@ class _TabStripState extends State<TabStrip> {
       );
     }
 
+    if (_openIds.length != ids.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _barTick.value++;
+      });
+    }
     _openIds = ids;
     _followOpenTabs(active);
     if (_phone) {
