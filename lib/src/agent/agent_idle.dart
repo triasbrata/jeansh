@@ -50,11 +50,11 @@ String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
 /// The line under a running agent in the agent list: what holds it awake and
 /// when it will sleep. Null when there is nothing to add (it is working,
 /// asleep or stopped, which have their own word).
-String? agentIdleNote(AgentInfo? a, {DateTime? now}) {
+String? agentIdleNote(AgentInfo? a, {DateTime? now, int? background}) {
   if (a == null || a.state != 'running') return null;
   // An older helper says nothing true about sleeping.
   if (a.needsReload) return 'Update needed';
-  final running = a.bg + a.cron;
+  final running = (background ?? a.bg) + a.cron;
   if (running > 0) {
     final held = 'Idle · $running running';
     return a.restartPending.isEmpty

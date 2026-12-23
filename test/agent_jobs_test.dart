@@ -154,7 +154,7 @@ void main() {
       );
       expect(
         asked.single,
-        endsWith("jobs tail --ws 'w' --tab 't' --id 'b1' --lines 20"),
+        endsWith("jobs tail --ws 'w' --tab 't' --id 'b1' --lines 200"),
       );
       await expectLater(
         cli('{"error":"jobs tail: no output"}\n').jobTail('w', 't', 'b1'),

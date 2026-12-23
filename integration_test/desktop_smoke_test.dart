@@ -7481,6 +7481,48 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: a background command is a read-only tab in the dock, with its '
+    'output, and Stop process stops it',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'BG 600 watcher');
+      await adeAnswer(tester, 'started watcher');
+      Finder keyed(String start) => find.byWidgetPredicate(
+        (w) => '${w.key}'.startsWith("[<'$start"),
+      );
+      final tab = keyed('process-tab-');
+      await adeWait(tester, tab, 'the process tab');
+      expect(_textHas('Processes of main'), findsWidgets);
+      await tester.tap(tab);
+      final output = find.byKey(const ValueKey('process-output'));
+      Finder said(String words) =>
+          find.descendant(of: output, matching: _textHas(words));
+      // Read from the file Claude keeps it in, on the host.
+      await adeWait(tester, said('watcher line 30'), 'its output');
+      final outcome = find.byKey(const ValueKey('process-outcome'));
+      Finder stands(String words) =>
+          find.descendant(of: outcome, matching: _textHas(words));
+      expect(stands('running'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('process-stop')));
+      await adeWait(tester, stands('stopped by you'), 'stopped');
+      await adeWait(tester, said('watcher stopped'), 'its last output');
+      expect(
+        find.descendant(
+          of: keyed('outcome-'),
+          matching: _textHas('stopped by you'),
+        ),
+        findsWidgets,
+        reason: 'the call says how it ended',
+      );
+      await tester.tap(keyed('process-close-'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tab, findsNothing);
+      expect(output, findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: the panel lists a sub-agent the agent started, closes with its '
     '× and comes back from the header',
     skip: adeSkip,
