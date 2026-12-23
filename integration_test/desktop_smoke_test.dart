@@ -9273,6 +9273,40 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: Open in Git on a change leaves the agent for Git mode with '
+    'the file’s diff',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSh(
+        "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt",
+      );
+      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
+      await tester.tap(find.byTooltip('Refresh'));
+      final row = find.byKey(const ValueKey('git-base.txt'));
+      await adeWait(tester, row, 'the changed file in GIT');
+      await tester.tap(row);
+      final open = _label('Open in Git');
+      await adeWait(tester, open, 'Open in Git on the peek');
+      await tester.tap(open);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('git-body')),
+        'Git mode',
+        seconds: 60,
+      );
+      await adeWait(
+        tester,
+        find.byType(GitDiffPage),
+        'the file’s diff',
+        seconds: 60,
+      );
+      expect(_textHas('base.txt · diff'), findsWidgets);
+      expect(adePanel(), findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: a git project shows its branch, a changed and a new file, a '
     'click opens the diff, and a folder that is no repository has no Git '
     'section',

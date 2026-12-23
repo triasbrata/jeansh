@@ -87,6 +87,41 @@ class GitModeBody extends SidebarModeBody {
     return store.connecting && !store.known;
   }
 
+  GitModeController _controller(HostProfile host, String key, String path) =>
+      _controllers.putIfAbsent(
+        key,
+        () => GitModeController(run: _run(host.id), folder: path),
+      );
+
+  static String _key(HostProfile host, String workspace, String path) =>
+      '${host.id}/$workspace/$path';
+
+  /// Opens the diff of [file], as git names it, in the project's repository,
+  /// once that has been read. A file with nothing left to show opens none.
+  Future<void> reveal(
+    HostProfile host,
+    String workspace,
+    String path,
+    String file,
+  ) async {
+    final git = _controller(host, _key(host, workspace, path), path);
+    await git.refresh();
+    // A read the mode started since replaces this one: wait for that.
+    while (git.reading) {
+      final next = Completer<void>();
+      git.addListener(next.complete);
+      await next.future;
+      git.removeListener(next.complete);
+    }
+    final repo = git.repo;
+    final entry = git.status.where((e) => e.path == file).firstOrNull;
+    if (repo == null || entry == null) return;
+    onOpenDiff(
+      host,
+      git.fileDiff(repo, entry.path, staged: entry.worktree == null),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([store, sessions]),
@@ -161,7 +196,7 @@ class GitModeBody extends SidebarModeBody {
               child: _mode(
                 context,
                 host,
-                '${host.id}/${workspace.id}/${project.path}',
+                _key(host, workspace.id, project.path),
                 name: project.name,
                 path: project.path,
               ),
@@ -179,10 +214,7 @@ class GitModeBody extends SidebarModeBody {
     required String name,
     required String path,
   }) {
-    final controller = _controllers.putIfAbsent(
-      key,
-      () => GitModeController(run: _run(host.id), folder: path),
-    );
+    final controller = _controller(host, key, path);
     return GitMode(
       key: ObjectKey(controller),
       controller: controller,
