@@ -593,55 +593,6 @@ void main() {
     }
   });
 
-  testWidgets('a narrow desktop window is moved by its header, over a mode '
-      'screen too, and the strip below leaves the buttons no room', (
-    tester,
-  ) async {
-    final asked = <String>[];
-    const window = MethodChannel('sshbox/window');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(window, (call) async {
-      asked.add(call.method);
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(window, null));
-    titleBar.value = (inset: 78, height: 40);
-    addTearDown(() => titleBar.value = (inset: 0, height: 0));
-    // The band the window's buttons sit in, over the header.
-    tester.view.padding = const FakeViewPadding(top: 40);
-    final rig = await _open(tester);
-
-    double first() => tester
-        .getTopLeft(
-          find.descendant(
-            of: find.byType(TabsShell),
-            matching: find.byTooltip('Hosts'),
-          ),
-        )
-        .dx;
-    final headed = first();
-    expect(headed, lessThan(78), reason: 'the header is above the strip');
-
-    // The band, at the header's top: nothing is drawn there to take it. Far
-    // apart, or two presses are a double-click.
-    Future<void> press(double x) async {
-      asked.clear();
-      await tester.tapAt(Offset(x, 20), kind: PointerDeviceKind.mouse);
-      await tester.pump(const Duration(seconds: 1));
-    }
-
-    await press(80);
-    expect(asked, ['drag'], reason: 'over Hosts');
-    await rig.shell(mine);
-    await _settle(tester);
-    expect(first(), greaterThan(headed), reason: 'the strip is the top again');
-    ShellScope.showModes(tester.element(find.byType(TabsShell)));
-    await _settle(tester);
-    expect(find.byType(PhoneHeader), findsOneWidget);
-    await press(300);
-    expect(asked, ['drag'], reason: 'over a mode screen');
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
   testWidgets('a duplicate from Open tabs comes to the front, and a window '
       'made wide has its strip back', (tester) async {
     final rig = await _open(tester);
@@ -964,6 +915,55 @@ void main() {
     expect(tester.getSize(bar).height, one);
     expect(find.byTooltip('Show the keyboard'), findsOneWidget);
   });
+
+  testWidgets('a narrow desktop window is moved by its header, over a mode '
+      'screen too, and the strip below leaves the buttons no room', (
+    tester,
+  ) async {
+    final asked = <String>[];
+    const window = MethodChannel('sshbox/window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(window, (call) async {
+      asked.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+    titleBar.value = (inset: 78, height: 40);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    // The band the window's buttons sit in, over the header.
+    tester.view.padding = const FakeViewPadding(top: 40);
+    final rig = await _open(tester);
+
+    double first() => tester
+        .getTopLeft(
+          find.descendant(
+            of: find.byType(TabsShell),
+            matching: find.byTooltip('Hosts'),
+          ),
+        )
+        .dx;
+    final headed = first();
+    expect(headed, lessThan(78), reason: 'the header is above the strip');
+
+    // The band, at the header's top: nothing is drawn there to take it. Far
+    // apart, or two presses are a double-click.
+    Future<void> press(double x) async {
+      asked.clear();
+      await tester.tapAt(Offset(x, 20), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await press(80);
+    expect(asked, ['drag'], reason: 'over Hosts');
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(first(), greaterThan(headed), reason: 'the strip is the top again');
+    ShellScope.showModes(tester.element(find.byType(TabsShell)));
+    await _settle(tester);
+    expect(find.byType(PhoneHeader), findsOneWidget);
+    await press(300);
+    expect(asked, ['drag'], reason: 'over a mode screen');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a narrow desktop window keeps its strip', (tester) async {
     final rig = await _open(tester);
