@@ -289,7 +289,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// from the outside: the panel peeks at it.
   void _peekPath(String path, int? line) {
     setState(() => _peekRequest = PeekRequest(path, line, ++_peekNonce));
-    if (!_wide(context)) unawaited(_openFilesPage());
+    if (!_wide(context) || _panelFolded) unawaited(_openFilesPage());
   }
 
   @visibleForTesting
@@ -390,20 +390,37 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _ws.selectTab(id);
   }
 
+  /// The window is too narrow for the File and Git panel beside the
+  /// conversation, so it is its rail and opens as the Files page.
+  bool _panelFolded = false;
+
   Future<void> _openFilesPage() => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (ctx) => Scaffold(
         appBar: AppBar(title: const Text('Files')),
         body: ValueListenableBuilder(
           valueListenable: _tick,
-          builder: (_, _, _) => _panel(fullPage: true) ?? const SizedBox(),
+          builder: (_, _, _) =>
+              _panel(
+                fullPage: true,
+                onOpenFull: (path, line) {
+                  // In a wide window the file is a tab under this page.
+                  if (_wide(context)) Navigator.of(ctx).pop();
+                  _openFull(path, line);
+                },
+              ) ??
+              const SizedBox(),
         ),
       ),
     ),
   );
 
   /// The right panel for the picked agent; null with none picked.
-  Widget? _panel({bool fullPage = false}) {
+  Widget? _panel({
+    bool fullPage = false,
+    double room = double.infinity,
+    void Function(String path, int? line)? onOpenFull,
+  }) {
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
     final browser = _browser;
@@ -420,9 +437,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
       recent: _recentOf(ws.id, sel.tab.id),
       git: git,
-      request: _peekRequest,
+      // Folded, a tapped path goes to the Files page instead.
+      request: !fullPage && _panelFolded ? null : _peekRequest,
       fullPage: fullPage,
-      onOpenFull: _openFull,
+      folded: !fullPage && _panelFolded,
+      onUnfold: () => unawaited(_openFilesPage()),
+      room: room,
+      onOpenFull: onOpenFull ?? _openFull,
       onPeeked: (path) => _peeked(ws.id, sel.tab.id, path),
     );
   }
@@ -528,6 +549,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return true;
     }
     if (panel) {
+      // With no room beside the conversation the panel is a page of its own.
+      if (_panelFolded && _ws.selectedTab != null) {
+        unawaited(_openFilesPage());
+        return true;
+      }
       unawaited(
         agentLayout.setPanel(
           agentLayout.panel == AgentPanelState.minimized
@@ -1368,7 +1394,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context: context,
       builder: (ctx) => TuiDialog(
         title: 'Update needed',
-        message: 'Update needed: this agent runs an older helper. Reload agent.',
+        message:
+            'Update needed: this agent runs an older helper. Reload agent.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1797,91 +1824,172 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         color: p.sidebar,
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      child: Row(
-        children: [
-          if (!wide)
-            Builder(
-              builder: (ctx) => IconButton(
-                tooltip: 'Workspaces',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.menu, size: 18),
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
-              ),
-            ),
-          const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
-          const SizedBox(width: 12),
-          Flexible(
-            child: TuiText(
-              widget.session.host.displayName,
-              tone: TuiTextTone.muted,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 10),
-          const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
-          const Spacer(),
-          if (!wide)
-            IconButton(
-              tooltip: 'Files',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.folder_outlined, size: 18),
-              onPressed: _ws.selectedTab == null ? null : _openFilesPage,
-            ),
-          IconButton(
-            key: const ValueKey('agent-wake-hooks'),
-            tooltip: 'Wake sleeping agents for other sessions\' messages',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.alarm, size: 18),
-            onPressed: () => unawaited(_wakeHooksDialog()),
-          ),
-          if (widget.onOpenTerminal != null)
-            wide
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: TuiButton(
-                      key: const ValueKey('agent-ssh-terminal'),
-                      label: 'SSH terminal',
-                      variant: TuiButtonVariant.ghost,
-                      logName: 'Agent ssh terminal',
-                      onPressed: widget.onOpenTerminal,
-                    ),
-                  )
-                : IconButton(
-                    key: const ValueKey('agent-ssh-terminal'),
-                    tooltip: 'SSH terminal',
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final local = widget.session.host.id == localHostId;
+          final status = local
+              ? 'This machine · ${agentsLabel(agents)}'
+              : '${widget.session.host.displayName} · SSH · '
+                    '${agentsLabel(agents)}';
+          final step = wide
+              ? _headerStep(context, box.maxWidth, status, local: local)
+              : 0;
+          // The status and the actions are in the ⋮ menu.
+          final more = step > 1;
+          return Row(
+            children: [
+              if (!wide)
+                Builder(
+                  builder: (ctx) => IconButton(
+                    tooltip: 'Workspaces',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.terminal, size: 18),
-                    onPressed: widget.onOpenTerminal,
+                    icon: const Icon(Icons.menu, size: 18),
+                    onPressed: () => Scaffold.of(ctx).openDrawer(),
                   ),
-          if (wide)
-            _SearchButton(
-              shortcut: defaultTargetPlatform == TargetPlatform.macOS
-                  ? '⌘P'
-                  : 'Ctrl+P',
-              onTap: () => unawaited(_palette()),
-            )
-          else
-            IconButton(
-              tooltip: 'Search agents and conversations',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.search, size: 18),
-              onPressed: () => unawaited(_palette()),
-            ),
-          if (wide) ...[
-            const SizedBox(width: 12),
-            TuiBadge(
-              key: const ValueKey('agent-status-chip'),
-              label: widget.session.host.id == localHostId
-                  ? 'This machine · ${agentsLabel(agents)}'
-                  : '${widget.session.host.displayName} · SSH · '
-                        '${agentsLabel(agents)}',
-              tone: TuiTextTone.muted,
-            ),
-            if (widget.session.host.id == localHostId) const OtherDevicesInfo(),
-          ],
-        ],
+                ),
+              const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
+              const SizedBox(width: 12),
+              Flexible(
+                child: TuiText(
+                  widget.session.host.displayName,
+                  tone: TuiTextTone.muted,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
+              const Spacer(),
+              if (!wide)
+                IconButton(
+                  tooltip: 'Files',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.folder_outlined, size: 18),
+                  onPressed: _ws.selectedTab == null ? null : _openFilesPage,
+                ),
+              if (!more)
+                IconButton(
+                  key: const ValueKey('agent-wake-hooks'),
+                  tooltip: 'Wake sleeping agents for other sessions\' messages',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.alarm, size: 18),
+                  onPressed: () => unawaited(_wakeHooksDialog()),
+                ),
+              if (widget.onOpenTerminal != null && !more)
+                wide
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: TuiButton(
+                          key: const ValueKey('agent-ssh-terminal'),
+                          label: 'SSH terminal',
+                          variant: TuiButtonVariant.ghost,
+                          logName: 'Agent ssh terminal',
+                          onPressed: widget.onOpenTerminal,
+                        ),
+                      )
+                    : IconButton(
+                        key: const ValueKey('agent-ssh-terminal'),
+                        tooltip: 'SSH terminal',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.terminal, size: 18),
+                        onPressed: widget.onOpenTerminal,
+                      ),
+              if (wide && step == 0)
+                _SearchButton(
+                  shortcut: defaultTargetPlatform == TargetPlatform.macOS
+                      ? '⌘P'
+                      : 'Ctrl+P',
+                  onTap: () => unawaited(_palette()),
+                )
+              else
+                IconButton(
+                  tooltip: 'Search agents and conversations',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.search, size: 18),
+                  onPressed: () => unawaited(_palette()),
+                ),
+              if (wide && !more) ...[
+                const SizedBox(width: 12),
+                TuiBadge(
+                  key: const ValueKey('agent-status-chip'),
+                  label: status,
+                  tone: TuiTextTone.muted,
+                ),
+              ],
+              if (wide && local) const OtherDevicesInfo(),
+              if (more)
+                TuiMenuButton<String>(
+                  key: const ValueKey('agent-header-more'),
+                  tooltip: 'More',
+                  entries: [
+                    TuiMenuItem(value: 'status', label: status, enabled: false),
+                    const TuiMenuDivider(),
+                    const TuiMenuItem(
+                      value: 'wake',
+                      label: 'Wake sleeping agents…',
+                      logName: 'Agent wake hooks',
+                    ),
+                    if (widget.onOpenTerminal != null)
+                      const TuiMenuItem(
+                        value: 'ssh',
+                        label: 'SSH terminal',
+                        logName: 'Agent ssh terminal',
+                      ),
+                  ],
+                  onSelected: (value) => value == 'wake'
+                      ? unawaited(_wakeHooksDialog())
+                      : widget.onOpenTerminal?.call(),
+                ),
+            ],
+          );
+        },
       ),
     );
+  }
+
+  /// How much of the top bar gives way so that it fits [width]: 0 nothing,
+  /// 1 the search field is its icon, 2 the status and the actions are in the
+  /// ⋮ menu too.
+  int _headerStep(
+    BuildContext context,
+    double width,
+    String status, {
+    required bool local,
+  }) {
+    final scaler = MediaQuery.textScalerOf(context);
+    double text(String s, double size) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: s,
+          style: TextStyle(
+            fontFamily: TermulFonts.mono,
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      final w = painter.width;
+      painter.dispose();
+      return w;
+    }
+
+    // The name, enough of the host to tell it by, the badge and, on this
+    // machine, the other devices' icon.
+    final left =
+        text('Jeansh', 13) +
+        12 +
+        80 +
+        10 +
+        text('AGENT MODE', 10) +
+        14 +
+        (local ? 24 : 0);
+    final actions =
+        40.0 +
+        (widget.onOpenTerminal == null ? 0 : text('SSH terminal', 13) + 40);
+    final chip = 12 + text(status, 10) + 14;
+    if (left + actions + _SearchButton.width + chip <= width) return 0;
+    return left + actions + 40 + chip <= width ? 1 : 2;
   }
 
   // The left column: workspaces, and below them the agents when the tabs
@@ -2044,7 +2152,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             ],
           );
     final wide = _wide(context);
-    final panel = wide ? _panel() : null;
     if (sel != null) {
       _docks['${ws.id}/${sel.project.id}'] = (ws: ws, project: sel.project);
     }
@@ -2067,14 +2174,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         Expanded(child: _withTerminal(content, ws, sel, wide)),
       ],
     );
-    return panel == null
-        ? tabs
-        : Row(
-            children: [
-              Expanded(child: tabs),
-              panel,
-            ],
-          );
+    if (!wide) {
+      _panelFolded = false;
+      return tabs;
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        final room = box.maxWidth - AgentLayoutSetting.minConversation;
+        _panelFolded = agentLayout.panelWidth > room;
+        final panel = _panel(room: room);
+        return panel == null
+            ? tabs
+            : Row(
+                children: [
+                  Expanded(child: tabs),
+                  panel,
+                ],
+              );
+      },
+    );
   }
 
   /// The agent's view with the project's terminal under it, at the size this
@@ -2351,8 +2469,7 @@ class _TabNaming {
     const TuiMenuItem(value: 'rename', label: 'Rename…'),
     const TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
     const TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
-    if (outdated(e))
-      const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
+    if (outdated(e)) const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
     const TuiMenuItem(
       value: 'remove',
       label: 'Remove agent…',
@@ -2724,6 +2841,8 @@ class _SearchButton extends StatelessWidget {
   final String shortcut;
   final VoidCallback onTap;
 
+  static const width = 320.0;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -2733,7 +2852,7 @@ class _SearchButton extends StatelessWidget {
         key: const ValueKey('agent-search'),
         onTap: onTap,
         child: Container(
-          width: 320,
+          width: width,
           height: 26,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
