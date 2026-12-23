@@ -1,7 +1,10 @@
 # GitHub sometimes never hands a job a runner, mostly on macOS arm64, and the
 # release stops there: its feed and notes wait on every desktop build. This
-# reruns such a run's failed jobs, twice at most, and only when that is all
-# that went wrong (tool/rerun_unacquired.py).
+# reruns that job with `gh run rerun --job`, twice at most, and only when that
+# is all that went wrong apart from e2e's report-only jobs
+# (tool/rerun_unacquired.py). GitHub reruns the jobs that depend on it too
+# ("When you re-run failed jobs or a specific job, GitHub also re-runs the jobs
+# that depend on them", docs.github.com, Re-running workflows and jobs).
 name: Rerun unacquired jobs
 
 on:
