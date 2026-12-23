@@ -126,6 +126,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         maxFontSize,
         terminalFonts,
         copyOnSelect,
+        showDotfiles,
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
@@ -7387,6 +7388,169 @@ touch '${done.path}'
         findsOneWidget,
         reason: 'the file, and not the folder',
       );
+    },
+  );
+
+  // The v2 sidebar's Files mode on the job's host: the tree hung from a
+  // folder and back, that folder saved into the host, a shell that follows the
+  // folders opened, dotfiles, and an HTML file opened in a browser tab, which
+  // on Linux is the machine's browser: the run's own stand-in.
+  _test(
+    'agent mode: the sidebar Files re-roots, saves the root, follows, keeps '
+    'the dotfiles toggle and opens an HTML file in the browser',
+    skip: adeSkip,
+    (tester) async {
+      final data = Platform.environment['XDG_DATA_HOME']!;
+      final opened = File('$data/e2e-opened-files')
+        ..writeAsStringSync('', flush: true);
+      final browser = File('$data/e2e-files-browser')
+        ..writeAsStringSync(
+          '#!/bin/sh\nprintf "%s\\n" "\$1" >> \'${opened.path}\'\n',
+        );
+      Process.runSync('chmod', ['755', browser.path]);
+      Directory('$data/applications').createSync(recursive: true);
+      File('$data/applications/e2e-files-browser.desktop').writeAsStringSync(
+        '[Desktop Entry]\nType=Application\nName=e2e files browser\n'
+        'NoDisplay=true\nExec=${browser.path} %u\n'
+        'MimeType=x-scheme-handler/http;x-scheme-handler/https;\n',
+      );
+      File('$data/applications/mimeapps.list').writeAsStringSync(
+        '[Default Applications]\n'
+        'x-scheme-handler/http=e2e-files-browser.desktop\n'
+        'x-scheme-handler/https=e2e-files-browser.desktop\n',
+      );
+      addTearDown(() => showDotfiles.choose(false));
+
+      await adeStart(
+        tester,
+        prep:
+            'mkdir -p $adeAlpha/sub/deeper && '
+            'echo x > $adeAlpha/sub/inner.txt && '
+            "echo '<h1>hello-e2e</h1>' > $adeAlpha/page.html && "
+            'touch $adeAlpha/.hidden-e2e',
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder row(String name) => inBody(find.widgetWithText(SidebarRow, name));
+      final back = inBody(find.byTooltip('Back to the previous folder'));
+      final path = inBody(find.byKey(const ValueKey('files-path')));
+      Future<void> open() async {
+        await tester.tap(find.byTooltip('Files'));
+        var connecting = false;
+        await _until(tester, () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          final create = inBody(_label('Create a workspace'));
+          if (!connecting && create.evaluate().isNotEmpty) {
+            connecting = true;
+            tester.tap(create.first);
+            return false;
+          }
+          final retry = inBody(_label('Retry'));
+          if (retry.evaluate().isNotEmpty) {
+            tester.tap(retry.first);
+            return false;
+          }
+          return row('page.html').evaluate().isNotEmpty;
+        }, 'the sidebar Files on the host, its tree read');
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      Future<void> choose(Finder on, String label, {bool menu = true}) async {
+        await tester.tap(on, buttons: menu ? kSecondaryButton : kPrimaryButton);
+        await adeWait(tester, find.text(label), 'the menu with $label');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text(label));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      Future<void> tapRow(String name) async {
+        await adeWait(tester, row(name), 'the row $name');
+        await tester.tap(row(name));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      await open();
+
+      // Dotfiles.
+      expect(row('.hidden-e2e'), findsNothing);
+      await tester.tap(inBody(find.byTooltip('Show dotfiles')));
+      await adeWait(tester, row('.hidden-e2e'), 'the dotfile shown');
+
+      // Set as root, and back.
+      await choose(row('sub'), 'Set as root');
+      await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
+      expect(row('page.html'), findsNothing);
+      await tester.tap(back);
+      await adeWait(tester, row('page.html'), 'the project folder again');
+      expect(back, findsNothing);
+
+      // Save root writes the folder shown into the saved host.
+      await choose(row('sub'), 'Set as root');
+      await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
+      await choose(path, 'Save root to host config', menu: false);
+      await adeWait(tester, find.text('UPDATE'), 'the question before saving');
+      await tester.tap(find.text('UPDATE'));
+      final hosts = HostRepository(KeystoreSecretStore());
+      await _until(
+        tester,
+        () async => (await hosts.load()).any(
+          (h) => h.id == adeHostId && h.fileRoot == '$adeAlpha/sub',
+        ),
+        'the folder in the saved host',
+      );
+      await tester.tap(back);
+      await adeWait(tester, row('page.html'), 'the project folder again');
+
+      // A shell, and Follow: a folder opened takes it there.
+      Future<bool> shellIn(String folder) async =>
+          (await adeSh('readlink /proc/[0-9]*/cwd 2>/dev/null; true'))
+              .split('\n')
+              .contains(folder);
+      await choose(row('sub'), 'Open in terminal');
+      await _until(
+        tester,
+        () => shellIn('$adeAlpha/sub'),
+        'a shell starting in sub',
+      );
+      await choose(path, 'Follow in terminal', menu: false);
+      await tapRow('sub');
+      await tapRow('deeper');
+      await _until(
+        tester,
+        () => shellIn('$adeAlpha/sub/deeper'),
+        'the shell following into deeper',
+      );
+
+      // The HTML file: its menu offers the browser, and the toolbar opens it.
+      await tester.tap(row('page.html'), buttons: kSecondaryButton);
+      await adeWait(
+        tester,
+        find.text('Open in browser tab'),
+        'the HTML file menu',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tapAt(const Offset(1300, 850));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tapRow('page.html');
+      await tester.tap(inBody(find.byTooltip('Open in browser tab')));
+      await _until(
+        tester,
+        () => opened.readAsStringSync().contains('/page.html'),
+        'the browser to be handed the page',
+      );
+      await adeWait(tester, _label('Done'), 'the dialog that says so');
+      await tester.tap(_label('Done'));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // The toggle is kept when the app is started again.
+      await adeRestart(tester);
+      await open();
+      await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
     },
   );
 
