@@ -232,11 +232,14 @@ func cmdList(args []string) int {
 		Cron           int    `json:"cron,omitempty"`
 		SleepAt        int64  `json:"sleep_at,omitempty"`
 		RestartPending string `json:"restart_pending,omitempty"`
-		Cwd            string `json:"cwd"`
-		Name           string `json:"name,omitempty"`
-		Started        string `json:"started"`
-		Exited         bool   `json:"exited"`
-		ExitCode       *int   `json:"exit_code,omitempty"`
+		// Commands running under a supervisor, alive whether claude is or not.
+		Jobs            int    `json:"jobs,omitempty"`
+		ClaudeInstalled string `json:"claude_installed,omitempty"`
+		Cwd             string `json:"cwd"`
+		Name            string `json:"name,omitempty"`
+		Started         string `json:"started"`
+		Exited          bool   `json:"exited"`
+		ExitCode        *int   `json:"exit_code,omitempty"`
 	}
 	rows := []row{}
 	wss, _ := os.ReadDir(agentsRoot())
@@ -257,7 +260,12 @@ func cmdList(args []string) int {
 			alive := agentRunning(dir)
 			r := row{Ws: w.Name(), Tab: t.Name(), Session: m.SessionID, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
-			r.State = m.State
+			r.State, r.ClaudeInstalled = m.State, m.ClaudeInstalled
+			for _, row := range jobRows(dir) {
+				if row["state"] == "running" {
+					r.Jobs++
+				}
+			}
 			r.IdleSecs, r.IdleSet = idleSecs(effectiveIdle(m.IdleOverride)), m.IdleOverride
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
@@ -292,12 +300,14 @@ func cmdStop(args []string) int {
 	}
 	dir := agentDir(*ws, *tab)
 	if !agentRunning(dir) {
+		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
 	}
 	killed, err := stopDaemon(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)
 	}
+	stopAgentJobs(dir)
 	r := map[string]any{"stopped": true, "was_alive": true}
 	if killed {
 		r["killed"] = true

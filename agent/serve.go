@@ -81,6 +81,7 @@ type server struct {
 	turnActive bool            // a turn is running: from a user message, or one claude began itself (a task notification); until its result
 	bgRunning  int             // tasks claude last listed as running (background_tasks_changed); none can outlive its process
 	bgRaw      json.RawMessage // that last list, for a device that attaches later
+	bgShells   map[string]bool // the shell commands of that list, by task id
 	lastActive time.Time       // last input or output
 	sleepReq   bool            // the child is being closed to sleep, not to exit
 	queue      [][]byte        // user messages held while the child sleeps or wakes
@@ -99,6 +100,13 @@ type server struct {
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
+
+	// Background jobs and held wakeups (jobs_relay.go).
+	jobs      []*jobRef
+	jobsSig   string // what the devices were last told
+	jobsSaved string // what jobs.json holds
+	held      *heldWakeup
+	wakeSaved string // what wakeup.json holds
 }
 
 type pendingRestart struct{ perm, by string }
@@ -231,6 +239,7 @@ func cmdServe(args []string) int {
 	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
 		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: effectiveIdle(override).String()}
+	s.loadJobs()
 	if err := s.startChild(*resume); err != nil {
 		return startupFail("cannot start Claude Code: " + err.Error())
 	}
@@ -291,6 +300,7 @@ func cmdServe(args []string) int {
 	// relay with nobody attached for sleepGrace goes as well.
 	var lastState string
 	emptySince := time.Now()
+	checked := time.Now() // the version was read as the relay started
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 loop:
@@ -314,22 +324,37 @@ loop:
 				s.idleFrom = time.Now()
 			}
 		}
+		var write [][]byte
+		if l := s.jobsSyncLocked(); l != nil {
+			write = append(write, l)
+		}
+		if l := s.wakeupSyncLocked(); l != nil {
+			write = append(write, l)
+		}
+		st = s.state // a job's end or a wakeup may have woken the agent
 		s.statusLocked(false)
 		s.schedSyncLocked()
 		switch {
-		case st == "running" && s.restartPend != nil && s.sleepable() == "":
+		case st == "running" && s.restartPend != nil && s.restartable() == "":
 			p := s.restartPend
 			s.restartPend = nil
 			s.applyRestartLocked(p.perm, p.by)
 			s.statusLocked(true)
 		case st == "running" && s.idleLocked():
 			s.beginSleepLocked()
-		case st == "sleeping" && !s.childAlive && n == 0 && time.Since(emptySince) >= sleepGrace(),
+		case st == "sleeping" && !s.childAlive && n == 0 && !s.owesLocked() && time.Since(emptySince) >= sleepGrace(),
 			st == "exited" && n == 0 && time.Since(emptySince) >= lingerGrace():
 			s.mu.Unlock()
 			break loop
 		}
 		s.mu.Unlock()
+		for _, l := range write {
+			s.writeClaude(l)
+		}
+		if st == "running" && time.Since(checked) >= versionEvery() {
+			checked = time.Now()
+			go s.checkVersion()
+		}
 	}
 	if s.stopping.Load() {
 		<-s.currentDone()
@@ -397,7 +422,7 @@ func (s *server) startChild(resume bool) error {
 	cmd.Dir = m.Cwd
 	// A long-lived sign-in the person saved for this host (claude setup-token):
 	// read afresh at each start, so a retry after saving picks it up.
-	cmd.Env = append(childEnv(), claudeEnv()...)
+	cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
 	cmd.Stderr = s.errf
 	cmd.SysProcAttr = childAttr()
 	stdin, err := cmd.StdinPipe()
@@ -422,7 +447,7 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	s.pending = map[string]struct{}{}
 	s.reqs = map[string]settingReq{}
-	s.bgRunning, s.bgRaw = 0, nil
+	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
 	s.sched.reset()
 	// What the transcript holds already is not a scheduled run of this process.
 	s.sched.metaOff = transcriptSize(s.meta.SessionID)
@@ -444,6 +469,9 @@ func (s *server) startChild(resume bool) error {
 	s.emitRelayLocked(map[string]any{"relay": "started", "pid": cmd.Process.Pid, "session_id": m.SessionID,
 		"resumed": resume, "claude_version": m.ClaudeVersion, "claude_path": m.ClaudePath, "diag": diag, "cwd": m.Cwd})
 	s.mu.Unlock()
+	if resume {
+		go s.noteStarted(cmd.Process.Pid)
+	}
 
 	go func() {
 		s.pump(stdout)
@@ -468,8 +496,13 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.mu.Lock()
 		s.pending = map[string]struct{}{}
-		// Its tasks and scheduled jobs go with the process.
-		s.bgRunning, s.bgRaw = 0, nil
+		// Its tasks and scheduled jobs go with the process, but the commands
+		// under a supervisor, and the wakeup the relay keeps.
+		s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
+		if !s.stopping.Load() {
+			s.adoptJobsLocked()
+			s.holdWakeupLocked()
+		}
 		s.sched.reset()
 		s.restartPend = nil
 		s.childAlive = false
@@ -629,6 +662,16 @@ func (s *server) setBackgroundLocked(raw json.RawMessage) {
 		list = nil
 	}
 	s.bgRunning = len(list)
+	s.bgShells = map[string]bool{}
+	for _, item := range list {
+		var t struct {
+			ID   string `json:"task_id"`
+			Type string `json:"task_type"`
+		}
+		if json.Unmarshal(item, &t) == nil && t.Type == "local_bash" {
+			s.bgShells[t.ID] = true
+		}
+	}
 	if len(list) == 0 {
 		s.bgRaw = nil
 		return
@@ -1036,6 +1079,12 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	if len(sch.Jobs) > 0 || len(sch.Past) > 0 {
 		banner(schedEvent(sch))
 	}
+	s.mu.Lock()
+	jobs := s.jobRowsLocked()
+	s.mu.Unlock()
+	if len(jobs) > 0 {
+		banner(map[string]any{"relay": "jobs", "jobs": jobs})
+	}
 	// A restart that waits for them.
 	s.mu.Lock()
 	pend := s.restartPend
@@ -1296,7 +1345,7 @@ func (s *server) restartWith(c *client, perm string) {
 		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": "claude is " + s.state})
 		return
 	}
-	if why := s.sleepable(); why != "" {
+	if why := s.restartable(); why != "" {
 		// A turn or an ask is over soon and the person can try again; tasks
 		// and scheduled jobs can last for hours, so the restart waits for them
 		// and applies by itself.
@@ -1400,6 +1449,7 @@ func (s *server) idleClockLocked() time.Time {
 // sleep current, for `list`: written when it changes (the time to the second).
 func (s *server) statusLocked(force bool) {
 	bg, cron := s.bgRunning, s.sched.active(time.Now())
+	jobs := s.jobsRunningLocked()
 	var sleepAt int64
 	if s.state == "running" && s.sleepable() == "" {
 		if idle := effectiveIdle(s.meta.IdleOverride); idle > 0 {
@@ -1410,12 +1460,13 @@ func (s *server) statusLocked(force bool) {
 	if s.restartPend != nil {
 		pend = s.restartPend.perm
 	}
-	sig := fmt.Sprintf("%d %d %d %s", bg, cron, sleepAt, pend)
+	sig := fmt.Sprintf("%d %d %d %s %d", bg, cron, sleepAt, pend, jobs)
 	if sig == s.statusSig && !force {
 		return
 	}
 	s.statusSig = sig
 	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
+	s.meta.Jobs = jobs
 	writeMeta(s.dir, s.meta)
 }
 
@@ -1428,7 +1479,7 @@ func (s *server) sleepable() string {
 		return "a permission ask is pending"
 	case s.turnActive:
 		return "a turn is in progress"
-	case s.bgRunning > 0:
+	case s.bgUnheldLocked() > 0:
 		// Closing claude would kill them.
 		return "background tasks are running"
 	case s.sched.active(time.Now()) > 0:
@@ -1438,11 +1489,24 @@ func (s *server) sleepable() string {
 	return ""
 }
 
+// restartable says why the agent cannot be restarted now: a restart, unlike a
+// sleep, still waits for every background task.
+func (s *server) restartable() string {
+	if why := s.sleepable(); why != "" {
+		return why
+	}
+	if s.bgRunning > 0 {
+		return "background tasks are running"
+	}
+	return ""
+}
+
 // beginSleepLocked closes claude's stdin (TERM, then KILL if it lingers).
 // Relay, socket, log and clients stay; `sleeping` is announced once the child
 // is gone, so a client that sees it knows the memory is free.
 func (s *server) beginSleepLocked() {
 	s.sleepReq = true
+	s.keepJobsLocked()
 	s.setStateLocked("sleeping")
 	s.childMu.Lock()
 	cmd, done := s.child, s.childDone
