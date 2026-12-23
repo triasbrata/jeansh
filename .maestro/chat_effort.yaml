@@ -117,6 +117,7 @@ env:
     visible: "(?s).*/effort max.*output.*"
     timeout: 20000
 - tapOn: "(?s).*/effort max.*output.*"
+- takeScreenshot: chat-effort-toggled
 - extendedWaitUntil:
     visible: "(?s).*Set effort level to max.*"
     timeout: 10000
