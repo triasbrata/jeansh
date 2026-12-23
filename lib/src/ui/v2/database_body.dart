@@ -762,11 +762,12 @@ class _Model extends ChangeNotifier {
     BuildContext context,
     String row,
     Offset at,
-    List<TuiMenuEntry<VoidCallback>> entries,
-  ) async {
+    List<TuiMenuEntry<VoidCallback>> entries, {
+    String? title,
+  }) async {
     _menuFor = row;
     _tell();
-    await showModeActions(context, at, entries, sheet: touch);
+    await showModeActions(context, at, entries, sheet: touch, title: title);
     _menuFor = null;
     _tell();
   }
@@ -779,7 +780,7 @@ class _Model extends ChangeNotifier {
     final up =
         _links.of(db.id).state == DbLinkState.on ||
         _links.of(db.id).state == DbLinkState.connecting;
-    return _rowMenu(context, db.id, at, [
+    return _rowMenu(context, db.id, at, title: _title(db), [
       TuiMenuItem(
         value: () => db.kind.isSql ? _query(db) : _browseAll(db),
         label: db.kind.isSql ? 'New query' : 'Open',
