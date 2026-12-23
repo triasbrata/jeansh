@@ -31,6 +31,7 @@ import 'package:flutter/material.dart'
         Icons,
         InkWell,
         ListTile,
+        PopupMenuItem,
         TextField,
         Tooltip;
 import 'package:flutter/rendering.dart'
@@ -7404,7 +7405,15 @@ touch '${done.path}'
             "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
             'git add base.txt && '
             'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init && '
-            'git branch e2e-other',
+            // e2e-other has a commit of its own, and the remote a branch
+            // there that the checkout has no copy of.
+            'git switch -q -c e2e-other && echo other-e2e > other.txt && '
+            'git add other.txt && '
+            'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m other && '
+            'git init -q --bare $adeHome/origin-e2e.git && '
+            'git remote add origin $adeHome/origin-e2e.git && '
+            'git push -q origin main e2e-other:e2e-remote && '
+            'git switch -q main',
       );
       await adeSh(
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
@@ -7544,6 +7553,145 @@ touch '${done.path}'
         'the header naming the branch switched to',
       );
       expect(await branchNow(), 'e2e-other');
+
+      Finder item(String label) => find.descendant(
+        of: find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>),
+        matching: find.text(label),
+      );
+      Future<void> choose(Finder opener, String label) async {
+        await tester.tap(opener);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(item(label));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      // History of another branch, and from there the switch to it.
+      await choose(find.bySemanticsLabel('History of e2e-other'), 'main');
+      await tester.tap(inBody(find.text('Switch to main')));
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question from History',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => find.bySemanticsLabel('Branch main').evaluate().isNotEmpty,
+        'main checked out from History',
+      );
+
+      // What a remote branch changed, without switching to it.
+      await choose(
+        find.bySemanticsLabel('History of main'),
+        'origin/e2e-remote',
+      );
+      await _until(
+        tester,
+        () => inBody(
+          find.text('Changes on origin/e2e-remote'),
+        ).evaluate().isNotEmpty,
+        "the remote branch's history",
+      );
+      expect(await branchNow(), 'main');
+      await tester.tap(inBody(find.text('Changes on origin/e2e-remote')));
+      await _until(
+        tester,
+        () => find
+            .textContaining('other-e2e', findRichText: true)
+            .evaluate()
+            .isNotEmpty,
+        'what it changed, in a diff tab',
+      );
+
+      // Picked in the branch menu, a local branch tracks it.
+      await choose(
+        find.bySemanticsLabel('Branch main'),
+        'origin/e2e-remote',
+      );
+      await _until(
+        tester,
+        () => dialog('Switch').evaluate().isNotEmpty,
+        'the question for the remote branch',
+      );
+      await tester.tap(dialog('Switch'));
+      await _until(
+        tester,
+        () => find.bySemanticsLabel('Branch e2e-remote').evaluate().isNotEmpty,
+        'the local branch made for it',
+      );
+      expect(
+        (await adeSh('cd $adeAlpha && git rev-parse --abbrev-ref "@{u}"'))
+            .trim(),
+        'origin/e2e-remote',
+      );
+
+      await adeSh('cd $adeAlpha && echo two > base.txt && echo new > new.txt');
+      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _until(
+        tester,
+        () => inBody(find.text('new.txt')).evaluate().isNotEmpty,
+        'the two changes',
+      );
+      await tester.tap(inBody(find.byTooltip('Stage All')));
+      await _until(
+        tester,
+        () => inBody(find.text('Staged (2)')).evaluate().isNotEmpty,
+        'both staged',
+      );
+      expect(
+        (await adeSh('cd $adeAlpha && git diff --cached --name-only')).trim(),
+        'base.txt\nnew.txt',
+      );
+
+      // The header's terminal: a shell in the repository.
+      final terminal = inBody(find.byTooltip('Open in terminal'));
+      TerminalView view() =>
+          tester.widget<TerminalView>(find.byType(TerminalView));
+      Future<String> shellFolder() async {
+        await adeSh('rm -f $adeHome/cwd-e2e');
+        _run(view(), 'pwd > $adeHome/cwd-e2e');
+        var said = '';
+        final until = DateTime.now().add(const Duration(seconds: 20));
+        while (said.isEmpty && DateTime.now().isBefore(until)) {
+          await tester.pump(const Duration(milliseconds: 500));
+          said = (await adeSh('cat $adeHome/cwd-e2e 2>/dev/null || true'))
+              .trim();
+        }
+        return said;
+      }
+
+      await tester.tap(terminal);
+      await _until(
+        tester,
+        () => find.byType(TerminalView).evaluate().isNotEmpty,
+        'the terminal tab',
+      );
+      expect(await shellFolder(), adeAlpha);
+
+      // With a program holding the shell, nothing is typed into it.
+      _run(view(), 'sleep 60');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(terminal);
+      await _until(
+        tester,
+        () => find
+            .textContaining('sleep is running — not moving the shell')
+            .evaluate()
+            .isNotEmpty,
+        'the warning over a running program',
+      );
+
+      // Back at its prompt, the same tab is taken there again.
+      view().terminal.keyInput(TerminalKey.keyC, ctrl: true);
+      await tester.pump(const Duration(seconds: 1));
+      _run(view(), 'cd /tmp');
+      await tester.pump(const Duration(seconds: 1));
+      final shell = view().terminal;
+      await tester.tap(terminal);
+      await tester.pump(const Duration(seconds: 3));
+      expect(await shellFolder(), adeAlpha);
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(view().terminal, same(shell), reason: 'not the tab it opened');
     },
   );
 

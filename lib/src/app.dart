@@ -504,6 +504,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
     onOpenDiff: (host, diff) => unawaited(_openSidebarDiff(window, host, diff)),
+    onOpenGitTerminal: (host, folder, tab) =>
+        _openGitTerminal(window, host, folder, tab),
     fileActions: (
       openTerminal: (host, folder) =>
           unawaited(_openSidebarTerminal(window, host, folder)),
@@ -1299,16 +1301,45 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// Files' Open in terminal: a new shell, which starts by going there.
-  Future<void> _openSidebarTerminal(
+  Future<LiveSession?> _openSidebarTerminal(
     AppWindow window,
     HostProfile host,
     String folder,
   ) async {
     final input = duplicateInput(cwd: folder);
-    if (input == null) return _refusePath(window);
+    if (input == null) {
+      _refusePath(window);
+      return null;
+    }
     final session = await _newTerminal(window, host);
     // Held until the shell is up, where it is still at a sign-in.
     session?.sendRaw(input);
+    return session;
+  }
+
+  /// The sidebar Git's Open in terminal: [tab], the shell it opened before,
+  /// taken to [folder] as the Git panel does it (nothing typed while a program
+  /// holds the shell), else a new one. The tab's id.
+  Future<int?> _openGitTerminal(
+    AppWindow window,
+    HostProfile host,
+    String folder,
+    int? tab,
+  ) async {
+    final open = window.sessions
+        .sessionsFor(host.id)
+        .where((s) => s.id == tab && s.isConnected)
+        .firstOrNull;
+    if (open == null) {
+      return (await _openSidebarTerminal(window, host, folder))?.id;
+    }
+    window.sessions.select(open.id);
+    final why = await open.changeDirectory(folder);
+    final context = window.navigator.currentContext;
+    if (why != null && context != null && context.mounted) {
+      showToast(context, why, type: TuiToastType.warning);
+    }
+    return open.id;
   }
 
   /// Files' Type path: at the prompt of the shell showing, else of the

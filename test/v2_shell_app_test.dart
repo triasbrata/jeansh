@@ -729,6 +729,54 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('Git’s terminal button types only into the tab it opened', (
+      tester,
+    ) async {
+      final shell = _Shell();
+      await _start(tester, shell);
+      final open = tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenGitTerminal!;
+      Future<int?> press(String folder, int? tab) async {
+        final answer = open(theirs, folder, tab);
+        await _settle(tester);
+        return answer;
+      }
+
+      final first = await press('/srv/api', null);
+      expect(shell.sent, contains("cd /srv/api\n"));
+      expect(_sessions(tester).sessions.single.id, first);
+
+      // A shell of the user's own is not borrowed: another is opened.
+      final second = await press('/srv/api', null);
+      expect(second, isNot(first));
+      expect(_sessions(tester).sessions, hasLength(2));
+
+      // The tab it opened is shown again, and asked what it runs before
+      // anything is typed; this host cannot say.
+      _sessions(tester).select(second);
+      await _settle(tester);
+      shell.sent.clear();
+      expect(await press('/srv/web', first), first);
+      expect(_sessions(tester).activeId, first);
+      expect(_sessions(tester).sessions, hasLength(2));
+      expect(shell.sent, isEmpty);
+      expect(find.textContaining('not moving it'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+
+      // Closed since: a new one.
+      _sessions(tester).close(first!);
+      await _settle(tester);
+      expect(await press('/srv/web', first), isNot(first));
+      expect(shell.sent, contains("cd /srv/web\n"));
+
+      shell.sent.clear();
+      expect(await press('/x\u0015rm', null), isNull);
+      expect(find.textContaining('control character'), findsOneWidget);
+      expect(shell.sent, isEmpty);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('show an HTML file in a web tab', (tester) async {
       WebViewPlatform.instance = FakeWebViewPlatform();
       await _start(tester, _FilesShell());

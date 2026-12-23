@@ -343,10 +343,14 @@ class SidebarAction extends StatelessWidget {
     required this.logName,
     required this.onPressed,
     this.touch = false,
+    this.words = false,
   });
 
   final IconData icon;
   final String tooltip;
+
+  /// [tooltip] written in the accent stands where the icon would.
+  final bool words;
   final String logName;
   final VoidCallback? onPressed;
 
@@ -380,11 +384,26 @@ class SidebarAction extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(5),
-              child: Icon(
-                icon,
-                size: touch ? 18 : 14,
-                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
-              ),
+              child: words
+                  ? Text(
+                      tooltip,
+                      // The button's own label says it.
+                      semanticsLabel: '',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: onPressed == null
+                            ? p.accent.withValues(alpha: 0.4)
+                            : p.accent,
+                      ),
+                    )
+                  : Icon(
+                      icon,
+                      size: touch ? 18 : 14,
+                      color: onPressed == null
+                          ? p.dim.withValues(alpha: 0.4)
+                          : p.dim,
+                    ),
             ),
           ),
         ),
