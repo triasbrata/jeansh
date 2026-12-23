@@ -1,0 +1,27 @@
+# GitHub sometimes never hands a job a runner, mostly on macOS arm64, and the
+# release stops there: its feed and notes wait on every desktop build. This
+# reruns such a run's failed jobs, twice at most, and only when that is all
+# that went wrong (tool/rerun_unacquired.py).
+name: Rerun unacquired jobs
+
+on:
+  workflow_run:
+    workflows: [Tag, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rerun if every failed job was never given a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 tool/rerun_unacquired.py

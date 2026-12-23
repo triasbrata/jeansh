@@ -35,26 +35,23 @@ env:
 - back
 
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
-- tapOn:
-    text: "Trust"
-    optional: true
 # A tab restored from the first half can find its session ended by the
 # block's cleanup; the sheet then offers a new one, which is what this flow
 # wants to close.
 - tapOn:
     text: "(?i)start a new session"
     optional: true
+# No reminder, looked for while one would be up: it comes with the connect and
+# lasts 10 s, so nothing that waits goes between. The condition waits some 7 s
+# for it to appear, and only then is the flow failed.
+- runFlow:
+    when:
+      visible: "(?s).*tmux sessions running.*"
+    commands:
+      - assertVisible: "no reminder was wanted with the limit at 0"
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
     timeout: 30000
-# Time for a reminder to show, if one would.
-- tapOn:
-    text: "never-shown-pause"
-    optional: true
-- tapOn:
-    text: "never-shown-pause"
-    optional: true
-- assertNotVisible: "(?s).*tmux sessions running.*"
 - takeScreenshot: tmux-close-no-reminder
 
 - tapOn: "Close ${HOST_LABEL}.*"
