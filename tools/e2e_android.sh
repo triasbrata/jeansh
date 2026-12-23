@@ -969,7 +969,16 @@ PY
     adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 100))
   done
   sleep 1
-  adb shell input text "$typed"
+  # One key a call: `input text` gives all its keys one time stamp, and on
+  # this document each takes a few hundred ms, so Android drops the last ones
+  # as stale after 10 s. A call of its own stamps each key when it is sent.
+  local t0 i ms
+  t0=$(date +%s%N)
+  for ((i = 0; i < ${#typed}; i++)); do
+    adb shell input text "${typed:i:1}"
+  done
+  ms=$((($(date +%s%N) - t0) / 1000000 / ${#typed}))
+  echo "typed ${#typed} keys, $ms ms a key"
   sleep 2
   flow md_rich_speed -e STEP=save || status=1
   sleep 2
@@ -977,6 +986,16 @@ PY
 import sys
 a = open(sys.argv[1]).read()
 b = sys.stdin.read()
+typed = sys.argv[2]
+# Where the typed string went in unbroken, if it did. Asked of the whole
+# file, since a diff by prefix and suffix reads it shifted by one wherever
+# the text at the caret starts with the first letter typed.
+at = b.find(typed)
+while at >= 0 and b[:at] + b[at + len(typed):] != a:
+    at = b.find(typed, at + 1)
+if at >= 0:
+    print(f"{len(typed)} {typed!r} \x27\x27 {at / len(a):.2f}")
+    sys.exit()
 p = 0
 while p < min(len(a), len(b)) and a[p] == b[p]:
     p += 1
@@ -984,7 +1003,7 @@ s = 0
 while s < min(len(a), len(b)) - p and a[-1 - s] == b[-1 - s]:
     s += 1
 print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2f}")
-' "$orig")
+' "$orig" "$typed")
   echo "the save, against the original: grew by, inserted, removed, at: $verdict"
   check 'the save is the original with exactly the 20 typed characters' \
     [ "${verdict% *}" = "20 '$typed' ''" ]
