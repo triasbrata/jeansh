@@ -197,7 +197,7 @@ void main() {
 
   test(
     'a message with a picture is image blocks ahead of its text, and the '
-    'echo shows it with its picture; one with the bytes left out says so',
+    'echo shows it with its picture; one with the bytes left out keeps its place',
     () async {
       final (chat, a, _) = await _open();
       final img = AttachedImage(
@@ -242,9 +242,10 @@ void main() {
       expect(said[0].text, 'what is this?');
       expect(said[0].pictures.length, 1);
       expect(said[0].pictures.single.bytes, isNotEmpty);
-      expect(said[1].text, startsWith('and this'));
-      expect(said[1].text, contains('a picture sent, not shown here'));
-      expect(said[1].pictures, isEmpty);
+      expect(said[1].text, 'and this');
+      // Kept, with neither bytes nor a name to fetch it by: a lost one.
+      expect(said[1].pictures.single.bytes, isNull);
+      expect(said[1].pictures.single.ref, isNull);
       chat.dispose();
     },
   );

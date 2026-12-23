@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_peers.dart';
@@ -140,6 +141,10 @@ class AgentCommands {
   /// The conversation of a Claude session, as the lines of its transcript.
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
+
+  /// A picture a message carried, too big to be echoed, by its `ref`.
+  static String picture(String ref) =>
+      '$program picture --ref ${agentQuote(ref)}';
 
   /// The idle time of every agent that has none of its own; [value] is
   /// `5m`, `1h`, `never`…
@@ -348,6 +353,23 @@ class AgentCli {
   Future<List<String>> transcript(String session) async {
     final out = await _run(AgentCommands.transcript(session));
     return const LineSplitter().convert(out);
+  }
+
+  /// The bytes of the picture the host keeps as [ref]. A helper that has no
+  /// such command says nothing: [AgentCliException.helperTooOld].
+  Future<Uint8List> picture(String ref) async {
+    final out = await _run(AgentCommands.picture(ref));
+    if (out.trim().isEmpty) {
+      throw const AgentCliException(
+        'The helper on the host is older.',
+        code: AgentCliException.helperTooOld,
+      );
+    }
+    final data = _json(out)['data'];
+    if (data is! String) {
+      throw const AgentCliException('The host sent no picture.');
+    }
+    return base64Decode(data);
   }
 
   /// Sets the host's idle time (`5m`, `1h`, `never`).

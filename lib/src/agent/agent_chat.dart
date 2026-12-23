@@ -55,6 +55,9 @@ class BackgroundHold {
 /// longer has the beginning: the lines of the file, in order.
 typedef AgentHistory = Future<List<String>> Function(String sessionId);
 
+/// A picture's bytes by the name the host keeps it under.
+typedef AgentPictures = Future<Uint8List> Function(String ref);
+
 /// The last lines of a background task's output, by session and task id.
 typedef AgentTaskTail = Future<String> Function(String session, String task);
 
@@ -88,6 +91,7 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.pictures,
     this.taskTail,
     this.subAgents,
     this.subAgentLines,
@@ -119,6 +123,54 @@ class AgentChat extends ChangeNotifier {
   /// "answered on …".
   final String device;
   final AgentHistory? history;
+
+  /// What reads a picture a message was too big to carry.
+  final AgentPictures? pictures;
+
+  /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
+  /// oldest dropped; those on their way; and those that could not be had,
+  /// true where the helper is too old to hand one out.
+  static const _pictureCacheLimit = 48 * 1024 * 1024;
+  final Map<String, Uint8List> _pictureCache = {};
+  final Set<String> _pictureFetches = {};
+  final Map<String, bool> _picturesGone = {};
+
+  /// What there is of the picture [ref], asking the host for it on first
+  /// use: its bytes, or gone, or neither while it is on the way.
+  ({Uint8List? bytes, bool gone, bool tooOld}) pictureOf(String ref) {
+    final bytes = _pictureCache[ref];
+    final tooOld = _picturesGone[ref];
+    final read = pictures;
+    if (bytes == null && tooOld == null && read != null) {
+      if (_pictureFetches.add(ref)) unawaited(_fetchPicture(ref, read));
+    }
+    return (
+      bytes: bytes,
+      gone: bytes == null && (tooOld != null || read == null),
+      tooOld: tooOld ?? false,
+    );
+  }
+
+  /// Asks again for one that could not be had.
+  void retryPicture(String ref) {
+    if (_picturesGone.remove(ref) != null) notifyListeners();
+  }
+
+  Future<void> _fetchPicture(String ref, AgentPictures read) async {
+    try {
+      final bytes = await read(ref);
+      _pictureCache[ref] = bytes;
+      var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
+      while (held > _pictureCacheLimit && _pictureCache.length > 1) {
+        held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
+      }
+    } catch (e) {
+      _picturesGone[ref] =
+          e is AgentCliException && e.code == AgentCliException.helperTooOld;
+    }
+    _pictureFetches.remove(ref);
+    if (!_disposed) notifyListeners();
+  }
 
   /// What reads, from the host, what the event stream does not carry: a
   /// background task's last output lines, and a sub-agent's transcript after
@@ -1507,29 +1559,30 @@ class AgentChat extends ChangeNotifier {
       return;
     }
     if (content is! List) return;
-    // The pictures of a message the user wrote go with its text; the relay
-    // leaves a picture's bytes out of a message too big to echo whole.
+    // The pictures of a message the user wrote go with its text. A message
+    // too big to hold their bytes names each instead, for [pictureOf].
     var pictures = <ChatPicture>[];
-    var omitted = 0;
     for (final block in content) {
       if (block is! Map<String, dynamic> || block['type'] != 'image') continue;
       final source = block['source'];
       final data = source is Map ? source['data'] : null;
+      final ref = source is Map ? source['ref'] : null;
+      Uint8List? bytes;
       if (data is String && data.isNotEmpty) {
         try {
-          pictures.add(
-            ChatPicture(
-              bytes: base64Decode(data),
-              name: 'picture ${pictures.length + 1}',
-              number: pictures.length + 1,
-            ),
-          );
-          continue;
+          bytes = base64Decode(data);
         } on FormatException {
-          // Counted as left out.
+          // Not to be had.
         }
       }
-      omitted++;
+      pictures.add(
+        ChatPicture(
+          bytes: bytes,
+          ref: ref is String ? ref : null,
+          name: 'picture ${pictures.length + 1}',
+          number: pictures.length + 1,
+        ),
+      );
     }
     final mine = fromRelay || transcript;
     for (final block in content) {
@@ -1540,15 +1593,8 @@ class AgentChat extends ChangeNotifier {
           if (t is String && transcript && _transcriptNotice(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
           if (t is String && t.trim().isNotEmpty && mine) {
-            _entries.add(
-              ChatSaid(
-                omitted > 0 ? '$t\n\n${_omittedNote(omitted)}' : t,
-                mine: true,
-                pictures: pictures,
-              ),
-            );
+            _entries.add(ChatSaid(t, mine: true, pictures: pictures));
             pictures = const [];
-            omitted = 0;
           }
         case 'tool_result':
           final id = block['tool_use_id'];
@@ -1585,14 +1631,8 @@ class AgentChat extends ChangeNotifier {
           }
       }
     }
-    if (mine && (pictures.isNotEmpty || omitted > 0)) {
-      _entries.add(
-        ChatSaid(
-          omitted > 0 ? _omittedNote(omitted) : '',
-          mine: true,
-          pictures: pictures,
-        ),
-      );
+    if (mine && pictures.isNotEmpty) {
+      _entries.add(ChatSaid('', mine: true, pictures: pictures));
     }
   }
 
@@ -1618,9 +1658,6 @@ class AgentChat extends ChangeNotifier {
     }
     return false;
   }
-
-  static String _omittedNote(int n) =>
-      '[${n == 1 ? 'a picture' : '$n pictures'} sent, not shown here]';
 
   static String _resultText(Object? content) => toolResultText(content);
 

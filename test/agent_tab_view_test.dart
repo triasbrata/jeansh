@@ -12,6 +12,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
 import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/workspace.dart';
@@ -23,6 +24,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
@@ -82,7 +84,7 @@ class _Wire {
   );
 }
 
-Future<(AgentChat, _Wire)> _chat() async {
+Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
   final wire = _Wire();
   final chat = AgentChat(
     open: (_) async => wire.channel,
@@ -90,6 +92,7 @@ Future<(AgentChat, _Wire)> _chat() async {
     tab: 'p-main',
     device: 'mac',
     reconnectDelay: const Duration(days: 1),
+    pictures: pictures,
   );
   await chat.connect();
   wire.relay('attached');
@@ -107,6 +110,7 @@ Widget _view(
   Future<({String path, String name})?> Function()? clipboardPicture,
   Widget Function(BuildContext, AgentTabContext)? terminal,
   void Function(String, int?)? onPeek,
+  VoidCallback? onUpdateNeeded,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -134,6 +138,7 @@ Widget _view(
           pickFiles: pickFiles,
           clipboardPicture: clipboardPicture,
           onPeek: onPeek,
+          onUpdateNeeded: onUpdateNeeded,
         ),
         terminal: terminal,
       ),
@@ -2494,6 +2499,102 @@ void main() {
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets(
+      'pictures a message was too big to carry are asked of the host: two '
+      'thumbnails, each opening large; one no longer kept says so',
+      (tester) async {
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone
+            ? const Size(420, 900)
+            : const Size(1200, 900);
+        addTearDown(tester.view.reset);
+        final asked = <String>[];
+        var updates = 0;
+        final (chat, wire) = await _chat(
+          pictures: (ref) async {
+            asked.add(ref);
+            if (ref == 'gone') throw StateError('no longer kept');
+            if (ref == 'old') {
+              throw const AgentCliException(
+                'older',
+                code: AgentCliException.helperTooOld,
+              );
+            }
+            return base64Decode(_px);
+          },
+        );
+        await tester.pumpWidget(_view(chat, onUpdateNeeded: () => updates++));
+        void sent(List<String> refs) => wire.logged('user', {
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'message': {
+              'role': 'user',
+              'content': [
+                for (final ref in refs)
+                  {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': 'image/png',
+                      'data': '',
+                      'omitted': true,
+                      'ref': ref,
+                    },
+                  },
+                {'type': 'text', 'text': 'look'},
+              ],
+            },
+          },
+        });
+        sent(['one', 'two']);
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.textContaining('not shown here'), findsNothing);
+        for (final name in ['image1', 'image2']) {
+          expect(
+            find.descendant(
+              of: find.byKey(ValueKey('attach-$name')),
+              matching: find.byType(Image),
+            ),
+            findsOneWidget,
+          );
+        }
+        expect(asked, ['one', 'two'], reason: 'each asked for once');
+        await tester.tap(find.byKey(const ValueKey('attach-image2')));
+        // A page is offstage on its first frame: a second shows it.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        // A dialog over a window, the whole screen on a phone.
+        expect(find.byType(PictureView), findsOneWidget);
+        if (phone) {
+          await tester.tap(find.byTooltip('Close'));
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        }
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(PictureView), findsNothing);
+
+        sent(['gone', 'old']);
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('picture no longer available'), findsNWidgets(2));
+        expect(updates, 0);
+        await tester.tap(find.text('picture no longer available').last);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(updates, 1, reason: 'an older helper offers the reload');
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 10));
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.android,
+      }),
+    );
 
     testWidgets('a sent message shows its attachments the same way: three '
         'and +2, each opening its preview', (tester) async {
