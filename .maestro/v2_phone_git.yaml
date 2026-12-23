@@ -49,8 +49,19 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     notVisible: "(?s)New branch….*"
     timeout: 10000
+# History is below the changes, off a phone's screen.
+- scrollUntilVisible:
+    element:
+      text: "(?s).*first e2e commit.*"
+    direction: DOWN
+    timeout: 30000
 - assertVisible: "(?s)History of main.*"
-- assertVisible: "(?s).*first e2e commit.*"
+- takeScreenshot: v2-git-history
+- scrollUntilVisible:
+    element:
+      text: "Stage All"
+    direction: UP
+    timeout: 30000
 - tapOn: "Stage All"
 - extendedWaitUntil:
     visible: "(?s)Unstage new\\.txt.*"
