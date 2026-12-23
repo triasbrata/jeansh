@@ -93,6 +93,111 @@ Future<(AgentChat, _Attach, List<String>)> _open({
 }
 
 void main() {
+  test('a call a Stop cut short is not offered Allow and retry; a call '
+      'refused is', () async {
+    final out = StreamController<Uint8List>();
+    final chat = AgentChat(
+      open: (_) async => (output: out.stream, write: (_) {}, close: () {}),
+      ws: 'w',
+      tab: 't',
+      device: 'mac',
+    );
+    await chat.connect();
+    var seq = 0;
+    Future<void> ev(Map<String, dynamic> e) async {
+      out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': e})}\n'));
+      await pumpEventQueue();
+    }
+
+    Future<void> call(String id) => ev({
+      'type': 'assistant',
+      'message': {
+        'role': 'assistant',
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': id,
+            'name': 'Bash',
+            'input': {'command': 'make'},
+          },
+        ],
+      },
+    });
+    Future<void> refused(String id) => ev({
+      'type': 'user',
+      'message': {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': id,
+            'is_error': true,
+            'content':
+                "The user doesn't want to proceed with this tool use. The "
+                'tool use was rejected.',
+          },
+        ],
+      },
+    });
+    await call('a');
+    await refused('a');
+    await call('b');
+    await refused('b');
+    await ev({
+      'type': 'user',
+      'message': {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'text',
+            'text': '[Request interrupted by user for tool use]',
+          },
+        ],
+      },
+    });
+    final runs = chat.entries.whereType<ChatToolRun>().toList();
+    expect([for (final r in runs) r.denied], [true, false]);
+    chat.dispose();
+  });
+
+  test('a turn stopped before is a note in the history read from the '
+      'transcript, not something the user said', () async {
+    final chat = AgentChat(
+      open: (_) => Completer<Never>().future,
+      ws: 'w',
+      tab: 't',
+      device: 'mac',
+      sessionId: 's',
+      history: (_) async => [
+        jsonEncode({
+          'type': 'user',
+          'uuid': 'u1',
+          'message': {'role': 'user', 'content': 'count to ten'},
+        }),
+        jsonEncode({
+          'type': 'user',
+          'uuid': 'u2',
+          'message': {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': '[Request interrupted by user]'},
+            ],
+          },
+        }),
+      ],
+    );
+    expect(await chat.reveal('u1'), isTrue);
+    expect(
+      [for (final e in chat.entries.whereType<ChatSaid>()) e.text],
+      ['count to ten'],
+    );
+    expect(
+      chat.entries.whereType<ChatNotice>().map((n) => n.text),
+      contains('Interrupted'),
+    );
+    chat.dispose();
+  });
+
   test(
     'it attaches from the start, then from after the last seq seen',
     () async {

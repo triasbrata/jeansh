@@ -4813,10 +4813,17 @@ touch '${done.path}'
       "the agent's message box",
       timeout: const Duration(seconds: 40),
     );
+    // An empty box has Stop in Send's place while a turn runs, which the last
+    // one still may be when its answer shows; typed into, it is Send again.
+    final button = find
+        .byWidgetPredicate(
+          (w) =>
+              w is TuiButton &&
+              (w.logName == 'Agent send' || w.logName == 'Agent stop'),
+        )
+        .last;
     final send = _label('Send').last;
-    final row = find
-        .ancestor(of: send, matching: find.byType(ComposerRow))
-        .first;
+    final row = find.ancestor(of: button, matching: find.byType(ComposerRow));
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
@@ -9152,6 +9159,90 @@ touch '${done.path}'
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
       expect(await ladeAgents(), hasLength(1), reason: 'no second agent');
+    },
+  );
+
+  // Stop: the turn ends where it is, and the agent takes the next message.
+  // With a sub-agent working in the background it asks first.
+  _test(
+    'local ade: Stop and Esc end a running turn, a background sub-agent is '
+    'warned about, and the next message is answered',
+    skip: ladeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await ladeReset();
+      addTearDown(ladeReset);
+      await ladeForgetConsent();
+      await adeLaunch(tester);
+      await ladeOpen(tester);
+      await tester.tap(_label('Install'));
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
+        'the workspace rail after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await adeSend(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
+
+      final stop = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.logName == 'Agent stop',
+      );
+      // The command row is what says claude is inside the turn: a Stop sent
+      // before that could reach it first. Each names its own.
+      Future<void> hang(String name) async {
+        await adeSend(tester, 'HANG $name');
+        await adeWait(tester, stop, 'Stop while the turn runs');
+        await adeWait(tester, _textHas('sleep 600 $name'), 'the command');
+      }
+
+      Future<void> stopped() async {
+        await _until(
+          tester,
+          () => stop.evaluate().isEmpty,
+          'the turn to end',
+          timeout: const Duration(seconds: 30),
+        );
+        // Selectable, so find.text; the note follows the result that ends the
+        // turn.
+        await adeWait(tester, find.text('Interrupted'), 'the note');
+        expect(_label('Allow and retry'), findsNothing);
+      }
+
+      // The button.
+      await hang('button');
+      await tester.tap(stop);
+      await stopped();
+      await adeSend(tester, 'after stop');
+      await adeAnswer(tester, 'echo: after stop');
+
+      // Esc, from the empty box the send left the cursor in.
+      await hang('escape');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await stopped();
+      await adeSend(tester, 'after esc');
+      await adeAnswer(tester, 'echo: after esc');
+
+      // A sub-agent in the background ends with the turn: asked first.
+      await adeSend(tester, 'SUB 600 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await hang('helper');
+      await tester.tap(stop);
+      const question = 'Stopping also ends 1 background helper: reviewer.';
+      await adeWait(tester, _textHas(question), 'the warning');
+      await tester.tap(_label('Cancel'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(stop, findsOneWidget, reason: 'nothing was stopped');
+      await tester.tap(stop);
+      await adeWait(tester, _textHas(question), 'the warning again');
+      await tester.tap(_label('Stop anyway'));
+      await stopped();
+      await adeSend(tester, 'after the helper');
+      await adeAnswer(tester, 'echo: after the helper');
+      expect(await ladeAgents(), hasLength(1), reason: 'the agent stayed');
     },
   );
 

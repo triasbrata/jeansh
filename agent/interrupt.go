@@ -1,0 +1,107 @@
+package main
+
+// Stop: a device ends the turn that is running, as Esc does in Claude Code's
+// own terminal. The relay sends Claude the `interrupt` control request and
+// tells every device how it went. Claude is never killed for it: one that does
+// not stop is reported and left running.
+//
+// Measured on Claude Code 2.1.357: the foreground command and the background
+// sub-agents end, background shells, scheduled jobs and wakeups go on, a
+// waiting permission ask is withdrawn (control_cancel_request), the turn ends
+// with a `result` that is no success, and a message sent during the turn runs
+// next.
+
+import (
+	"encoding/json"
+	"os"
+	"time"
+)
+
+// interruption is a Stop that Claude has not answered with the turn's end.
+type interruption struct {
+	id, by string
+	late   bool // reported as not stopping: another Stop asks again
+	timer  *time.Timer
+}
+
+// interruptWait is how long Claude gets to end the turn before the devices
+// are told it did not (JEANSH_AGENT_INTERRUPT_WAIT overrides).
+func interruptWait() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_INTERRUPT_WAIT")); err == nil && d > 0 {
+		return d
+	}
+	return 5 * time.Second
+}
+
+// interrupt is a device's Stop. Refusals are never `rejected`: that is what a
+// helper from before Stop answers, and how a device tells it apart.
+func (s *server) interrupt(c *client, rid string) {
+	if rid == "" || len(rid) > 128 {
+		s.sendTo(c, map[string]any{"relay": "interrupt_failed", "reason": "a stop needs a request_id"})
+		return
+	}
+	s.mu.Lock()
+	switch {
+	case s.state == "waking":
+		s.sendToLocked(c, map[string]any{"relay": "interrupt_failed", "request_id": rid,
+			"reason": "Claude is still waking up: stop it once it is running."})
+	case s.state != "running" || !s.turnActive && len(s.pending) == 0:
+		s.sendToLocked(c, map[string]any{"relay": "interrupt_idle", "request_id": rid})
+	case s.intr != nil && !s.intr.late:
+		// Another device asked first; its answer goes to everyone.
+	default:
+		s.endInterruptLocked()
+		in := &interruption{id: rid, by: c.label}
+		s.intr = in
+		in.timer = time.AfterFunc(interruptWait(), func() { s.interruptLate(in) })
+		s.mu.Unlock()
+		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid,
+			"request": map[string]any{"subtype": "interrupt"}})
+		s.writeClaude(line)
+		return
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) interruptLate(in *interruption) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.intr != in {
+		return
+	}
+	in.late = true
+	s.emitRelayLocked(map[string]any{"relay": "interrupt_failed", "request_id": in.id,
+		"reason": "Claude did not stop within " + interruptWait().String() + "; it is still running."})
+}
+
+func (s *server) endInterruptLocked() {
+	if s.intr != nil {
+		s.intr.timer.Stop()
+		s.intr = nil
+	}
+}
+
+// interruptRefusedLocked: Claude answered the Stop with an error.
+func (s *server) interruptRefusedLocked(why string) {
+	id := s.intr.id
+	s.endInterruptLocked()
+	s.emitRelayLocked(map[string]any{"relay": "interrupt_failed", "request_id": id,
+		"reason": "Claude would not stop: " + why})
+}
+
+// interruptedLocked: the turn a Stop was asked for has ended. One that ended
+// well had finished before the Stop reached it, so nothing is said.
+func (s *server) interruptedLocked(subtype string) {
+	by := s.intr.by
+	s.endInterruptLocked()
+	if subtype == "success" {
+		return
+	}
+	// Claude withdraws the asks it was waiting on; any it did not, nobody can
+	// answer any more.
+	for id := range s.pending {
+		delete(s.pending, id)
+		s.emitRelayLocked(map[string]any{"relay": "answered", "request_id": id, "by": "claude", "cancelled": true})
+	}
+	s.emitRelayLocked(map[string]any{"relay": "interrupted", "by": by})
+}

@@ -7,6 +7,7 @@
 //	BIG     print 40 lines of ~256 KB each
 //	RECALL  answer with every message remembered so far (kept across --resume)
 //	EXIT3   exit with code 3
+//	HANG    a tool call that only a Stop (interrupt) ends, see interrupt.go
 //	WRITE f a|b   write file f (relative to the folder claude runs in) with the
 //	              lines a and b, as a Write tool call that succeeds
 //	EDIT f old new  replace the first old by new in f, as an Edit tool call
@@ -172,6 +173,8 @@ func main() {
 				"subtype": "success", "request_id": c.RequestID, "response": resp}})
 		}
 		switch c.Request.Subtype {
+		case "interrupt":
+			interrupt(c.RequestID)
 		case "set_permission_mode":
 			if c.Request.Mode == "bypassPermissions" && !launchedBypass {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
@@ -400,6 +403,9 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		return
 	}
 	switch {
+	case strings.HasPrefix(text, "HANG"):
+		hang(text)
+		return
 	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
 		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])
 		return
@@ -510,9 +516,12 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		result("cancelled")
 	case strings.Contains(text, "ASK"):
 		id, ch := ask()
-		_ = id
+		t := interruptible(id)
 		select {
+		case <-t.abort:
+			interrupted("", " for tool use")
 		case b := <-ch:
+			answered(t)
 			if b == "allow" {
 				result("allowed")
 			} else {

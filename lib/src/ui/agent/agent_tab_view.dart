@@ -35,6 +35,7 @@ import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'agent_dialogs.dart' show confirmStop;
 import 'composer_row.dart';
 import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
@@ -220,6 +221,8 @@ class _AgentTabViewState extends State<AgentTabView> {
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
+    HardwareKeyboard.instance.addHandler(_onStopKey);
+    _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -471,6 +474,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
+    HardwareKeyboard.instance.removeHandler(_onStopKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -526,8 +530,109 @@ class _AgentTabViewState extends State<AgentTabView> {
     return true;
   }
 
+  // --- Stop ------------------------------------------------------------------
+
+  /// Nothing written and nothing attached: the button stops rather than sends.
+  bool get _composerEmpty => _text.text.trim().isEmpty && _attached.isEmpty;
+
+  /// Refusals of a Stop already answered with the Update needed dialog.
+  int _stopRefused = 0;
+
+  /// The dialog about the helpers a Stop would end is open.
+  bool _confirmingStop = false;
+
+  /// Esc stops the turn, as in Claude Code, unless it is in the composer with
+  /// something written (where it closes the lists and leaves the history), in
+  /// another field being typed into, or in a terminal.
+  bool _onStopKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !mounted ||
+        !_composerShown ||
+        !(_chat?.working ?? false)) {
+      return false;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed) {
+      return false;
+    }
+    if (!Visibility.of(context) ||
+        !WindowKey.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    if (focus == _focus) {
+      final composing = _text.value.composing;
+      if (!_composerEmpty || composing.isValid && !composing.isCollapsed) {
+        return false;
+      }
+    } else if (at != null) {
+      final field = at.widget is EditableText
+          ? at.widget as EditableText
+          : at.findAncestorWidgetOfExactType<EditableText>();
+      // Text that is only selected is not a field being typed into.
+      if (field != null && !field.readOnly ||
+          at.findAncestorWidgetOfExactType<AgentTerminalView>() != null) {
+        return false;
+      }
+    }
+    unawaited(_stop());
+    return true;
+  }
+
+  /// Stops the turn, asking first when that would also end sub-agents working
+  /// in the background.
+  Future<void> _stop() async {
+    final chat = _chat;
+    if (chat == null || !chat.working || _confirmingStop) return;
+    final helpers = [
+      for (final t in chat.runningHelpers)
+        _helperName(t.name.isEmpty ? t.description : t.name),
+    ];
+    if (helpers.isNotEmpty) {
+      _confirmingStop = true;
+      final yes = await confirmStop(context, helpers);
+      _confirmingStop = false;
+      // The turn may have ended while the question was open.
+      if (!yes || !mounted || !chat.working) return;
+    }
+    if (!chat.interrupt() && mounted) {
+      showToast(
+        context,
+        'Not stopped: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
+  static String _helperName(String description) {
+    final d = description.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (d.isEmpty) return 'a sub-agent';
+    return d.length > 60 ? '${d.substring(0, 60)}…' : d;
+  }
+
   void _onChat() {
     if (!mounted) return;
+    final refused = _chat?.stopUnsupported ?? 0;
+    if (refused > _stopRefused) {
+      _stopRefused = refused;
+      final reload = widget.tabContext.onUpdateNeeded;
+      if (reload != null) {
+        reload();
+      } else {
+        showToast(
+          context,
+          'Not stopped: this agent runs an older helper. Reload the agent.',
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+      }
+    }
     _applySaved();
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
@@ -1959,10 +2064,21 @@ class _AgentTabViewState extends State<AgentTabView> {
                       ),
                     ],
                   ),
-                  send: TuiButton(
-                    label: 'Send',
-                    logName: 'Agent send',
-                    onPressed: _send,
+                  // While a turn runs an empty box stops it; with something
+                  // written it sends, queued behind the turn.
+                  send: ListenableBuilder(
+                    listenable: _text,
+                    builder: (context, _) => chat.working && _composerEmpty
+                        ? TuiButton(
+                            label: 'Stop',
+                            logName: 'Agent stop',
+                            onPressed: () => unawaited(_stop()),
+                          )
+                        : TuiButton(
+                            label: 'Send',
+                            logName: 'Agent send',
+                            onPressed: _send,
+                          ),
                   ),
                 ),
               ),
@@ -2370,6 +2486,9 @@ class _StatusLine extends StatelessWidget {
           text = 'Sleeping. A message wakes it.';
         } else if (chat.sleep == 'waking') {
           text = 'Waking up…';
+          tone = TuiTextTone.yellow;
+        } else if (chat.stopping) {
+          text = 'Stopping…';
           tone = TuiTextTone.yellow;
         } else if (chat.working) {
           text = 'Working…';

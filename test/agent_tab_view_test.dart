@@ -165,7 +165,240 @@ Map<String, dynamic> _ask(String id) => {
   },
 };
 
+/// A turn begins, as the relay tells every device.
+void _turn(_Wire wire) => wire.logged('user', {
+  'message': {
+    'type': 'user',
+    'message': {'role': 'user', 'content': 'go'},
+  },
+});
+
+List<Map<String, dynamic>> _stops(_Wire wire) => [
+  for (final l in wire.written)
+    if (l['request'] case {'subtype': 'interrupt'}) l,
+];
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+Map<String, dynamic> _task(
+  String id,
+  String type,
+  String desc, {
+  bool bg = true,
+}) => {
+  'type': 'system',
+  'subtype': 'task_started',
+  'task_id': id,
+  'tool_use_id': 'call-$id',
+  'task_type': type,
+  'description': desc,
+  'is_backgrounded': bg,
+};
+
+/// A tab with a turn running.
+Future<(AgentChat, _Wire)> _working(
+  WidgetTester tester, {
+  VoidCallback? onUpdateNeeded,
+  Widget Function(BuildContext, AgentTabContext)? terminal,
+}) async {
+  _big(tester);
+  final (chat, wire) = await _chat();
+  await tester.pumpWidget(
+    _view(chat, onUpdateNeeded: onUpdateNeeded, terminal: terminal),
+  );
+  _turn(wire);
+  await _settle(tester);
+  return (chat, wire);
+}
+
+Future<void> _close(WidgetTester tester, AgentChat chat) async {
+  chat.dispose();
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 6));
+}
+
+Finder get _stopButton => find.bySemanticsLabel('Stop');
+Finder get _sendButton => find.bySemanticsLabel('Send');
+
 void main() {
+  group('stopping a turn', () {
+    testWidgets('while a turn runs an empty box has Stop, a written one Send, '
+        'which queues; the note says Interrupted and the text stays', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      expect(_sendButton, findsOneWidget);
+      expect(_stopButton, findsNothing);
+      _turn(wire);
+      await _settle(tester);
+      expect(_stopButton, findsOneWidget);
+      expect(_sendButton, findsNothing);
+      await tester.enterText(find.byType(TextField), 'and this too');
+      await _settle(tester);
+      expect(_stopButton, findsNothing);
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(wire.written.single['message']['content'], 'and this too');
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(_stops(wire), hasLength(1));
+      expect(_stops(wire).single['request_id'], isNotEmpty);
+      expect(find.text('Stopping…'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'kept for later');
+      wire.relay('interrupted', {'by': 'mac'});
+      await _settle(tester);
+      expect(find.text('Interrupted'), findsOneWidget);
+      expect(find.text('Stopping…'), findsNothing);
+      expect(find.text('Working…'), findsNothing);
+      expect(find.text('kept for later'), findsOneWidget);
+      expect(_sendButton, findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Esc stops from an empty box and from outside it, never from a '
+        'box with something written, nor with no turn', (tester) async {
+      final (chat, wire) = await _working(tester);
+      Future<void> esc() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await _settle(tester);
+      }
+
+      await tester.tap(find.byType(TextField));
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(1));
+      await tester.enterText(find.byType(TextField), 'half a thought');
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(1), reason: 'the box has text');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(2), reason: 'the cursor is not in it');
+      expect(find.text('half a thought'), findsOneWidget);
+      wire.relay('interrupted', {'by': 'mac'});
+      await _settle(tester);
+      await esc();
+      expect(_stops(wire), hasLength(2), reason: 'no turn');
+      await _close(tester, chat);
+    });
+
+    testWidgets('Esc in another field being typed into leaves the turn alone', (
+      tester,
+    ) async {
+      final (chat, wire) = await _working(
+        tester,
+        terminal: (_, _) => const TextField(key: ValueKey('other-field')),
+      );
+      await tester.tap(find.byKey(const ValueKey('other-field')));
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(_stops(wire), isEmpty);
+      await _close(tester, chat);
+    });
+
+    testWidgets('with a background sub-agent Stop, and Esc, ask first: Cancel '
+        'stops nothing, Stop anyway stops', (tester) async {
+      final (chat, wire) = await _working(tester);
+      wire.ev(_task('t1', 'local_bash', 'the dev server'));
+      wire.ev(_task('t2', 'local_agent', 'Review the diff'));
+      wire.ev(_task('t3', 'local_agent', 'part of the turn', bg: false));
+      // What the helper is doing now is not what it is called.
+      wire.ev({
+        'type': 'system',
+        'subtype': 'task_progress',
+        'task_id': 't2',
+        'description': 'Running the tests',
+      });
+      await _settle(tester);
+      const question =
+          'Stopping also ends 1 background helper: Review the diff. '
+          'Background shells, jobs, schedules and wakeups keep running.';
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(find.text(question), findsOneWidget);
+      expect(_stops(wire), isEmpty);
+      await tester.tap(find.text('CANCEL'));
+      await _settle(tester);
+      expect(find.text(question), findsNothing);
+      expect(_stops(wire), isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.text(question), findsOneWidget);
+      await tester.tap(find.text('STOP ANYWAY'));
+      await _settle(tester);
+      expect(_stops(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('with only a background shell, Stop stops at once', (
+      tester,
+    ) async {
+      final (chat, wire) = await _working(tester);
+      wire.ev(_task('t1', 'local_bash', 'the dev server'));
+      await _settle(tester);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      expect(find.text('Stop the agent?'), findsNothing);
+      expect(_stops(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('a helper from before Stop: the reload is offered, and its '
+        'refusal is not put in the conversation', (tester) async {
+      var offered = 0;
+      final (chat, wire) = await _working(
+        tester,
+        onUpdateNeeded: () => offered++,
+      );
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('rejected', {
+        'request_id': _stops(wire).single['request_id'],
+        'reason': 'this control request is not forwarded',
+      });
+      await _settle(tester);
+      expect(offered, 1);
+      expect(find.text('this control request is not forwarded'), findsNothing);
+      expect(find.text('Stopping…'), findsNothing);
+      // Any other refusal is still said.
+      wire.relay('rejected', {'request_id': 'x', 'reason': 'unknown model'});
+      await _settle(tester);
+      expect(find.text('unknown model'), findsOneWidget);
+      expect(offered, 1);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a Stop that did not work is said and the turn goes on; one '
+        'with nothing to stop gives Send back', (tester) async {
+      final (chat, wire) = await _working(tester);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('interrupt_failed', {
+        'reason': 'Claude did not stop within 5s; it is still running.',
+      });
+      await _settle(tester);
+      expect(
+        find.text('Claude did not stop within 5s; it is still running.'),
+        findsOneWidget,
+      );
+      expect(_stopButton, findsOneWidget);
+      await tester.tap(_stopButton);
+      await _settle(tester);
+      wire.relay('interrupt_idle');
+      await _settle(tester);
+      expect(_sendButton, findsOneWidget);
+      await _close(tester, chat);
+    });
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('an agent that starts after its tab is open still follows the '
