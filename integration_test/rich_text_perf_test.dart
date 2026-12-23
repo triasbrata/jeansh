@@ -135,7 +135,8 @@ void main() {
       }
     }
 
-    walk(binding.renderViews.first.debugLayer!);
+    // ignore: invalid_use_of_protected_member
+    walk(binding.renderViews.first.layer!);
     debugPrint(
       'diag: $name: window ${tester.view.physicalSize}, scrolled to '
       '${widget.scrollController!.offset.round()}, layers $types',
