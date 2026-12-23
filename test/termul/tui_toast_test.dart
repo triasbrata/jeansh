@@ -122,8 +122,7 @@ void main() {
     showTuiToast(
       toastContext,
       title: 'Copied',
-      type: TuiToastType.success,
-      action: TuiToastAction(label: 'Undo', onPressed: () {}),
+      type: TuiToastType.error,
       duration: const Duration(seconds: 30),
     );
     await tester.pump();

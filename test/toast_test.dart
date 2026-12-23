@@ -308,9 +308,10 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a toast with nothing to press takes no pointer: a click reaches '
-      'the button under it, a drag starts there, and resting on it does not '
-      'keep it', (tester) async {
+  testWidgets('a "Copied" toast takes no pointer: a click reaches the button '
+      'under it, a drag starts there, and resting on it does not keep it', (
+    tester,
+  ) async {
     var taps = 0;
     var dragged = Offset.zero;
     await pumpApp(
@@ -354,6 +355,44 @@ void main() {
     await tester.pump();
     expect(find.text('Copied'), findsNothing);
   });
+
+  for (final type in [TuiToastType.error, TuiToastType.warning]) {
+    testWidgets('a toast of type ${type.name} with no button keeps its ×: it '
+        'takes the pointer, waits while it rests there, and closes', (
+      tester,
+    ) async {
+      var under = 0;
+      await pumpApp(
+        tester,
+        under: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => under++,
+          child: const SizedBox.expand(),
+        ),
+      );
+      showToast(context, 'Upload failed: gone', type: type);
+      await slideIn(tester);
+
+      final on = tester.getCenter(find.text('Upload failed: gone'));
+      await tester.tapAt(on);
+      expect(under, 0);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: on);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 8));
+      expect(find.text('Upload failed: gone'), findsOneWidget);
+      await mouse.removePointer();
+
+      // Long before it would go by itself again.
+      await tester.tap(find.text('×'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump();
+      expect(find.text('Upload failed: gone'), findsNothing);
+      expect(under, 0);
+    });
+  }
 
   testWidgets('a toast with a button waits while the pointer rests on it', (
     tester,

@@ -318,6 +318,12 @@ class _TuiToastCardState extends State<TuiToastCard>
 
   bool get _externalProgress => widget.progress != null;
 
+  /// Only news, with nothing to press: it takes no pointer. A warning or an
+  /// error stays one that can be held still, read and closed.
+  bool get _passive =>
+      widget.action == null &&
+      (widget.type == TuiToastType.info || widget.type == TuiToastType.success);
+
   @override
   void initState() {
     super.initState();
@@ -421,11 +427,15 @@ class _TuiToastCardState extends State<TuiToastCard>
                     ],
                   ),
                 ),
-                if (widget.action != null) ...[
+                if (widget.action != null)
                   _ToastTextButton(
                     label: widget.action!.label,
                     onPressed: _onAction,
                   ),
+                if (_passive)
+                  // As tall as with the ×.
+                  const SizedBox(width: 8, height: 36)
+                else
                   _ToastIconButton(
                     tooltip: 'Close',
                     onPressed: _close,
@@ -439,9 +449,6 @@ class _TuiToastCardState extends State<TuiToastCard>
                       ),
                     ),
                   ),
-                ] else
-                  // As tall as with the buttons.
-                  const SizedBox(width: 8, height: 36),
               ],
             ),
           ),
@@ -483,9 +490,9 @@ class _TuiToastCardState extends State<TuiToastCard>
       child: child,
     );
 
-    // With nothing to press it takes no pointer at all: what it lies over is
-    // clicked and dragged as though it were not there.
-    if (widget.action == null) return announced(IgnorePointer(child: card));
+    // A passive one takes no pointer at all: what it lies over is clicked and
+    // dragged as though it were not there.
+    if (_passive) return announced(IgnorePointer(child: card));
 
     card = MouseRegion(
       onEnter: (_) => _pause(),
