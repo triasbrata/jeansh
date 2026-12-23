@@ -516,6 +516,50 @@ void main() {
     expect(left.stdout, '${session.tmuxName} 0\n');
   }, skip: hasTmux ? false : 'tmux is not installed here');
 
+  test("a tmux tab takes the focused pane's program's name, and the host's "
+      'again when it ends — with a real tmux', () async {
+    final env = {
+      'HOME': dir.path,
+      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      'SHELL': '/bin/sh',
+      'TMUX_TMPDIR': dir.path,
+    };
+    final session = LiveSession(
+      host: localHost().copyWith(useTmux: true, recordPanes: false),
+      transport: (_, _) => LocalTransport(windows: false, environment: env),
+    );
+    addTearDown(session.dispose);
+    await session.connect(secrets: InMemorySecretStore());
+    // Its own session alone; the private server leaves with it.
+    addTearDown(
+      () => Process.run(
+        'tmux',
+        ['kill-session', '-t', '=${session.tmuxName}'],
+        environment: env,
+        includeParentEnvironment: false,
+      ),
+    );
+
+    Future<void> until(String title) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 8));
+      while (session.title != title) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('the title is "${session.title}", not "$title"');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    session.sendRaw('sleep 3\r');
+    await until('sleep');
+    await until('Local shell');
+    // A program that names its pane is called that, until it ends.
+    session.sendRaw("sh -c 'printf \"\\033]0;my job\\007\"; exec sleep 3'\r");
+    await until('my job');
+    await until('Local shell');
+  }, skip: hasTmux ? false : 'tmux is not installed here');
+
   testWidgets('a Local shell asks for tmux, and where it gets none says so '
       'once, each shell after it opening plain straight away', (tester) async {
     SharedPreferences.setMockInitialValues(_saved([]));
@@ -651,7 +695,11 @@ void main() {
       await _settle(tester);
 
       expect(machine.attached, isEmpty);
-      expect(find.textContaining('sshbox-abc is no longer on'), findsWidgets);
+      expect(find.textContaining('sshbox-abc has ended'), findsWidgets);
+      expect(find.textContaining('restarted'), findsNothing);
+      // #the sheet says what it is, not an SSH login.
+      expect(find.textContaining('@localhost'), findsNothing);
+      expect(find.textContaining(' · tmux'), findsOneWidget);
       expect(find.bySemanticsLabel('Start a new session'), findsWidgets);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

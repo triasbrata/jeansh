@@ -535,7 +535,9 @@ class LiveSession extends ChangeNotifier {
   }
 
   String? get remoteTitle => _remoteTitle;
-  String get title => _remoteTitle ?? host.displayName;
+  /// In tmux mode the focused pane's, the shell's own terminal being idle.
+  String get title =>
+      (_tmux != null ? _tmux!.title : _remoteTitle) ?? host.displayName;
 
   /// True only while a shell is actually attached — what the host list uses to
   /// decide between "resume" and "connect".
@@ -1161,10 +1163,12 @@ class LiveSession extends ChangeNotifier {
         await session.dispose();
         if (current()) {
           _tmuxGone = true;
-          _error =
-              'The tmux session $tmuxName is no longer on '
-              '${host.displayName}: the host restarted, or the session was '
-              'ended there.';
+          // This machine's own did not restart under the app.
+          _error = isLocalHostId(host.id)
+              ? 'The tmux session $tmuxName has ended.'
+              : 'The tmux session $tmuxName is no longer on '
+                    '${host.displayName}: the host restarted, or the session '
+                    'was ended there.';
         }
         return;
       }
