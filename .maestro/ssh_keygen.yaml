@@ -45,11 +45,19 @@ env:
     timeout: 10000
 - tapOn: "Generate"
 # The panel is below the fold, and the key takes a moment to make.
-- scrollUntilVisible:
-    element:
-      text: "Install on this host"
-    direction: DOWN
-    centerElement: true
+# Swiped in the left margin: a swipe from the middle lands on the private key
+# box, which scrolls itself and leaves the page where it is.
+- repeat:
+    times: 12
+    while:
+      notVisible: "Install on this host"
+    commands:
+      - swipe:
+          start: 3%, 80%
+          end: 3%, 40%
+          duration: 600
+- extendedWaitUntil:
+    visible: "Install on this host"
     timeout: 90000
 - assertVisible: "(?s)ssh-ed25519 .*"
 - assertVisible: "(?s)SHA256:.*"
@@ -68,11 +76,20 @@ env:
 # test runs, so the next step waits for it to come back.
 
 # Installing the same key again adds nothing, and says so.
-- scrollUntilVisible:
-    element:
-      text: "Install on this host"
-    direction: DOWN
-    centerElement: true
+# Swiped in the left margin: a swipe from the middle lands on the private key
+# box, which scrolls itself and leaves the page where it is.
+- repeat:
+    times: 12
+    while:
+      notVisible: "Install on this host"
+    commands:
+      - swipe:
+          start: 3%, 80%
+          end: 3%, 40%
+          duration: 600
+- extendedWaitUntil:
+    visible: "Install on this host"
+    timeout: 90000
 - tapOn: "Install on this host"
 - extendedWaitUntil:
     visible: "Sign in with this key now\\?"
