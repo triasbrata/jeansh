@@ -3379,7 +3379,11 @@ class _TabStripState extends State<TabStrip> {
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
     // Beside the sidebar the window's buttons are over that, not the strip.
     final beside = ShellScope.besideSidebar(context);
-    final inset = drawsInTitleBar && !beside ? titleBar.value.inset : 0.0;
+    // Under the narrow window's header, its buttons are not over the strip.
+    final headed = ShellScope.underHeader(context);
+    final inset = drawsInTitleBar && !beside && !headed
+        ? titleBar.value.inset
+        : 0.0;
     final homeName = ShellScope.inside(context) ? 'Hosts' : 'Home';
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.
     final bar = Container(
@@ -3388,7 +3392,7 @@ class _TabStripState extends State<TabStrip> {
       // (see TitleBarSpace), and leave the tabs this much less room.
       padding: EdgeInsets.only(
         left: inset,
-        right: drawsWindowButtons ? WindowButtons.width : 0,
+        right: drawsWindowButtons && !headed ? WindowButtons.width : 0,
       ),
       // On a Mac the colour and the hairline are the layer's behind, which
       // hears a press on the strip's empty space: a decoration here would

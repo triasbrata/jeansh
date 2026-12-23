@@ -7,6 +7,7 @@ class ShellScope extends InheritedWidget {
   const ShellScope({
     super.key,
     required this.beside,
+    this.headed = false,
     this.showGit,
     this.toModes,
     required super.child,
@@ -14,6 +15,14 @@ class ShellScope extends InheritedWidget {
 
   /// False in a narrow window, which has no sidebar.
   final bool beside;
+
+  /// The narrow window's header is above the tabs: it, not the strip, is what
+  /// the window's own buttons are over.
+  final bool headed;
+
+  static bool underHeader(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ??
+      false;
 
   /// Shows the sidebar's Git mode, where the sidebar is on [hostId] with a
   /// project; false leaves the caller to show Git itself.
@@ -48,7 +57,7 @@ class ShellScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside == false;
 
   @override
-  bool updateShouldNotify(ShellScope old) => old.beside != beside;
+  bool updateShouldNotify(ShellScope old) => old.beside != beside || old.headed != headed;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before
