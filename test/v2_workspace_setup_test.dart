@@ -503,4 +503,20 @@ void main() {
     expect(rig.seen!.cancel.cancelled, isTrue);
     expect(rig.agents['box']!.files, isEmpty);
   });
+
+  _test('on a phone a host that has the agent is "No workspace on <host>", '
+      'with Continue straight to the name', (tester) async {
+    await _open(
+      tester,
+      wide: false,
+      how: _Install.none,
+      records: {'box': '1.2.3'},
+    );
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(_text('No workspace on dev-box'), findsOneWidget);
+    expect(_text('dev-box has no workspace yet'), findsNothing);
+    await _tap(tester, _button('Continue'));
+    expect(_text('Name your workspace'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
 }

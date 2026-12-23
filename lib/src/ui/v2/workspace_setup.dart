@@ -492,7 +492,8 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
     final name = _host.id == localHostId ? 'This machine' : _host.displayName;
     if (_recorded) {
       return (
-        '$name has no workspace yet',
+        // A phone's sheet names the host after the fact, as S13p draws it.
+        widget.sheet ? 'No workspace on $name' : '$name has no workspace yet',
         Text(
           _host.id == localHostId
               ? 'jeansh-agent is already installed on this computer. You only '
