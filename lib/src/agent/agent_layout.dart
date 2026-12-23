@@ -51,6 +51,10 @@ class AgentLayoutSetting extends ChangeNotifier {
   /// Narrower than this the window keeps the drawer and the tabs row.
   static const double narrowBelow = 600;
 
+  /// What the conversation keeps beside the File and Git panel. Where the two
+  /// do not both fit, the panel folds to its rail.
+  static const double minConversation = 420;
+
   /// The app's Tab position, as an Agent window reads it: Left and Right put
   /// the agents in the left column under the workspaces, Top keeps the strip.
   AgentTabsPlace get place => tabPosition.value == TabPosition.top
