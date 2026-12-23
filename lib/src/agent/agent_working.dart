@@ -48,7 +48,19 @@ class PanelSubAgent {
     required this.name,
     required this.state,
     required this.line,
+    this.taskId,
+    this.foreground = false,
+    this.stopping = false,
   });
+
+  /// What stops it, once Claude has reported its task.
+  final String? taskId;
+
+  /// The agent's turn waits for it, rather than it working in the background.
+  final bool foreground;
+
+  /// A stop was asked for and Claude has not yet said it ended.
+  final bool stopping;
 
   /// The Agent call that started it, else its task's id.
   final String id;
@@ -88,6 +100,9 @@ List<PanelSubAgent> panelSubAgents(AgentChat chat) {
         name: r.type,
         state: r.state,
         line: _lineOf(r, r.task),
+        taskId: r.task?.taskId,
+        foreground: r.task?.foreground ?? false,
+        stopping: r.task?.stopping ?? false,
       ),
     // One the log no longer holds the call of: only its task says it is there.
     for (final t in chat.backgroundTasks)
@@ -100,6 +115,9 @@ List<PanelSubAgent> panelSubAgents(AgentChat chat) {
           name: t.subagentType?.isNotEmpty == true ? t.subagentType! : 'agent',
           state: subAgentState(t, null),
           line: _lineOf(null, t),
+          taskId: t.taskId,
+          foreground: t.foreground,
+          stopping: t.stopping,
         ),
   ].reversed.toList();
   return [

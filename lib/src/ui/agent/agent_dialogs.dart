@@ -206,3 +206,40 @@ Future<String?> askText(
     );
   },
 );
+
+/// Before one sub-agent of [agent] is stopped. A foreground one holds the
+/// agent's turn, which ends with it.
+Future<bool> confirmStopSubAgent(
+  BuildContext context, {
+  required String sub,
+  required String agent,
+  required bool foreground,
+}) async {
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => TuiDialog(
+      title: 'Stop the $sub sub-agent?',
+      child: TuiText(
+        foreground
+            ? "$agent's turn stops too and waits for you."
+            : '$agent keeps running and gets no result from it.',
+        size: 12,
+      ),
+      actions: [
+        TuiButton(
+          label: 'Cancel',
+          variant: TuiButtonVariant.ghost,
+          logName: 'Agent dialog cancel',
+          onPressed: () => Navigator.pop(ctx, false),
+        ),
+        TuiButton(
+          label: 'Stop',
+          variant: TuiButtonVariant.danger,
+          logName: 'Agent dialog confirm',
+          onPressed: () => Navigator.pop(ctx, true),
+        ),
+      ],
+    ),
+  );
+  return yes ?? false;
+}
