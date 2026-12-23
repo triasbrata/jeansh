@@ -33,14 +33,17 @@ class GitMode extends StatefulWidget {
     required this.onRetry,
     required this.onOpenDiff,
     this.onOpenTerminal,
+    this.onRefresh,
     this.activeKey,
     this.phone = false,
+    this.canInit = true,
   });
 
   final GitModeController controller;
 
-  /// The project's name.
-  final String title;
+  /// The project's name; null to be named for the repository, or else the
+  /// folder, as a followed terminal's Git is.
+  final String? title;
   final String hostName;
   final bool connected;
 
@@ -53,6 +56,12 @@ class GitMode extends StatefulWidget {
 
   /// Takes a terminal to the repository's folder; null leaves the button out.
   final void Function(String folder)? onOpenTerminal;
+
+  /// Refresh was asked for, ahead of the read it starts.
+  final VoidCallback? onRefresh;
+
+  /// Whether a folder under no repository is offered one.
+  final bool canInit;
 
   /// The key of the diff tab showing, whose row is marked.
   final String? activeKey;
@@ -132,10 +141,13 @@ class _GitModeState extends State<GitMode> {
     ),
   );
 
+  String get _name => widget.title ?? RemotePath.basename(_git.folder);
+
   Widget _header() {
     final several = _git.repos.length > 1;
+    final ofRepo = several || widget.title == null;
     final label = Text(
-      'Git · ${several ? _git.repo?.name ?? widget.title : widget.title}',
+      'Git · ${ofRepo ? _git.repo?.name ?? _name : _name}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: _small.copyWith(color: _p.muted, fontWeight: FontWeight.w700),
@@ -194,7 +206,10 @@ class _GitModeState extends State<GitMode> {
               logName: 'Refresh git',
               touch: widget.phone,
               onPressed: widget.connected && !_git.acting
-                  ? () => unawaited(_git.refresh(fetch: true))
+                  ? () {
+                      widget.onRefresh?.call();
+                      unawaited(_git.refresh(fetch: true));
+                    }
                   : null,
             ),
         ],
@@ -248,8 +263,8 @@ class _GitModeState extends State<GitMode> {
           phone: widget.phone,
           icon: Icons.account_tree_outlined,
           title: 'Not a Git repository',
-          detail: '${widget.title} is not under version control.',
-          action: 'Initialize',
+          detail: '$_name is not under version control.',
+          action: widget.canInit ? 'Initialize' : null,
           onPressed: _git.acting ? null : () => unawaited(_git.init()),
         ),
       ];

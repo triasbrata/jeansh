@@ -15,8 +15,9 @@ class GitModeController extends ChangeNotifier {
   /// How a command reaches the project's host.
   final GitRunner run;
 
-  /// The project's folder, as the workspace names it: it may start with `~`.
-  final String folder;
+  /// The folder looked from: the project's, as the workspace names it, which
+  /// may start with `~`, or the followed terminal's.
+  String folder;
 
   /// The sections shut, by title. Here, so that a tab over the screen and
   /// back leaves them as they were.
@@ -120,6 +121,25 @@ class GitModeController extends ChangeNotifier {
 
   void _tell() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Looks from [to] instead, where a followed terminal has gone. The message
+  /// typed and the sections shut stay.
+  void moveTo(String to) {
+    if (to == folder) return;
+    folder = to;
+    // The refresh below outdates a read under way. The repositories are let
+    // go, not disposed: a search under way still tells them.
+    _start = null;
+    _repos = null;
+    _finding = null;
+    _loaded = null;
+    _fetched = false;
+    notRepository = false;
+    reading = false;
+    readError = null;
+    _forget();
+    unawaited(refresh());
   }
 
   /// Reads the repository again. The remote is asked what it has the first

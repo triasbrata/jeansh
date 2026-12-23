@@ -1,0 +1,96 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../models/host_profile.dart';
+import '../../session/session_manager.dart';
+import 'sidebar_row.dart';
+
+/// The terminal Files and Git follow on a host with no workspace, as v1 did:
+/// the host's shell showing, else its newest. Null when none is open. A
+/// files-only connection is none: it has no folder of its own.
+LiveSession? followedShell(SessionManager sessions, HostProfile host) {
+  final up = sessions
+      .sessionsFor(host.id)
+      .where((s) => s.isConnected && !s.filesOnly);
+  return up.where((s) => s.id == sessions.activeId).firstOrNull ??
+      up.lastOrNull;
+}
+
+/// The folder [shell] is in: that of the program it runs, or of the prompt.
+/// Null where the host cannot say.
+Future<String?> shellFolder(LiveSession shell) async {
+  try {
+    // The command and not only the folder: foreground() asks a shell on this
+    // machine nothing.
+    final now = await shell.foregroundCommand().timeout(
+      const Duration(seconds: 3),
+    );
+    final cwd = now?.cwd;
+    return cwd == null || cwd.isEmpty ? null : cwd;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Builds on the folder [shell] is in, or the host's root where it cannot say.
+/// Nothing tells of a `cd`, so the folder is read when this is first shown,
+/// when another shell is followed, and when [builder]'s `reread` is called.
+class ShellFolder extends StatefulWidget {
+  const ShellFolder({
+    super.key,
+    required this.shell,
+    required this.onFolder,
+    required this.builder,
+  });
+
+  final LiveSession shell;
+
+  /// Each folder read, before it is built on: outside a build, so a listener
+  /// may be told.
+  final void Function(String folder) onFolder;
+  final Widget Function(BuildContext context, VoidCallback reread) builder;
+
+  @override
+  State<ShellFolder> createState() => _ShellFolderState();
+}
+
+class _ShellFolderState extends State<ShellFolder> {
+  bool _read = false;
+
+  /// The last read asked for: an earlier one answering late is dropped.
+  int _asked = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reread());
+  }
+
+  @override
+  void didUpdateWidget(ShellFolder old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.shell, widget.shell)) unawaited(_reread());
+  }
+
+  Future<void> _reread() async {
+    final asked = ++_asked;
+    final shell = widget.shell;
+    final cwd = await shellFolder(shell);
+    if (!mounted || asked != _asked) return;
+    final root = shell.host.fileRoot.trim();
+    widget.onFolder(cwd ?? (root.isEmpty ? '~' : root));
+    setState(() => _read = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => _read
+      ? widget.builder(context, () => unawaited(_reread()))
+      : const Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: EdgeInsets.all(12),
+            child: SidebarSpinner(size: 14),
+          ),
+        );
+}
