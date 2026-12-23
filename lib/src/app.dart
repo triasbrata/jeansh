@@ -528,8 +528,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     connect: homeConnect(
       () => _window.sessions,
       _secrets,
-      transport: widget.transport,
-      machine: () => _agentTransport(localAgentHost()),
+      transportFor: _agentTransport,
+    ),
+    connectUi: homeConnectUi(
+      () => _window.sessions,
+      _secrets,
+      transportFor: _agentTransport,
     ),
     // Named for the sidebar, not for a tab.
     machine: (id) {
@@ -921,9 +925,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// What an Agent window connects through: this machine's own transport for
   /// [localAgentHost], else SSH's (or a test's stand-in).
-  TransportMaker? _agentTransport(HostProfile host) =>
-      host.id == localHostId
-      ? _localShell(localHostId)?.transport
+  TransportMaker? _agentTransport(HostProfile host) => isLocalHostId(host.id)
+      ? _localShell(host.id)?.transport
       : widget.transport;
 
   /// The machines and distros whose tmux could not be used since the setting

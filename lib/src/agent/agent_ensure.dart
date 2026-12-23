@@ -103,7 +103,10 @@ Future<String?> _trustKey(HostProfile host) async {
 /// updates a stale one with only a notice. Never throws; says why in
 /// [AgentInstall.message].
 ///
-/// [release], [installer] and [consent] are only for tests.
+/// [ui] is a card of the app that asks the question and shows the install,
+/// in place of the dialog; with it, a no is not remembered, and stopping the
+/// install takes its temp files off the host and its yes back. [release],
+/// [installer] and [consent] are only for tests.
 Future<AgentInstall> ensureAgent(
   LiveSession session, {
   required BuildContext ctx,
@@ -113,6 +116,7 @@ Future<AgentInstall> ensureAgent(
   @visibleForTesting bool? windows,
   @visibleForTesting WindowsAgentInstaller? winInstaller,
   @visibleForTesting WindowsSshAgentInstaller? winSshInstaller,
+  AgentInstallUi? ui,
 }) async {
   final store = consent ?? agentConsent;
   final host = session.host;
@@ -137,6 +141,7 @@ Future<AgentInstall> ensureAgent(
           winInstaller ??
           WindowsAgentInstaller(place: WindowsAgentPlace(), release: rel),
       consent: store,
+      ui: ui,
     );
   }
   // A Windows machine over SSH has no sh and no uname: told apart by the
@@ -154,11 +159,13 @@ Future<AgentInstall> ensureAgent(
       release: rel,
       installer: windowsSsh,
       consent: store,
+      ui: ui,
     );
   }
   final worker =
       installer ??
       AgentInstaller(remote: LiveAgentRemote(session), release: rel);
+  String? accepted;
   try {
     final seen = await worker.inspect();
     final key = await _trustKey(host);
@@ -176,30 +183,41 @@ Future<AgentInstall> ensureAgent(
           version: seen.installed!,
         );
       case AgentAction.ask:
-        if (key != null && store.declinedThisRun(key)) {
+        if (ui == null && key != null && store.declinedThisRun(key)) {
           return const AgentInstall.declined();
         }
         if (!ctx.mounted) return const AgentInstall.declined();
         final size = await worker.sizeOf(seen.target);
         if (!ctx.mounted) return const AgentInstall.declined();
-        final yes = await askAgentInstall(
-          ctx,
-          hostName: host.displayName,
-          target: seen.target,
-          size: size,
-          local: host.id == localHostId,
-        );
+        final yes = ui != null
+            ? await ui.ask(
+                hostName: host.displayName,
+                target: seen.target,
+                size: size,
+                local: host.id == localHostId,
+              )
+            : await askAgentInstall(
+                ctx,
+                hostName: host.displayName,
+                target: seen.target,
+                size: size,
+                local: host.id == localHostId,
+              );
         if (yes != true) {
-          if (key != null) store.decline(key);
+          if (key != null && ui == null) store.decline(key);
           return const AgentInstall.declined();
         }
-        if (key != null) await store.accept(key);
-        await worker.install(seen.target);
+        if (key != null) {
+          await store.accept(key);
+          accepted = key;
+        }
+        await worker.install(seen.target, ui: ui);
       case AgentAction.install:
-        await worker.install(seen.target);
+        await worker.install(seen.target, ui: ui);
       case AgentAction.update:
-        await worker.install(seen.target);
+        await worker.install(seen.target, ui: ui);
     }
+    ui?.step(AgentStep.start);
     final now = await worker.installedVersion();
     if (now == null) {
       return const AgentInstall.failed(
@@ -219,6 +237,11 @@ Future<AgentInstall> ensureAgent(
       version: now,
       updated: action == AgentAction.update,
     );
+  } on AgentInstallCancelled {
+    appLog.add('agent install: stopped');
+    await worker.clean();
+    if (accepted != null) await store.forget(accepted);
+    return const AgentInstall.declined();
   } on AgentInstallException catch (error) {
     appLog.add('agent install: failed');
     return AgentInstall.failed(error.message);
@@ -258,6 +281,7 @@ Future<AgentInstall> _ensureWindowsSsh(
   required AgentRelease release,
   required WindowsSshAgentInstaller installer,
   required AgentConsent consent,
+  AgentInstallUi? ui,
 }) async {
   final target = installer.target;
   if (target == null) {
@@ -282,21 +306,29 @@ Future<AgentInstall> _ensureWindowsSsh(
       case AgentAction.none:
         break;
       case AgentAction.ask:
-        if (key != null && consent.declinedThisRun(key)) {
+        if (ui == null && key != null && consent.declinedThisRun(key)) {
           session.agentWindowsSsh = false;
           return const AgentInstall.declined();
         }
         final size = await installer.sizeOf(target);
         if (!ctx.mounted) return const AgentInstall.declined();
-        final yes = await askAgentInstall(
-          ctx,
-          hostName: host.displayName,
-          target: target,
-          size: size,
-          windowsDir: r'AppData\Local\jeansh in your profile folder',
-        );
+        const where = r'AppData\Local\jeansh in your profile folder';
+        final yes = ui != null
+            ? await ui.ask(
+                hostName: host.displayName,
+                target: target,
+                size: size,
+                windowsDir: where,
+              )
+            : await askAgentInstall(
+                ctx,
+                hostName: host.displayName,
+                target: target,
+                size: size,
+                windowsDir: where,
+              );
         if (yes != true) {
-          if (key != null) consent.decline(key);
+          if (key != null && ui == null) consent.decline(key);
           session.agentWindowsSsh = false;
           return const AgentInstall.declined();
         }
@@ -344,6 +376,7 @@ Future<AgentInstall> _ensureWindows(
   required AgentRelease release,
   required WindowsAgentInstaller installer,
   required AgentConsent consent,
+  AgentInstallUi? ui,
 }) async {
   final target = installer.place.target;
   if (target == null) {
@@ -364,19 +397,29 @@ Future<AgentInstall> _ensureWindows(
       case AgentAction.none:
         break;
       case AgentAction.ask:
-        if (consent.declinedThisRun(key)) return const AgentInstall.declined();
+        if (ui == null && consent.declinedThisRun(key)) {
+          return const AgentInstall.declined();
+        }
         final size = await installer.sizeOf(target);
         if (!ctx.mounted) return const AgentInstall.declined();
-        final yes = await askAgentInstall(
-          ctx,
-          hostName: session.host.displayName,
-          target: target,
-          size: size,
-          local: true,
-          windowsDir: installer.place.dir,
-        );
+        final yes = ui != null
+            ? await ui.ask(
+                hostName: session.host.displayName,
+                target: target,
+                size: size,
+                local: true,
+                windowsDir: installer.place.dir,
+              )
+            : await askAgentInstall(
+                ctx,
+                hostName: session.host.displayName,
+                target: target,
+                size: size,
+                local: true,
+                windowsDir: installer.place.dir,
+              );
         if (yes != true) {
-          consent.decline(key);
+          if (ui == null) consent.decline(key);
           return const AgentInstall.declined();
         }
         await consent.accept(key);

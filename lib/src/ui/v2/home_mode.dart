@@ -228,9 +228,27 @@ class HomeMode extends StatelessWidget {
               ),
               if (away)
                 _Line(unavailable, color: p.dim)
-              else if (open.tabs.isEmpty)
-                _Line('No agents yet', color: p.dim)
-              else
+              else if (open.tabs.isEmpty) ...[
+                _Line('No agents yet', color: p.dim),
+                // A phone has no page beside the list to start one from.
+                if (listShells)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    child: TuiButton(
+                      label: 'New agent',
+                      logName: 'New agent',
+                      centered: true,
+                      onPressed: () => onOpenAgent(
+                        host,
+                        AgentFocus(
+                          workspace: ws.id,
+                          project: open.id,
+                          newAgent: true,
+                        ),
+                      ),
+                    ),
+                  ),
+              ] else
                 for (final tab in open.tabs)
                   _agent(context, host, ws, open, tab),
               SidebarSection(
@@ -575,7 +593,7 @@ class HostHeader extends StatelessWidget {
     ],
     const TuiMenuDivider(),
     TuiMenuItem(
-      value: () => unawaited(store.newWorkspace(context)),
+      value: () => unawaited(store.createWorkspaceFor(context, host)),
       label: 'New workspace…',
       leading: const Icon(Icons.add, size: 14),
       logName: 'New workspace',
