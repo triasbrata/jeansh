@@ -868,37 +868,49 @@ class _StepMark extends StatelessWidget {
       _Mark.failed => p.red,
       _Mark.later => p.surface,
     };
-    return Row(
-      children: [
-        Container(
-          width: 22,
-          height: 22,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-          child: mark == _Mark.done
-              ? Icon(Icons.check, size: 14, color: p.panel)
-              : Text(
-                  '$n',
-                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                    color: mark == _Mark.later ? p.muted : p.panel,
-                    fontWeight: FontWeight.w700,
+    final state = switch (mark) {
+      _Mark.done => 'done',
+      _Mark.current => 'current step',
+      _Mark.failed => 'failed',
+      _Mark.later => 'not yet',
+    };
+    // One node for a screen reader: its words are not the button's own.
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: 'Step $n of 3, $label, $state',
+      child: Row(
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
+            child: mark == _Mark.done
+                ? Icon(Icons.check, size: 14, color: p.panel)
+                : Text(
+                    '$n',
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                      color: mark == _Mark.later ? p.muted : p.panel,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            label,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: mark == _Mark.current || mark == _Mark.failed
-                  ? p.text
-                  : p.muted,
-              fontWeight: mark == _Mark.current ? FontWeight.w700 : null,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                color: mark == _Mark.current || mark == _Mark.failed
+                    ? p.text
+                    : p.muted,
+                fontWeight: mark == _Mark.current ? FontWeight.w700 : null,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

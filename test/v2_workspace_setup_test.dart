@@ -279,6 +279,12 @@ void main() {
     final rig = await _open(tester);
     await _tap(tester, _button('Set up'));
     expect(_text('Install jeansh-agent on dev-box?'), findsOneWidget);
+    // The stepper is one node a step, so the word Install is the button's alone.
+    expect(
+      find.bySemanticsLabel('Step 1 of 3, Install, current step'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Install'), findsOneWidget);
     expect(
       _text(
         'A small program that keeps Claude Code agents alive on the '
