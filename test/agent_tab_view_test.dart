@@ -2664,6 +2664,25 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('⌥↑ is the pinned prompt\'s key, never history', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester);
+      Future<void> altUp() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      }
+
+      await altUp();
+      expect(text(tester), '');
+      await type(tester, 'one\ntwo', 2);
+      await altUp();
+      expect(text(tester), 'one\ntwo');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('↑ in the middle of a multi-line text only moves the caret', (
       tester,
     ) async {

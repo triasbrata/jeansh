@@ -60,6 +60,7 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
 import 'package:sshbox/src/session/local_transport.dart' show localHost;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
@@ -93,7 +94,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
-    show agentPickFilesOverride;
+    show AgentTabView, agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -4887,6 +4888,7 @@ touch '${done.path}'
   Future<HostProfile> adeStart(
     WidgetTester tester, {
     String message = 'hello',
+    String? answer,
     String? prep,
   }) async {
     final files = agentFiles();
@@ -4902,7 +4904,7 @@ touch '${done.path}'
     await adeInstall(tester);
     await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
     await adeSend(tester, message);
-    await adeAnswer(tester, 'echo: $message');
+    await adeAnswer(tester, answer ?? 'echo: $message');
     return host;
   }
 
@@ -5108,6 +5110,102 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('alpha · main'), findsWidgets);
       expect(find.text('beta · Agent 1'), findsWidgets);
+    },
+  );
+
+  _test(
+    'agent mode: pinned prompt: the pin names the prompt read, and ↑ ↓ go '
+    'between the three, in the middle and at the end',
+    skip: adeSkip,
+    (tester) async {
+      // Three prompts, each answered at many screens' length.
+      await adeStart(tester, message: 'LONG 30', answer: 'msg 29');
+      await adeSend(tester, 'LONG 31');
+      await adeAnswer(tester, 'msg 30');
+      await adeSend(tester, 'LONG 32');
+      await adeAnswer(tester, 'msg 31');
+      await tester.pump(const Duration(seconds: 1));
+      final list = find
+          .descendant(
+            of: find.byType(AgentTabView),
+            matching: find.byType(ListView),
+          )
+          .first;
+      final pin = find.byKey(const ValueKey('prompt-pin'));
+      String? pinned() => pin.evaluate().isEmpty
+          ? null
+          : tester
+                .widget<Text>(
+                  find.descendant(of: pin, matching: find.byType(Text)),
+                )
+                .data;
+      Finder arrow(String name) => find.byWidgetPredicate(
+        (w) => w is SidebarAction && w.tooltip.startsWith(name),
+      );
+      bool enabled(String name) =>
+          tester.widget<SidebarAction>(arrow(name)).onPressed != null;
+      // The bubble of [prompt] starts at the top of the list.
+      bool atTop(String prompt) {
+        final bubble = find.descendant(
+          of: list,
+          matching: find.textContaining(prompt, findRichText: true),
+        );
+        if (bubble.evaluate().isEmpty) return false;
+        final y =
+            tester.getTopLeft(bubble.first).dy - tester.getTopLeft(list).dy;
+        return y >= -1 && y < 70;
+      }
+
+      Future<void> press(String name, String lands) async {
+        await tester.tap(arrow(name));
+        await _until(tester, () => atTop(lands), '$name to $lands');
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      final mouse = TestPointer(7, PointerDeviceKind.mouse);
+      Future<void> wheelTo(double dy, String prompt) async {
+        await tester.sendEventToBinding(
+          mouse.hover(tester.getCenter(list)),
+        );
+        for (var i = 0; i < 200 && pinned() != prompt; i++) {
+          await tester.sendEventToBinding(mouse.scroll(Offset(0, dy)));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(pinned(), prompt);
+      }
+
+      // The end: the last prompt, and nowhere further down.
+      await _until(
+        tester,
+        () => pinned() == 'LONG 32',
+        'the last prompt pinned at the end',
+      );
+      expect(enabled('Next prompt'), isFalse);
+      // The middle, by scrolling: each prompt's answers under its own pin.
+      await wheelTo(-300, 'LONG 31');
+      await wheelTo(-300, 'LONG 30');
+      expect(enabled('Previous prompt'), isFalse);
+      await wheelTo(300, 'LONG 31');
+      // The middle, by the arrows.
+      await press('Previous prompt', 'LONG 30');
+      expect(enabled('Previous prompt'), isFalse);
+      await press('Next prompt', 'LONG 31');
+      await press('Next prompt', 'LONG 32');
+      expect(enabled('Next prompt'), isFalse);
+      // The end again, by the arrows and by Alt with them.
+      await wheelTo(600, 'LONG 32');
+      for (var i = 0; i < 20; i++) {
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 600)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await press('Previous prompt', 'LONG 31');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await _until(tester, () => atTop('LONG 30'), 'Alt+↑ to LONG 30');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await _until(tester, () => atTop('LONG 31'), 'Alt+↓ to LONG 31');
     },
   );
 
