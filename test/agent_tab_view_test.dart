@@ -3164,12 +3164,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await g.up();
       await tester.pump();
-      // Gone, or a "Copied" toast that appears under it would wait for it.
       await g.removePointer();
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    /// Until the "Copied" toast, which lies over the top of the view, is gone.
+    /// Until the "Copied" toast is gone, so the next one is told apart.
     Future<void> toastGone(WidgetTester tester) async {
       for (var i = 0; i < 30; i++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -3212,7 +3211,7 @@ void main() {
       ('code in a sent prompt', 'Run `git log` please', null, 'git log'),
     ]) {
       testWidgets('the highlight shows in $where', (tester) async {
-        // No "Copied" toast over what is being looked at.
+        // No "Copied" toast drawn over what is being looked at.
         copyOnSelect.value = false;
         addTearDown(() => copyOnSelect.value = true);
         final (chat, _) = await show(

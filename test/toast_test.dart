@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -267,7 +268,12 @@ void main() {
       ),
     );
     showToast(context, 'Copied');
-    showToast(context, 'Saved notes.txt');
+    var acted = false;
+    showToast(
+      context,
+      'Saved notes.txt',
+      action: (label: 'Open', onPressed: () => acted = true),
+    );
     await slideIn(tester);
 
     Rect drawnOn(String message) => tester.getRect(
@@ -289,11 +295,84 @@ void main() {
     await tester.tapAt(between);
     expect(through, [between]);
 
-    // On a toast, the toast has it.
-    await tester.tapAt(upper.center);
+    // On a toast with a button, the toast has it.
+    final withButton = drawnOn('Saved notes.txt').center;
+    await tester.tapAt(withButton);
     expect(through, [between]);
+    // With nothing to press on it, what is under it has it.
+    final passive = drawnOn('Copied').center;
+    await tester.tapAt(passive);
+    expect(through, [between, passive]);
     expect(tabTaps, 1);
+    expect(acted, isFalse);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a toast with nothing to press takes no pointer: a click reaches '
+      'the button under it, a drag starts there, and resting on it does not '
+      'keep it', (tester) async {
+    var taps = 0;
+    var dragged = Offset.zero;
+    await pumpApp(
+      tester,
+      under: Stack(
+        children: [
+          // Right where the toast comes, as a page's Back button or a
+          // terminal's first lines are.
+          Positioned(
+            left: 100,
+            right: 100,
+            top: 0,
+            height: 120,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps++,
+              onPanUpdate: (details) => dragged += details.delta,
+            ),
+          ),
+        ],
+      ),
+    );
+    showToast(context, 'Copied', type: TuiToastType.success);
+    await slideIn(tester);
+    final on = tester.getCenter(find.text('Copied'));
+    expect(find.text('×'), findsNothing);
+
+    await tester.tapAt(on);
+    expect(taps, 1);
+    await tester.dragFrom(on, const Offset(120, 0));
+    expect(dragged.dx, greaterThan(50));
+    // Neither sent it away.
+    await tester.pump();
+    expect(find.text('Copied'), findsOneWidget);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: on);
+    addTearDown(mouse.removePointer);
+    await tester.pump(const Duration(milliseconds: 1000));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    expect(find.text('Copied'), findsNothing);
+  });
+
+  testWidgets('a toast with a button waits while the pointer rests on it', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    showToast(context, 'Gone', action: (label: 'Undo', onPressed: () {}));
+    await slideIn(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.text('Gone')));
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Gone'), findsOneWidget);
+    await mouse.moveTo(const Offset(5, 590));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    expect(find.text('Gone'), findsNothing);
   });
 
   testWidgets("a toast's own button still takes a tap, and a swipe still "
@@ -318,7 +397,12 @@ void main() {
     expect(find.text('Upload failed: gone'), findsNothing);
 
     // Up for a minute, so only the swipe can have sent it.
-    showToast(context, 'Saved notes.txt', duration: const Duration(minutes: 1));
+    showToast(
+      context,
+      'Saved notes.txt',
+      duration: const Duration(minutes: 1),
+      action: (label: 'Open', onPressed: () {}),
+    );
     await slideIn(tester);
     await tester.fling(card('Saved notes.txt'), const Offset(600, 0), 2000);
     // Its slide off and its fold away: a second or so, not its minute.
