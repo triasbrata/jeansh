@@ -7615,7 +7615,7 @@ touch '${done.path}'
       // The agent stays installed; what it kept goes.
       await adeSh(
         'pkill -x jeansh-agent; pkill -x claude; sleep 0.3; '
-        'rm -rf $adeHome/.local/state/jeansh; true',
+        'rm -rf $adeWsDir $adeHome/.local/state/jeansh; true',
       );
       await adeRestart(tester);
 
@@ -7686,10 +7686,8 @@ touch '${done.path}'
       await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
       expect(title, findsNothing);
       expect(
-        await adeSh(
-          'grep -rl beta $adeHome/.local/state/jeansh | head -1; true',
-        ),
-        isNotEmpty,
+        await adeSh('cat $adeWsDir/*.json'),
+        contains('beta'),
         reason: 'the workspace is not on the host',
       );
     },
