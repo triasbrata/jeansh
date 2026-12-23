@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -888,10 +889,7 @@ void main() {
     // The host's own workspace, read when the mode is shown: nothing to ask
     // for.
     rig = await _open(tester, before: _changes, connect: false);
-    expect(
-      _in('A workspace holds projects, agents and terminals.'),
-      findsNothing,
-    );
+    expect(_in('No workspace yet'), findsNothing);
     expect(_row('limiter.go'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -1746,5 +1744,144 @@ void main() {
       expect(git.readError, 'read-only file system');
       expect(git.acting, isFalse);
     });
+  });
+
+  group('with a host and no workspace', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final title = find.text('No workspace yet');
+    final detail = find.text('Create a workspace on my box.');
+
+    /// The button asks for the new workspace, in today's dialog.
+    Future<void> asks(WidgetTester tester) async {
+      await _tap(tester, _button('Create a workspace'));
+      expect(find.text('NEW WORKSPACE'), findsOneWidget);
+      await _tap(tester, _dialogButton('Cancel'));
+    }
+
+    testWidgets('the sidebar says so in Home, Files and Git, its switcher '
+        'naming the host', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      // Database needs no workspace: its connections, and no switcher.
+      await _tap(tester, _named('Database').first);
+      expect(_row('No workspace · my box'), findsNothing);
+      expect(_row('my box'), findsNothing);
+      expect(title, findsNothing);
+      expect(_action('Add connection'), findsOneWidget);
+      for (final mode in ['Git', 'Files', 'Home']) {
+        await _tap(tester, _named(mode).first);
+        expect(_row('No workspace · my box'), findsOneWidget, reason: mode);
+        expect(title, findsOneWidget, reason: mode);
+        expect(detail, findsOneWidget, reason: mode);
+        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+        await asks(tester);
+      }
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a phone says it in the middle of Files and Git, and in '
+        'Home\'s list, the switcher saying No workspace alone', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      await _phone(tester);
+      for (final mode in ['Git mode', 'Files mode', 'Home mode']) {
+        await _tap(tester, _named(mode));
+        expect(_row('No workspace'), findsOneWidget, reason: mode);
+        expect(title, findsOneWidget, reason: mode);
+        expect(detail, findsOneWidget, reason: mode);
+        expect(
+          _height(tester, _button('Create a workspace')),
+          greaterThanOrEqualTo(44),
+          reason: mode,
+        );
+        if (mode == 'Home mode') {
+          expect(tester.getTopLeft(title).dx, lessThan(40));
+        } else {
+          expect(tester.getCenter(title).dx, closeTo(200, 1), reason: mode);
+          expect(
+            tester.getCenter(_button('Create a workspace')).dx,
+            closeTo(200, 1),
+            reason: mode,
+          );
+          // In the middle of the room under the switcher, not at its head.
+          expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
+        }
+        await asks(tester);
+      }
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a long host name is cut before the chevron, No workspace '
+        'left whole', (tester) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      const name = 'the-build-machine-in-the-other-office';
+      await rig.repository.upsert(mine.copyWith(label: name));
+      await _settle(tester);
+      await _tap(tester, _named('Files').first);
+      final row = _row('No workspace · $name');
+      // The label's own paragraph: an icon is a RichText too.
+      final words = find.descendant(
+        of: row,
+        matching: find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().startsWith('No work'),
+        ),
+      );
+      final text = tester.renderObject<RenderParagraph>(words);
+      final chevron = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.keyboard_arrow_down),
+      );
+      expect(text.didExceedMaxLines, isTrue);
+      expect(
+        tester.getTopRight(words).dx,
+        lessThanOrEqualTo(tester.getTopLeft(chevron).dx),
+      );
+      final whole = text.getOffsetForCaret(
+        const TextPosition(offset: 'No workspace'.length),
+        Rect.zero,
+      );
+      expect(whole.dx, inExclusiveRange(0, text.size.width - 1));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a host that was never read is not said to have none', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        connect: false,
+        reachable: false,
+      );
+      await _tap(tester, _named('Files').first);
+      expect(_row('my box'), findsOneWidget);
+      expect(title, findsNothing);
+      expect(detail, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('with no host, Files and Git offer to add one: in the middle '
+        'of a phone, at the sidebar\'s left elsewhere', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        hosts: false,
+        connect: false,
+      );
+      final add = find.text('Add a host, then create a workspace on it.');
+      for (final mode in ['Git', 'Files']) {
+        await _tap(tester, _named(mode).first);
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+      }
+      await _phone(tester);
+      for (final mode in ['Git mode', 'Files mode']) {
+        await _tap(tester, _named(mode));
+        expect(add, findsOneWidget, reason: mode);
+        expect(tester.getCenter(title).dx, closeTo(200, 1), reason: mode);
+        expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
+      }
+      await _tap(tester, _button('Add host'));
+      expect(find.byType(HostEditPage), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
   });
 }

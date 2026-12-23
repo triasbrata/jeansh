@@ -15,6 +15,8 @@ import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
+import 'no_workspace.dart';
+import 'shell_scope.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar's Home: the workspace picked, its projects, the open one's
@@ -65,12 +67,7 @@ class HomeMode extends StatelessWidget {
             icon: Icons.layers_outlined,
             bold: true,
           ),
-          SidebarEmpty(
-            title: 'No workspace yet',
-            detail: 'Add a host, then create a workspace on it.',
-            action: 'Add host',
-            onPressed: onAddHost,
-          ),
+          NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
         ],
         if (host != null) HostHeader(store: store),
         SidebarRow(
@@ -121,16 +118,7 @@ class HomeMode extends StatelessWidget {
   List<Widget> _workspace(BuildContext context, HostProfile host) {
     final ws = store.workspace;
     if (ws == null) {
-      return [
-        SidebarEmpty(
-          // Until the host has been asked, there may be one.
-          title: store.known ? 'No workspace yet' : null,
-          detail: 'Create a workspace on ${host.displayName}.',
-          action: 'Create a workspace',
-          onPressed: () =>
-              unawaited(store.newWorkspace(context, onlyIfNone: true)),
-        ),
-      ];
+      return [NoWorkspace(store: store, inList: true)];
     }
     final p = TermulThemeData.of(context).palette;
     final open = store.project;
@@ -441,10 +429,18 @@ class HostHeader extends StatelessWidget {
     HostProfile host, {
     bool gone = false,
   }) {
-    final name = store.workspace?.name;
+    final workspace = store.workspace;
+    // Not said until the host has been asked: there may be one. A phone says
+    // it alone, the screen below naming the host.
+    final name = workspace?.name ?? (store.known ? 'No workspace' : null);
+    final label = name == null
+        ? host.displayName
+        : workspace == null && ShellScope.phone(context)
+        ? name
+        : '$name · ${host.displayName}';
     return Builder(
       builder: (row) => SidebarRow(
-        label: name == null ? host.displayName : '$name · ${host.displayName}',
+        label: label,
         icon: Icons.layers_outlined,
         bold: true,
         touch: touch,
