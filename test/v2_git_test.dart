@@ -340,6 +340,7 @@ Future<_Rig> _open(
   required void Function(_Host host) before,
   bool connect = true,
   bool hosts = true,
+  bool holdConnect = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -357,6 +358,7 @@ Future<_Rig> _open(
   final rig = _Rig(host);
   addTearDown(rig.sessions.closeAll);
   if (hosts) await rig.repository.upsert(mine);
+  if (holdConnect) rig.holdConnect = Completer<void>();
   await rig.show(tester);
   await _settle(tester, 5);
   if (connect) {
@@ -873,9 +875,38 @@ void main() {
     expect(find.byType(HostEditPage), findsOneWidget);
     await _end(tester, rig);
 
+    // The host's own workspace, read when the mode is shown: nothing to ask
+    // for.
     rig = await _open(tester, before: _changes, connect: false);
-    await _tap(tester, _named('Create a workspace'));
+    expect(
+      _in('A workspace holds projects, agents and terminals.'),
+      findsNothing,
+    );
     expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('opened right after a start, with the host not connected yet, '
+      'says it is connecting, then shows the project, and never offers a '
+      'workspace the host has', (tester) async {
+    final rig = await _open(
+      tester,
+      before: _changes,
+      connect: false,
+      holdConnect: true,
+    );
+    expect(rig.connects, 1);
+    expect(_in('Connecting to my box…'), findsOneWidget);
+    expect(_in('Create a workspace'), findsNothing);
+    expect(_in('Could not read Git status'), findsNothing);
+
+    rig.holdConnect!.complete();
+    await _settle(tester);
+    expect(_in('Connecting to my box…'), findsNothing);
+    expect(_named('Branch main'), findsOneWidget);
+    expect(_row('limiter.go'), findsOneWidget);
+    // Once: a later build does not connect again.
+    expect(rig.connects, 1);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
