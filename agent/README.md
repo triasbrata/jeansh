@@ -138,10 +138,13 @@ events carry `parent_tool_use_id`. They are logged like any event. The relay kee
 `background_tasks_changed` list (cleared when claude exits or starts), and a client that
 attaches is told it once after `live`, as `{"seq":0,"ev":{"relay":"background","tasks":[…]}}`,
 unless the list is empty, so a replay that began after a task did still knows it runs. A
+shell command in that list normally runs as a **job** (below) and outlives claude; the rest
+do not. A
 device may stop one task with the control request `stop_task` and a `task_id` (letters,
 digits, `_`, `-`, at most 64; anything else gets `rejected`); Claude answers `success` (measured on 2.1.353 even for
-a task id it does not have), and an error answer would change nothing either. An agent with tasks running is
-not idle (`sleep` says "background tasks are running"): closing claude would kill them. A turn
+a task id it does not have), and an error answer would change nothing either. An agent with a task running
+that closing claude would kill (a sub-agent, Monitor, a shell command that is not a job) is
+not idle (`sleep` says "background tasks are running"). A turn
 Claude starts by itself, when a task ends (`system`/`init` … `result` with `origin.kind`
 `task-notification`, no user message before it), counts as a turn from its first `init` or
 top-level `assistant` event until its `result`, so it is not slept in the middle either.
@@ -211,10 +214,61 @@ the file must be a regular file (not a link) owned by the user and mode exactly
 in meta. The app writes it for the person (see the sign-in card) over an exec
 channel with umask 077.
 
+## Jobs: commands that outlive claude
+
+On macOS and Linux the relay starts claude with `CLAUDE_CODE_SHELL_PREFIX` naming a script
+in the data folder (`claude-shell.sh`), so each Bash call comes to `jeansh-agent _sh`. A
+Bash call, told from a hook, a status line or an MCP server by the shape of its line, runs
+under a detached supervisor, with stdout and stderr still claude's own task output file
+(`<tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output`). Everything else, and anything
+that goes wrong before the command has started, runs as it would without the prefix.
+Monitor is not a job: its output is a socket. Claude Code decides permission on the command
+as the model wrote it, before the prefix. A `CLAUDE_CODE_SHELL_PREFIX` of the user's own
+still wraps the command; one set in a `settings.json` `env` wins over the relay's, and then
+there are no jobs. `JEANSH_AGENT_JOBS=off` turns all of this off. A command that takes
+claude with it (a `TaskStop`, a timeout, an interrupt) is stopped 3 s after its shim goes
+(`JEANSH_AGENT_JOB_GRACE`); one whose claude goes too is kept.
+
+A job's folder is `jeansh-jobs/<id>/` beside `tasks/` (`meta`, `lock`, `rc`, `stopped`,
+`stop`, `keep`): the one place a sandboxed command may also write, and the sandbox is never
+widened. So what is there is read as data only, a pid found in it is never signalled, and a
+stop is a file the supervisor looks for. The relay keeps its own index in the agent's folder
+(`jobs.json`), which a sandboxed command cannot write.
+
+- **Sleep.** A running job does not hold the agent awake. A restart for a new permission
+  mode still waits for it.
+- **The end.** When the claude that started a job is alive it says so itself. When it is not
+  (asleep, restarted, crashed), the relay sends one user message, logged with `by`
+  `jeansh`, which wakes a sleeping agent: `[jeansh] job ID finished, exit N, log PATH`, or
+  `… was stopped by the user, exit N, …`, or `… ended without a result, …`. Nothing the
+  command wrote is in it. An agent whose claude has exited is told at the next `start`.
+- **Resume.** A `SessionStart` (`resume`) hook in the agent's `--settings` file (`hook
+  session-start`) tells claude which jobs still run and that claude's "stopped" notice for
+  them is wrong. It is context only: nothing is shown and no turn starts.
+- **Devices.** `{"relay":"jobs","jobs":[{id, command, state, pid, exit, by, log, started}]}`
+  when the list or a state changes, and as a banner on attach; `state` is `running`,
+  `finished`, `stopped`, `lost`, or `unwrapped` (claude lists the task and no job appeared
+  within 5 s: the prefix did not apply, so it ends with claude as before). `list` gives
+  `jobs`, the number running. `jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]`
+  work from any login on the host.
+- **Close.** `stop` stops the agent's jobs. A relay that is killed or restarted does not.
+
+**Wakeups.** A pending `ScheduleWakeup` dies with claude's process. When claude exits with
+one pending, the relay keeps it (`wakeup.json`) and sends its prompt as a user message when
+it is due, unless the new claude has scheduled its own. It does not by itself let an agent
+with a wakeup pending go to sleep.
+
+**Claude Code updates.** Every 15 minutes (`JEANSH_AGENT_VERSION_CHECK`) a running agent
+compares `claude --version` with the one it started. A different one is said once as
+`{"relay":"claude_update","running":…,"installed":…}` and as `claude_installed` in `list`.
+Nothing is restarted for it.
+
+**Windows** has no jobs: the prefix is not set, and background tasks end with claude.
+
 ## Sleep and wake
 
 An agent is idle when its last turn finished (a `result` was seen), no ask is
-pending, no background task runs, no scheduled job is alive (see below) and
+pending, no background task runs but jobs (above), no scheduled job is alive (see below) and
 nothing was sent or printed for the idle time, counted from the later of the last
 activity and the moment the last of those let go. Then claude's stdin is
 closed (TERM after 5 s, KILL after 8 s) and, once the process is gone, the relay
@@ -225,7 +279,8 @@ cwd (`started` with `resumed:true`) and hands over the queued messages once and
 in order, also when the message arrived while claude was still going down. A
 failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
-exits; `start` without `--resume` then resumes the session from meta.
+exits, unless it still owes claude a job's end or a wakeup; `start` without `--resume` then
+resumes the session from meta.
 
 ### Sleeping is the user's to set, never to force (#578)
 

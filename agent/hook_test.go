@@ -46,6 +46,17 @@ func (r *rig) entryFor(session string) string {
 	return ""
 }
 
+// registryDump is what the registry holds, for a failure to say why.
+func (r *rig) registryDump() string {
+	files, _ := filepath.Glob(filepath.Join(r.registry(), "*"))
+	out := "registry:"
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		out += " " + filepath.Base(f) + "=" + string(b)
+	}
+	return out
+}
+
 // sendPeer does what another Claude session does: one JSON line to the
 // socket of the entry it found.
 func sendPeer(t *testing.T, sock, from, text string) {
@@ -160,11 +171,12 @@ func TestPresendAnswersToTheTabAndWsTabToo(t *testing.T) {
 	for _, to := range []string{"t", "w/t", "BOB [x1]"} {
 		a.mustWait("sleeping", relayIs("sleeping"))
 		waitFor(t, "claude gone", 5*time.Second, func() bool { return r.entryFor(sid) == "" })
-		if _, code := r.run(sendHook(to), "hook", "presend"); code != 0 {
+		out, code := r.run(sendHook(to), "hook", "presend")
+		if code != 0 {
 			t.Fatalf("to %q: exit %d", to, code)
 		}
 		if r.entryFor(sid) == "" {
-			t.Fatalf("to %q: not reachable after the hook", to)
+			t.Fatalf("to %q: not reachable after the hook, which said %q; %s", to, out, r.registryDump())
 		}
 		// asleep again for the next name
 		for i := 0; i < 50 && r.agentState("w", "t") != "sleeping"; i++ {

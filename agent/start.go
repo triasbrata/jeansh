@@ -235,6 +235,9 @@ func cmdList(args []string) int {
 		// A turn running, and permission asks waiting: a running agent only.
 		Turn   *bool `json:"turn,omitempty"`
 		Asking int   `json:"asking,omitempty"`
+		// Commands running under a supervisor, alive whether claude is or not.
+		Jobs            int    `json:"jobs,omitempty"`
+		ClaudeInstalled string `json:"claude_installed,omitempty"`
 		// A running relay from before relays reload themselves: only a stop
 		// and a start bring it up to the helper on disk.
 		NeedsReload bool   `json:"needs_reload,omitempty"`
@@ -263,7 +266,12 @@ func cmdList(args []string) int {
 			alive := agentRunning(dir)
 			r := row{Ws: w.Name(), Tab: t.Name(), Session: m.SessionID, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
-			r.State = m.State
+			r.State, r.ClaudeInstalled = m.State, m.ClaudeInstalled
+			for _, row := range jobRows(dir) {
+				if row["state"] == "running" {
+					r.Jobs++
+				}
+			}
 			r.IdleSecs, r.IdleSet = idleSecs(effectiveIdle(m.IdleOverride)), m.IdleOverride
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
@@ -300,12 +308,14 @@ func cmdStop(args []string) int {
 	}
 	dir := agentDir(*ws, *tab)
 	if !agentRunning(dir) {
+		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
 	}
 	killed, err := stopDaemon(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)
 	}
+	stopAgentJobs(dir)
 	r := map[string]any{"stopped": true, "was_alive": true}
 	if killed {
 		r["killed"] = true

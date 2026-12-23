@@ -86,6 +86,14 @@ func run(args []string) int {
 		return cmdGitList(rest)
 	case "hook":
 		return cmdHook(rest)
+	case "jobs":
+		return cmdJobs(rest)
+	case "_sh":
+		return cmdShim(rest)
+	case "_job":
+		return cmdJobStart(rest)
+	case "_jobrun":
+		return cmdJobRun(rest)
 	}
 	return usage()
 }
@@ -109,7 +117,8 @@ func usage() int {
   gitprobe --cwd DIR | gitdiff --cwd DIR --file F | gitlist --cwd DIR --dir D
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P
   ws list | get ID | put ID [--if-updated TS] | delete ID
-  hook presend | listagents (Claude Code hooks) | install | uninstall | status [--file F]`)
+  jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
+  hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]`)
 	return 2
 }
 
