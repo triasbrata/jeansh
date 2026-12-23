@@ -179,7 +179,9 @@ jobs:
         with:
           name: Linux
 
-      - run: flutter build apk --debug --dart-define=JEANSH_E2E_TRACE=true
+      - run: |
+          flutter build apk --profile --dart-define=JEANSH_E2E_TRACE=true
+          cp build/app/outputs/flutter-apk/app-profile.apk build/app/outputs/flutter-apk/app-debug.apk
         env:
           GRADLE_OPTS: -Dorg.gradle.caching=true
 
