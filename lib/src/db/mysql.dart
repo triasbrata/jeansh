@@ -15,6 +15,9 @@ import 'wire.dart';
 /// the rows it changed and the id it made.
 typedef MysqlResult = ({
   List<String> columns,
+
+  /// Each column's own name in its table; blank for an expression.
+  List<String> origins,
   List<String> types,
   List<List<String?>> rows,
   int affected,
@@ -290,6 +293,7 @@ class MysqlClient {
           }
           results.add((
             columns: const [],
+            origins: const [],
             types: const [],
             rows: const [],
             affected: affected,
@@ -302,6 +306,7 @@ class MysqlClient {
         default:
           final count = _Reader(first).lenenc()!;
           final columns = <String>[];
+          final origins = <String>[];
           final types = <String>[];
           final binary = <bool>[];
           for (var i = 0; i < count; i++) {
@@ -310,7 +315,8 @@ class MysqlClient {
               c.lenencBytes();
             }
             columns.add(utf8.decode(c.lenencBytes()!, allowMalformed: true));
-            c.lenencBytes(); // org_name
+            // org_name: the column's own name under an alias.
+            origins.add(utf8.decode(c.lenencBytes()!, allowMalformed: true));
             c.skip(1);
             final charset = c.uint(2);
             c.skip(4);
@@ -341,6 +347,7 @@ class MysqlClient {
           }
           results.add((
             columns: columns,
+            origins: origins,
             types: types,
             rows: rows,
             affected: 0,

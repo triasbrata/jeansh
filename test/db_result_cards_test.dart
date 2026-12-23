@@ -128,7 +128,18 @@ void main() {
         '1,198 rows $word',
       );
     }
-    expect(dbAffected(r()), '0 items affected');
+    expect(dbAffected(r()), 'Done');
+    for (final (engine, said) in [
+      ('redis', '2 items affected'),
+      ('mongodb', '2 documents affected'),
+    ]) {
+      expect(
+        dbAffected(
+          DbAiResult(name: 'n', engine: engine, statement: 'x', affected: 2),
+        ),
+        said,
+      );
+    }
   });
 
   testWidgets('the compact card: whose, one line of the query, size and time', (

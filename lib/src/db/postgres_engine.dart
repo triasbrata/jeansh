@@ -4,7 +4,7 @@ import 'sql_engine.dart';
 
 /// [SqlEngine] over [PostgresClient]. [redial] opens a second connection to
 /// the server, which a cancel needs; without one the engine cannot cancel.
-class PostgresEngine implements SqlEngine {
+class PostgresEngine implements SqlEngine, SqlOrigins {
   PostgresEngine(this._client, {this.redial});
 
   final PostgresClient _client;
@@ -169,7 +169,28 @@ class PostgresEngine implements SqlEngine {
               : null,
           note: result.tag,
           truncated: result.truncated || result.rows.length > maxRows,
+          originRefs: result.origins,
         ),
+    ];
+  }
+
+  @override
+  Future<List<String>> originNames(SqlResultSet result) async {
+    final refs = result.originRefs;
+    final wanted = {
+      for (final (table, column) in refs)
+        if (table > 0 && column > 0) '($table,$column)',
+    };
+    if (wanted.isEmpty) return const [];
+    final found = (await _client.query(
+      'SELECT attrelid, attnum, attname FROM pg_catalog.pg_attribute '
+      'WHERE (attrelid::bigint, attnum::int) IN (${wanted.join(',')})',
+    )).single;
+    final names = {
+      for (final row in found.rows) '${row[0]},${row[1]}': row[2] ?? '',
+    };
+    return [
+      for (final (table, column) in refs) names['$table,$column'] ?? '',
     ];
   }
 

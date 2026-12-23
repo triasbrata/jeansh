@@ -178,5 +178,12 @@ String dbAffected(DbAiResult r) {
     final w when w.toUpperCase() == 'INSERT' => 'inserted',
     _ => 'affected',
   };
-  return '${_count(r.affected, r.columns == null ? 'item' : 'row')} $verb';
+  // Redis mostly answers `OK` and counts nothing.
+  if (r.engine == 'redis' && r.affected == 0) return 'Done';
+  final one = switch (r.engine) {
+    'mongodb' => 'document',
+    'redis' => 'item',
+    _ => 'row',
+  };
+  return '${_count(r.affected, one)} $verb';
 }
