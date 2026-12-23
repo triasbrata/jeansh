@@ -43,6 +43,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
+import 'package:sshbox/src/ui/agent/composer_row.dart' show ComposerRow;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart'
     show ChatNotice, ChatSaid, ClaudeChat;
@@ -85,7 +86,6 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
-import 'package:sshbox/src/ui/agent/composer_row.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
@@ -4632,8 +4632,14 @@ touch '${done.path}'
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
     for (final key in prefs.getKeys().toList()) {
-      if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
+      // And the panel's: one a test left expanded narrows the conversation
+      // for every test after it.
+      if (key.startsWith('sshbox.agent.scroll.') ||
+          key.startsWith('sshbox.agent.panel.')) {
+        await prefs.remove(key);
+      }
     }
+    agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
@@ -8102,6 +8108,56 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump(const Duration(milliseconds: 200));
       expect(text(), 'draft', reason: 'the draft comes back as it was');
+    },
+  );
+
+  // A draft of several lines is walked with the real arrow keys: history
+  // starts only above its first line, a wrapped one counting line by line,
+  // and the draft comes back.
+  _test(
+    'agent mode: ↑ in a draft of several lines moves the caret, and history '
+    'keeps the draft',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'ECHO one');
+      await adeAnswer(tester, 'echo: ECHO one');
+      final input = find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is TuiInput && w.hint.startsWith('Message'),
+        ),
+        matching: find.byType(EditableText),
+      );
+      TextEditingController box() =>
+          tester.widget<EditableText>(input).controller;
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      // The wrapped line first: what is above the caret there has no newline.
+      final draft = '${'wrapped words ' * 30}\nmiddle\nlast';
+      tester.testTextInput.enterText(draft);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      Future<void> press(String key) async {
+        await _xdo(['key', key]);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      var moved = 0;
+      while (true) {
+        final before = box().selection.extentOffset;
+        await press('Up');
+        if (box().text != draft) break;
+        expect(
+          box().selection.extentOffset,
+          lessThan(before),
+          reason: '↑ moves the caret up',
+        );
+        expect(++moved, lessThan(20));
+      }
+      expect(moved, greaterThan(2), reason: 'through the wrapped rows too');
+      expect(box().text, 'ECHO one');
+      await press('Down');
+      expect(box().text, draft, reason: 'the draft comes back as it was');
     },
   );
 
