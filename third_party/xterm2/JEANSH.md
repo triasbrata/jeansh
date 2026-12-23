@@ -45,3 +45,18 @@ what a program set with OSC 0 or 2, and the report writes it to the program's
 input, so a file shown with `cat` could put text, a command and a newline
 among them, at the shell's prompt. Tests: test/terminal_title_report_test.dart.
 Not in upstream xterm2.
+
+## A line feed ends a wrapped line
+
+In lib/src/core/buffer/buffer.dart, `lineFeed` now clears `isWrapped` on the
+row the cursor moves down onto. A program that goes back and draws over rows
+leaves the flag behind: bash, with a prompt and command exactly as wide as the
+terminal, forces a wrap, goes back up to redraw and then ends the line, so the
+command's output landed on a row still marked as its continuation, and a
+double-click or Ctrl+click read "echo nameecho name" style joined words.
+
+As xterm.js does in `InputHandler.lineFeed`, which clears the wrapped state of
+the line moved onto and not on a scroll (src/common/InputHandler.ts, xterm.js
+commit 196f7bc). The wrap of typed text itself goes through `index`, not
+`lineFeed`, so it is kept. Tests: test/xterm_line_feed_wrap_test.dart. Not in
+upstream xterm2 5.2.0.

@@ -465,6 +465,37 @@ pane_phases_macos() {
   return $rc
 }
 
+# flutter_tools deletes its own temporary folder as it shuts down, and the test
+# listener's cleanup can then find it gone: a job failed with every test passed
+# (runs 51010039696, 51014234507, 51016854057). True only when the run ended in
+# that one error and nothing else went wrong.
+cleanup_only_failure() { # LOG
+  [ "$(grep -c 'unhandled error during finalization of test' "$1")" = 1 ] &&
+    grep -q 'PathNotFoundException: Deletion failed.*flutter_test_listener' "$1" &&
+    grep -qE '🎉 [0-9]+ tests? passed\.|All tests passed!' "$1" &&
+    ! grep -qE '❌|Some tests failed|[0-9]+ tests? passed, [0-9]+ failed|[0-9]+ tests? failed' "$1"
+}
+
+smoke_run() { # DEVICE TESTS [flutter test arguments...]
+  local device=$1 tests=$2 log status
+  shift 2
+  log=$(mktemp)
+  status=0
+  flutter test "$tests" -d "$device" "$@" 2>&1 | tee "$log" || status=1
+  if [ "$status" != 0 ] && cleanup_only_failure "$log"; then
+    echo "::warning::every test passed; flutter_tools failed only to delete its temporary folder, accepted"
+    status=0
+  fi
+  rm -f "$log"
+  return "$status"
+}
+
+# The smoke run inside the Linux display, its target already taken off above.
+if [ "$target" = smoke ]; then
+  smoke_run "$@"
+  exit $?
+fi
+
 # The Linux run's second half, inside its Xvfb (below), with a window
 # manager to maximize under, there from the start as on a desktop.
 if [ "$target" = window-phases ]; then
@@ -662,7 +693,7 @@ case "$target" in
         # E2E_CLOSE_ONLY=1: the close chain phases alone.
         [ -z "$E2E_CLOSE_ONLY" ] || exec "$0" close-phases
         rc=0
-        flutter test "$tests" -d linux "$@" || rc=1
+        "$0" smoke linux "$tests" "$@" || rc=1
         # Only after a whole run, as above.
         [ -z "$JEANSH_E2E_PHASES" ] || "$0" window-phases || rc=1
         # E2E_NO_MW: the several-windows phases are a job of their own.
@@ -690,7 +721,7 @@ case "$target" in
       exit $?
     fi
     rc=0
-    flutter test "$tests" -d "$target" "$@" || rc=1
+    smoke_run "$target" "$tests" "$@" || rc=1
     # Only after a whole run, as above.
     [ -z "$JEANSH_E2E_PHASES" ] || window_phases "$target" || rc=1
     [ -z "$JEANSH_E2E_PHASES" ] || [ "$target" != windows ] || mw_phases_windows || rc=1

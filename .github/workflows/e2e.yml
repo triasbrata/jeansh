@@ -97,6 +97,8 @@ jobs:
       # lost: red with the marker check taken out.
       - name: Test the lost-result rule
         run: bash tools/test_e2e_desktop_lost.sh
+      - name: A cleanup-only failure of flutter test is a pass
+        run: bash tools/test_e2e_desktop_cleanup.sh
 
       # A unit with no u_ function fails every shard after the emulator boots.
       - name: Every unit has its function

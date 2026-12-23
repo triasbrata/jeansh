@@ -8817,9 +8817,10 @@ void main() {
       expect(find.text('90k of 200k'), findsOneWidget);
       expect(find.text('claude-opus-5-5'), findsOneWidget);
       expect(find.text('Current session'), findsOneWidget);
-      expect(find.text('65%'), findsOneWidget);
+      // Each row's percentage is its tooltip.
+      expect(find.byTooltip('65%'), findsOneWidget);
       expect(find.text('Current week (all models)'), findsOneWidget);
-      expect(find.text('28%'), findsOneWidget);
+      expect(find.byTooltip('28%'), findsOneWidget);
       expect(find.text('resets Oct 2, 3:59pm (Asia/Example)'), findsOneWidget);
       expect(find.textContaining('as of '), findsOneWidget);
       expect(shell.commands.where((c) => c.contains('/usage')), hasLength(1));
@@ -8871,7 +8872,11 @@ void main() {
       );
       await openDetails(tester);
       expect(find.bySemanticsLabel(RegExp('claude-opus-5-5')), findsOneWidget);
-      expect(find.bySemanticsLabel('170k of 200k'), findsOneWidget);
+      // One node a row, its percentage the node's tooltip.
+      expect(
+        find.bySemanticsLabel(RegExp('170k of 200k\nProgress 85 percent')),
+        findsOneWidget,
+      );
       semantics.dispose();
     });
 
@@ -9445,8 +9450,8 @@ void main() {
       await _frames(tester);
       expect(find.text('5-hour limit'), findsOneWidget);
       expect(find.text('Weekly limit'), findsOneWidget);
-      expect(find.text('90%'), findsOneWidget);
-      expect(find.text('12%'), findsOneWidget);
+      expect(find.byTooltip('90%'), findsOneWidget);
+      expect(find.byTooltip('12%'), findsOneWidget);
       expect(find.text('resets in 50m'), findsOneWidget);
       expect(find.text('resets in 3d 0h').evaluate().length, lessThanOrEqualTo(1));
     });

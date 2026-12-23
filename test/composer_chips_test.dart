@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
@@ -233,6 +234,92 @@ void main() {
         ),
       );
       expect(tester.widget<ContextGauge>(find.byType(ContextGauge)).warn, true);
+    });
+
+    Future<void> open(WidgetTester tester) async {
+      tester.view
+        ..physicalSize = const Size(1280, 720)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        chip(
+          ComposerInfo(
+            modelName: 'Opus 5.5',
+            contextTokens: 56000,
+            contextWindow: 200000,
+            limits: [
+              _window('None', 0),
+              _window('Quarter', 25),
+              _window('Full', 100),
+              _window('Over', 130),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('each bar in the details fills to its percentage, and no '
+        'further than full', (tester) async {
+      await open(tester);
+      final bars = find.byType(TuiProgressBar);
+      const fractions = [0.28, 0.0, 0.25, 1.0, 1.0];
+      expect(bars, findsNWidgets(fractions.length));
+      for (final (n, fraction) in fractions.indexed) {
+        final track = tester.getSize(bars.at(n));
+        final fill = tester.getSize(
+          find.descendant(of: bars.at(n), matching: find.byType(ColoredBox)),
+        );
+        expect(track.width, greaterThan(100));
+        expect(fill.width, closeTo(track.width * fraction, 0.5), reason: '$n');
+        expect(fill.height, 4, reason: '$n');
+      }
+    });
+
+    testWidgets('the details give a percentage on hover, a tap or a long press '
+        'over its row, and not in the row', (tester) async {
+      await open(tester);
+      Future<void> away() async {
+        await tester.tapAt(const Offset(2, 700));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+
+      // The chip's own 28% is the one there is before the row is asked.
+      expect(find.text('28%'), findsOneWidget);
+      for (final gone in ['0%', '25%', '100%', '130%']) {
+        expect(find.text(gone), findsNothing, reason: gone);
+      }
+
+      // Hover, over the name and over the bar.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(2, 700));
+      for (final (at, percent) in [
+        (find.text('Quarter'), '25%'),
+        (find.byType(TuiProgressBar).last, '130%'),
+      ]) {
+        await mouse.moveTo(tester.getCenter(at));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(find.text(percent), findsOneWidget, reason: percent);
+        await mouse.moveTo(const Offset(2, 700));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(find.text(percent), findsNothing, reason: percent);
+      }
+      await mouse.removePointer();
+
+      await tester.tap(find.byType(TuiProgressBar).at(3));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      await away();
+
+      // A tap away closes the details too.
+      if (find.text('Quarter').evaluate().isEmpty) await open(tester);
+      await tester.longPress(find.byType(TuiProgressBar).first);
+      await tester.pumpAndSettle();
+      expect(find.text('28%'), findsNWidgets(2));
     });
 
     testWidgets('a click opens the details: only what was reported, the reset '

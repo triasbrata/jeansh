@@ -4987,6 +4987,11 @@ if [ -n "${E2E_ONLY:-}" ]; then
     "${E2E_ONLY}_alone"
   elif declare -F "$E2E_ONLY" >/dev/null; then
     "$E2E_ONLY"
+  elif grep -qE "^${E2E_ONLY}(_alone)?\(\)" "$0"; then
+    # Not declared yet, so it would run as a bare flow and could pass having
+    # done none of the block's own steps.
+    echo "::error::$E2E_ONLY is defined below the E2E_ONLY branch; move it above"
+    false
   else
     flow "$E2E_ONLY"
   fi

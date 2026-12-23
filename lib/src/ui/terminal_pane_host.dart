@@ -58,6 +58,7 @@ class TerminalPaneController {
     this.download,
     this.canDownload,
     this.viaTmux,
+    this.tabActions,
     this.clearHistory,
     this.onChanged,
     this.localMachine = false,
@@ -96,6 +97,10 @@ class TerminalPaneController {
   /// Whether a paste goes through tmux, which brackets it from the pane's
   /// real mode: see [pastePath].
   final bool Function()? viaTmux;
+
+  /// What a pane's menu can do with the tab around it, for a host with no
+  /// [TabMenu] above it: the ADE dock's terminal.
+  final TabActions? Function()? tabActions;
 
   /// What a tmux pane's own history needs asking for besides the terminal's.
   final void Function(Terminal terminal)? clearHistory;
@@ -323,7 +328,7 @@ class TerminalPaneController {
         PaneMenu(
           selected: selected,
           link: link,
-          tab: TabMenu.of(context)?.actions?.call(),
+          tab: TabMenu.of(context)?.actions?.call() ?? tabActions?.call(),
           copy: selected == null ? null : () => copy(selected, 'Copied'),
           paste: () => unawaited(view.paste()),
           copyLink: link == null ? null : () => copy(link, 'Copied $link'),

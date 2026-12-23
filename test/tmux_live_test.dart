@@ -173,7 +173,14 @@ void main() {
       tmux.send("sh -c 'sleep 987; :' dup --flag 'a b'\r");
       for (var i = 0; i < 100; i++) {
         seen = await read();
-        if (seen != null && !seen.shellInForeground) break;
+        // The shell hands the terminal to its child before the child has
+        // exec'd, so for a moment the job still reads as the login shell
+        // ('-sh'): wait for the program's own words (#623's first CI run).
+        if (seen != null &&
+            !seen.shellInForeground &&
+            (seen.argv ?? const []).any((a) => a.contains('sleep 987'))) {
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       expect(seen?.shellInForeground, isFalse);
@@ -219,7 +226,14 @@ void main() {
       );
       for (var i = 0; i < 100; i++) {
         seen = readLocalForeground(pid);
-        if (seen != null && !seen.shellInForeground) break;
+        // The shell hands the terminal to its child before the child has
+        // exec'd, so for a moment the job still reads as the login shell
+        // ('-sh'): wait for the program's own words (#623's first CI run).
+        if (seen != null &&
+            !seen.shellInForeground &&
+            (seen.argv ?? const []).any((a) => a.contains('sleep 987'))) {
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       expect(seen?.shellInForeground, isFalse);
