@@ -52,6 +52,17 @@ func (r *rig) schedules(ws, tab string) env {
 	return env{Ev: m}
 }
 
+// listed is the one agent `list` gives.
+func (r *rig) listed() map[string]any {
+	out, _ := r.run(nil, "list")
+	var l struct{ Agents []map[string]any }
+	json.Unmarshal([]byte(out), &l)
+	if len(l.Agents) != 1 {
+		r.t.Fatalf("list: %s", out)
+	}
+	return l.Agents[0]
+}
+
 func TestSchedulesKeepEachJobsFactsAndItsRuns(t *testing.T) {
 	r := newRig(t, "JEANSH_AGENT_IDLE=0", "FAKE_CLAUDE_CRON_PERIOD=2")
 	r.start("w", "t")
@@ -84,6 +95,16 @@ func TestSchedulesKeepEachJobsFactsAndItsRuns(t *testing.T) {
 	}
 	if run["uuid"] == nil || run["uuid"] == "" || num(run["at"]) == 0 {
 		t.Errorf("the run: %v", run)
+	}
+	// And how its turn went, with the soonest next run in `list`.
+	if run["result"] != "ran: tick-A" || run["failed"] != nil {
+		t.Errorf("the run's result: %v", run)
+	}
+	listed := func() int64 { n, _ := r.listed()["next_run"].(float64); return int64(n) }
+	for deadline := time.Now().Add(5 * time.Second); listed() <= int64(num(run["at"])); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("list's next_run after a run at %v: %v", run["at"], r.listed())
+		}
 	}
 	// The next run moved on from the fire.
 	if j := findJob(ran, "jobs", "tick-A"); num(j["next"]) <= num(run["at"]) {
@@ -260,6 +281,40 @@ func TestSchedFiresWithNoKnownPromptAreKeptApart(t *testing.T) {
 	want := time.Date(2026, 12, 22, 0, 20, 0, 0, time.Local)
 	if len(j.runs) != 1 || j.runs[0].Seq != 11 || j.runs[0].UUID != "line-uuid" || !j.next.Equal(want) {
 		t.Errorf("the matched run: %+v next %v", j.runs, j.next)
+	}
+}
+
+func TestAFiresRunSaysHowItsTurnWent(t *testing.T) {
+	now := time.Date(2026, 12, 22, 0, 10, 0, 0, time.Local)
+	c := &sched{}
+	c.put("aaaa1111", &schedJob{recurring: true, pattern: "*/5 * * * *", prompt: "check", ends: now.Add(time.Hour)})
+	read := func(int64) []metaLine { return []metaLine{{text: "check", uuid: "u", end: 1}} }
+	fire := func(id, result, state string) schedRun {
+		c.turnResult([]byte(`{"type":"result","subtype":"success","result":"a turn before the fire"}`))
+		c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"started","command_uuid":"`+id+`","wakeup_source":"schedule_wakeup"}`), now, 1, nil)
+		if result != "" {
+			c.turnResult([]byte(result))
+			c.turnResult([]byte(`{"type":"result","subtype":"success","result":"a turn after it"}`))
+		}
+		c.lifecycle([]byte(`{"type":"system","subtype":"command_lifecycle","state":"`+state+`","command_uuid":"`+id+`"}`), now, 2, read)
+		runs := c.jobs["aaaa1111"].runs
+		return runs[len(runs)-1]
+	}
+	long := strings.Repeat("x", 500)
+	if r := fire("u1", `{"type":"result","subtype":"success","result":"all\ngood\u001b"}`, "completed"); r.Result != "all good" || r.Failed {
+		t.Errorf("a good turn: %+v", r)
+	}
+	if r := fire("u2", `{"type":"result","subtype":"success","result":"`+long+`"}`, "completed"); len(r.Result) != peersPreviewMax {
+		t.Errorf("a long answer kept %d", len(r.Result))
+	}
+	if r := fire("u3", `{"type":"result","subtype":"error_during_execution"}`, "completed"); !r.Failed || r.Result != "" {
+		t.Errorf("a turn that broke: %+v", r)
+	}
+	if r := fire("u4", `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`, "completed"); !r.Failed || r.Result != "Not logged in" {
+		t.Errorf("an error answer: %+v", r)
+	}
+	if r := fire("u5", "", "cancelled"); !r.Failed || r.Result != "" {
+		t.Errorf("a fire cancelled before its answer: %+v", r)
 	}
 }
 

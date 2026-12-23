@@ -213,6 +213,7 @@ type meta struct {
 	// What keeps it awake and when it sleeps, kept current by the relay for `list`.
 	Bg             int    `json:"bg,omitempty"`              // background tasks running
 	Cron           int    `json:"cron,omitempty"`            // scheduled jobs (CronCreate, /loop, ScheduleWakeup) alive
+	NextRun        int64  `json:"next_run,omitempty"`        // unix ms the soonest of them runs next
 	SleepAt        int64  `json:"sleep_at,omitempty"`        // unix ms it will sleep, 0 when something holds it or it never does
 	RestartPending string `json:"restart_pending,omitempty"` // a permission mode waiting for the tasks to finish
 	Exited         bool   `json:"exited,omitempty"`

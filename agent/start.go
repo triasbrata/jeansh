@@ -230,6 +230,7 @@ func cmdList(args []string) int {
 		IdleSet        string `json:"idle_set,omitempty"`
 		Bg             int    `json:"bg,omitempty"`
 		Cron           int    `json:"cron,omitempty"`
+		NextRun        int64  `json:"next_run,omitempty"`
 		SleepAt        int64  `json:"sleep_at,omitempty"`
 		RestartPending string `json:"restart_pending,omitempty"`
 		// Commands running under a supervisor, alive whether claude is or not.
@@ -274,6 +275,7 @@ func cmdList(args []string) int {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
 				r.NeedsReload = m.HelperVersion == ""
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
+				r.NextRun = m.NextRun
 			} else if m.State != "sleeping" {
 				r.State = "exited" // the relay is gone, so claude is
 			}
