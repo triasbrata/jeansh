@@ -113,6 +113,9 @@ class _HostsPageState extends State<HostsPage> {
     _reload();
     widget.sessions.addListener(_onSessionsChanged);
     profileStore.addListener(_onSessionsChanged);
+    // The sidebar and the palette add and edit too.
+    widget.repository.changes.addListener(_onSessionsChanged);
+    databasesChanged.addListener(_onSessionsChanged);
     if (_local && widget.onOpenWsl != null) {
       unawaited(
         widget.findWslDistros().then((distros) {
@@ -126,6 +129,8 @@ class _HostsPageState extends State<HostsPage> {
   void dispose() {
     widget.sessions.removeListener(_onSessionsChanged);
     profileStore.removeListener(_onSessionsChanged);
+    widget.repository.changes.removeListener(_onSessionsChanged);
+    databasesChanged.removeListener(_onSessionsChanged);
     super.dispose();
   }
 
@@ -296,11 +301,15 @@ class _HostsPageState extends State<HostsPage> {
       secrets: widget.secrets,
       existing: existing,
     );
-    if (changed) await _afterDatabaseChange();
+    if (!changed) return;
+    // What it connects to may have changed.
+    if (existing != null) widget.sessions.dbLinks.disconnect(existing.id);
+    await _afterDatabaseChange();
   }
 
   Future<void> _deleteDatabase(DbConnection db) async {
     if (await deleteDatabase(context, db, widget.secrets)) {
+      widget.sessions.dbLinks.disconnect(db.id);
       await _afterDatabaseChange();
     }
   }
