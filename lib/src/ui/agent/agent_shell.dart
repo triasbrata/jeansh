@@ -3800,31 +3800,38 @@ class _AgentsSection extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: renaming
-                                        ? Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: _InlineName(
-                                              initial: e.tab.name,
-                                              onDone: (v) =>
-                                                  naming.commit(e, v),
-                                              onCancel: naming.cancel,
-                                            ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (renaming)
+                                          _InlineName(
+                                            initial: e.tab.name,
+                                            onDone: (v) => naming.commit(e, v),
+                                            onCancel: naming.cancel,
                                           )
-                                        : TuiText(
+                                        else
+                                          TuiText(
                                             label,
                                             overflow: TextOverflow.ellipsis,
                                           ),
+                                        // Under the name: it can be longer
+                                        // than what is beside one.
+                                        if (status == AgentTabStatus.running &&
+                                            note != null)
+                                          TuiText(
+                                            note,
+                                            tone: TuiTextTone.muted,
+                                            size: 10,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                   if (status != AgentTabStatus.running)
                                     TuiText(
                                       _word(status),
                                       tone: _tone(status),
-                                      size: 10,
-                                    )
-                                  else if (note != null)
-                                    TuiText(
-                                      note,
-                                      tone: TuiTextTone.muted,
                                       size: 10,
                                     ),
                                 ],

@@ -1719,5 +1719,30 @@ void main() {
       await goes();
       await _end(tester);
     });
+
+    testWidgets('a long line under a row of the side list is cut, under the '
+        'name', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.holds['blur/svc-main'] = {
+        'bg': 1,
+        'cron': 1,
+        'next_run': DateTime.now()
+            .add(const Duration(minutes: 3, seconds: 30))
+            .millisecondsSinceEpoch,
+      };
+      unawaited(agentLayout.choose(AgentTabsPlace.side));
+      _size(tester, const Size(1000, 800));
+      await tester.pumpWidget(h.app());
+      // An overflow anywhere in the row would fail the test here.
+      await tester.pumpAndSettle();
+      final note = find.textContaining('1 schedule · next in');
+      expect(note, findsOneWidget);
+      expect(
+        tester.getTopLeft(note).dy,
+        greaterThan(tester.getTopLeft(find.text('svc · main')).dy),
+      );
+      await _end(tester);
+    });
   });
 }
