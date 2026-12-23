@@ -17,6 +17,7 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -1013,6 +1014,41 @@ void main() {
       await _tap(tester, find.text('CREATE A WORKSPACE'));
       expect(rig.connects, ['mine']);
       await rig.end(tester);
+    });
+
+    testWidgets('its empty states have buttons for a thumb on a phone alone', (
+      tester,
+    ) async {
+      double height(String button) => tester
+          .getSize(
+            find.ancestor(
+              of: find.text(button),
+              matching: find.byType(TuiButton),
+            ),
+          )
+          .height;
+      Future<void> narrow() async {
+        tester.view.physicalSize = const Size(400, 800);
+        await _settle(tester);
+        // The tabs stay over the mode screen until it is asked for.
+        await _tap(tester, _named('Files mode'));
+      }
+
+      for (final (button, hosts) in [
+        ('ADD HOST', const <HostProfile>[]),
+        ('CREATE A WORKSPACE', const [mine]),
+      ]) {
+        // A window of its own for each.
+        await tester.pumpWidget(const SizedBox.shrink());
+        final rig = await _open(tester, hosts: hosts);
+        await _tap(tester, _named('Files'));
+        expect(height(button), lessThan(44), reason: button);
+
+        await narrow();
+
+        expect(height(button), greaterThanOrEqualTo(44), reason: button);
+        await rig.end(tester);
+      }
     });
 
     testWidgets("shows the project's tree, opens a file, and follows the "
