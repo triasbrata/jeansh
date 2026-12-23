@@ -46,7 +46,8 @@ env:
 
 - runFlow: show_bar.yaml
 # Closing the tab ends its tmux session, and the program with it.
-- tapOn: "Close ${HOST_LABEL}.*"
+# The one tab there is: in tmux it is named after the program it runs.
+- tapOn: "(?s)Close .*"
 
 # The host as it was: tmux off.
 - tapOn: "Show menu"

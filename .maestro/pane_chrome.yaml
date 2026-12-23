@@ -69,7 +69,8 @@ env:
 
 # A tap elsewhere, on the other pane's text area, folds them.
 - tapOn:
-    point: "30%,50%"
+    # Above the key bar, which is two rows tall over the keyboard.
+    point: "30%,30%"
 - extendedWaitUntil:
     notVisible: "Close pane"
     timeout: 5000

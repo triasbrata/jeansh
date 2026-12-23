@@ -10,6 +10,10 @@ env:
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - assertVisible: "Close pane"
 - assertVisible: "Move pane left"
+# The sheet is taller than a small phone: the rest is under its foot.
+- scrollUntilVisible:
+    element: "Move pane down"
+    direction: DOWN
 - assertVisible: "Move pane right"
 - assertVisible: "Move pane up"
 - assertVisible: "Move pane down"

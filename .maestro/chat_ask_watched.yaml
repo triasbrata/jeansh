@@ -120,6 +120,11 @@ env:
       - tapOn: "(?s).*my own.*"
       - eraseText: 20
       - hideKeyboard
+      # The field kept the keyboard's scroll, the options above it.
+      - scrollUntilVisible:
+          element: "Blue"
+          direction: UP
+      - waitForAnimationToEnd
       - tapOn: "Blue"
       - assertNotVisible: "No photos or videos"
       - takeScreenshot: chat-ask-watched-picked-Blue
