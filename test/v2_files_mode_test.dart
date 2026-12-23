@@ -932,6 +932,72 @@ void main() {
       );
     });
 
+    testWidgets('matches folder names, and looks in node_modules where it is '
+        'open, as the drawer does', (tester) async {
+      final host = _Host()
+        ..files = [
+          './',
+          'internal/',
+          'limits/',
+          'node_modules/',
+          'internal/limiter.go',
+          'JEND',
+        ];
+      const modules = '$_auth/node_modules';
+      host.browser.dirs[_auth] = [_dir(modules), _dir('$_auth/internal')];
+      host.browser.dirs[modules] = [
+        _dir('$modules/rate-limit'),
+        _file('$modules/limit.js'),
+      ];
+      host.browser.dirs['$modules/rate-limit'] = [
+        _file('$modules/rate-limit/index.js'),
+      ];
+      final fixture = await _pump(tester, host: host);
+
+      // Shut, node_modules is named and not looked in.
+      await _type(tester, 'lim');
+      expect(_rowNamed('limits'), findsOneWidget);
+      expect(_row(tester, 'limits').chevron, SidebarChevron.open);
+      expect(_rowNamed('limit.js'), findsNothing);
+      expect(
+        find.text("1 file and 1 folder match 'lim' in svc-auth"),
+        findsOneWidget,
+      );
+      // The palette names files alone.
+      expect(fixture.controller.names().map((file) => file.path), [
+        '$_auth/internal/limiter.go',
+      ]);
+      await _type(tester, 'node_mod');
+      expect(_rowNamed('node_modules'), findsOneWidget);
+      expect(
+        find.text("1 folder matches 'node_mod' in svc-auth"),
+        findsOneWidget,
+      );
+
+      await _tap(tester, find.byTooltip('Clear'));
+      await _tap(tester, _rowNamed('node_modules'));
+      await _type(tester, 'lim');
+      expect(_rowNamed('limit.js'), findsOneWidget);
+      expect(_rowNamed('rate-limit'), findsOneWidget);
+      expect(
+        find.text("2 files and 2 folders match 'lim' in svc-auth"),
+        findsOneWidget,
+      );
+      // A folder under it, still shut, is not looked in.
+      await _type(tester, 'index');
+      expect(_rowNamed('index.js'), findsNothing);
+
+      await _tap(tester, find.byTooltip('Clear'));
+      await _tap(tester, _rowNamed('rate-limit'));
+      await _type(tester, 'index');
+      expect(_rowNamed('index.js'), findsOneWidget);
+      // Shut again at the top, nothing under it is, open or not.
+      await _tap(tester, find.byTooltip('Clear'));
+      await _tap(tester, _rowNamed('node_modules'));
+      await _type(tester, 'index');
+      expect(_rowNamed('index.js'), findsNothing);
+    });
+
     testWidgets('says when nothing matches', (tester) async {
       await _pump(tester);
 

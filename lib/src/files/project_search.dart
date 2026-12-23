@@ -23,7 +23,8 @@ const _noFolder = 'JNODIR';
 
 /// Folders never searched or listed: git's own, and the packages a project
 /// only copies in, which would fill every result list.
-const _skip = ['.git', 'node_modules'];
+/// What the content search and the walk for names stay out of.
+const projectSkip = ['.git', 'node_modules'];
 
 String _sh(String script, List<String> arguments) => [
   'sh -c ${SftpFileBrowser.shellQuote(script)} sh',
@@ -49,9 +50,9 @@ String projectSearchCommand(
   String query, {
   int limit = searchCap,
 }) {
-  final globs = _skip.map((name) => "-g '!$name'").join(' ');
+  final globs = projectSkip.map((name) => "-g '!$name'").join(' ');
   final excludes = [
-    for (final name in _skip) '--exclude-dir=$name',
+    for (final name in projectSkip) '--exclude-dir=$name',
     '--exclude=.git',
   ].join(' ');
   return _sh(
@@ -109,11 +110,14 @@ ProjectHits? parseProjectSearch(String folder, List<String> lines) {
 String _relative(String path) =>
     path.startsWith('./') ? path.substring(2) : path;
 
-/// Every file under [folder], for the name filter.
+/// Every folder, then every file, under [folder], for the name filter. A folder
+/// ends in /, and one the walk stays out of is named all the same.
 String projectFilesCommand(String folder) {
-  final prune = _skip.map((name) => '-name $name').join(' -o ');
+  final prune = projectSkip.map((name) => '-name $name').join(' -o ');
   return _sh(
     '$_cd'
+    'find . \\( $prune \\) -prune -type d -print -o -type d -print '
+    '2>/dev/null | sed "s,\$,/," | head -n $fileListCap; '
     'find . \\( $prune \\) -prune -o \\( -type f -o -type l \\) -print '
     '2>/dev/null | head -n $fileListCap; echo $_end',
     [folder],
@@ -125,7 +129,11 @@ String projectFilesCommand(String folder) {
 List<String>? parseProjectFiles(List<String> lines) {
   if (lines.contains(_noFolder)) return const [];
   if (lines.isEmpty || lines.last != _end) return null;
-  return [for (final line in lines.take(lines.length - 1)) _relative(line)];
+  return [
+    for (final line in lines.take(lines.length - 1))
+      // ./ is the folder itself.
+      if (line != './') _relative(line),
+  ];
 }
 
 /// What git status finds under [folder], paths said from it. Nothing outside
