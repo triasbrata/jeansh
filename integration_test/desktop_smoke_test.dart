@@ -6486,11 +6486,21 @@ touch '${done.path}'
       await drag(from, to);
       await clipboardIs('these limiters', 'part of the sent prompt');
 
-      for (var n = 0; n < 25; n++) {
+      for (var n = 0; n < 2; n++) {
         (from, _) = ends('a.rs', (f) => f.last);
         (_, to) = ends('minus', (f) => f.last);
+        String screen() => [
+          for (final e in find.byType(RichText).evaluate())
+            if (e.renderObject case final RenderBox r when r.attached && r.hasSize)
+              '${r.localToGlobal(Offset.zero).dy.round()}:${(e.widget as RichText).text.toPlainText().replaceAll('\n', ' ')}',
+        ].join(' | ');
+        final was0 = screen();
         await put('untouched');
         await drag(from, to);
+        if (n == 0) {
+          debugPrint('DIAGS before $was0');
+          debugPrint('DIAGS after  ${screen()}');
+        }
         final got = await clipboard();
         final after = (ends('a.rs', (f) => f.last).$1, ends('minus', (f) => f.last).$2);
         debugPrint('DIAG $n ${got == 'a.rs\tplus\nb.rs\tminus' ? "ok" : "BAD ${got.replaceAll('\n', '/')}"} from $from to $to after $after');
