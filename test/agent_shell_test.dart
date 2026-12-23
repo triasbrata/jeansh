@@ -282,7 +282,9 @@ void main() {
       };
       await _pump(tester, h);
       expect(
-        find.text('Idle · 2 running · applies after 2 tasks finish'),
+        find.text(
+          'Idle · 1 running · 1 schedule · applies after 2 tasks finish',
+        ),
         findsWidgets,
       );
       await _end(tester);

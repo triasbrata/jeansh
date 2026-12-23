@@ -18,11 +18,22 @@ final _idRe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 /// ([AgentChat.turnOfSeq]); [uuid] names its prompt's line in the
 /// transcript.
 class ScheduleRun {
-  const ScheduleRun({required this.at, required this.seq, this.uuid});
+  const ScheduleRun({
+    required this.at,
+    required this.seq,
+    this.uuid,
+    this.result = '',
+    this.failed = false,
+  });
 
   final DateTime at;
   final int seq;
   final String? uuid;
+
+  /// How its turn ended, one line, and whether it failed; '' from a helper
+  /// that does not say.
+  final String result;
+  final bool failed;
 
   static ScheduleRun? parse(Object? v) {
     if (v is! Map) return null;
@@ -33,6 +44,8 @@ class ScheduleRun {
       at: DateTime.fromMillisecondsSinceEpoch(at.toInt()),
       seq: seq.toInt(),
       uuid: uuid.isEmpty ? null : uuid,
+      result: BackgroundTask.text(v['result'], 200).replaceAll('\n', ' '),
+      failed: v['failed'] == true,
     );
   }
 }
@@ -186,7 +199,7 @@ class AgentSchedules {
 /// (no control request does it), so it is a user message, which wakes a
 /// sleeping agent and costs one turn.
 String cancelScheduleMessage(String id) =>
-    'Cancel the scheduled job $id with CronDelete, and say nothing else.';
+    'Delete the schedule $id with CronDelete, and say nothing else.';
 
 /// Plain text of a task output line from the host: no control characters,
 /// at most 2000 long.

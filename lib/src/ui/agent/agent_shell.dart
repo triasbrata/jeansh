@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
+import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
@@ -43,6 +44,7 @@ import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
 import 'process_view.dart';
+import 'schedules_view.dart';
 import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
@@ -1698,10 +1700,76 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
     if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
+    final chat = _chats['$wsId/$tabId'];
+    final jobs = chat != null && chat.caughtUp
+        ? [
+            for (final j in chat.schedules.jobs)
+              if (j.active) j,
+          ]
+        : null;
     return agentIdleNote(
       _ws.infoOf(wsId, tabId),
       background: _runningOf(wsId, tabId),
+      // A conversation that has been told of none says nothing against the
+      // host's count.
+      schedules: jobs == null || jobs.isEmpty ? null : jobs.length,
+      next: jobs
+          ?.map((j) => j.next)
+          .whereType<DateTime>()
+          .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a),
     );
+  }
+
+  /// The schedules of [sel]'s agent, for its project's terminal dock; null
+  /// while it has none to come.
+  DockSchedules? _schedules(
+    Workspace ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) {
+    if (sel == null) return null;
+    final chat = _chats['${ws.id}/${sel.tab.id}'];
+    if (chat == null) return null;
+    final all = chat.schedules;
+    final jobs = [
+      for (final j in all.jobs)
+        if (j.active) j,
+    ];
+    if (jobs.isEmpty) return null;
+    return DockSchedules(
+      jobs: jobs,
+      history: [
+        for (final j in [...all.jobs, ...all.past]) ...j.runs,
+        ...all.unmatched,
+      ]..sort((a, b) => b.at.compareTo(a.at)),
+      cancelling: chat.isCancelling,
+      onCancel: (id) {
+        if (!chat.cancelSchedule(id)) {
+          showToast(context, 'Not sent: no link to the agent just now.');
+        }
+      },
+      onRun: (run) => _showRun(chat, ws.id, sel.tab.id, run),
+    );
+  }
+
+  /// Brings the conversation to the turn a scheduled run began.
+  void _showRun(AgentChat chat, String wsId, String tabId, ScheduleRun run) {
+    final shown = run.uuid != null && chat.entryOfUuid(run.uuid!) != null;
+    // The line that asks a run is not drawn: what the turn said first is.
+    final turn = shown ? null : chat.turnOfSeq(run.seq);
+    final uuid = turn == null ? run.uuid : chat.idOf(turn);
+    if (uuid == null) {
+      showToast(context, 'That turn is no longer on show.');
+      return;
+    }
+    // A terminal filling the view would hide where it goes.
+    if (agentLayout.terminal == AgentTerminalSize.maximized) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    setState(() {
+      _showAgent();
+      _revealKey = '$wsId/$tabId';
+      _revealUuid = uuid;
+    });
   }
 
   /// What runs in the background for an agent: its shells, Monitors, jeansh
@@ -2456,8 +2524,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     ? _revealUuid
                     : null,
                 onRevealed: () {
-                  _revealKey = null;
-                  _revealUuid = null;
+                  if (!mounted) return;
+                  setState(() {
+                    _revealKey = null;
+                    _revealUuid = null;
+                  });
                 },
                 onPeek: _peekPath,
                 files: _browser,
@@ -2695,6 +2766,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         openLink: _openTerminalLink,
                         processes: e.key == current
                             ? _processes(ws, sel)
+                            : null,
+                        schedules: e.key == current
+                            ? _schedules(ws, sel)
                             : null,
                         focus:
                             _focused?.workspace == e.value.ws.id &&
@@ -3726,31 +3800,38 @@ class _AgentsSection extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: renaming
-                                        ? Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: _InlineName(
-                                              initial: e.tab.name,
-                                              onDone: (v) =>
-                                                  naming.commit(e, v),
-                                              onCancel: naming.cancel,
-                                            ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (renaming)
+                                          _InlineName(
+                                            initial: e.tab.name,
+                                            onDone: (v) => naming.commit(e, v),
+                                            onCancel: naming.cancel,
                                           )
-                                        : TuiText(
+                                        else
+                                          TuiText(
                                             label,
                                             overflow: TextOverflow.ellipsis,
                                           ),
+                                        // Under the name: it can be longer
+                                        // than what is beside one.
+                                        if (status == AgentTabStatus.running &&
+                                            note != null)
+                                          TuiText(
+                                            note,
+                                            tone: TuiTextTone.muted,
+                                            size: 10,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                   if (status != AgentTabStatus.running)
                                     TuiText(
                                       _word(status),
                                       tone: _tone(status),
-                                      size: 10,
-                                    )
-                                  else if (note != null)
-                                    TuiText(
-                                      note,
-                                      tone: TuiTextTone.muted,
                                       size: 10,
                                     ),
                                 ],

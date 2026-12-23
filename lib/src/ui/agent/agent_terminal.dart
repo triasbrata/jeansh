@@ -32,6 +32,7 @@ import '../text_size.dart' show ContentText;
 import '../tui.dart';
 import 'agent_dialogs.dart';
 import 'process_view.dart';
+import 'schedules_view.dart';
 import 'sub_agent_view.dart' show shortSpan;
 
 /// How long the terminal waits after its view's size last changed before it
@@ -492,7 +493,11 @@ class AgentTerminalDock extends StatefulWidget {
     this.openLink,
     this.focus,
     this.processes,
+    this.schedules,
   });
+
+  /// The selected agent's schedules, when it has any: a tab of their own.
+  final DockSchedules? schedules;
 
   /// The selected agent's processes, when it is one of this project's: read
   /// only tabs after the terminals.
@@ -567,8 +572,15 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   Timer? _poll;
   bool _ensured = false;
 
-  /// The process whose output is on show over the terminals.
+  /// The process whose output is on show over the terminals, or
+  /// [_schedulesTab].
   String? _proc;
+
+  // No task or job id holds a colon.
+  static const _schedulesTab = ':schedules';
+
+  bool get _onSchedules =>
+      _proc == _schedulesTab && widget.schedules != null;
 
   AgentProcess? get _process =>
       widget.processes?.list.where((p) => p.id == _proc).firstOrNull;
@@ -736,10 +748,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final current = _terminals.current;
     if (current != null) _visited.add(current.n);
     final process = _process;
+    final schedules = _onSchedules;
     // Gone with its agent, or with its ×: it does not come back by itself.
-    if (process == null) _proc = null;
-    // The terminal on show, unless a process is shown over it.
-    final front = process == null ? current?.n : null;
+    if (process == null && !schedules) _proc = null;
+    final over = process != null || schedules;
+    // The terminal on show, unless something is shown over it.
+    final front = over ? null : current?.n;
     final shown = [
       for (final t in _terminals.tabs)
         if (_visited.contains(t.n)) t,
@@ -754,7 +768,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
       child: Column(
         children: [
-          _header(p, size, folded, process),
+          _header(p, size, folded, process, schedules),
           Expanded(
             // Kept while folded: a terminal that was open is still there.
             child: Offstage(
@@ -763,7 +777,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 fit: StackFit.expand,
                 children: [
                   Offstage(
-                    offstage: process != null,
+                    offstage: over,
                     child: _terminals.error != null && _terminals.tabs.isEmpty
                   ? Center(
                       child: TuiText(_terminals.error!, tone: TuiTextTone.red),
@@ -828,6 +842,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       processes: widget.processes!,
                       active: widget.active && !folded,
                     ),
+                  if (schedules) SchedulesView(schedules: widget.schedules!),
                 ],
               ),
             ),
@@ -853,7 +868,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     AgentTerminalSize size,
     bool folded,
     AgentProcess? process,
+    bool schedules,
   ) {
+    final over = process != null || schedules;
     return Container(
       height: 32,
       color: p.sidebar,
@@ -888,7 +905,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       shrinkWrap: true,
                       children: [
                         for (final t in _terminals.tabs)
-                          _tab(p, t, over: process != null),
+                          _tab(p, t, over: over),
                         if (widget.windows)
                           PopupMenuButton<String>(
                             key: const ValueKey('terminal-add'),
@@ -937,10 +954,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                           for (final proc in all.list)
                             _processTab(p, all, proc),
                         ],
+                        if (widget.schedules != null) _schedulesChip(p),
                       ],
                     ),
                   ),
-                  Expanded(child: _headerRest(process)),
+                  Expanded(child: _headerRest(process, schedules)),
                 ],
               ),
             ),
@@ -955,7 +973,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   ? null
                   : () => widget.processes!.onStop(process),
             ),
-          if (process == null &&
+          if (!over &&
               !widget.windows &&
               _terminals.tabs.isNotEmpty) ...[
             IconButton(
@@ -1015,7 +1033,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   /// The bar's empty part, which folds and opens it as a title bar does, with
   /// what is said over its right end.
-  Widget _headerRest(AgentProcess? process) => LayoutBuilder(
+  Widget _headerRest(AgentProcess? process, bool schedules) => LayoutBuilder(
     builder: (context, box) => Stack(
       children: [
         Positioned.fill(
@@ -1038,7 +1056,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       child: _Outcome(process),
                     ),
                   ),
-                if (widget.windows && process == null)
+                if (widget.windows && process == null && !schedules)
                   ConstrainedBox(
                     key: const ValueKey('terminal-ends-note'),
                     constraints: BoxConstraints(
@@ -1058,7 +1076,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     ),
                   ),
                 // The one that gives way: the folder is cut short first.
-                if (process == null && MediaQuery.sizeOf(context).width > 700)
+                if (process == null &&
+                    !schedules &&
+                    MediaQuery.sizeOf(context).width > 700)
                   Flexible(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 260),
@@ -1081,6 +1101,39 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ],
     ),
   );
+
+  Widget _schedulesChip(TermulPalette p) {
+    final selected = _onSchedules;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: const ValueKey('schedules-tab'),
+        onTap: () {
+          setState(() => _proc = _schedulesTab);
+          if (agentLayout.terminal == AgentTerminalSize.folded) {
+            unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? p.bg : null,
+            border: Border(
+              top: BorderSide(
+                color: selected ? p.green : Colors.transparent,
+                width: 2,
+              ),
+              left: BorderSide(color: p.border),
+              right: BorderSide(color: p.border),
+            ),
+          ),
+          child: const TuiText('Schedules', size: 12),
+        ),
+      ),
+    );
+  }
 
   Widget _processTab(TermulPalette p, DockProcesses all, AgentProcess proc) {
     final selected = proc.id == _proc;

@@ -589,16 +589,24 @@ class _AgentTabViewState extends State<AgentTabView> {
     // Going to a message, not to the end: nothing brings the view down.
     _pinned = false;
     unawaited(() async {
-      final found = await chat.reveal(uuid);
+      // This runs from a build: everything below waits for it to end.
+      await null;
       if (!mounted) return;
-      final entry = chat.entryOfUuid(uuid);
+      // An entry's own id, or the uuid of one still to be read.
+      var entry = chat.entryOfId(uuid);
+      final found = entry != null || await chat.reveal(uuid);
+      if (!mounted) return;
+      entry ??= chat.entryOfUuid(uuid);
       if (found && entry != null) {
+        final at = entry;
         setState(() {
           _pinned = false;
-          _target = entry;
+          _target = at;
         });
-        _seek(entry, 0);
+        _seek(at, 0);
       }
+      // The same message can be asked for again.
+      _revealing = null;
       widget.tabContext.onRevealed?.call();
     }());
   }

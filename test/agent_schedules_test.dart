@@ -270,7 +270,7 @@ void main() {
       expect(msg['type'], 'user');
       expect(
         (msg['message'] as Map)['content'],
-        'Cancel the scheduled job c001 with CronDelete, and say nothing else.',
+        'Delete the schedule c001 with CronDelete, and say nothing else.',
       );
       expect(chat.cancelSchedule('c001'), isFalse, reason: 'already asked');
       expect(attach.written, hasLength(1));
