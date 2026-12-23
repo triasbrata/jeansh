@@ -1097,7 +1097,15 @@ bool get _signInHasTerminal => find.byType(TerminalView).evaluate().isNotEmpty;
 
 /// Opens the Git panel from a Local shell and picks [repo] in it.
 Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
-  await tester.tap(find.byTooltip('Git'));
+  // The key bar's own Git button: v2's sidebar has one of that name too, in
+  // its mode bar. A Local shell has no host in the sidebar, so the key bar's
+  // opens the Git panel as a tab, as it did.
+  await tester.tap(
+    find.descendant(
+      of: find.byType(TerminalKeyBar),
+      matching: find.byTooltip('Git'),
+    ),
+  );
   await _pickRepo(tester, repo);
 }
 
