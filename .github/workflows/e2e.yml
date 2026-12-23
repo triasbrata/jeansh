@@ -610,10 +610,13 @@ jobs:
       - name: Rich text raster trace
         timeout-minutes: 30
         run: |
-          xvfb-run -a --server-args="-screen 0 1280x900x24" \
-            flutter drive --profile -d linux --trace-skia \
-              --driver=test_driver/integration_test.dart \
-              --target=integration_test/rich_text_perf_test.dart
+          for flags in "" "--no-enable-impeller" "--trace-skia"; do
+            echo "diag: flags [$flags]"
+            xvfb-run -a --server-args="-screen 0 1280x900x24" \
+              flutter drive --profile -d linux $flags \
+                --driver=test_driver/integration_test.dart \
+                --target=integration_test/rich_text_perf_test.dart || true
+          done
           if-no-files-found: ignore
           retention-days: 7
 

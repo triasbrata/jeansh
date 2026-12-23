@@ -96,120 +96,86 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
-  Future<void> run(
-    WidgetTester tester,
-    String name,
-    String doc, {
-    bool cull = false,
-    bool trace = false,
-  }) async {
-    tester.platformDispatcher.semanticsEnabledTestValue = false;
-    addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
-    diagCull = cull;
-    final browser = FakeFileBrowser()..contents['/home/me/big.md'] = doc;
+  /// Scrolls what is on screen by a pixel 12 times and prints the raster.
+  Future<void> repaint(WidgetTester tester, String name, Widget home) async {
+    final browser = FakeFileBrowser()
+      ..contents['/home/me/big.md'] = _doc(60)
+      ..contents['/home/me/big.txt'] = _doc(60);
     await tester.pumpWidget(
       MaterialApp(
         theme: TermulTheme.of(TermulPalette.paper),
-        home: FileEditorPage(browser: browser, path: '/home/me/big.md'),
+        home: home is FileEditorPage
+            ? FileEditorPage(browser: browser, path: home.path)
+            : home,
       ),
     );
     await tester.pumpAndSettle();
-    final field = find.descendant(
-      of: find.byType(MarkdownRichEditor),
-      matching: find.byType(EditableText),
+    final scrolls = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      skipOffstage: true,
     );
-    await tester.showKeyboard(field);
-    final widget = tester.widget<EditableText>(field);
-    final c = widget.controller;
-    final caret = c.text.indexOf('screens.', c.text.length ~/ 2) + 8;
-    c.selection = TextSelection.collapsed(offset: caret);
-    await tester.pumpAndSettle();
+    final position = scrolls.evaluate().isEmpty
+        ? null
+        : tester.state<ScrollableState>(scrolls.last).position;
+    final at = position?.pixels ?? 0;
 
-    final types = <String, int>{};
-    void walk(Layer layer) {
-      types.update('${layer.runtimeType}', (v) => v + 1, ifAbsent: () => 1);
-      if (layer is ContainerLayer) {
-        for (var l = layer.firstChild; l != null; l = l.nextSibling) {
-          walk(l);
-        }
+    final timings = <ui.FrameTiming>[];
+    void heard(List<ui.FrameTiming> t) => timings.addAll(t);
+    SchedulerBinding.instance.addTimingsCallback(heard);
+    for (var i = 0; i < 12; i++) {
+      if (position != null && position.maxScrollExtent > 0) {
+        position.jumpTo(at + (i.isEven ? 1 : 0));
+      } else {
+        binding.renderViews.first.markNeedsPaint();
+        SchedulerBinding.instance.scheduleFrame();
       }
+      await tester.pump();
     }
-
-    // ignore: invalid_use_of_protected_member
-    walk(binding.renderViews.first.layer!);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    SchedulerBinding.instance.removeTimingsCallback(heard);
+    final raster = [for (final t in timings) t.rasterDuration.inMicroseconds]
+      ..sort();
+    final size = tester.view.physicalSize;
     debugPrint(
-      'diag: $name: window ${tester.view.physicalSize}, scrolled to '
-      '${widget.scrollController!.offset.round()}, layers $types',
+      'diag: $name (${size.width.round()}x${size.height.round()}): '
+      '${raster.length} frames, raster p50 '
+      '${raster.isEmpty ? '-' : _f(raster[raster.length ~/ 2])} ms, '
+      'scrolls ${position?.maxScrollExtent.round()}',
     );
-
-    Future<void> measure(String what, Future<void> Function(int i) step) async {
-      final timings = <ui.FrameTiming>[];
-      void heard(List<ui.FrameTiming> t) => timings.addAll(t);
-      SchedulerBinding.instance.addTimingsCallback(heard);
-      final total = <int>[];
-      for (var i = 0; i < 12; i++) {
-        final sw = Stopwatch()..start();
-        await step(i);
-        await tester.pump();
-        total.add(sw.elapsedMicroseconds);
-      }
-      await tester.pumpAndSettle(const Duration(milliseconds: 100));
-      await Future<void>.delayed(const Duration(seconds: 3));
-      SchedulerBinding.instance.removeTimingsCallback(heard);
-      String p50(Iterable<int> xs) {
-        final s = xs.toList()..sort();
-        return s.isEmpty ? '-' : _f(s[s.length ~/ 2]);
-      }
-
-      debugPrint(
-        'diag: $name, $what: step p50 ${p50(total)} ms; ${timings.length} '
-        'frames: build p50 ${p50(timings.map((t) => t.buildDuration.inMicroseconds))}, '
-        'raster p50 ${p50(timings.map((t) => t.rasterDuration.inMicroseconds))} ms',
-      );
-    }
-
-    Future<void> type(int i) async {
-      final v = c.value;
-      final p = v.selection.baseOffset;
-      c.value = TextEditingValue(
-        text: v.text.replaceRange(p, p, 'x'),
-        selection: TextSelection.collapsed(offset: p + 1),
-      );
-    }
-
-    await measure('typing', type);
-    final at = widget.scrollController!.offset;
-    await measure('scrolling 1 px, no edit', (i) async {
-      widget.scrollController!.jumpTo(at + (i.isEven ? 1 : 0));
-    });
-    await measure('caret moving in the line, no edit', (i) async {
-      c.selection = TextSelection.collapsed(offset: caret - (i.isEven ? 1 : 0));
-    });
-    if (trace) {
-      final timeline = await binding.traceTimeline(() async {
-        for (var i = 0; i < 3; i++) {
-          await type(i);
-          await tester.pump();
-        }
-        await Future<void>.delayed(const Duration(seconds: 5));
-      });
-      _print('$name, 3 keys', [for (final e in timeline.traceEvents!) e.json!]);
-    }
   }
 
-  testWidgets('diag: 500 lines', (tester) async {
-    await run(tester, '500 lines', _doc(60), trace: true);
-  }, semanticsEnabled: false);
-  testWidgets('diag: 200 KB', (tester) async {
-    await run(tester, '200 KB', _doc(_sections200k()), trace: true);
-  }, semanticsEnabled: false);
-  testWidgets('diag: 200 KB, off-screen sections not painted', (tester) async {
-    await run(
-      tester,
-      '200 KB culled',
-      _doc(_sections200k()),
-      cull: true,
-      trace: true,
-    );
-  }, semanticsEnabled: false);
+  FileEditorPage page(String path) =>
+      FileEditorPage(browser: FakeFileBrowser(), path: path);
+
+  final cases = <String, Widget Function()>{
+    'a bare page with one word': () =>
+        const Scaffold(body: Center(child: Text('word'))),
+    'a list of 500 text rows': () => Scaffold(
+      body: ListView(
+        children: [for (var i = 0; i < 500; i++) Text('row $i of the list')],
+      ),
+    ),
+    'the Rich text editor alone, 500 lines': () {
+      final text = _doc(60);
+      return Scaffold(
+        body: MarkdownRichEditor(
+          text: text,
+          onChanged: (t, {required coalesce}) {},
+          blockBuilder: (context, md) => Text(md),
+          onOpenLink: (_) {},
+          onRefused: (_) {},
+          askLink: (_) async => null,
+        ),
+      );
+    },
+    'the file page, Source, 500 lines of txt': () => page('/home/me/big.txt'),
+    'the file page, Rich text, 500 lines': () => page('/home/me/big.md'),
+  };
+
+  for (final MapEntry(key: name, value: home) in cases.entries) {
+    testWidgets('diag: $name', (tester) async {
+      await repaint(tester, name, home());
+    });
+  }
 }
