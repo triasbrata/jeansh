@@ -32,6 +32,7 @@ Future<LiveSession?> openInSheet(
   required SecretStore secrets,
   TransportMaker? transport,
   bool pickTmux = false,
+  bool filesOnly = false,
 }) async {
   // Resume lists the host's own tmux sessions whatever the host's setting
   // says: its sessions exist either way. The tab gets tmux for itself alone —
@@ -41,6 +42,7 @@ Future<LiveSession?> openInSheet(
     forced ? host.copyWith(useTmux: true) : host,
     transport: transport,
     pickTmux: pickTmux,
+    filesOnly: filesOnly,
   )..tmuxForced = forced;
   final kept = await connectInSheet(
     context,

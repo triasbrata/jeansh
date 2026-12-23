@@ -76,6 +76,46 @@ class _FilesShell extends _Shell implements FileBrowseCapable {
   FileBrowser openFileBrowser() => files;
 }
 
+/// [_FilesShell] that notes whether each connect asked for a shell, and can
+/// refuse one.
+class _Noting extends _FilesShell {
+  final shells = <bool>[];
+
+  ValueNotifier<SessionStatus> get state =>
+      status as ValueNotifier<SessionStatus>;
+
+  /// One whose cancel ends on the test's clock, which a reconnect waits for:
+  /// [Stream.empty]'s is a future of the root zone's.
+  @override
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
+  var refuse = false;
+
+  /// Where a test holds the next connect at a sign-in of its own.
+  Completer<void>? signIn;
+  void Function(String banner) banner = (_) {};
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async {
+    if (signIn case final signIn?) {
+      banner('To authenticate, visit: https://login.tailscale.com/a/1a2b');
+      await signIn.future;
+    }
+    if (refuse) throw const SshSessionException('No route');
+    shells.add(shell);
+    state.value = SessionStatus.connected;
+    return this;
+  }
+}
+
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 const work = 'work';
@@ -125,7 +165,13 @@ Future<void> _start(WidgetTester tester, _Shell shell) async {
     MockStreamHandler.inline(onListen: (_, _) {}),
   );
   await tester.pumpWidget(
-    SshboxApp(key: UniqueKey(), transport: (_, _) => shell),
+    SshboxApp(
+      key: UniqueKey(),
+      transport: (_, banner) {
+        if (shell is _Noting) shell.banner = banner;
+        return shell;
+      },
+    ),
   );
   await _settle(tester);
 }
@@ -292,59 +338,259 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('a file picked in the sidebar opens beside a shell of its host, '
-      'which is connected first where there is none', (tester) async {
-    SharedPreferences.setMockInitialValues(_prefs(active: work));
-    final shell = _FilesShell();
-    await _start(tester, shell);
-    FileEditorPage page() =>
-        tester.widget<FileEditorPage>(find.byType(FileEditorPage));
-    LiveSession session() => _sessions(tester).sessions.single;
-    void pick(String path, {int? line, String? highlight}) => tester
-        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-        .onOpenFile(theirs, path, line: line, highlight: highlight);
+  group('what the sidebar opens where no shell is', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 
-    pick('/home/me/notes.txt', line: 2, highlight: 'second');
-    await _settle(tester);
-    expect(page().path, '/home/me/notes.txt');
-    expect(page().line, 2);
-    expect(page().highlight, 'second');
-    final first = session();
+    setUp(() => SharedPreferences.setMockInitialValues(_prefs(active: work)));
+    setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
 
-    // The next goes beside the shell that is up.
-    pick('/home/me/dev/main.dart');
-    await _settle(tester);
-    expect(page().path, '/home/me/dev/main.dart');
-    expect(page().highlight, isNull);
-    expect(session(), same(first));
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 6));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-  testWidgets('a diff picked in the sidebar opens in a tab beside a shell of '
-      'its host', (tester) async {
-    SharedPreferences.setMockInitialValues(_prefs(active: work));
-    await _start(tester, _FilesShell());
-    tester
-        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-        .onOpenDiff(
-          theirs,
-          GitDiff(
-            key: '/srv/api:main.go',
-            title: 'main.go · diff',
-            subtitle: 'main.go · api',
-            read: () async => '',
-          ),
-        );
-    await _settle(tester);
-    expect(find.byType(GitDiffPage), findsOneWidget);
-    expect(
-      _sessions(tester).sessions.single.diffs.single.title,
-      'main.go · diff',
+    V2Shell window(WidgetTester tester) => tester.widget<V2Shell>(
+      find.byType(V2Shell, skipOffstage: false),
     );
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 6));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    void pick(WidgetTester tester, String path) =>
+        window(tester).onOpenFile(theirs, path);
+    void diff(WidgetTester tester) => window(tester).onOpenDiff(
+      theirs,
+      GitDiff(
+        key: '/srv/api:main.go',
+        title: 'main.go · diff',
+        subtitle: 'main.go · api',
+        read: () async => '',
+      ),
+    );
+    List<bool> terminals(WidgetTester tester) => [
+      for (final tab in shellTabs(_sessions(tester))) tab.terminal,
+    ];
+    Future<void> end(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('a file opens in a tab of its own, with no shell, and the '
+        'connection goes with the last one', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      FileEditorPage page() =>
+          tester.widget<FileEditorPage>(find.byType(FileEditorPage));
+
+      window(tester).onOpenFile(
+        theirs,
+        '/home/me/notes.txt',
+        line: 2,
+        highlight: 'second',
+      );
+      await _settle(tester);
+      expect(page().path, '/home/me/notes.txt');
+      expect(page().line, 2);
+      expect(page().highlight, 'second');
+      expect(terminals(tester), [false]);
+      expect(find.byType(TerminalView, skipOffstage: false), findsNothing);
+      final session = _sessions(tester).sessions.single;
+      expect(session.filesOnly, isTrue);
+
+      pick(tester, '/home/me/dev/main.dart');
+      await _settle(tester);
+      expect(page().path, '/home/me/dev/main.dart');
+      expect(page().highlight, isNull);
+      expect(_sessions(tester).sessions.single, same(session));
+      expect(shell.shells, [false], reason: 'one connection, no shell asked');
+
+      // Asked to show its terminal, which it has not: its last tab instead.
+      _sessions(tester).select(session.id);
+      await _settle(tester);
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(page().path, '/home/me/dev/main.dart');
+
+      _sessions(tester).closeFile(session.id, '/home/me/dev/main.dart');
+      await _settle(tester);
+      expect(_sessions(tester).sessions.single, same(session));
+      expect(page().path, '/home/me/notes.txt');
+      _sessions(tester).closeFile(session.id, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
+      expect(find.byType(FileEditorPage, skipOffstage: false), findsNothing);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a diff likewise', (tester) async {
+      await _start(tester, _FilesShell());
+      diff(tester);
+      await _settle(tester);
+      expect(find.byType(GitDiffPage), findsOneWidget);
+      expect(terminals(tester), [false]);
+      final session = _sessions(tester).sessions.single;
+      _sessions(tester).select(session.id);
+      expect(_sessions(tester).activeKind, TabKind.diff);
+
+      _sessions(tester).closeDiff(session.id, '/srv/api:main.go');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a card tap or a typed path opens a shell of its own', (
+      tester,
+    ) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).resume(theirs.id), isNull);
+
+      window(tester).fileActions!.typePath(theirs, '/srv/api');
+      await _settle(tester);
+      expect(shell.sent, contains('/srv/api '));
+      expect(shell.shells, [false, true]);
+      expect(terminals(tester), [false, true]);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a dropped connection is made again for the next file, and '
+        'one that cannot be keeps its tabs', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      final session = _sessions(tester).sessions.single;
+
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      pick(tester, '/home/me/dev/main.dart');
+      await _settle(tester);
+      expect(_sessions(tester).sessions.single, same(session));
+      expect(shell.shells, [false, false]);
+      expect(session.openFiles, hasLength(2));
+
+      shell
+        ..state.value = SessionStatus.closed
+        ..refuse = true;
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(find.textContaining('No route'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await _settle(tester);
+      expect(_sessions(tester).sessions.single, same(session));
+      expect(session.openFiles, hasLength(2));
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a file comes back after a restart with no shell, and connects '
+        'when it shows', (tester) async {
+      await _start(tester, _Noting());
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+
+      final shell = _Noting()..refuse = true;
+      await _start(tester, shell);
+      final session = _sessions(tester).sessions.single;
+      expect(session.filesOnly, isTrue);
+      expect(terminals(tester), [false]);
+
+      _sessions(tester).select(session.id);
+      await _settle(tester);
+      // Its sheet, which fails; put away, the tab offers it again.
+      await tester.tapAt(const Offset(10, 10));
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsNothing);
+
+      shell.refuse = false;
+      await tester.tap(find.text('CONNECT'));
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      expect(shell.shells, [false]);
+      expect(terminals(tester), [false]);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a sign-in shows in a tab of its own, then the file; one that '
+        'drops back to it offers it again', (tester) async {
+      WebViewPlatform.instance = FakeWebViewPlatform();
+      final shell = _Noting()..signIn = Completer();
+      await _start(tester, shell);
+      Future<void> openLink() async {
+        await tester.tap(find.bySemanticsLabel('Open link'));
+        await _settle(tester);
+      }
+
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      await openLink();
+      var session = _sessions(tester).sessions.single;
+      expect(_sessions(tester).activeKind, TabKind.web);
+      expect(session.openFiles, ['/home/me/notes.txt']);
+
+      // Its file's tab says it is waiting, with nothing to press.
+      _sessions(tester).openFile(session.id, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(find.text('CONNECTING…'), findsOneWidget);
+      _sessions(tester).openWeb(session.id, session.webTabs.single.url);
+      await _settle(tester);
+
+      shell.signIn!.complete();
+      await _settle(tester);
+      expect(session.webTabs, isEmpty);
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+
+      // Brought back after a restart, its tab asks for the sign-in again.
+      shell.signIn = Completer();
+      await _start(tester, shell);
+      session = _sessions(tester).sessions.single;
+      _sessions(tester).select(session.id);
+      await _settle(tester);
+      // Its sheet put away, the tab's button asks again.
+      await tester.tapAt(const Offset(10, 10));
+      await _settle(tester);
+      await tester.tap(find.text('CONNECT'));
+      await _settle(tester);
+      await openLink();
+      expect(_sessions(tester).activeKind, TabKind.web);
+      shell.signIn!.complete();
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+
+      // Dropped, then picked from Files again: the same once more.
+      shell
+        ..signIn = Completer()
+        ..state.value = SessionStatus.closed;
+      await _settle(tester);
+      pick(tester, '/home/me/dev/main.dart');
+      await _settle(tester);
+      await openLink();
+      expect(_sessions(tester).activeKind, TabKind.web);
+      expect(_sessions(tester).sessions.single, same(session));
+      shell.signIn!.complete();
+      await _settle(tester);
+      expect(session.isConnected, isTrue);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a diff alone is not brought back', (tester) async {
+      await _start(tester, _FilesShell());
+      diff(tester);
+      await _settle(tester);
+
+      await _start(tester, _FilesShell());
+      expect(_sessions(tester).sessions, isEmpty);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('one with no tab left to show has Hosts instead', (
+      tester,
+    ) async {
+      await _start(tester, _Noting());
+      final sessions = _sessions(tester);
+      final session = sessions.create(theirs, filesOnly: true);
+      sessions.add(session);
+      sessions.select(session.id);
+      expect(sessions.activeId, isNull);
+      await end(tester);
+    }, variant: mac);
+  });
 
   group("Files' menus", () {
     SidebarFileActions actions(WidgetTester tester) => tester
@@ -362,8 +608,9 @@ void main() {
       await _settle(tester);
     }
 
-    List<String> open(WidgetTester tester) =>
-        _sessions(tester).sessions.single.openFiles;
+    List<String> open(WidgetTester tester) => [
+      for (final session in _sessions(tester).sessions) ...session.openFiles,
+    ];
 
     /// An edit not saved, in the editor of the tab opened last.
     void type(WidgetTester tester) =>
@@ -448,9 +695,13 @@ void main() {
       actions(tester).removed(theirs, '/home/me/de');
       await _settle(tester);
       expect(session.webTabs, hasLength(1));
+      _sessions(tester).select(session.id);
+      expect(_sessions(tester).activeKind, TabKind.web);
       actions(tester).removed(theirs, '/home/me/dev');
       await _settle(tester);
       expect(session.webTabs, isEmpty);
+      // It was all the connection was for.
+      expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: mac);
 
@@ -577,10 +828,10 @@ void main() {
       'an earlier run', (tester) async {
     SharedPreferences.setMockInitialValues(_prefs(active: work));
     await _start(tester, _FilesShell());
-    void pick() => tester
-        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-        .onOpenFile(theirs, '/home/me/notes.txt');
-    pick();
+    V2Shell window() =>
+        tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false));
+    void pick() => window().onOpenFile(theirs, '/home/me/notes.txt');
+    window().fileActions!.openTerminal(theirs, '/tmp');
     await _settle(tester);
 
     await _start(tester, _FilesShell());

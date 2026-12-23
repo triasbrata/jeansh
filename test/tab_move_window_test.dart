@@ -502,6 +502,41 @@ void main() {
       await closeAll(tester, set);
     });
 
+    testWidgets('a files-only connection moves with its file', (tester) async {
+      late WindowSet set;
+      late LiveSession one;
+      await tester.runAsync(() async {
+        set = _set(_Runner());
+        await set.start();
+        final sessions = set.windows.single.sessions;
+        one = sessions.create(
+          _host('one'),
+          transport: (_, _) => _Shell(),
+          filesOnly: true,
+        );
+        await one.connect(secrets: _NoSecrets());
+        sessions
+          ..add(one)
+          ..openFile(one.id, '/home/me/notes.txt');
+      });
+      final first = set.windows.single;
+      await tester.pumpWidget(shellOf(set, first));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.longPress(find.textContaining('notes.txt').first);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(find.text('Move to new window'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(first.sessions.sessions, isEmpty);
+      expect(set.windows.last.sessions.sessions, [one]);
+      await closeAll(tester, set);
+    });
+
     testWidgets('no entry where tabs cannot move', (tester) async {
       final manager = SessionManager();
       await tester.runAsync(() => _open(manager, 'one'));
