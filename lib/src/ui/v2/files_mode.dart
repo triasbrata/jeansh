@@ -8,6 +8,7 @@ import '../../files/file_browser.dart';
 import '../../files/project_search.dart' show searchCap;
 import '../../telemetry/app_log.dart';
 import '../../telemetry/tap_log.dart';
+import '../file_browser_page.dart' show confirmSaveFileRoot;
 import '../file_download.dart' show desktopDownloads;
 import '../file_editor_page.dart'
     show copyRemoteContent, isHtmlFile, isImageFile;
@@ -15,6 +16,7 @@ import '../folder_download.dart' show canArchive;
 import '../right_click.dart';
 import '../settings_page.dart' show showDotfiles;
 import '../termul/components.dart';
+import '../terminal_link.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
@@ -45,6 +47,8 @@ class FilesMode extends StatefulWidget {
     this.onOpenHtml,
     this.onRemoved,
     this.onRenamed,
+    this.onSaveRoot,
+    this.follow,
     this.phone = false,
   });
 
@@ -75,6 +79,13 @@ class FilesMode extends StatefulWidget {
 
   /// [from] is now [to], a file or a folder.
   final void Function(String from, String to)? onRenamed;
+
+  /// Writes the tree's folder into the saved host; null leaves Save root out.
+  final Future<void> Function(String root)? onSaveRoot;
+
+  /// Follow in terminal: its switch, and where a folder opened here takes the
+  /// shell. Null leaves it out.
+  final TerminalLink? follow;
 
   /// The phone's layout: the body of a whole screen, rows and buttons sized
   /// for a finger, and a sheet from the bottom for each menu and question.
@@ -134,7 +145,26 @@ class _FilesModeState extends State<FilesMode> {
       );
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) {
+    final body = _body();
+    if (!widget.phone) return body;
+    final filtered = _files.nameText.text.isNotEmpty;
+    return PopScope(
+      canPop: !filtered && !_files.canGoBack,
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) return;
+        if (filtered) {
+          _files.nameText.clear();
+          _files.filterNames('');
+        } else {
+          unawaited(_goBack());
+        }
+      },
+      child: body,
+    );
+  }
+
+  Widget _body() => Material(
     type: MaterialType.transparency,
     child: !_files.supported
         ? Align(
@@ -279,25 +309,30 @@ class _FilesModeState extends State<FilesMode> {
     );
   }
 
-  Widget _iconButton(IconData icon, String name, VoidCallback onTap) => Tooltip(
-    message: name,
-    child: InkResponse(
-      radius: widget.phone ? 22 : 14,
-      onTap: () {
-        logTap(context, name, 'button');
-        onTap();
-      },
-      child: widget.phone
-          ? SizedBox.square(
-              dimension: SidebarRow.touchHeight,
-              child: Icon(icon, size: 18, color: _p.dim),
-            )
-          : Padding(
-              padding: const EdgeInsets.all(5),
-              child: Icon(icon, size: 14, color: _p.dim),
-            ),
-    ),
-  );
+  Widget _iconButton(IconData icon, String name, VoidCallback? onTap) {
+    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : _p.dim;
+    return Tooltip(
+      message: name,
+      child: InkResponse(
+        radius: widget.phone ? 22 : 14,
+        onTap: onTap == null
+            ? null
+            : () {
+                logTap(context, name, 'button');
+                onTap();
+              },
+        child: widget.phone
+            ? SizedBox.square(
+                dimension: SidebarRow.touchHeight,
+                child: Icon(icon, size: 18, color: color),
+              )
+            : Padding(
+                padding: const EdgeInsets.all(5),
+                child: Icon(icon, size: 14, color: color),
+              ),
+      ),
+    );
+  }
 
   /// [child] made tall enough for a finger, on a phone.
   Widget _touch(Widget child) => widget.phone
@@ -312,82 +347,305 @@ class _FilesModeState extends State<FilesMode> {
 
   // --- the tree ---------------------------------------------------------
 
-  /// The project's name, which switches project, its folder, and refresh.
+  /// The project's name, which switches project; ‹ while the tree was moved;
+  /// and the folder it hangs from, which opens everything about that folder.
   Widget _header() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: Row(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: widget.phone ? 180 : 110),
-            child: Builder(
-              builder: (button) => Semantics(
-                container: true,
-                button: true,
-                child: InkWell(
-                  onTap: () => unawaited(_pickProject(button)),
-                  child: _touch(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            project.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _text(
-                              widget.phone ? 14 : 12,
-                              weight: FontWeight.w700,
+    final style = _text(
+      10,
+      color: _p.dim,
+    ).copyWith(fontFamily: TermulFonts.mono);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Row(
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: widget.phone ? 180 : 110),
+                child: Builder(
+                  builder: (button) => Semantics(
+                    container: true,
+                    button: true,
+                    child: InkWell(
+                      onTap: () => unawaited(_pickProject(button)),
+                      child: _touch(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                project.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: _text(
+                                  widget.phone ? 14 : 12,
+                                  weight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
+                            Icon(
+                              Icons.keyboard_arrow_down,
+                              size: 14,
+                              color: _p.dim,
+                            ),
+                          ],
                         ),
-                        Icon(
-                          Icons.keyboard_arrow_down,
-                          size: 14,
-                          color: _p.dim,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+              if (_files.canGoBack)
+                _iconButton(
+                  Icons.chevron_left,
+                  'Back to the previous folder',
+                  () => unawaited(_goBack()),
+                ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Builder(
+                    builder: (button) => Semantics(
+                      container: true,
+                      button: true,
+                      child: InkWell(
+                        key: const ValueKey('files-path'),
+                        onTap: _files.root == null
+                            ? null
+                            : () => unawaited(_pathMenu(button)),
+                        child: _touch(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: LayoutBuilder(
+                                  builder: (context, box) => Text(
+                                    _fitted(
+                                      _files.shownPath(project),
+                                      box.maxWidth,
+                                      style,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: style,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 12,
+                                color: _p.dim,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _files.shownPath(project),
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: _text(
-                10,
-                color: _p.dim,
-              ).copyWith(fontFamily: TermulFonts.mono),
-            ),
-          ),
-          if (widget.onTypePath != null && _files.root != null)
-            _iconButton(Icons.keyboard_outlined, 'Type path in terminal', () {
-              appLog.add('action files type path');
-              final root = _files.root!;
-              final at = _files.focused;
-              widget.onTypePath!(
-                at != null && RemotePath.isWithin(at, root) ? at : root,
-              );
-            }),
-          if (_files.reading)
-            const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
-          else
-            _iconButton(
-              Icons.refresh,
-              'Refresh',
-              () => unawaited(_files.refresh()),
-            ),
-        ],
-      ),
+        ),
+        _toolbar(),
+      ],
     );
+  }
+
+  /// [path], its front given way where [width] has no room for all of it: the
+  /// folder's own name is what tells one root from another.
+  String _fitted(String path, double width, TextStyle style) {
+    final scaler = MediaQuery.textScalerOf(context);
+    bool fits(String text) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final fitted = painter.width <= width;
+      painter.dispose();
+      return fitted;
+    }
+
+    if (fits(path)) return path;
+    final parts = path.split('/').where((part) => part.isNotEmpty).toList();
+    for (var i = 1; i < parts.length; i++) {
+      final tail = '…/${parts.sublist(i).join('/')}';
+      if (fits(tail)) return tail;
+    }
+    return parts.isEmpty ? path : '…/${parts.last}';
+  }
+
+  /// What is done to the tree's folder, and to the tree.
+  Widget _toolbar() {
+    final root = _files.root;
+    final html = widget.onOpenHtml;
+    final at = _files.focused;
+    final page =
+        at != null &&
+            isHtmlFile(at) &&
+            !(_files.entryAt(at)?.isTraversable ?? false)
+        ? at
+        : null;
+    final dotfiles = showDotfiles.value;
+    return Row(
+      children: [
+        _iconButton(
+          Icons.note_add_outlined,
+          'New file',
+          root == null
+              ? null
+              : () => unawaited(_files.startNew(FilesEditKind.newFile, root)),
+        ),
+        _iconButton(
+          Icons.create_new_folder_outlined,
+          'New folder',
+          root == null
+              ? null
+              : () => unawaited(_files.startNew(FilesEditKind.newFolder, root)),
+        ),
+        _iconButton(
+          Icons.upload_outlined,
+          'Upload here',
+          root == null
+              ? null
+              : () => unawaited(
+                  pickAndUpload(context, _files, root, sheet: widget.phone),
+                ),
+        ),
+        if (html != null)
+          _iconButton(
+            Icons.open_in_browser,
+            'Open in browser tab',
+            page == null ? null : () => html(page),
+          ),
+        if (_files.reading)
+          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
+        else
+          _iconButton(
+            Icons.refresh,
+            'Refresh',
+            () => unawaited(_files.refresh()),
+          ),
+        _iconButton(Icons.unfold_less, 'Collapse all', _files.collapseAll),
+        const Spacer(),
+        _dotfilesToggle(dotfiles),
+      ],
+    );
+  }
+
+  Widget _dotfilesToggle(bool on) => Tooltip(
+    message: on ? 'Hide dotfiles' : 'Show dotfiles',
+    child: Semantics(
+      container: true,
+      button: true,
+      selected: on,
+      child: InkWell(
+        key: const ValueKey('files-dotfiles'),
+        borderRadius: BorderRadius.circular(6),
+        onTap: () {
+          logTap(context, 'Show dotfiles', 'switch');
+          unawaited(showDotfiles.choose(!on));
+        },
+        child: _touch(
+          Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: on ? _p.selection : null,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: _p.border),
+              ),
+              child: Text(
+                '.*',
+                style: _text(
+                  11,
+                  color: on ? _p.accent : _p.dim,
+                  weight: FontWeight.w700,
+                ).copyWith(fontFamily: TermulFonts.mono),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // --- the tree's folder ----------------------------------------------
+
+  void _follow(String folder) {
+    final follow = widget.follow;
+    if (follow == null || !follow.follow) return;
+    appLog.add('action files follow');
+    follow.followTo(folder);
+  }
+
+  /// Hangs the tree from [folder], the shell with it where it follows.
+  Future<void> _setRoot(String folder) =>
+      _moved((files) => files.setRoot(folder));
+
+  Future<void> _goBack() => _moved((files) => files.back());
+
+  Future<void> _moved(
+    Future<void> Function(FilesModeController files) move,
+  ) async {
+    // Taken now: the view may be gone when the host answers.
+    final files = _files;
+    final before = files.root;
+    await move(files);
+    final root = files.root;
+    if (mounted && root != null && root != before && files.failure == null) {
+      _follow(root);
+    }
+  }
+
+  /// The folders above the tree's, nearest first, any of which it can hang
+  /// from instead, and what else acts on that folder.
+  Future<void> _pathMenu(BuildContext button) async {
+    final root = _files.root!;
+    logTap(context, 'Folder path', 'menu');
+    final box = button.findRenderObject()! as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height));
+    final save = widget.onSaveRoot;
+    final follow = widget.follow;
+    final above = RemotePath.crumbs(root).reversed.skip(1).toList();
+    await _menu(at, [
+      for (final crumb in above)
+        TuiMenuItem(
+          value: () => unawaited(_setRoot(crumb.path)),
+          label: _files.said(crumb.path),
+          // Never the folder's own name in the log.
+          logName: 'Parent folder',
+          leading: Icon(Icons.folder_outlined, size: 14, color: _p.muted),
+        ),
+      if (above.isNotEmpty) const TuiMenuDivider(),
+      _item(Icons.search, 'Search file contents…', _files.searchContent),
+      if (save != null)
+        _item(
+          Icons.dns_outlined,
+          'Save root to host config',
+          () => unawaited(
+            confirmSaveFileRoot(context, _files.host.name, root, save),
+          ),
+        ),
+      if (follow != null)
+        TuiMenuItem(
+          value: () => follow.follow = !follow.follow,
+          label: 'Follow in terminal',
+          logName: 'Follow in terminal',
+          leading: Icon(Icons.terminal, size: 14, color: _p.muted),
+          shortcut: follow.follow ? '✓' : null,
+          checked: follow.follow,
+        ),
+    ]);
   }
 
   Future<void> _pickProject(BuildContext button) async {
@@ -450,24 +708,32 @@ class _FilesModeState extends State<FilesMode> {
       onLongPressStart: (d) => unawaited(_rootMenu(d.globalPosition)),
       child: _files.nameText.text.isNotEmpty
           ? _filtered(project.name)
-          : _lines(
-              _treeRows(
-                _files.rows(dotfiles: showDotfiles.value),
-                filtering: false,
-              ),
-              empty: 'This folder is empty',
-            ),
+          : _whole(),
     );
   }
 
-  Widget _lines(List<Widget> rows, {String? empty}) =>
-      rows.isEmpty && empty != null
-      ? _list([_note(empty)])
-      : ListView.builder(
-          padding: EdgeInsets.zero,
-          itemCount: rows.length,
-          itemBuilder: (context, i) => rows[i],
-        );
+  static const _onlyDotfiles =
+      'Only dotfiles here. Show them with the dotfiles toggle.';
+
+  Widget _whole() {
+    final root = _files.root!;
+    final rows = _treeRows(
+      _files.rows(dotfiles: showDotfiles.value),
+      filtering: false,
+    );
+    if (rows.isEmpty) {
+      final hidden = !showDotfiles.value && _files.onlyDotfiles(root);
+      return _list([_note(hidden ? _onlyDotfiles : 'This folder is empty')]);
+    }
+    // A new folder, or another project's, is a new list.
+    return _TreeList(key: ValueKey('tree-$root'), files: _files, rows: rows);
+  }
+
+  Widget _lines(List<Widget> rows) => ListView.builder(
+    padding: EdgeInsets.zero,
+    itemCount: rows.length,
+    itemBuilder: (context, i) => rows[i],
+  );
 
   /// The tree's rows, with the name field and the transfers where they
   /// belong.
@@ -591,6 +857,8 @@ class _FilesModeState extends State<FilesMode> {
         child: Text(
           row.unreadable
               ? 'Could not read this folder'
+              : row.hidden
+              ? _onlyDotfiles
               : 'This folder is empty',
           style: _text(12, color: row.unreadable ? _p.red : _p.dim),
         ),
@@ -676,12 +944,25 @@ class _FilesModeState extends State<FilesMode> {
   Future<void> _rootMenu(Offset at) async {
     final root = _files.root;
     if (root == null) return;
+    await _menu(at, [..._newEntries(root), ..._shellEntries(root)]);
+  }
+
+  /// What takes [path] to a shell.
+  List<TuiMenuEntry<VoidCallback>> _shellEntries(
+    String path, {
+    bool folder = true,
+  }) {
     final terminal = widget.onOpenTerminal;
-    await _menu(at, [
-      ..._newEntries(root),
-      if (terminal != null)
-        _item(Icons.terminal, 'Open in terminal', () => terminal(root)),
-    ]);
+    final type = widget.onTypePath;
+    return [
+      if (folder && terminal != null)
+        _item(Icons.terminal, 'Open in terminal', () => terminal(path)),
+      if (type != null)
+        _item(Icons.keyboard_outlined, 'Type path in terminal', () {
+          appLog.add('action files type path');
+          type(path);
+        }),
+    ];
   }
 
   /// A file's or a folder's menu: what the design draws, then what the file
@@ -693,7 +974,6 @@ class _FilesModeState extends State<FilesMode> {
         entry.kind == RemoteEntryKind.file ||
         (entry.kind == RemoteEntryKind.symlink &&
             entry.targetIsDirectory == false);
-    final terminal = widget.onOpenTerminal;
     final html = widget.onOpenHtml;
     _files.focused = entry.path;
     setState(() => _menuFor = entry.path);
@@ -721,7 +1001,7 @@ class _FilesModeState extends State<FilesMode> {
       ),
     );
 
-    final extras = [
+    final downloads = [
       if (folder && canArchive(_files.host.browser()))
         _item(
           Icons.folder_zip_outlined,
@@ -734,45 +1014,47 @@ class _FilesModeState extends State<FilesMode> {
           'Download folder',
           () => download(zip: false),
         ),
-      if (html != null && isFile && isHtmlFile(entry.path))
-        _item(
-          Icons.open_in_browser,
-          'Open in browser tab',
-          () => html(entry.path),
-        ),
-      if (isFile && !isImageFile(entry.path))
-        _item(
-          Icons.content_copy,
-          'Copy content',
-          () => unawaited(
-            copyRemoteContent(context, _files.host.browser(), entry),
-          ),
-        ),
     ];
 
     await _menu(at, [
       if (folder) ...[
         ..._newEntries(entry.path),
+        _item(
+          Icons.layers_outlined,
+          'Set as root',
+          () => unawaited(_setRoot(entry.path)),
+        ),
         const TuiMenuDivider(),
-        copyPath,
-        if (terminal != null)
-          _item(Icons.terminal, 'Open in terminal', () => terminal(entry.path)),
-        const TuiMenuDivider(),
-        rename,
-        delete,
+        if (downloads.isNotEmpty) ...[...downloads, const TuiMenuDivider()],
+        ..._shellEntries(entry.path),
       ] else ...[
         _item(
           Icons.insert_drive_file_outlined,
           'Open',
           () => _openEntry(entry),
         ),
-        copyPath,
-        rename,
         if (isFile) _item(Icons.download_outlined, 'Download', download),
+        if (html != null && isFile && isHtmlFile(entry.path))
+          _item(
+            Icons.open_in_browser,
+            'Open in browser tab',
+            () => html(entry.path),
+          ),
         const TuiMenuDivider(),
-        delete,
+        ..._shellEntries(entry.path, folder: false),
+        if (isFile && !isImageFile(entry.path))
+          _item(
+            Icons.content_copy,
+            'Copy content',
+            () => unawaited(
+              copyRemoteContent(context, _files.host.browser(), entry),
+            ),
+          ),
       ],
-      if (extras.isNotEmpty) ...[const TuiMenuDivider(), ...extras],
+      copyPath,
+      const TuiMenuDivider(),
+      rename,
+      delete,
     ]);
     if (mounted) setState(() => _menuFor = null);
   }
@@ -787,6 +1069,9 @@ class _FilesModeState extends State<FilesMode> {
   void _openEntry(RemoteEntry entry) {
     _files.focused = entry.path;
     if (entry.isTraversable) {
+      // Opened or shut, a tapped folder is where the user is looking, so a
+      // shell told to follow goes there too.
+      _follow(entry.path);
       unawaited(_files.toggle(entry.path));
       return;
     }
@@ -1002,4 +1287,37 @@ class _FilesModeState extends State<FilesMode> {
           ],
         ),
       );
+}
+
+/// The tree's rows. Where it is scrolled to is kept by the controller, so the
+/// sidebar closed or showing another mode comes back to the same place.
+class _TreeList extends StatefulWidget {
+  const _TreeList({super.key, required this.files, required this.rows});
+
+  final FilesModeController files;
+  final List<Widget> rows;
+
+  @override
+  State<_TreeList> createState() => _TreeListState();
+}
+
+class _TreeListState extends State<_TreeList> {
+  late final ScrollController _scroll = ScrollController(
+    initialScrollOffset: widget.files.scroll,
+    keepScrollOffset: false,
+  )..addListener(() => widget.files.scroll = _scroll.offset);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView.builder(
+    controller: _scroll,
+    padding: EdgeInsets.zero,
+    itemCount: widget.rows.length,
+    itemBuilder: (context, i) => widget.rows[i],
+  );
 }

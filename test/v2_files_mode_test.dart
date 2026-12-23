@@ -8,6 +8,7 @@ import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
+import 'package:sshbox/src/ui/terminal_link.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -151,6 +152,13 @@ class _Fixture {
   final FilesModeController controller;
   final opened = <_Opened>[];
   final picked = <String>[];
+
+  // What the shell of the app may be asked for; left out until a test sets it.
+  TerminalLink? follow;
+  Future<void> Function(String root)? saveRoot;
+  void Function(String path)? openHtml;
+  var phone = false;
+  var width = 236.0;
 }
 
 Future<_Fixture> _pump(
@@ -184,9 +192,13 @@ Future<void> _show(
         body: Align(
           alignment: Alignment.topLeft,
           child: SizedBox(
-            width: 236,
+            width: fixture.width,
             child: FilesMode(
               controller: fixture.controller,
+              follow: fixture.follow,
+              onSaveRoot: fixture.saveRoot,
+              onOpenHtml: fixture.openHtml,
+              phone: fixture.phone,
               activePath: activePath,
               onOpenFile: (path, {line, highlight}) => fixture.opened.add((
                 path: path,
@@ -254,10 +266,11 @@ void main() {
       await _frames(tester);
 
       expect(find.text('svc-auth'), findsOneWidget);
-      expect(find.text('~/edot/svc-auth'), findsOneWidget);
-      // The refresh button sits at the row's right edge.
+      // Too long for the row in the test's wide font: its front gives way.
+      expect(find.text('…/svc-auth'), findsOneWidget);
+      // The dotfiles toggle sits at the toolbar's right edge.
       expect(
-        tester.getTopRight(find.byTooltip('Refresh')).dx,
+        tester.getTopRight(find.byKey(const ValueKey('files-dotfiles'))).dx,
         tester.getTopRight(find.byType(FilesMode)).dx,
       );
       expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
@@ -443,6 +456,404 @@ void main() {
     });
   });
 
+  group('the folder the tree hangs from', () {
+    Finder path() => find.byKey(const ValueKey('files-path'));
+    Finder back() => find.byTooltip('Back to the previous folder');
+    String said(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(of: path(), matching: find.byType(Text)).first,
+        )
+        .data!;
+
+    Future<void> menu(WidgetTester tester, Finder at) async {
+      await tester.longPress(at);
+      await _frames(tester);
+    }
+
+    /// A menu grows open; its last rows take no tap until it has.
+    Future<void> pathMenu(WidgetTester tester) async {
+      await _tap(tester, path());
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> pick(WidgetTester tester, String label) async {
+      await tester.pump(const Duration(milliseconds: 300));
+      await _tap(tester, find.text(label));
+    }
+
+    Future<_Fixture> wide(WidgetTester tester, {_Host? host}) async {
+      final fixture = await _pump(tester, host: host);
+      fixture.width = 500;
+      await _show(tester, fixture);
+      return fixture;
+    }
+
+    testWidgets('Set as root hangs it from a folder, and ‹ goes back', (
+      tester,
+    ) async {
+      final fixture = await wide(tester);
+      expect(back(), findsNothing);
+      await menu(tester, _rowNamed('internal'));
+      await pick(tester, 'Set as root');
+
+      expect(said(tester), '~/edot/svc-auth/internal');
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+      expect(_rowNamed('gateway.go'), findsNothing);
+      expect(fixture.controller.canGoBack, isTrue);
+
+      await _tap(tester, back());
+
+      expect(said(tester), '~/edot/svc-auth');
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+      expect(back(), findsNothing);
+    });
+
+    testWidgets('Set as root clears the name filter', (tester) async {
+      final fixture = await wide(tester);
+      await _type(tester, 'limit');
+
+      await menu(tester, _rowNamed('internal'));
+      await pick(tester, 'Set as root');
+
+      expect(fixture.controller.nameText.text, isEmpty);
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+    });
+
+    testWidgets('the filter and a search look from there, the palette from '
+        'the project', (tester) async {
+      final fixture = await wide(tester);
+      await _search(tester, 'limit');
+      await _tap(tester, find.text('Name'));
+      fixture.host.commands.clear();
+
+      await fixture.controller.setRoot('$_auth/internal');
+      fixture.host.files = ['limiter.go', 'JEND'];
+      await _frames(tester);
+      await _type(tester, 'lim');
+
+      expect(
+        fixture.host.commands.last,
+        contains("sh '$_auth/internal'"),
+      );
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+      expect(
+        fixture.controller.names().map((file) => file.path),
+        everyElement(startsWith('$_auth/')),
+      );
+
+      fixture.host.matches = {
+        '$_auth/internal': ['JEND 0'],
+        ...fixture.host.matches,
+      };
+      fixture.host.commands.clear();
+      fixture.controller.searchContent();
+      await _frames(tester);
+
+      // The results went with the old tree; the words are searched again.
+      expect(
+        fixture.host.commands,
+        contains(contains("sh '$_auth/internal' ")),
+      );
+      expect(fixture.host.commands, isNot(contains(contains("sh '$_auth' "))));
+    });
+
+    testWidgets('the path lists the folders above, nearest first', (
+      tester,
+    ) async {
+      final fixture = await wide(tester);
+      fixture.host.browser.dirs['/home/me/edot'] = [_dir(_auth), _dir(_order)];
+
+      await pathMenu(tester);
+
+      final labels = [
+        for (final item in find.byWidgetPredicate((w) => w is PopupMenuItem)
+            .evaluate())
+          tester
+              .widgetList<Text>(
+                find.descendant(
+                  of: find.byElementPredicate((e) => e == item),
+                  matching: find.byType(Text),
+                ),
+              )
+              .first
+              .data!,
+      ];
+      expect(labels, ['~/edot', '~', '/home', '/', 'Search file contents…']);
+      await _tap(tester, find.text('~/edot'));
+
+      expect(said(tester), '~/edot');
+      expect(_rowNamed('svc-order'), findsOneWidget);
+      await _tap(tester, back());
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+    });
+
+    testWidgets('Search file contents… takes the box to the contents', (
+      tester,
+    ) async {
+      final fixture = await wide(tester);
+
+      await pathMenu(tester);
+      await _tap(tester, find.text('Search file contents…'));
+
+      expect(fixture.controller.mode, FilesSearchMode.content);
+      expect(fixture.controller.focus.hasFocus, isTrue);
+    });
+
+    testWidgets('Save root asks, and writes the folder shown', (tester) async {
+      final fixture = await _pump(tester);
+      final saved = <String>[];
+      fixture.saveRoot = (root) async => saved.add(root);
+      fixture.width = 500;
+      await _show(tester, fixture);
+      await fixture.controller.setRoot('$_auth/internal');
+      await _frames(tester);
+
+      await pathMenu(tester);
+      await _tap(tester, find.text('Save root to host config'));
+      expect(find.textContaining('Update SSH config?'), findsOneWidget);
+      expect(find.textContaining('dev-box will open at'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Cancel'));
+      expect(saved, isEmpty);
+
+      await pathMenu(tester);
+      await _tap(tester, find.text('Save root to host config'));
+      await _tap(tester, find.bySemanticsLabel('Update'));
+
+      expect(saved, ['$_auth/internal']);
+      expect(
+        find.text('dev-box now opens its files at $_auth/internal'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('Follow is off until ticked, then takes the shell to the '
+        'folders opened', (tester) async {
+      final cds = <String>[];
+      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add);
+      addTearDown(follow.dispose);
+      final fixture = await _pump(tester);
+      fixture.follow = follow;
+      fixture.width = 500;
+      await _show(tester, fixture);
+
+      await _tap(tester, _rowNamed('tmp'));
+      expect(cds, isEmpty);
+
+      await pathMenu(tester);
+      expect(find.text('✓'), findsNothing);
+      await _tap(tester, find.text('Follow in terminal'));
+      expect(follow.follow, isTrue);
+      await pathMenu(tester);
+      expect(find.text('✓'), findsOneWidget);
+      await tester.tapAt(const Offset(700, 500));
+      await _frames(tester);
+
+      await _tap(tester, _rowNamed('internal'));
+      // A file is nowhere a shell can be.
+      await _tap(tester, _rowNamed('gateway.go'));
+      await menu(tester, _rowNamed('internal'));
+      await pick(tester, 'Set as root');
+      await _tap(tester, back());
+
+      expect(cds, ['$_auth/internal', '$_auth/internal', _auth]);
+    });
+
+    testWidgets('a folder that cannot be read takes no shell with it', (
+      tester,
+    ) async {
+      final cds = <String>[];
+      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add)
+        ..follow = true;
+      addTearDown(follow.dispose);
+      final fixture = await _pump(tester);
+      fixture.follow = follow;
+      await _show(tester, fixture);
+      fixture.host.browser.refused.add('$_auth/internal');
+
+      await menu(tester, _rowNamed('internal'));
+      await pick(tester, 'Set as root');
+
+      expect(find.textContaining('Could not read'), findsOneWidget);
+      expect(cds, isEmpty);
+    });
+
+    testWidgets('a root set while another is read is read after it', (
+      tester,
+    ) async {
+      final fixture = await wide(tester);
+      final browser = fixture.host.browser;
+      browser.held[_auth] = Completer();
+      // The old folder's read then fails, which says nothing of the new one.
+      unawaited(fixture.controller.refresh());
+      await _frames(tester);
+
+      unawaited(fixture.controller.setRoot('$_auth/internal'));
+      await _frames(tester);
+      browser.refused.add(_auth);
+      browser.held.remove(_auth)!.complete();
+      await _frames(tester);
+
+      expect(fixture.controller.failure, isNull);
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+    });
+
+    testWidgets('a project pointed elsewhere hangs from there', (tester) async {
+      final fixture = await wide(tester);
+      await fixture.controller.setRoot('$_auth/internal');
+
+      fixture.controller.update(const [
+        AgentProject(id: 'svc-auth', name: 'svc-auth', path: _order),
+      ], 'svc-auth');
+      await _frames(tester);
+
+      expect(fixture.controller.root, _order);
+      expect(fixture.controller.canGoBack, isFalse);
+    });
+
+    testWidgets('on a phone, back clears the filter, then goes back a root', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester);
+      fixture.phone = true;
+      fixture.width = 500;
+      await _show(tester, fixture);
+      final route = ModalRoute.of(tester.element(find.byType(FilesMode)))!;
+      expect(route.popDisposition, RoutePopDisposition.bubble);
+
+      await fixture.controller.setRoot('$_auth/internal');
+      await _frames(tester);
+      await _type(tester, 'lim');
+      expect(route.popDisposition, RoutePopDisposition.doNotPop);
+
+      await tester.binding.handlePopRoute();
+      await _frames(tester);
+      expect(fixture.controller.nameText.text, isEmpty);
+      expect(fixture.controller.root, '$_auth/internal');
+
+      await tester.binding.handlePopRoute();
+      await _frames(tester);
+      expect(fixture.controller.root, _auth);
+      expect(route.popDisposition, RoutePopDisposition.bubble);
+    });
+  });
+
+  group('the toolbar', () {
+    testWidgets('New file and New folder make them in the folder shown', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester);
+      await fixture.controller.setRoot('$_auth/internal');
+      await _frames(tester);
+
+      await _tap(tester, find.byTooltip('New file'));
+      expect(fixture.controller.editing!.folder, '$_auth/internal');
+      expect(fixture.controller.editing!.kind, FilesEditKind.newFile);
+      fixture.controller.cancelEdit();
+      await _tap(tester, find.byTooltip('New folder'));
+
+      expect(fixture.controller.editing!.folder, '$_auth/internal');
+      expect(fixture.controller.editing!.kind, FilesEditKind.newFolder);
+    });
+
+    testWidgets('the browser button is on for an HTML file alone', (
+      tester,
+    ) async {
+      final host = _Host();
+      host.browser.dirs[_auth] = [
+        _dir('$_auth/site.html'),
+        _file('$_auth/index.html'),
+        _file('$_auth/gateway.go'),
+      ];
+      final opened = <String>[];
+      final fixture = await _pump(tester, host: host);
+      expect(find.byTooltip('Open in browser tab'), findsNothing);
+      fixture.openHtml = opened.add;
+      await _show(tester, fixture);
+      Finder button() => find.byTooltip('Open in browser tab');
+
+      await _tap(tester, button());
+      await _tap(tester, _rowNamed('gateway.go'));
+      await _tap(tester, button());
+      // A folder named like a page is no page.
+      await _tap(tester, _rowNamed('site.html'));
+      await _tap(tester, button());
+      expect(opened, isEmpty);
+
+      await _tap(tester, _rowNamed('index.html'));
+      await _tap(tester, button());
+
+      expect(opened, ['$_auth/index.html']);
+    });
+
+    testWidgets('Collapse all shuts every folder', (tester) async {
+      await _pump(tester);
+      await _tap(tester, _rowNamed('internal'));
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+
+      await _tap(tester, find.byTooltip('Collapse all'));
+
+      expect(_rowNamed('limiter.go'), findsNothing);
+      expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
+    });
+
+    testWidgets('.* shows the dotfiles, and is remembered', (tester) async {
+      await _pump(tester);
+      expect(_rowNamed('.env'), findsNothing);
+
+      await _tap(tester, find.byTooltip('Show dotfiles'));
+
+      expect(_rowNamed('.env'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().map(prefs.get), contains(true));
+      await _tap(tester, find.byTooltip('Hide dotfiles'));
+      expect(_rowNamed('.env'), findsNothing);
+    });
+
+    testWidgets('a folder of dotfiles alone says how to see them', (
+      tester,
+    ) async {
+      const note = 'Only dotfiles here. Show them with the dotfiles toggle.';
+      final host = _Host();
+      host.browser.dirs['$_auth/tmp'] = [_file('$_auth/tmp/.keep')];
+      final fixture = await _pump(tester, host: host);
+
+      await _tap(tester, _rowNamed('tmp'));
+      expect(find.text(note), findsOneWidget);
+      expect(find.text('This folder is empty'), findsNothing);
+
+      // And as the folder the tree hangs from.
+      await fixture.controller.setRoot('$_auth/tmp');
+      await _frames(tester);
+      expect(find.text(note), findsOneWidget);
+
+      await _tap(tester, find.byTooltip('Show dotfiles'));
+      expect(_rowNamed('.keep'), findsOneWidget);
+      expect(find.text(note), findsNothing);
+    });
+
+    testWidgets('where the tree is scrolled to is kept', (tester) async {
+      final host = _Host();
+      host.browser.dirs[_auth] = [
+        for (var i = 10; i < 90; i++) _file('$_auth/f$i.go'),
+      ];
+      final fixture = await _pump(tester, host: host);
+      await tester.drag(_rowNamed('f12.go'), const Offset(0, -400));
+      await _frames(tester);
+      final top = tester.getTopLeft(_rowNamed('f30.go')).dy;
+
+      // The sidebar closed, or showing another mode, and back.
+      await tester.pumpWidget(const SizedBox());
+      await _show(tester, fixture);
+
+      expect(tester.getTopLeft(_rowNamed('f30.go')).dy, top);
+      // A filter's list is another list, and leaves the tree's place alone.
+      await _type(tester, 'lim');
+      await _type(tester, '');
+      expect(tester.getTopLeft(_rowNamed('f30.go')).dy, top);
+    });
+  });
+
   group('the header', () {
     testWidgets('switches project from the list Home has', (tester) async {
       final fixture = await _pump(tester);
@@ -459,7 +870,7 @@ void main() {
       expect(_rowNamed('middleware.go'), findsOneWidget);
       expect(_rowNamed('gateway.go'), findsNothing);
       // A folder outside home is said whole.
-      expect(find.text('~/edot/svc-order'), findsOneWidget);
+      expect(find.text('…/svc-order'), findsOneWidget);
     });
 
     testWidgets('the shell can change the workspace and the project', (

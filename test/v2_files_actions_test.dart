@@ -231,11 +231,12 @@ void main() {
 
       expect(_menuLines(tester), [
         'Open',
+        'Download',
+        'Type path in terminal',
+        'Copy content',
         'Copy path',
         'Rename…',
-        'Download',
         'Delete…',
-        'Copy content',
       ]);
       expect(_row(tester, 'notes.txt').selected, isTrue);
       await tester.tapAt(const Offset(700, 500));
@@ -252,11 +253,13 @@ void main() {
         'New file…',
         'New folder…',
         'Upload here…',
-        'Copy path',
+        'Set as root',
+        'Download as zip',
         'Open in terminal',
+        'Type path in terminal',
+        'Copy path',
         'Rename…',
         'Delete…',
-        'Download as zip',
       ]);
     });
 
@@ -307,6 +310,7 @@ void main() {
         'New folder…',
         'Upload here…',
         'Open in terminal',
+        'Type path in terminal',
       ]);
       await _tap(tester, find.text('Open in terminal'));
       expect(fixture.terminals, [_root]);
@@ -353,7 +357,7 @@ void main() {
       await _menu(tester, 'dev');
 
       expect(find.text('Open in terminal'), findsNothing);
-      expect(find.byTooltip('Type path in terminal'), findsNothing);
+      expect(find.text('Type path in terminal'), findsNothing);
     });
 
     testWidgets('the project list says its workspace and the default', (
@@ -368,16 +372,17 @@ void main() {
       expect(find.text('✓'), findsOneWidget);
     });
 
-    testWidgets('Type path types the row last touched, else the project', (
+    testWidgets('Type path types the folder, the file or the project', (
       tester,
     ) async {
       final fixture = await _pump(tester);
 
-      await _tap(tester, find.byTooltip('Type path in terminal'));
+      await tester.longPressAt(_emptySpot(tester));
+      await _frames(tester);
+      await _tap(tester, find.text('Type path in terminal'));
+      await _pick(tester, 'dev', 'Type path in terminal');
       await _tap(tester, _rowNamed('dev'));
-      await _tap(tester, find.byTooltip('Type path in terminal'));
-      await _tap(tester, _rowNamed('main.dart'));
-      await _tap(tester, find.byTooltip('Type path in terminal'));
+      await _pick(tester, 'main.dart', 'Type path in terminal');
 
       expect(fixture.typed, [_root, '$_root/dev', '$_root/dev/main.dart']);
     });
@@ -842,6 +847,21 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
 
+    testWidgets('the toolbar\'s button uploads into the folder shown', (
+      tester,
+    ) async {
+      useFakePicker().next = [PhoneFile('a.bin')];
+      final browser = _Browser();
+      final fixture = await _pump(tester, browser: browser);
+      await fixture.controller.setRoot('$_root/dev');
+      await _frames(tester);
+
+      await _tap(tester, find.byTooltip('Upload here'));
+
+      expect(browser.uploads.single.to, '$_root/dev/a.bin');
+      await tester.pump(const Duration(seconds: 6));
+    });
+
     testWidgets('nothing picked, nothing done', (tester) async {
       useFakePicker();
       final browser = _Browser();
@@ -878,9 +898,19 @@ void main() {
       await _pump(tester, phone: screen);
 
       expect(height(tester, _rowNamed('notes.txt')), 44);
-      for (final button in ['Type path in terminal', 'Refresh']) {
+      for (final button in [
+        'New file',
+        'New folder',
+        'Upload here',
+        'Open in browser tab',
+        'Refresh',
+        'Collapse all',
+      ]) {
         expect(tester.getSize(find.byTooltip(button)), const Size(44, 44));
       }
+      expect(height(tester, find.byKey(const ValueKey('files-dotfiles'))), 44);
+      expect(height(tester, find.byKey(const ValueKey('files-path'))), 44);
+      expect(tester.takeException(), isNull);
       expect(
         height(
           tester,
@@ -905,12 +935,20 @@ void main() {
         tester
             .widgetList<TuiSheetOption>(find.byType(TuiSheetOption))
             .map((o) => o.label),
-        ['Open', 'Copy path', 'Rename…', 'Download', 'Delete…', 'Copy content'],
+        [
+          'Open',
+          'Download',
+          'Type path in terminal',
+          'Copy content',
+          'Copy path',
+          'Rename…',
+          'Delete…',
+        ],
       );
       // Full width, from the bottom, as tall as its rows.
       expect(tester.getSize(option('Open')), const Size(390, 48));
       expect(
-        tester.getBottomLeft(option('Copy content')).dy,
+        tester.getBottomLeft(option('Delete…')).dy,
         closeTo(844 - 8, 1),
       );
       await _tap(tester, option('Copy path'));
@@ -926,7 +964,7 @@ void main() {
       await _menu(tester, 'notes.txt');
 
       expect(
-        tester.getBottomLeft(option('Copy content')).dy,
+        tester.getBottomLeft(option('Delete…')).dy,
         lessThanOrEqualTo(844 - 40),
       );
     });
