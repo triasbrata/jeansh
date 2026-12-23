@@ -52,6 +52,8 @@ String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
 /// asleep or stopped, which have their own word).
 String? agentIdleNote(AgentInfo? a, {DateTime? now}) {
   if (a == null || a.state != 'running') return null;
+  // An older helper says nothing true about sleeping.
+  if (a.needsReload) return 'Update needed';
   final running = a.bg + a.cron;
   if (running > 0) {
     final held = 'Idle · $running running';

@@ -1,6 +1,7 @@
 // ignore_for_file: sort_child_properties_last
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -801,81 +802,56 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ),
             ),
           ),
-          Flexible(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              shrinkWrap: true,
-              children: [
-                for (final t in _terminals.tabs) _tab(p, t),
-                if (widget.windows)
-                  PopupMenuButton<String>(
-                    key: const ValueKey('terminal-add'),
-                    tooltip: 'New terminal',
-                    iconSize: 16,
-                    icon: const Icon(Icons.add),
-                    onSelected: _add,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'powershell',
-                        child: Text('New PowerShell terminal'),
-                      ),
-                      PopupMenuItem(
-                        value: 'gitbash',
-                        child: Text('New Git Bash terminal'),
-                      ),
-                    ],
-                  )
-                else
-                  IconButton(
-                    key: const ValueKey('terminal-add'),
-                    tooltip: 'New terminal',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 16,
-                    icon: const Icon(Icons.add),
-                    onPressed: _add,
-                  ),
-              ],
-            ),
-          ),
-          // The bar's empty part folds and opens it too, as a title bar does.
+          // All the room between the fold and the buttons, so that they stay
+          // at the right end. The tabs take what they need of it first.
           Expanded(
-            child: InkWell(
-              key: const ValueKey('terminal-header-blank'),
-              onTap: _toggleFold,
-              child: const SizedBox(height: double.infinity),
+            child: LayoutBuilder(
+              builder: (context, middle) => Row(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(0, middle.maxWidth - _blank),
+                    ),
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      shrinkWrap: true,
+                      children: [
+                        for (final t in _terminals.tabs) _tab(p, t),
+                        if (widget.windows)
+                          PopupMenuButton<String>(
+                            key: const ValueKey('terminal-add'),
+                            tooltip: 'New terminal',
+                            iconSize: 16,
+                            icon: const Icon(Icons.add),
+                            onSelected: _add,
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'powershell',
+                                child: Text('New PowerShell terminal'),
+                              ),
+                              PopupMenuItem(
+                                value: 'gitbash',
+                                child: Text('New Git Bash terminal'),
+                              ),
+                            ],
+                          )
+                        else
+                          IconButton(
+                            key: const ValueKey('terminal-add'),
+                            tooltip: 'New terminal',
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 16,
+                            icon: const Icon(Icons.add),
+                            onPressed: _add,
+                          ),
+                      ],
+                    ),
+                  ),
+                  Expanded(child: _headerRest()),
+                ],
+              ),
             ),
           ),
-          if (widget.windows)
-            ConstrainedBox(
-              key: const ValueKey('terminal-ends-note'),
-              constraints: const BoxConstraints(maxWidth: 200),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                child: TuiText(
-                  'These end when this window closes',
-                  tone: TuiTextTone.muted,
-                  size: 11,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          if (MediaQuery.sizeOf(context).width > 700)
-            Flexible(
-              flex: 0,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 260),
-                child: TuiText(
-                  widget.folderMissing
-                      ? 'folder missing, opened in ~'
-                      : widget.project.path,
-                  tone: widget.folderMissing
-                      ? TuiTextTone.red
-                      : TuiTextTone.muted,
-                  size: 11,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
           if (!widget.windows && _terminals.tabs.isNotEmpty) ...[
             IconButton(
               key: const ValueKey('terminal-split-right'),
@@ -928,6 +904,71 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
     );
   }
+
+  /// What the empty part never goes below, so there is always some to tap.
+  static const double _blank = 32;
+
+  /// The bar's empty part, which folds and opens it as a title bar does, with
+  /// what is said over its right end.
+  Widget _headerRest() => LayoutBuilder(
+    builder: (context, box) => Stack(
+      children: [
+        Positioned.fill(
+          child: InkWell(
+            key: const ValueKey('terminal-header-blank'),
+            onTap: _toggleFold,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: _blank),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.windows)
+                  ConstrainedBox(
+                    key: const ValueKey('terminal-ends-note'),
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(
+                        200,
+                        math.max(0, box.maxWidth - _blank),
+                      ),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: TuiText(
+                        'These end when this window closes',
+                        tone: TuiTextTone.muted,
+                        size: 11,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                // The one that gives way: the folder is cut short first.
+                if (MediaQuery.sizeOf(context).width > 700)
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: TuiText(
+                        widget.folderMissing
+                            ? 'folder missing, opened in ~'
+                            : widget.project.path,
+                        tone: widget.folderMissing
+                            ? TuiTextTone.red
+                            : TuiTextTone.muted,
+                        size: 11,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _tab(TermulPalette p, TerminalTab t) {
     final selected = t.n == _terminals.selected;
