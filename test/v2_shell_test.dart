@@ -334,8 +334,7 @@ void main() {
       await _settle(tester);
       expect(tabsShown(tester), isTrue);
       expect(find.byType(PhoneModeBar), findsNothing);
-      expect(rig.crumbs(tester), 'Personal › orders');
-      expect(_named('Tabs, 2 open'), findsOneWidget);
+      expect(find.byType(PhoneHeader), findsNothing);
 
       await back(tester);
       expect(tabsShown(tester), isFalse);
@@ -397,9 +396,20 @@ void main() {
       final rig = await _open(tester, size: phone);
       await rig.shell(mine);
       await _settle(tester);
+      // A shell covers the header: back to the screen it came over.
+      expect(find.byType(PhoneHeader), findsNothing);
+      await back(tester);
       await _tap(tester, _named('Tabs, 2 open'));
       expect(home, findsOneWidget);
       expect(tester.widget<HomeMode>(home).listShells, isTrue);
+      // The shell has its own line, so Hosts is not marked with it.
+      expect(
+        tester
+            .widgetList<SidebarRow>(find.byType(SidebarRow))
+            .where((row) => row.selected)
+            .map((row) => row.label),
+        ['my box'],
+      );
       await _tap(tester, tabRow('my box').last);
       expect(tabsShown(tester), isTrue);
     });
@@ -414,6 +424,25 @@ void main() {
       expect(find.byType(PhoneModeBar), findsNothing);
     });
 
+    testWidgets('the tabs are not built anew as the header and the bar come '
+        'and go', (tester) async {
+      final rig = await _open(tester, size: phone);
+      final tabs = find.byType(TabsShell, skipOffstage: false);
+      final before = tester.state(tabs);
+      // Hosts has both, a shell neither.
+      await rig.shell(mine);
+      await _settle(tester);
+      expect(find.byType(PhoneHeader), findsNothing);
+      expect(tester.state(tabs), same(before));
+      // And both again on Hosts, which a wide window then does without.
+      await _tap(tester, find.byTooltip('Hosts').first);
+      expect(find.byType(PhoneModeBar), findsOneWidget);
+      tester.view.physicalSize = const Size(1200, 800);
+      await _settle(tester);
+      expect(find.byType(PhoneModeBar), findsNothing);
+      expect(tester.state(tabs), same(before));
+    });
+
     testWidgets('a window made narrow keeps what was looked at', (
       tester,
     ) async {
@@ -423,7 +452,13 @@ void main() {
       tester.view.physicalSize = phone;
       await _settle(tester);
       expect(tabsShown(tester), isTrue);
+      expect(find.byType(PhoneHeader), findsNothing);
+      // The strip's Hosts brings the header and the bar back.
+      await _tap(tester, find.byTooltip('Hosts').first);
       expect(find.byType(PhoneHeader), findsOneWidget);
+      expect(find.byType(PhoneModeBar), findsOneWidget);
+      expect(rig.crumbs(tester), 'Personal › Hosts');
+      expect(_named('Tabs, 2 open'), findsOneWidget);
     });
 
     testWidgets('the avatar opens the profiles, which switch, rename and take '

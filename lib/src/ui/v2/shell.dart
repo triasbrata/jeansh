@@ -685,19 +685,24 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
-  /// The tabs, and on a phone the header over them, the mode screen in their
-  /// place and the mode bar under it. The tabs stay at the same place in the
-  /// tree at every width, so their shells live through a resize.
+  /// The tabs, and on a phone the mode screen in their place, with the header
+  /// and the mode bar round it and round Hosts. The tabs stay at the same
+  /// place in the tree at every width, so their shells live through a resize.
   Widget _panel(BuildContext context, bool beside) {
     final phone = !beside;
     final shown = beside || _tabsShown;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    // Over a tab the screen is all its own; Hosts and the modes have the bar.
-    final bar = phone && keyboard == 0 && (!shown || _activeTab().isEmpty);
+    // Over a tab the screen is all its own, as a shell needs it: the header
+    // and the mode bar are Hosts' and the modes'.
+    final chrome = phone && (!shown || _activeTab().isEmpty);
+    final bar = chrome && keyboard == 0;
     return Column(
       children: [
-        if (phone) _header(context) else const SizedBox.shrink(),
+        if (chrome) _header(context) else const SizedBox.shrink(),
+        // Keyed: the header and the bar come and go, both at once over a tab,
+        // and the tabs between them must not be built anew for it.
         Expanded(
+          key: const ValueKey('v2-body'),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -710,7 +715,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   excluding: !shown,
                   child: MediaQuery.removePadding(
                     context: context,
-                    removeTop: phone,
+                    removeTop: chrome,
                     removeBottom: bar,
                     child: ShellScope(
                       beside: beside,
