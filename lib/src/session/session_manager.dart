@@ -2922,7 +2922,7 @@ class SessionManager extends ChangeNotifier {
     // falling back to the host list — the same move every tabbed UI makes.
     if (_activeId == id) {
       _recent.removeWhere((tab) => tab.id == id);
-      _activeId = index > 0 ? ids[index - 1] : null;
+      _activeId = _terminalBefore(ids, index);
       _activeKind = TabKind.terminal;
       _activePath = null;
       _activeWeb = null;
@@ -2936,6 +2936,11 @@ class SessionManager extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// The nearest terminal tab left of [index] in [ids]; a files-only session
+  /// has none.
+  int? _terminalBefore(List<int> ids, int index) =>
+      ids.take(index).where((i) => !_sessions[i]!.filesOnly).lastOrNull;
 
   /// Takes the tab [id] out of this window for another, with its connection
   /// untouched: nothing is closed, disconnected or disposed, so the shell,
@@ -2951,7 +2956,7 @@ class SessionManager extends ChangeNotifier {
     session.removeListener(_onSessionChanged);
     _recent.removeWhere((tab) => tab.id == id);
     if (_activeId == id) {
-      _activeId = index > 0 ? ids[index - 1] : null;
+      _activeId = _terminalBefore(ids, index);
       _activeKind = TabKind.terminal;
       _activePath = null;
       _activeWeb = null;

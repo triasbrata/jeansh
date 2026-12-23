@@ -588,6 +588,15 @@ void main() {
       sessions.add(session);
       sessions.select(session.id);
       expect(sessions.activeId, isNull);
+
+      // Nor is it the neighbour a terminal closing or moving lands on.
+      for (final leave in [sessions.close, sessions.release]) {
+        final next = sessions.create(theirs);
+        sessions.add(next);
+        expect(sessions.activeId, next.id);
+        leave(next.id);
+        expect(sessions.activeId, isNull);
+      }
       await end(tester);
     }, variant: mac);
   });
