@@ -455,6 +455,15 @@ Future<void> _newWindow(WidgetTester tester, String from, int count) async {
   }
 }
 
+/// A window made [_aW] wide is laid out at that size a moment later; a click
+/// aimed at a card before then lands where the card was at 1280, in v2 beside
+/// a wider sidebar.
+Future<void> _laidOut(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 Future<void> _launch(WidgetTester tester) async {
   await app.main();
   final skip = find.byWidgetPredicate(
@@ -685,6 +694,7 @@ Future<void> _save(WidgetTester tester) async {
   await _xdo(['windowmove', ids[0], _aX, _aY]);
   _trace('save step 2');
   await _xdo(['windowsize', ids[0], _aW, _aH]);
+  await _laidOut(tester);
   _trace('save step 3');
   await _until(tester, () => _views().isNotEmpty, 'A to be drawn');
   _trace('save step 4');
@@ -1487,12 +1497,12 @@ Future<void> _t2(WidgetTester tester) async {
   // What 100 px of text comes to in that window: its text scaler, which is
   // what the UI text size sets, read where the tab strip's text is.
   double scale(int view) =>
-      MediaQuery.textScalerOf(_in(find.text('Home'), view).first).scale(100);
+      MediaQuery.textScalerOf(_in(find.text('Hosts'), view).first).scale(100);
   await _until(
     tester,
     () =>
-        _in(find.text('Home'), a).isNotEmpty &&
-        _in(find.text('Home'), b).isNotEmpty,
+        _in(find.text('Hosts'), a).isNotEmpty &&
+        _in(find.text('Hosts'), b).isNotEmpty,
     'Home in both windows',
   );
   final a0 = scale(a);
@@ -1656,7 +1666,7 @@ Future<void> _t4(WidgetTester tester) async {
     await _first(tester, _button('Close window'), b, 'Close window'),
   );
   await _windowsAre(tester, 1);
-  expect(_in(find.text('Home'), a), isNotEmpty, reason: 'A is gone too');
+  expect(_in(find.text('Hosts'), a), isNotEmpty, reason: 'A is gone too');
   _trace('t4: Close window closed B alone');
 }
 
@@ -1941,7 +1951,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await _until(tester, () => _mcTabs(a).isEmpty, 'the shell tab to close');
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
-  expect(_in(find.text('Home'), a), isNotEmpty);
+  expect(_in(find.text('Hosts'), a), isNotEmpty);
   _trace('mc: $chord closed the shell tab, window kept on Home');
 
   // A second window: the chord on its Home closes it, A stays.
@@ -1950,7 +1960,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await _mcFocus(ids[1]);
   await _xdo(['key', chord]);
   await _windowsAre(tester, 1);
-  expect(_in(find.text('Home'), a), isNotEmpty, reason: 'A went with B');
+  expect(_in(find.text('Hosts'), a), isNotEmpty, reason: 'A went with B');
   _trace('mc: $chord on a lone Home closed that window only');
 }
 
@@ -2211,6 +2221,7 @@ Future<void> _wfRun(WidgetTester tester) async {
   var ids = await _windowsAre(tester, 1);
   await _xdo(['windowmove', ids[0], _aX, _aY]);
   await _xdo(['windowsize', ids[0], _aW, _aH]);
+  await _laidOut(tester);
   await _until(tester, () => _views().isNotEmpty, 'A to be drawn');
   var a = _views().single;
   await _wfChat(tester, ids[0], a, 'A');
