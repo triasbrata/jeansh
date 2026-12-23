@@ -603,8 +603,10 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
-  /// the top of the view.
-  void _restoreTo(ChatEntry entry, double offset, int tries) {
+  /// the top of the view. The [tries] of the walk and the [moves] that settle
+  /// it there are counted apart: a long walk, in a short and narrow view, is
+  /// no reason to stop one move short of the place.
+  void _restoreTo(ChatEntry entry, double offset, int tries, [int moves = 0]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) {
         _restoring = false;
@@ -615,13 +617,13 @@ class _AgentTabViewState extends State<AgentTabView> {
       final top = _listTop();
       if (box != null && box.attached && box.hasSize && top != null) {
         final y = box.localToGlobal(Offset.zero).dy - top;
-        if ((y - offset).abs() < 1 || tries > 12) {
+        if ((y - offset).abs() < 1 || moves > 12) {
           _restoring = false;
           _onScroll();
           return;
         }
         p.jumpTo((p.pixels + y - offset).clamp(0.0, p.maxScrollExtent));
-        _restoreTo(entry, offset, tries + 1);
+        _restoreTo(entry, offset, tries, moves + 1);
         return;
       }
       if (tries > 60) {
@@ -643,7 +645,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       _minBuilt = 1 << 30;
       _maxBuilt = -1;
       p.jumpTo(to.clamp(0.0, p.maxScrollExtent));
-      _restoreTo(entry, offset, tries + 1);
+      _restoreTo(entry, offset, tries + 1, moves);
     });
   }
 
