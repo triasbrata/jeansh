@@ -373,6 +373,14 @@ void main() {
     final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
     expect(page.host.id, 'theirs');
     expect(page.focus!.value, same(focus));
+
+    // "Open in Git" there, with no window but this one: the page is left for
+    // the sidebar's Git mode.
+    page.onOpenGit!('shop', 'api', null);
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byType(AgentWindowPage), findsNothing);
+    expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   });

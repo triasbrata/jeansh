@@ -262,12 +262,16 @@ class _Harness {
   /// Gives the top bar its SSH terminal button.
   VoidCallback? onOpenTerminal;
 
+  /// Gives the panel "Open in Git".
+  void Function(String workspace, String project, String? file)? onOpenGit;
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () {},
       onOpenTerminal: onOpenTerminal,
+      onOpenGit: onOpenGit,
       workspaces: ws,
       browser: files,
       pollEvery: const Duration(days: 1),
@@ -1796,6 +1800,38 @@ void main() {
       await tester.tap(find.text('CANCEL'));
       await _frames(tester);
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+  });
+
+  group('Open in Git', () {
+    testWidgets('is on the Git changes and on a change’s peek, naming the '
+        'project and the file', (tester) async {
+      final asked = <String>[];
+      final h = _Harness()
+        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
+        ..onOpenGit = (workspace, project, file) =>
+            asked.add('$workspace $project $file');
+      await _pump(tester, h);
+      await tester.tap(_k('git-open'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('git-src/a.go'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OPEN IN GIT'));
+      await tester.pumpAndSettle();
+      expect(asked, ['blur svc null', 'blur svc src/a.go']);
+      await _end(tester);
+    });
+
+    testWidgets('is nowhere where there is no sidebar to show it in', (
+      tester,
+    ) async {
+      final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
+      await _pump(tester, h);
+      expect(_k('git-open'), findsNothing);
+      await tester.tap(_k('git-src/a.go'));
+      await tester.pumpAndSettle();
+      expect(find.text('OPEN IN GIT'), findsNothing);
       await _end(tester);
     });
   });

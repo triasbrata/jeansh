@@ -84,6 +84,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.onClose,
     this.onReconnect,
     this.onOpenTerminal,
+    this.onOpenGit,
     this.focus,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
@@ -107,6 +108,11 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
   final VoidCallback? onOpenTerminal;
+
+  /// Shows a project of this host in Git mode, with a file's diff if one is
+  /// named. Null leaves "Open in Git" out.
+  final void Function(String workspaceId, String projectId, String? file)?
+  onOpenGit;
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
@@ -615,6 +621,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           : (sub) => unawaited(_stopSubAgent(chat, sel.tab.name, sub)),
       recent: _recentOf(ws.id, sel.tab.id),
       git: git,
+      onOpenInGit: widget.onOpenGit == null
+          ? null
+          : (file) {
+              if (fullPage) Navigator.of(context).pop();
+              widget.onOpenGit!(ws.id, sel.project.id, file);
+            },
       // Folded, a tapped path goes to the Files page instead.
       request: !fullPage && _panelFolded ? null : _peekRequest,
       fullPage: fullPage,

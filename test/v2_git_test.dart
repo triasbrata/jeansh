@@ -226,6 +226,7 @@ class _Rig {
   final terminals = <(String host, String folder, int? tab)>[];
   bool reachable = true;
   int connects = 0;
+  final shell = V2ShellController();
 
   /// Keeps a connection from being made until it is completed.
   Completer<void>? holdConnect;
@@ -257,6 +258,7 @@ class _Rig {
         onOpenHost: (_) async {},
         onDeleteProfile: (_) async {},
         home: home,
+        controller: shell,
         onOpenFile: (_, _, {line, highlight}) {},
         onOpenDiff: (_, diff) => opened.add(diff),
         onOpenGitTerminal: (host, folder, tab) async {
@@ -456,6 +458,39 @@ void main() {
     expect(_row('limiter.go'), findsNothing);
     await _tap(tester, _in('Changes (1)'));
     expect(_row('limiter.go'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('an agent’s Open in Git shows the mode on its project, with the '
+      'file’s diff', (tester) async {
+    final rig = await _open(tester, before: _changes);
+    // From another mode, as the agent's window leaves the tabs window.
+    await _tap(tester, _named('Home').first);
+    expect(find.byKey(GitModeBody.bodyKey).hitTestable(), findsNothing);
+
+    Future<bool> ask(String project, String? file) async {
+      bool? shown;
+      unawaited(
+        rig.shell
+            .openGit('mine', 'shop', project, file)
+            .then((v) => shown = v),
+      );
+      await _settle(tester);
+      return shown!;
+    }
+
+    expect(await ask('api', 'limiter.go'), isTrue);
+    expect(find.byKey(GitModeBody.bodyKey).hitTestable(), findsOneWidget);
+    expect(rig.opened.map((d) => d.title), ['limiter.go · diff']);
+    // One only staged shows what is staged.
+    expect(await ask('api', 'limiter_test.go'), isTrue);
+    expect(rig.opened.last.title, 'limiter_test.go · staged diff');
+    // Nothing left to show of it: the mode alone.
+    expect(await ask('api', 'gone.go'), isTrue);
+    expect(await ask('api', null), isTrue);
+    expect(rig.opened, hasLength(2));
+    // A project this host's workspace no longer has.
+    expect(await ask('other', 'limiter.go'), isFalse);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
