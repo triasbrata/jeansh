@@ -6406,6 +6406,16 @@ touch '${done.path}'
       await _xdo(['windowsize', '--sync', appWindow, '1280', '900']);
       tester.view.reset();
       await tester.pump(const Duration(milliseconds: 800));
+      // This host's agents sleep after 3 s idle (e2e.yml), and the line that
+      // says so, coming in at the end, moves the conversation up a row: in
+      // the middle of a drag it takes the rows from under the pointer.
+      await _until(
+        tester,
+        () => _textHas('Sleeping.').evaluate().isNotEmpty,
+        'the agent to sleep',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
 
       /// The box of [words] in the paragraph [found] picks of those holding
       /// them.
