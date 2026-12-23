@@ -71,6 +71,13 @@ func cmdTranscript(args []string) int {
 	for {
 		line, err := br.ReadBytes('\n')
 		line = bytes.TrimRight(line, "\r\n")
+		// A message with big pictures is printed without their bytes, which
+		// `picture` then hands out, rather than left out whole.
+		if len(line) > transcriptMaxLine {
+			if lean, ok := withoutImageData(line); ok {
+				line = lean
+			}
+		}
 		if len(line) > 0 && len(line) <= transcriptMaxLine {
 			var h struct {
 				Type        string `json:"type"`

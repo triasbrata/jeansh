@@ -1785,7 +1785,8 @@ func claudeVersion(claude string) string {
 
 // withoutImageData is the user line with the base64 of every image block taken
 // out of its source and "omitted" set, so a message with pictures can still be
-// echoed whole. False when the line has no image block or is not a message.
+// echoed whole. Each picture is kept and named by "ref" (see savePicture).
+// False when the line has no image block or is not a message.
 func withoutImageData(line []byte) ([]byte, bool) {
 	var m map[string]any
 	if json.Unmarshal(line, &m) != nil {
@@ -1800,7 +1801,12 @@ func withoutImageData(line []byte) ([]byte, bool) {
 			continue
 		}
 		if src, ok := blk["source"].(map[string]any); ok {
-			if _, has := src["data"]; has {
+			if data, has := src["data"]; has {
+				if text, _ := data.(string); text != "" {
+					if ref, ok := savePicture(text); ok {
+						src["ref"] = ref
+					}
+				}
 				src["data"] = ""
 				src["omitted"] = true
 				found = true
