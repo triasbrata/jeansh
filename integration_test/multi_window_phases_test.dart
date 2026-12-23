@@ -869,6 +869,18 @@ Future<void> _last(WidgetTester tester) async {
     return wasPlatform?.call(error, stack) ?? false;
   };
   var ids = await _windowsAre(tester, 1);
+  // One window drawn: a view still being torn down or built beside it is not
+  // A, and says so in the trace if it never goes.
+  await _until(
+    tester,
+    () {
+      final views = _views();
+      if (views.length != 1) _trace('last: views now $views, windows $ids');
+      return views.length == 1;
+    },
+    'one view for the one window',
+    timeout: const Duration(seconds: 15),
+  );
   var a = _views().single;
   // A live shell in A, so closing it is asked.
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
