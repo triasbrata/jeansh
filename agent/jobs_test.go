@@ -326,6 +326,9 @@ func TestWakeupOfAKilledClaudeIsSent(t *testing.T) {
 	a.mustWait("scheduled", resultText("wakeup in 5"))
 	killPid(r.claudePid("w", "t"))
 	a.mustWait("claude gone", relayIs("exited"))
+	if m := r.meta(); !m.Exited {
+		t.Errorf("claude said gone before meta says so")
+	}
 	r.start("w", "t", "--resume", sid)
 	b := r.attach("B")
 	b.mustWait("sent", resultText("echo: wake"))

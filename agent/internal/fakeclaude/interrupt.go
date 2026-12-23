@@ -16,6 +16,9 @@ import (
 //	HANG deaf     the same, but a Stop is neither answered nor obeyed
 //	HANG refuse   the same, but a Stop is answered with an error
 //	HANG finishes the same, but the turn ends well as the Stop arrives
+//
+// A message with a uuid sent while a HANG waits is queued, as the real CLI
+// does: `command_lifecycle` says `queued`, then `started` once the turn ends.
 
 type waitingTurn struct {
 	askID string
@@ -27,7 +30,37 @@ var (
 	waiting    []*waitingTurn
 	stopDeaf   bool
 	stopRefuse bool
+	queuedMsgs []func()
 )
+
+func lifecycle(uuid, state string) {
+	emit(map[string]any{"type": "command_lifecycle", "command_uuid": uuid, "state": state, "session_id": sid})
+}
+
+// queueBehind holds run while a turn hangs; false when nothing does.
+func queueBehind(uuid string, run func()) bool {
+	stopMu.Lock()
+	defer stopMu.Unlock()
+	if uuid == "" || len(waiting) == 0 {
+		return false
+	}
+	lifecycle(uuid, "queued")
+	queuedMsgs = append(queuedMsgs, func() {
+		lifecycle(uuid, "started")
+		run()
+	})
+	return true
+}
+
+func startQueued() {
+	stopMu.Lock()
+	next := queuedMsgs
+	queuedMsgs = nil
+	stopMu.Unlock()
+	for _, run := range next {
+		run()
+	}
+}
 
 // interruptible registers a turn that a Stop ends, with the ask it waits on.
 func interruptible(askID string) *waitingTurn {
@@ -102,6 +135,7 @@ func hang(text string) {
 	// What follows HANG names the command, so a test can tell one from the next.
 	useCall(id, "Bash", map[string]any{"command": "sleep 600" + strings.TrimPrefix(text, "HANG")}, nil)
 	<-t.abort
+	defer startQueued()
 	if strings.Contains(text, "finishes") {
 		emit(map[string]any{"type": "result", "subtype": "success", "session_id": sid, "result": "done anyway"})
 		return

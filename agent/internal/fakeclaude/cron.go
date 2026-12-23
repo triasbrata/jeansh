@@ -19,6 +19,7 @@ import (
 //	CRON1 secs name   CronCreate, one-shot, next run in secs seconds
 //	WAKE secs         ScheduleWakeup in secs seconds
 //	CRONDEL id        CronDelete
+//	Delete the schedule id …   the same, as the app asks for it
 //	CRONLIST          CronList
 //
 // Jobs are session-only, as in Claude: they go with this process. A job fires
@@ -62,6 +63,10 @@ func cronCall(name string, input map[string]any) string {
 func handleCron(f []string, result func(string)) bool {
 	if len(f) < 1 {
 		return false
+	}
+	// The app's own words for cancelling one.
+	if len(f) >= 4 && f[0] == "Delete" && f[1] == "the" && f[2] == "schedule" {
+		f = []string{"CRONDEL", f[3]}
 	}
 	switch f[0] {
 	case "CRON", "CRON1":

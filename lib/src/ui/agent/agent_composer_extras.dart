@@ -85,6 +85,7 @@ class AttachStrip extends StatelessWidget {
     required this.items,
     this.changes,
     this.alignment = Alignment.centerLeft,
+    this.widthFactor,
     this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 0),
   });
 
@@ -93,6 +94,9 @@ class AttachStrip extends StatelessWidget {
   final List<AttachItem> Function() items;
   final Listenable? changes;
   final Alignment alignment;
+
+  /// 1 to be only as wide as the chips, as inside a bubble.
+  final double? widthFactor;
   final EdgeInsets padding;
 
   @override
@@ -108,6 +112,7 @@ class AttachStrip extends StatelessWidget {
         // Wrap alone is as narrow as its chips and is centred by its column.
         child: Align(
           alignment: alignment,
+          widthFactor: widthFactor,
           child: Wrap(
             alignment: alignment == Alignment.centerRight
                 ? WrapAlignment.end
