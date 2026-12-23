@@ -60,6 +60,7 @@ import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
 import 'package:sshbox/src/session/local_transport.dart' show localHost;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
@@ -7551,6 +7552,44 @@ touch '${done.path}'
       await adeRestart(tester);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
+
+      // A narrow window is the phone's layout: no toolbar, ⋮ for the tree and
+      // the path for its root, each a sheet.
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      final more = find.byTooltip('Tree actions');
+      await adeWait(tester, more, 'the phone Files');
+      expect(find.byTooltip('Collapse all'), findsNothing);
+      Finder option(String label) =>
+          find.widgetWithText(TuiSheetOption, label);
+      await tester.tap(more);
+      await adeWait(tester, option('Show dotfiles'), 'the tree sheet');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.descendant(of: option('Show dotfiles'), matching: find.text('✓')),
+        findsOneWidget,
+      );
+      await tester.tap(option('Show dotfiles'));
+      await _until(
+        tester,
+        () => row('.hidden-e2e').evaluate().isEmpty,
+        'the dotfile hidden again',
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(path);
+      await adeWait(
+        tester,
+        option('Follow in terminal'),
+        'the root sheet, its Follow',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(option('Search file contents…'));
+      await adeWait(
+        tester,
+        inBody(find.textContaining('Search runs across')),
+        'the content search',
+      );
     },
   );
 
