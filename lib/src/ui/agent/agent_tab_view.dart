@@ -2251,6 +2251,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                       ],
                       Flexible(
                         child: InfoChip(
+                          split: true,
                           listenable: chat,
                           onPickModel: (alias) => chat.setModel(alias),
                           onPickEffort: (level) {
@@ -2273,7 +2274,6 @@ class _AgentTabViewState extends State<AgentTabView> {
                               tokensOut: chat.tokensOut,
                               costUsd: chat.costUsd,
                               limits: chat.quota?.windows ?? const [],
-                              title: t.tab.name,
                               canPickModel: chat.canChange,
                               canPickEffort: chat.canChange,
                             );
