@@ -26,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
+        AppBar,
         DropdownButton,
         IconButton,
         Icons,
@@ -43,6 +44,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
+import 'package:sshbox/src/ui/agent/composer_row.dart' show ComposerRow;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart'
     show ChatNotice, ChatSaid, ClaudeChat;
@@ -4659,8 +4661,14 @@ touch '${done.path}'
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
     for (final key in prefs.getKeys().toList()) {
-      if (key.startsWith('sshbox.agent.scroll.')) await prefs.remove(key);
+      // And the panel's: one a test left expanded narrows the conversation
+      // for every test after it.
+      if (key.startsWith('sshbox.agent.scroll.') ||
+          key.startsWith('sshbox.agent.panel.')) {
+        await prefs.remove(key);
+      }
     }
+    agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
@@ -4834,12 +4842,7 @@ touch '${done.path}'
     );
     final send = _label('Send').last;
     final row = find
-        .ancestor(
-          of: send,
-          matching: find.byWidgetPredicate(
-            (w) => w is Row && w.children.any((c) => c is Expanded),
-          ),
-        )
+        .ancestor(of: send, matching: find.byType(ComposerRow))
         .first;
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
@@ -8124,8 +8127,11 @@ touch '${done.path}'
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
-      expect(find.textContaining('flowchart TD'), findsNothing,
-          reason: 'drawn, not shown as text');
+      expect(
+        find.textContaining('flowchart TD'),
+        findsNothing,
+        reason: 'drawn, not shown as text',
+      );
       await tester.tap(find.byKey(const ValueKey('mermaid-expand')));
       await adeWait(
         tester,
@@ -8154,6 +8160,10 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
+      // With the panel expanded the conversation is narrow: walking back to a
+      // place in it takes many steps.
+      await tester.tap(find.byKey(const ValueKey('panel-expand')));
+      await tester.pump(const Duration(milliseconds: 600));
       await adeSend(tester, 'LONG 400');
       try {
         await adeWait(
@@ -8308,6 +8318,50 @@ touch '${done.path}'
     },
   );
 
+  _test(
+    'agent mode: in a narrow window the side panel folds to its rail and '
+    'opens as a page',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      tester.view.physicalSize = const Size(650, 720);
+      final rail = find.byKey(const ValueKey('agent-panel-rail'));
+      await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
+      await tester.pump(const Duration(milliseconds: 600));
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      final field = tester.getRect(box);
+      debugPrint('shell at 650 px: field $field');
+      expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
+      expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('rail-file')));
+      final page = find.widgetWithText(AppBar, 'Files');
+      await _until(tester, () => page.evaluate().isNotEmpty, 'the Files page');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pageBack();
+      await _until(tester, () => page.evaluate().isEmpty, 'the window again');
+      // The top bar's actions, on it or in its menu.
+      final more = find.byKey(const ValueKey('agent-header-more'));
+      debugPrint('shell at 650 px: menu ${more.evaluate().isNotEmpty}');
+      if (more.evaluate().isNotEmpty) {
+        await tester.tap(more);
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('Wake sleeping agents…'), findsOneWidget);
+        expect(find.text('SSH terminal'), findsOneWidget);
+        await _escape(tester);
+      } else {
+        for (final key in ['agent-wake-hooks', 'agent-ssh-terminal']) {
+          expect(
+            find.byKey(ValueKey(key)).hitTestable(),
+            findsOneWidget,
+            reason: key,
+          );
+        }
+      }
+    },
+  );
+
   // Typing with nothing focused goes into the composer, the first character
   // included; a shortcut and a focused terminal are left alone.
   _test(
@@ -8381,6 +8435,56 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump(const Duration(milliseconds: 200));
       expect(text(), 'draft', reason: 'the draft comes back as it was');
+    },
+  );
+
+  // A draft of several lines is walked with the real arrow keys: history
+  // starts only above its first line, a wrapped one counting line by line,
+  // and the draft comes back.
+  _test(
+    'agent mode: ↑ in a draft of several lines moves the caret, and history '
+    'keeps the draft',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'ECHO one');
+      await adeAnswer(tester, 'echo: ECHO one');
+      final input = find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is TuiInput && w.hint.startsWith('Message'),
+        ),
+        matching: find.byType(EditableText),
+      );
+      TextEditingController box() =>
+          tester.widget<EditableText>(input).controller;
+      await tester.tap(input);
+      await tester.pump(const Duration(milliseconds: 300));
+      // The wrapped line first: what is above the caret there has no newline.
+      final draft = '${'wrapped words ' * 30}\nmiddle\nlast';
+      tester.testTextInput.enterText(draft);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      Future<void> press(String key) async {
+        await _xdo(['key', key]);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      var moved = 0;
+      while (true) {
+        final before = box().selection.extentOffset;
+        await press('Up');
+        if (box().text != draft) break;
+        expect(
+          box().selection.extentOffset,
+          lessThan(before),
+          reason: '↑ moves the caret up',
+        );
+        expect(++moved, lessThan(20));
+      }
+      expect(moved, greaterThan(2), reason: 'through the wrapped rows too');
+      expect(box().text, 'ECHO one');
+      await press('Down');
+      expect(box().text, draft, reason: 'the draft comes back as it was');
     },
   );
 
@@ -8871,9 +8975,8 @@ touch '${done.path}'
       await _paste(tester);
       await _until(
         tester,
-        () => RegExp(
-          r'/tmp/\S*pasted-\d{8}-\d{6}',
-        ).hasMatch(_text(view).join()),
+        () =>
+            RegExp(r'/tmp/\S*pasted-\d{8}-\d{6}').hasMatch(_text(view).join()),
         'the pasted picture\'s path at the prompt',
         timeout: const Duration(seconds: 40),
       );
@@ -8954,10 +9057,7 @@ touch '${done.path}'
         ];
       }
 
-      Future<void> until(
-        List<int> want,
-        String what,
-      ) async {
+      Future<void> until(List<int> want, String what) async {
         var got = await panes();
         for (var i = 0; i < 40 && got.join() != want.join(); i++) {
           await tester.pump(const Duration(milliseconds: 500));
@@ -9002,10 +9102,7 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 500));
         await tester.tap(find.byTooltip('Close pane').last);
         await tester.pumpAndSettle();
-        await until(
-          left == 2 ? [2, 1, 2] : [1, 1, 1],
-          'a pane\'s × closes it',
-        );
+        await until(left == 2 ? [2, 1, 2] : [1, 1, 1], 'a pane\'s × closes it');
       }
     },
   );
@@ -14199,9 +14296,8 @@ touch '${done.path}'
         expect(fill.width, closeTo(track.width * fraction, 1), reason: '$n');
         expect(fill.height, 4, reason: '$n');
       }
-      Future<void> pointer(Offset at) => _realPointer(
-        () => _osMouse(tester, ['move ${at.dx} ${at.dy}']),
-      );
+      Future<void> pointer(Offset at) =>
+          _realPointer(() => _osMouse(tester, ['move ${at.dx} ${at.dy}']));
       await pointer(tester.getCenter(bars.at(1)));
       await _until(
         tester,

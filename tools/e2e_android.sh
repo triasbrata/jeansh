@@ -4525,9 +4525,17 @@ ob_step6() {
 # app sees as the session ending. Only sshd's own processes of the test user;
 # the stand-in's tmux server is not among them.
 ob_drop_ssh() {
+  # OpenSSH 9.8 names a connection's processes sshd-session:, not sshd:.
+  local conn="sshd(-session)?: $SSH_USER" i left
   sudo systemctl stop ssh
-  sudo pkill -f "sshd: $SSH_USER" || true
-  echo "sshd stopped; connections of $SSH_USER left: $(pgrep -fc "sshd: $SSH_USER" || true)"
+  sudo pkill -f "$conn" || true
+  for i in $(seq 10); do
+    left=$(pgrep -fc "$conn" || true)
+    [ "$left" = 0 ] && break
+    sleep 1
+  done
+  echo "sshd stopped; connections of $SSH_USER left: $left"
+  [ "$left" = 0 ] || ob_fail "the drop left $left processes of $SSH_USER's connections"
 }
 # The host back, answering.
 ob_restore_ssh() {

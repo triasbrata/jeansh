@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
+import 'agent_jobs.dart';
 import 'agent_peers.dart';
 import 'agent_program.dart';
 import 'agent_schedules.dart';
@@ -127,6 +128,17 @@ class AgentCommands {
       '$program list${ws == null ? '' : ' --ws ${agentQuote(ws)}'}';
   static String stop(String ws, String tab) =>
       '$program stop --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
+  static String _job(String op, String ws, String tab) =>
+      '$program jobs $op --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
+  static String jobsList(String ws, String tab) => _job('list', ws, tab);
+
+  static String jobStop(String ws, String tab, String id) =>
+      '${_job('stop', ws, tab)} --id ${agentQuote(id)}';
+
+  static String jobTail(String ws, String tab, String id, {int lines = 20}) =>
+      '${_job('tail', ws, tab)} --id ${agentQuote(id)} --lines $lines';
 
   /// A new agent when [resume] is null, else the saved session brought back.
   static String start({
@@ -466,6 +478,23 @@ class AgentCli {
               asking: a['asking'] is int ? a['asking'] as int : 0,
             ),
     ];
+  }
+
+  /// The agent's background jobs. Answered whether its claude runs or not.
+  Future<List<AgentJob>> jobs(String ws, String tab) async => AgentJob.parse(
+    _json(await _run(AgentCommands.jobsList(ws, tab)))['jobs'],
+  );
+
+  /// Stops one job. False when it had ended already.
+  Future<bool> stopJob(String ws, String tab, String id) async =>
+      _json(await _run(AgentCommands.jobStop(ws, tab, id)))['stopped'] == true;
+
+  /// The end of a running job's output.
+  Future<String> jobTail(String ws, String tab, String id) async {
+    final out = await _run(AgentCommands.jobTail(ws, tab, id));
+    // The output is the command's own text; only the helper's refusal is not.
+    if (out.startsWith('{"error":"jobs ')) _json(out);
+    return out;
   }
 
   /// Starts the agent (a no-op when it runs) and gives its session id.
