@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,36 @@ func TestPeersCommandReadsAnAgentsTranscriptByIdsAlone(t *testing.T) {
 	}
 	if out, code := r.run(nil, "peers", "--ws", "w", "--tab", "nope"); code != 1 {
 		t.Errorf("no such agent: %d %s", code, out)
+	}
+}
+
+func TestAPeerThatIsOneAgentOfThisHostSaysWhereItIs(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_IDLE=0")
+	session := r.start("w", "me", "--name", "me")
+	r.start("w", "a", "--name", "Alice")
+	// Two called bob, one of them stopped; two called carol, both running.
+	r.start("w", "b1", "--name", "bob")
+	r.start("x", "b2", "--name", "bob")
+	r.start("w", "c1", "--name", "carol")
+	r.start("w", "c2", "--name", "carol")
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "b1"); code != 0 {
+		t.Fatalf("stop: %d %s", code, out)
+	}
+	writeTranscript(t, filepath.Join(r.home, ".claude", "projects", "-p", session+".jsonl"),
+		inMsg("alice", "a", 1, "u1"), inMsg("bob", "b", 2, "u2"), inMsg("carol", "c", 3, "u3"),
+		inMsg("dave", "d", 4, "u4"), inMsg("me", "myself", 5, "u5"))
+	out, code := r.run(nil, "peers", "--ws", "w", "--tab", "me")
+	var res struct{ Peers []peerView }
+	if err := json.Unmarshal([]byte(out), &res); err != nil || code != 0 {
+		t.Fatalf("peers: %d %s", code, out)
+	}
+	where := map[string]string{}
+	for _, p := range res.Peers {
+		where[p.Name] = p.Ws + "/" + p.Tab
+	}
+	want := map[string]string{"alice": "w/a", "bob": "x/b2", "carol": "/", "dave": "/", "me": "/"}
+	if !maps.Equal(where, want) {
+		t.Errorf("where the peers are: %v, want %v", where, want)
 	}
 }
 

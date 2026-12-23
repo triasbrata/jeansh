@@ -1360,7 +1360,14 @@ class _TabsShellState extends State<TabsShell> {
     // screens have neither, their header's count being the way to the tabs.
     final phone = !isDesktop && ShellScope.phone(context);
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final bar = phone && showing >= 0 && !typing;
+    // A shell or chat whose connection is gone keeps the bar over the
+    // keyboard: Reconnect is on it, and there is nothing to type into.
+    final lost =
+        activeIndex > 0 &&
+        activeIndex <= tabs.length &&
+        (activeKind == TabKind.terminal || activeKind == TabKind.chat) &&
+        tabs[activeIndex - 1].session.ended;
+    final bar = phone && showing >= 0 && (!typing || lost);
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,

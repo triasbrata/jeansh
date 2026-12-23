@@ -86,7 +86,10 @@ class _Wire {
   );
 }
 
-Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
+Future<(AgentChat, _Wire)> _chat({
+  AgentPictures? pictures,
+  Future<List<String>> Function(String ws, String tab)? prompts,
+}) async {
   final wire = _Wire();
   final chat = AgentChat(
     open: (_) async => wire.channel,
@@ -95,6 +98,7 @@ Future<(AgentChat, _Wire)> _chat({AgentPictures? pictures}) async {
     device: 'mac',
     reconnectDelay: const Duration(days: 1),
     pictures: pictures,
+    prompts: prompts,
   );
   await chat.connect();
   wire.relay('attached');
@@ -258,6 +262,87 @@ void main() {
       expect(find.text('Working…'), findsNothing);
       expect(find.text('kept for later'), findsOneWidget);
       expect(_sendButton, findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a message sent mid-turn waits above the box as Queued, and '
+        'turns into the next turn when Claude takes it up', (tester) async {
+      final (chat, wire) = await _working(tester);
+      Map<String, dynamic> echo(String text) {
+        chat.send(text);
+        final line = wire.written.last;
+        wire.logged('user', {'by': 'mac', 'message': line});
+        return line;
+      }
+
+      void life(String state, Object id) => wire.ev({
+        'type': 'command_lifecycle',
+        'state': state,
+        'command_uuid': id,
+        'uuid': 'the-events-own',
+      });
+      final waiting = find.byKey(const ValueKey('queued-messages'));
+      final id = echo('and this too')['uuid'] as String;
+      expect(
+        id,
+        matches(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+          r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      );
+      life('queued', id);
+      await _settle(tester);
+      final words = find.textContaining('and this too', findRichText: true);
+      expect(find.descendant(of: waiting, matching: words), findsWidgets);
+      expect(
+        chat.entries.whereType<ChatSaid>().map((e) => e.text),
+        isNot(contains('and this too')),
+      );
+      expect(find.textContaining('Queued:'), findsOneWidget);
+
+      wire.relay('interrupted', {'by': 'mac'});
+      life('cancelled', 'the-stopped-turns');
+      life('started', id);
+      await _settle(tester);
+      expect(waiting, findsNothing);
+      expect(find.textContaining('Queued:'), findsNothing);
+      final last = chat.entries.last as ChatSaid;
+      expect(last.text, 'and this too');
+      expect(chat.idOf(last), 'u:$id');
+      expect(
+        tester.getTopLeft(words.last).dy,
+        greaterThan(tester.getTopLeft(find.text('Interrupted')).dy),
+      );
+
+      // One Claude never got to: it is said so, in the conversation.
+      wire.ev({'type': 'system', 'subtype': 'init'});
+      life('queued', echo('lost words')['uuid'] as String);
+      wire.relay('exited', {'code': 1});
+      await _settle(tester);
+      expect(waiting, findsNothing);
+      final lost = chat.entries.whereType<ChatSaid>().last;
+      expect(lost.text, 'lost words');
+      expect(lost.delivery, Delivery.failed);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a message that starts a turn is never shown as Queued', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      chat.send('first words');
+      final line = wire.written.last;
+      wire.logged('user', {'by': 'mac', 'message': line});
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': line['uuid'],
+      });
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('queued-messages')), findsNothing);
+      expect((chat.entries.last as ChatSaid).text, 'first words');
       await _close(tester, chat);
     });
 
@@ -885,20 +970,28 @@ void main() {
       'permissionMode': 'default',
     });
     await tester.pump(const Duration(milliseconds: 100));
-    Future<void> pick(String row, String id) async {
-      await tester.tap(find.byKey(const ValueKey('info-chip')));
+    Future<void> tap(String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byKey(ValueKey('detail-$row')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    // The model from its chip, the effort from the card's row.
+    Future<void> pick(String id, {bool effort = false}) async {
+      if (effort) {
+        await tap('info-chip');
+        await tap('detail-Effort');
+      } else {
+        await tap('model-chip');
+      }
+      await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
       await tester.tap(find.byKey(ValueKey('choice-$id')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    await pick('Model', 'haiku');
-    await pick('Effort', 'high');
+    await pick('haiku');
+    await pick('high', effort: true);
     expect(wire.written.map((l) => (l['request'] as Map)['subtype']), [
       'set_model',
       'apply_flag_settings',
@@ -906,6 +999,15 @@ void main() {
     wire.relay('settings_changed', {'model': 'haiku', 'effort': 'high'});
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('high'), findsOneWidget);
+    // Default takes the pick back.
+    await pick('default', effort: true);
+    expect((wire.written.last['request'] as Map)['settings'], {
+      'effortLevel': null,
+    });
+    wire.relay('settings_changed', {'effort': ''});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('high'), findsNothing);
+    expect(chat.effort, isNull);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });
@@ -2170,11 +2272,11 @@ void main() {
 
     testWidgets('an agent that has said no mode has its model under the field '
         'all the same', (tester) async {
-      final chat = await open(tester, 650, mode: false);
+      final chat = await open(tester, 600, mode: false);
       expect(key('mode-chip'), findsNothing);
       final field = tester.getRect(find.byType(TuiInput));
-      expect(field.right, 634);
-      expect(tester.getRect(key('info-chip')).top, greaterThan(field.bottom));
+      expect(field.right, 584);
+      expect(tester.getRect(key('model-chip')).top, greaterThan(field.bottom));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -2536,10 +2638,53 @@ void main() {
       expect(text(tester), 'first prompt');
       await pick('history-draft');
       expect(text(tester), 'half written');
-      // Back on the draft, the list has no row for it.
-      await tester.tap(find.byKey(const ValueKey('history-button')));
+      // Typed text is offered back before anything is recalled from it too,
+      // and a tap outside the card changes nothing.
+      Future<void> open() async {
+        await tester.tap(find.byKey(const ValueKey('history-button')));
+        await tester.pumpAndSettle();
+      }
+
+      await type(tester, 'typed again');
+      await open();
+      expect(find.text('Your draft: typed again'), findsOneWidget);
+      final card = tester.getRect(find.byKey(const ValueKey('history-list')));
+      final field = tester.getRect(find.byType(EditableText).first);
+      expect(card.left, greaterThanOrEqualTo(0));
+      expect(card.right, lessThanOrEqualTo(420));
+      expect(card.bottom, lessThan(field.top), reason: 'over the composer');
+      await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('history-list')), findsNothing);
+      expect(text(tester), 'typed again');
+      // An empty box has no draft row.
+      await type(tester, '');
+      await open();
       expect(find.byKey(const ValueKey('history-draft')), findsNothing);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      // Left of the shield, where there is one.
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'permissionMode': 'acceptEdits',
+      });
+      await tester.pump(const Duration(milliseconds: 200));
+      final history = tester.getRect(
+        find.byKey(const ValueKey('history-button')),
+      );
+      final shield = tester.getRect(find.byKey(const ValueKey('mode-chip')));
+      expect(history.right, lessThanOrEqualTo(shield.left));
+      expect(find.byKey(const ValueKey('info-chip')), findsOneWidget);
+      expect(find.byKey(const ValueKey('model-chip')), findsNothing);
+      // The model is picked from the card instead.
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('detail-Model')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('choice-haiku')));
+      await tester.pumpAndSettle();
+      expect((wire.written.last['request'] as Map)['model'], 'haiku');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -2660,6 +2805,59 @@ void main() {
         'first prompt, edited',
       );
       expect(text(tester), '');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('↑ goes on into the agent\'s earlier sessions, what both hold '
+        'once, and Esc brings the draft back', (tester) async {
+      _big(tester);
+      final asked = <String>[];
+      final (chat, wire) = await _chat(
+        prompts: (ws, tab) async {
+          asked.add('$ws/$tab');
+          return ['long ago', 'first prompt', 'second prompt'];
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'first prompt');
+      said(wire, 'second prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(asked, ['w/p-main']);
+      await tester.tap(find.byType(EditableText).first);
+      await tester.enterText(find.byType(EditableText).first, 'my draft');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'my draft',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pump();
+      for (final want in ['second prompt', 'first prompt', 'long ago']) {
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        expect(text(tester), want);
+      }
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'long ago', reason: 'the oldest is the end');
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(text(tester), 'my draft');
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a helper that cannot say earlier prompts leaves this '
+        'session\'s', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat(
+        prompts: (_, _) async => throw StateError('older helper'),
+      );
+      await tester.pumpWidget(_view(chat));
+      said(wire, 'only prompt');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(text(tester), 'only prompt');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -3169,8 +3367,8 @@ void main() {
       }),
     );
 
-    testWidgets('a sent message shows its attachments the same way: three '
-        'and +2, each opening its preview', (tester) async {
+    testWidgets('a sent message shows its pictures as tiles in its bubble, '
+        'above the words, and its files above the bubble', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       final browser = _Browser()
@@ -3200,26 +3398,108 @@ void main() {
         },
       });
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      final tile = find.byKey(const ValueKey('attach-image1'));
+      final bubble = find.byType(TuiChatBubble);
+      expect(find.descendant(of: bubble, matching: tile), findsOneWidget);
       expect(find.byKey(const ValueKey('attach-image3')), findsOneWidget);
       expect(find.byKey(const ValueKey('attach-image4')), findsNothing);
-      expect(find.text('+2 more'), findsOneWidget);
+      expect(find.text('+1 more'), findsOneWidget);
+      final words = find.descendant(
+        of: bubble,
+        matching: find.textContaining('see', findRichText: true),
+      );
+      expect(
+        tester.getTopLeft(words.last).dy,
+        greaterThan(tester.getBottomLeft(tile).dy),
+      );
+      final file = find.byKey(const ValueKey('attach-aa-notes.txt'));
+      expect(find.descendant(of: bubble, matching: file), findsNothing);
       expect(
         find.byTooltip('Remove image1'),
         findsNothing,
         reason: 'a sent message cannot be taken back',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-image2')));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 300));
 
-      // The file is in the list; its row opens the text read from the host.
-      await tester.tap(find.byKey(const ValueKey('attach-more')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byKey(const ValueKey('attach-row-image4')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('attach-row-aa-notes.txt')));
+      // Two frames: a route starts to leave on the first.
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      bool enabled(String tooltip) =>
+          tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byTooltip(tooltip),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .onPressed !=
+          null;
+      await tester.tap(find.byKey(const ValueKey('attach-image2')));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      expect(find.byType(PictureView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      expect(enabled('Previous picture'), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await settle();
+      }
+      expect(find.text('image4 · 4 of 4'), findsOneWidget);
+      expect(enabled('Next picture'), isFalse);
+      await tester.tap(find.byTooltip('Previous picture'));
+      await settle();
+      expect(find.text('image3 · 3 of 4'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await settle();
+      await tester.tap(find.byTooltip('Close'));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+
+      // A phone: the whole screen, turned by swiping, with no arrows.
+      tester.view.physicalSize =
+          const Size(420, 900) * tester.view.devicePixelRatio;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await settle();
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      expect(find.byTooltip('Next picture'), findsNothing);
+      final picture = find.byKey(const ValueKey('gallery-picture'));
+      expect(tester.getSize(picture).width, 420);
+      Future<void> swipe(Offset by) async {
+        await tester.drag(picture, by);
+        await settle();
+      }
+
+      await swipe(const Offset(-200, 0));
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      await swipe(const Offset(0, -200));
+      await swipe(const Offset(-30, 0));
+      expect(find.text('image2 · 2 of 4'), findsOneWidget);
+      await swipe(const Offset(200, 0));
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      await swipe(const Offset(200, 0));
+      expect(find.text('image1 · 1 of 4'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await settle();
+      expect(find.text('image1 · 1 of 4'), findsNothing);
+
+      _big(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The file is its own chip; it opens the text read from the host.
+      await tester.tap(file);
       await realIo(tester);
       expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
       expect(

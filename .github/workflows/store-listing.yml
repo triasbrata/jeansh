@@ -1,0 +1,36 @@
+name: Store listing
+
+# Sends store/STORE_LISTING.md (en-US) and store/STORE_LISTING.id.md (id)
+# to Google Play: app name, short and full description. Run by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate with Play and discard, change nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    # The Play key lives in the release environment, as for tool/release.sh.
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet google-auth requests
+      - name: Send the listing
+        env:
+          PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          [ -n "$PLAY_KEY" ] || { echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not set"; exit 1; }
+          umask 077
+          printenv PLAY_KEY > "$RUNNER_TEMP/play.json"
+          PLAY_SERVICE_ACCOUNT_JSON="$RUNNER_TEMP/play.json" python3 tool/store_listing.py $DRY_RUN

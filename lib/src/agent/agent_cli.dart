@@ -66,6 +66,7 @@ class AgentInfo {
     this.asking = 0,
     this.needsReload = false,
     this.jobs = 0,
+    this.nextRun = 0,
   });
   final String ws;
   final String tab;
@@ -101,6 +102,10 @@ class AgentInfo {
   /// Commands running under the host's supervisor, which stopping the agent
   /// stops.
   final int jobs;
+
+  /// When its soonest scheduled job runs next, unix milliseconds; 0 when
+  /// there is none or the helper does not say.
+  final int nextRun;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -166,6 +171,9 @@ class AgentCommands {
   /// The conversation of a Claude session, as the lines of its transcript.
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
+
+  static String prompts(String ws, String tab) =>
+      '$program prompts --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
 
   /// A picture a message carried, too big to be echoed, by its `ref`.
   static String picture(String ref) =>
@@ -407,6 +415,13 @@ class AgentCli {
     return const LineSplitter().convert(out);
   }
 
+  /// What was typed to the agent in its sessions before the current one,
+  /// oldest first; throws for a helper without the command.
+  Future<List<String>> prompts(String ws, String tab) async {
+    final list = _json(await _run(AgentCommands.prompts(ws, tab)))['prompts'];
+    return list is List ? [...list.whereType<String>()] : const [];
+  }
+
   /// The bytes of the picture the host keeps as [ref]. A helper that has no
   /// such command says nothing: [AgentCliException.helperTooOld].
   Future<Uint8List> picture(String ref) async {
@@ -493,6 +508,7 @@ class AgentCli {
               sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
               needsReload: a['needs_reload'] == true,
               jobs: a['jobs'] is int ? a['jobs'] as int : 0,
+              nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',

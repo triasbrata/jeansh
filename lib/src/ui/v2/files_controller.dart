@@ -127,7 +127,12 @@ class FilesModeController extends ChangeNotifier {
     required this._projectId,
     required this.workspaceName,
     this.defaultProjectId,
+    this.loose = false,
   });
+
+  /// No workspace: the one project is the folder the tree hangs from, and
+  /// the tree follows a terminal, see [follow].
+  final bool loose;
 
   final FilesHost host;
 
@@ -259,6 +264,46 @@ class FilesModeController extends ChangeNotifier {
     return '~${path.substring(home.length)}';
   }
 
+  /// The terminal's folder, as last asked for and as last opened.
+  String? _asked;
+  String? followed;
+
+  /// [followed] until the tree has scrolled to it.
+  String? unseen;
+
+  /// Opens the tree down to the terminal's [folder] and draws it selected.
+  /// Only when the folder is another one than before, so a tree since moved or
+  /// shut stays as it was left. A folder outside the tree takes the tree
+  /// there, ‹ going back.
+  Future<void> follow(String folder) {
+    _asked = folder;
+    return _reveal();
+  }
+
+  Future<void> _reveal() async {
+    final home = _home;
+    final asked = _asked;
+    if (home == null || asked == null || !hasTree) return;
+    final path = RemotePath.resolve(asked, home);
+    if (path == followed) return;
+    followed = unseen = path;
+    if (!RemotePath.isWithin(path, root!)) {
+      final own = _roots[_projectId]!;
+      await setRoot(RemotePath.isWithin(path, own) ? own : path);
+    }
+    final top = root!;
+    final down = [
+      for (var at = path; at != top && at != '/'; at = RemotePath.parent(at))
+        at,
+    ];
+    _expanded.addAll(down);
+    _changed();
+    await Future.wait([
+      for (final at in down)
+        if (!_listings.containsKey(at)) _list(at, project),
+    ]);
+  }
+
   /// Hangs the tree from [folder], remembering where it hung.
   Future<void> setRoot(String folder) async {
     final from = root;
@@ -330,6 +375,7 @@ class FilesModeController extends ChangeNotifier {
       _listings[root] = await browser.list(root);
       _drop(false);
       _changed();
+      unawaited(_reveal());
       await Future.wait([
         _readMarks(id, root),
         for (final folder in _expanded.toList())
