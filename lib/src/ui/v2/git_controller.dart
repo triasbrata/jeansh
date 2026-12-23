@@ -196,7 +196,7 @@ class GitModeController extends ChangeNotifier {
     final branch = await repo.branch();
     final branches = await _branches(repo);
     final sync = await repo.sync();
-    final log = await repo.log(limit: 30, ref: _viewed(branches)?.ref);
+    final log = await repo.log(ref: _viewed(branches)?.ref);
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
@@ -300,9 +300,13 @@ class GitModeController extends ChangeNotifier {
     return why;
   }
 
-  /// Lists [branch]'s history, without switching to it.
-  Future<void> view(GitBranch branch) async {
-    viewing = branch.current ? null : branch.ref;
+  /// Whether no branch stands for what is checked out: [branch] is its sha.
+  bool get detached => !branches.any((b) => b.current);
+
+  /// Lists [branch]'s history, without switching to it; null for the
+  /// checkout's own.
+  Future<void> view(GitBranch? branch) async {
+    viewing = branch == null || branch.current ? null : branch.ref;
     // Not the last branch's commits under this one's name.
     log = const [];
     await refresh();

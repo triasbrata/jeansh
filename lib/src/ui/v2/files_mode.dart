@@ -51,6 +51,7 @@ class FilesMode extends StatefulWidget {
     this.follow,
     this.onRefresh,
     this.phone = false,
+    this.onPanel,
   });
 
   final FilesModeController controller;
@@ -94,6 +95,9 @@ class FilesMode extends StatefulWidget {
   /// The phone's layout: the body of a whole screen, rows and buttons sized
   /// for a finger, and a sheet from the bottom for each menu and question.
   final bool phone;
+
+  /// Opens the terminal's own file drawer; null leaves the button out.
+  final VoidCallback? onPanel;
 
   @override
   State<FilesMode> createState() => _FilesModeState();
@@ -461,6 +465,12 @@ class _FilesModeState extends State<FilesMode> {
                 ),
               ),
               if (widget.phone) ...[
+                if (widget.onPanel case final panel?)
+                  _iconButton(
+                    Icons.view_sidebar_outlined,
+                    'Open file drawer',
+                    panel,
+                  ),
                 if (_files.reading)
                   const Padding(
                     padding: EdgeInsets.all(5),
