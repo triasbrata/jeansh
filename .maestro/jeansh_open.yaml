@@ -79,7 +79,9 @@ env:
     timeout: 20000
 - takeScreenshot: jeansh-opened
 
-- tapOn: "(?s)Close .*file.*"
+- runFlow: show_bar.yaml
+- tapOn: "(?s)Close .*jeansh-target.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
 
 # Put the switch back off, so a later flow sees the host as it was.

@@ -14,6 +14,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 
@@ -220,7 +221,10 @@ Future<void> _settle(WidgetTester tester) async {
 /// Back to Hosts, a tap on the host's card, and the connect it starts, to
 /// its end.
 Future<void> _tapCard(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Hosts').first);
+  // A phone's way back from a tab is the bar's +; on Hosts there is nothing
+  // to tap first.
+  final plus = find.bySemanticsLabel('New tab');
+  if (plus.evaluate().isNotEmpty) await tester.tap(plus);
   await tester.pump();
   await tester.tap(find.text('e2e@127.0.0.1:1'));
   await _settle(tester);
@@ -232,9 +236,24 @@ Future<List<Object?>> _savedTmux() async => [
     (tab as Map)['tmux'],
 ];
 
-/// The tab strip's own copy of a name, rather than the host card's.
+/// The tab strip's own copy of a name, on a desktop, which keeps its strip
+/// however narrow.
 Finder _onStrip(Finder finder) =>
     find.descendant(of: find.byType(TabStrip), matching: finder);
+
+/// How a phone's Hosts says [count] tabs are open: it has no strip, only the
+/// header's count, which counts Hosts too.
+Finder _tabsOpen(int count) => find.bySemanticsLabel('Tabs, $count open');
+
+/// A tab's own row in Open tabs, rather than the host card of the same name.
+Finder _row(String name) =>
+    find.descendant(of: find.byType(PhoneOpenTabs), matching: find.text(name));
+
+/// Open tabs, from Hosts' header or from the bar under a tab.
+Future<void> _openTabs(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel(RegExp(r'^(Open tabs|Tabs), \d')));
+  await _settle(tester);
+}
 
 Future<Object?> _savedTabs() async => jsonDecode(
   (await SharedPreferences.getInstance()).getString('sshbox.tabs.v1')!,
@@ -283,50 +302,35 @@ void main() {
     _quietPlatform(tester);
     // `logs`, in the e2e gate: a start that taps no host.
     await _start(tester);
-    expect(_onStrip(find.text('WSL via tailnet')), findsOneWidget);
+    expect(_tabsOpen(1), findsOneWidget);
     // `duplicate_session`: the start after it, which taps the host.
     await _start(tester);
-    expect(_onStrip(find.text('WSL via tailnet')), findsOneWidget);
+    expect(_tabsOpen(1), findsOneWidget);
 
     await tester.tap(find.text('e2e@127.0.0.1:1'));
     await tester.pump();
     await tester.pump();
     expect(find.byType(BottomSheet), findsOneWidget);
     // The tab the killed session left is still there, for its own tap.
-    expect(_onStrip(find.text('WSL via tailnet')), findsOneWidget);
+    expect(await _savedTmux(), hasLength(1));
 
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('what the e2e flows tap as the host, with a killed session\'s '
-      'tab on the strip, is that tab\'s close button: the tab goes, nothing '
-      'opens, and the next start has no tab to be caught by', (tester) async {
+      'tab open, is the host\'s card: a phone\'s Hosts has no tab to close '
+      'by mistake', (tester) async {
     _quietPlatform(tester);
     final semantics = tester.ensureSemantics();
     await _start(tester);
+    expect(_tabsOpen(1), findsOneWidget);
 
-    // The flows' own selector for the host: `(?s).*${HOST_LABEL}.*`. A tab
-    // never connected since it came back is named after its host, and so is
-    // its close button, which comes first — above the host's card, and under
-    // the tab's own name, which it is traded for as the deeper match.
+    // The flows' own selector for the host: `(?s).*${HOST_LABEL}.*`. A tab's
+    // close button, named after its host, came first while there was a strip.
     final tapped = _maestroTap(tester, RegExp(r'^.*WSL via.*$', dotAll: true));
-    expect(tapped?.getSemanticsData().tooltip, 'Close WSL via tailnet');
-
-    await tester.tap(find.byTooltip('Close WSL via tailnet'));
-    await tester.pump();
-    await tester.pump();
-    // The failure's screenshot: Home alone, no sheet, no tab, and nothing
-    // said — and no connect, which is why sshd logged no login for it.
-    expect(_onStrip(find.text('WSL via tailnet')), findsNothing);
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('Home'), findsOneWidget);
-    // Closing it saved no tabs, which is why the flow after `tabs` found the
-    // host and connected, while `logs`, which taps nothing, left the tab
-    // there for `duplicate_session` to close.
-    expect(await _savedTabs(), {'sessions': [], 'databases': []});
-    await _start(tester);
-    expect(_onStrip(find.text('WSL via tailnet')), findsNothing);
+    expect(tapped?.getSemanticsData().tooltip, isNot(startsWith('Close')));
+    expect(tapped?.getSemanticsData().label, contains('e2e@127.0.0.1:1'));
 
     semantics.dispose();
     await tester.pump(const Duration(seconds: 10));
@@ -395,7 +399,8 @@ void main() {
     final dups = _logged('action tab duplicate');
     await _start(tester, over: box);
 
-    await tester.longPress(_onStrip(find.text('WSL via tailnet')));
+    await _openTabs(tester);
+    await tester.longPress(_row('WSL via tailnet'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Duplicate session'));
     await _settle(tester);
@@ -515,7 +520,7 @@ void main() {
     expect(_connectQuestion, findsNothing);
     expect(box.connected, isEmpty);
     expect(find.byType(BottomSheet), findsNothing);
-    expect(_onStrip(find.text('WSL via tailnet')), findsNothing);
+    expect(_tabsOpen(0), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
   });
 
@@ -681,7 +686,8 @@ void main() {
     testWidgets('with the chat tab showing, a text goes into its box and '
         'is not sent', (tester) async {
       await startWithChat(tester);
-      await tester.tap(_onStrip(find.textContaining('Claude')));
+      await _openTabs(tester);
+      await tester.tap(_row('Claude'));
       await _settle(tester);
       await shared(tester, 'https://example.com/a');
       expect(box(tester), 'https://example.com/a ');
@@ -693,9 +699,10 @@ void main() {
       await startWithChat(tester);
       await shared(tester, 'https://example.com/a');
       // Past the toast a share with no shell showing says, which covers the
-      // strip.
+      // header.
       await tester.pump(const Duration(seconds: 10));
-      await tester.tap(_onStrip(find.textContaining('Claude')));
+      await _openTabs(tester);
+      await tester.tap(_row('Claude'));
       await _settle(tester);
       expect(box(tester), isEmpty);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));

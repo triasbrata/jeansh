@@ -82,14 +82,15 @@ class TabGroups extends ChangeNotifier {
       _all.where((group) => group.ids.contains(id)).firstOrNull;
 
   /// Puts [id] in a pane beside [target]: at the end of [target]'s group, or
-  /// in a new group of the two. A tab in another group leaves that first.
-  void join(String id, String target) {
+  /// in a new group of the two, one above the other if [stacked]. A tab in
+  /// another group leaves that first.
+  void join(String id, String target, {bool stacked = false}) {
     if (id == target) return;
     appLog.add('action tab group');
     _leave(id);
     final group = of(target);
     if (group == null) {
-      _all.add(TabGroup([target, id]));
+      _all.add(TabGroup([target, id])..stacked = stacked);
     } else {
       group.ids.add(id);
     }

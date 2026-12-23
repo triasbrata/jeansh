@@ -25,6 +25,7 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
+- runFlow: show_bar.yaml
 # The shell's tab carries the host's name; its menu has Edit session….
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Edit session…"
@@ -103,6 +104,7 @@ env:
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
     timeout: 10000
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*"
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'

@@ -10,6 +10,7 @@ import '../data/host_repository.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../db/db_session.dart';
+import '../files/file_browser.dart' show RemotePath;
 import '../files/html_site.dart';
 import '../files/transfers.dart';
 import '../models/host_profile.dart';
@@ -44,6 +45,7 @@ import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
 import 'tab_tag_ui.dart';
+import 'v2/phone_tabs.dart';
 import 'v2/shell_scope.dart';
 import 'tab_tags.dart';
 import 'terminal_page.dart';
@@ -1353,6 +1355,12 @@ class _TabsShellState extends State<TabsShell> {
         ],
       ),
     );
+    // A phone has no strip on top (S8): a bar under the tab showing, gone
+    // while the keyboard is up so the tab keeps its rows. Hosts and the mode
+    // screens have neither, their header's count being the way to the tabs.
+    final phone = !isDesktop && ShellScope.phone(context);
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bar = phone && showing >= 0 && !typing;
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
@@ -1360,6 +1368,26 @@ class _TabsShellState extends State<TabsShell> {
           valueListenable: tabPosition,
           builder: (context, position, _) => LayoutBuilder(
             builder: (context, box) {
+              if (phone) {
+                return Column(
+                  children: [
+                    Expanded(
+                      child: MediaQuery.removePadding(
+                        context: context,
+                        removeBottom: bar,
+                        child: KeyboardUp(up: typing, child: content),
+                      ),
+                    ),
+                    // Kept when hidden: the tab menus the pages open are its,
+                    // and so is Open tabs.
+                    Visibility(
+                      visible: bar,
+                      maintainState: true,
+                      child: strip(null),
+                    ),
+                  ],
+                );
+              }
               // A phone-width window keeps the tabs on top. The window, not
               // what a sidebar leaves of it.
               final side =
@@ -1546,6 +1574,10 @@ class TabsShellController {
 
   /// Closes the tab [id] as its chip's ✕ does, asking first where that asks.
   Future<void> close(String id) async => _state?._askThenCloseId(id);
+
+  /// Shows a phone's Open tabs. False where the tabs are a strip, as they
+  /// are on a desktop however narrow.
+  bool openTabs() => _state?._stripKey.currentState?.openTabs() ?? false;
 }
 
 /// A tab as the v2 sidebar and its palette list it.
@@ -1757,13 +1789,103 @@ class _TabStripState extends State<TabStrip> {
   List<Object> _fullList = const [];
   Object? _dragging;
   int? _dropAt;
+
+  /// In a phone's Open tabs: the tab a drop would split with, and the tag one
+  /// would join.
+  Object? _splitOn;
+  String? _intoTag;
   int? _pointer;
   Offset? _downAt;
   Timer? _armTimer;
   bool _armed = false;
 
-  bool get _vertical => widget.side != null;
+  bool get _vertical => widget.side != null || _openRoute != null;
   String? _shown;
+
+  // ---- A phone (S8): the strip is the bar under the tab showing, and Open
+  // tabs, a page over everything, stands in for the strip itself.
+
+  bool get _phone => !isDesktop && ShellScope.phone(context);
+
+  Route<void>? _openRoute;
+
+  // Open tabs' own, apart from the strip's: a window turned wide draws the
+  // strip while the page is still up.
+  final Map<Object, GlobalKey> _openSlotKeys = {};
+  final _openScroll = ScrollController();
+  final _openScrollKey = GlobalKey();
+
+  /// Counts the builds Open tabs has to follow.
+  final _openTick = ValueNotifier(0);
+  late List<Widget> Function(String filter) _openRows;
+  List<String> _openIds = const [];
+
+  /// The tabs Open tabs was opened on: another one coming to the front, such
+  /// as a duplicate, takes its place.
+  Set<String> _idsAtOpen = const {};
+
+  bool openTabs() {
+    // With none to list, the header's count goes to Home as before.
+    if (!_phone || _openRoute != null || _openIds.isEmpty) return false;
+    appLog.add('action open tabs');
+    _idsAtOpen = {..._openIds};
+    // Not opaque: the strip below is built in a LayoutBuilder, which builds
+    // only while it is laid out, and the list follows the strip.
+    final route = PageRouteBuilder<void>(
+      opaque: false,
+      fullscreenDialog: true,
+      transitionsBuilder: (_, shown, _, page) =>
+          FadeTransition(opacity: shown, child: page),
+      pageBuilder: (_, _, _) => ValueListenableBuilder(
+        valueListenable: _openTick,
+        builder: (_, _, _) => PhoneOpenTabs(
+          count: _openIds.length,
+          rows: _openRows,
+          scroll: _openScroll,
+          scrollKey: _openScrollKey,
+          onDone: _closeOpenTabs,
+          onNew: () {
+            _closeOpenTabs();
+            widget.onSelect(null);
+          },
+        ),
+      ),
+    );
+    setState(() => _openRoute = route);
+    unawaited(
+      Navigator.of(context).push(route).whenComplete(() {
+        if (!mounted || !identical(_openRoute, route)) return;
+        setState(() {
+          _openRoute = null;
+          _dragging = null;
+        });
+      }),
+    );
+    return true;
+  }
+
+  void _closeOpenTabs() {
+    final route = _openRoute;
+    if (route == null) return;
+    _openRoute = null;
+    _dragging = null;
+    final navigator = route.navigator!;
+    route.isCurrent ? navigator.pop() : navigator.removeRoute(route);
+  }
+
+  /// Draws Open tabs again after this build, or takes it away: the window is
+  /// wide now, its last tab closed, or a new one came to the front.
+  void _followOpenTabs(String? active) {
+    if (_openRoute == null) return;
+    final gone =
+        !_phone ||
+        _openIds.isEmpty ||
+        active != null && !_idsAtOpen.contains(active);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      gone ? _closeOpenTabs() : _openTick.value++;
+    });
+  }
 
   /// What the selected tab was called when it was brought into view: a web
   /// page names its tab once it has loaded, and a longer name can push the
@@ -1779,9 +1901,15 @@ class _TabStripState extends State<TabStrip> {
 
   @override
   void dispose() {
+    if (_openRoute case final route?) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => route.navigator?.removeRoute(route),
+      );
+    }
     _armTimer?.cancel();
     _tappedTimer?.cancel();
     _scroll.dispose();
+    _openScroll.dispose();
     titleBar.removeListener(_onTitleBar);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPaneKey);
     super.dispose();
@@ -1807,6 +1935,8 @@ class _TabStripState extends State<TabStrip> {
     _armTimer?.cancel();
     _dragging = null;
     _dropAt = null;
+    _splitOn = null;
+    _intoTag = null;
     if (event.kind == PointerDeviceKind.mouse &&
         event.buttons != kPrimaryMouseButton) {
       return;
@@ -1847,11 +1977,32 @@ class _TabStripState extends State<TabStrip> {
   /// Where along the strip [at] falls among the slots, and the edge scroll.
   void _track(Offset at) {
     final main = _vertical ? at.dy : at.dx;
-    var drop = _slotList.length;
+    int? drop;
+    Object? splitOn;
+    String? intoTag;
+    final open = _openRoute != null;
+    final keys = open ? _openSlotKeys : _slotKeys;
+    final scroll = open ? _openScroll : _scroll;
+    final dragged = _dragging;
     for (final (i, slot) in _slotList.indexed) {
-      final box = _slotKeys[slot]?.currentContext?.findRenderObject();
+      final box = keys[slot]?.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.attached) continue;
       final start = box.localToGlobal(Offset.zero);
+      // Open tabs: a tag's line takes a tab in, and the middle of a tab
+      // splits the two.
+      final into = open ? (at.dy - start.dy) / box.size.height : -1.0;
+      if (dragged != null && dragged is! TagLabel && into >= 0 && into <= 1) {
+        if (slot is TagLabel) {
+          if (slot.tagId != _tagOfSlot(dragged)) intoTag = slot.tagId;
+          if (intoTag != null) break;
+        } else if (dragged is String &&
+            slot != dragged &&
+            into > 0.25 &&
+            into < 0.75) {
+          splitOn = slot;
+          break;
+        }
+      }
       final mid = _vertical
           ? start.dy + box.size.height / 2
           : start.dx + box.size.width / 2;
@@ -1860,10 +2011,18 @@ class _TabStripState extends State<TabStrip> {
         break;
       }
     }
-    if (drop != _dropAt) setState(() => _dropAt = drop);
+    if (splitOn == null && intoTag == null) drop ??= _slotList.length;
+    if (drop != _dropAt || splitOn != _splitOn || intoTag != _intoTag) {
+      setState(() {
+        _dropAt = drop;
+        _splitOn = splitOn;
+        _intoTag = intoTag;
+      });
+    }
     // Near the strip's end the strip scrolls on, so a far tab can be reached.
-    final view = _scrollKey.currentContext?.findRenderObject();
-    if (view is RenderBox && _scroll.hasClients) {
+    final view = (open ? _openScrollKey : _scrollKey).currentContext
+        ?.findRenderObject();
+    if (view is RenderBox && scroll.hasClients) {
       final origin = view.localToGlobal(Offset.zero);
       final from = _vertical ? origin.dy : origin.dx;
       final length = _vertical ? view.size.height : view.size.width;
@@ -1873,8 +2032,8 @@ class _TabStripState extends State<TabStrip> {
           ? 12.0
           : 0.0;
       if (nudge != 0) {
-        _scroll.jumpTo(
-          (_scroll.offset + nudge).clamp(0.0, _scroll.position.maxScrollExtent),
+        scroll.jumpTo(
+          (scroll.offset + nudge).clamp(0.0, scroll.position.maxScrollExtent),
         );
       }
     }
@@ -1885,6 +2044,8 @@ class _TabStripState extends State<TabStrip> {
     _armTimer?.cancel();
     final slot = _dragging;
     final at = _dropAt;
+    final splitOn = _splitOn;
+    final intoTag = _intoTag;
     _pointer = null;
     _pressed = null;
     if (slot == null) return;
@@ -1892,8 +2053,21 @@ class _TabStripState extends State<TabStrip> {
     setState(() {
       _dragging = null;
       _dropAt = null;
+      _splitOn = null;
+      _intoTag = null;
     });
-    if (event is PointerCancelEvent || from < 0 || at == null) return;
+    if (event is PointerCancelEvent || from < 0) return;
+    if (splitOn != null) {
+      appLog.add('action tab drop split');
+      widget.groups?.join(slot as String, _idsOf(splitOn).first, stacked: true);
+      return;
+    }
+    if (intoTag != null) {
+      appLog.add('action tab drop tag');
+      widget.tagging?.onSetTag(_idsOf(slot), intoTag);
+      return;
+    }
+    if (at == null) return;
     if (at == from || at == from + 1) return;
     appLog.add('action tab reorder');
     final tagging = widget.tagging;
@@ -1947,6 +2121,207 @@ class _TabStripState extends State<TabStrip> {
   String _nameFor(TabRef tab) =>
       widget.tagging?.titles[_idOf(tab)] ?? _nameOf(tab);
 
+  /// What a tab is called in a phone's bar and list, where the line under it
+  /// says the host.
+  String _phoneName(TabRef tab) =>
+      widget.tagging?.titles[_idOf(tab)] ??
+      switch (tab.kind) {
+        TabKind.chat => tab.session.chat.watching?.name ?? 'Claude',
+        TabKind.git => 'Git',
+        // "host · main.dart · diff", less the host the line under says.
+        TabKind.diff => tab.session
+            .diffTabTitle(tab.path!)
+            .substring(tab.session.fileTabHost.length + 3),
+        TabKind.file => RemotePath.basename(tab.path!),
+        TabKind.web => tab.web!.title,
+        TabKind.terminal => tab.session.title,
+      };
+
+  /// The line under it, and its dot.
+  (String, TabState) _phoneAbout(TabRef tab) {
+    final session = tab.session;
+    final host = session.host;
+    final where = isLocalHostId(host.id) ? 'This machine' : host.displayName;
+    switch (tab.kind) {
+      case TabKind.terminal:
+        if (session.ended) {
+          return ('$where · disconnected', TabState.disconnected);
+        }
+        if (session.title != where) return (where, TabState.none);
+        return (
+          host.target == where ? 'Shell' : host.target,
+          TabState.none,
+        );
+      case TabKind.chat:
+        return chatAbout(where, session.chat.progress);
+      case TabKind.git:
+        return ('$where · Git', TabState.none);
+      case TabKind.diff:
+        return ('$where · Diff', TabState.none);
+      case TabKind.file:
+        return ('$where · File', TabState.none);
+      case TabKind.web:
+        return ('$where · Web', TabState.none);
+    }
+  }
+
+  /// A split as one entry: its panes' names, and everything else from the
+  /// pane last focused.
+  PhoneTab _phoneSplit(
+    TabGroup group,
+    Map<String, PhoneTab> phoneTabs,
+    String? active,
+  ) {
+    final focused = group.ids.contains(active)
+        ? active!
+        : group.focused ?? group.ids.first;
+    final of = phoneTabs[focused]!;
+    return PhoneTab(
+      icon: of.icon,
+      mark: of.mark,
+      name: () => group.ids.map((id) => phoneTabs[id]!.title).join(' | '),
+      about: () => (
+        'Split · ${group.ids.length} panes',
+        pressing(group.ids.map((id) => phoneTabs[id]!.about().$2)),
+      ),
+      changes: Listenable.merge([
+        for (final id in group.ids) ?phoneTabs[id]!.changes,
+      ]),
+      connected: of.connected,
+      selected: group.ids.contains(active),
+      tag: of.tag,
+      menu: of.menu,
+      onTap: of.onTap,
+      onClose: () => unawaited(_closeGroup(group)),
+      onReconnect: of.onReconnect,
+    );
+  }
+
+  /// The bar under the tab showing, and what Open tabs lists.
+  Widget _phoneStrip({
+    required Map<String, PhoneTab> phoneTabs,
+    required List<Object> full,
+    required List<Object> visible,
+    required Object? activeSlot,
+    required String? active,
+  }) {
+    PhoneTab entry(Object slot) {
+      final tab = slot is TabGroup
+          ? _phoneSplit(slot, phoneTabs, active)
+          : phoneTabs[slot]!;
+      final tag = widget.tagging?.tags
+          .where((tag) => tag.id == _tagOfSlot(slot))
+          .firstOrNull;
+      return PhoneTab(
+        icon: tab.icon,
+        mark: tab.mark,
+        name: tab.name,
+        closeLabel: tab.closeLabel,
+        about: tab.about,
+        changes: tab.changes,
+        connected: tab.connected,
+        selected: tab.selected,
+        tag: tag,
+        menu: tab.menu,
+        onTap: () {
+          _closeOpenTabs();
+          tab.onTap();
+        },
+        onClose: tab.onClose,
+        onReconnect: tab.onReconnect,
+      );
+    }
+
+    Widget tagLine(TagLabel label) {
+      final tagging = widget.tagging!;
+      final tag = tagging.tags.firstWhere((tag) => tag.id == label.tagId);
+      final ids = [
+        for (final slot in full)
+          if (slot is! TagLabel && _tagOfSlot(slot) == tag.id) ..._idsOf(slot),
+      ];
+      return ListenableBuilder(
+        listenable: Listenable.merge([
+          for (final id in ids) ?phoneTabs[id]?.changes,
+        ]),
+        builder: (context, _) => PhoneTagRow(
+          tag: tag,
+          count: ids.length,
+          state: pressing([
+            for (final id in ids) ?phoneTabs[id]?.about().$2,
+          ]),
+          dropInto: _intoTag == tag.id,
+          onTap: () => tagging.onToggle(tag.id),
+          menu: _tagLabelMenu(tag),
+        ),
+      );
+    }
+
+    _openRows = (filter) {
+      if (filter.isEmpty) {
+        return [
+          for (final (i, slot) in visible.indexed)
+            _draggable(
+              slot,
+              i,
+              slot is TagLabel
+                  ? tagLine(slot)
+                  : PhoneTabRow(
+                      tab: entry(slot),
+                      splitting: _splitOn == slot,
+                    ),
+              visible.length,
+              keys: _openSlotKeys,
+            ),
+        ];
+      }
+      // A filter looks into folded tags too, and drags nothing.
+      final rows = <Widget>[];
+      String? under;
+      for (final slot in full) {
+        if (slot is TagLabel) continue;
+        final tab = entry(slot);
+        final says = '${tab.title}\n${tab.about().$1}'.toLowerCase();
+        if (!says.contains(filter)) continue;
+        final tag = _tagOfSlot(slot);
+        if (tag != null && tag != under) rows.add(tagLine(TagLabel(tag)));
+        under = tag;
+        rows.add(PhoneTabRow(tab: tab));
+      }
+      return rows;
+    };
+
+    if (activeSlot == null) return const SizedBox.shrink();
+    // Whether a tab other than the one showing has an agent asking.
+    final others = [
+      for (final MapEntry(:key, :value) in phoneTabs.entries)
+        if (key != active && value.changes != null) value,
+    ];
+    // A swipe goes through the tabs in Open tabs' order, folded ones too.
+    final order = [
+      for (final slot in full)
+        if (slot is! TagLabel) slot,
+    ];
+    final at = order.indexOf(activeSlot);
+    return PhoneTabBar(
+      tab: entry(activeSlot),
+      count: _openIds.length,
+      needsYou: () =>
+          others.any((tab) => tab.about().$2 == TabState.needsYou),
+      changes: Listenable.merge([
+        for (final tab in phoneTabs.values) ?tab.changes,
+      ]),
+      position: at,
+      positions: order.length,
+      onBack: () => ShellScope.showModes(context),
+      onCount: openTabs,
+      onNew: () => widget.onSelect(null),
+      onSwipe: (by) {
+        final next = at + by;
+        if (next >= 0 && next < order.length) entry(order[next]).onTap();
+      },
+    );
+  }
+
   /// The tab whose chip was tapped a moment ago, so a second tap on it is a
   /// double-click, which on a desktop asks for Rename tab…. Tracked here and
   /// not left to a double-tap recogniser, which would hold every single tap
@@ -1973,12 +2348,32 @@ class _TabStripState extends State<TabStrip> {
     final tagging = widget.tagging;
     if (tagging == null) return;
     final ids = _withGroup(id);
-    final pick = await showPickTagDialog(
-      context,
-      tagging.tags,
-      except: tagging.tagOf[id],
-    );
+    final pick = _phone
+        ? await showTagSheet(context, tagging.tags, tagging.tagOf[id])
+        : await showPickTagDialog(
+            context,
+            tagging.tags,
+            except: tagging.tagOf[id],
+          );
     if (pick == null || !mounted) return;
+    if (pick == noTagChoice) {
+      tagging.onSetTag(ids, null);
+      return;
+    }
+    if (pick == editTagChoice) {
+      final tag = tagging.tags.firstWhere((t) => t.id == tagging.tagOf[id]);
+      final made = await showTagDialog(
+        context,
+        title: 'Rename or recolour',
+        confirm: 'Save',
+        name: tag.name,
+        color: tag.color,
+      );
+      if (made == null || !mounted) return;
+      widget.tagging?.onRenameTag(tag.id, made.name);
+      widget.tagging?.onColorTag(tag.id, made.color);
+      return;
+    }
     if (pick.isNotEmpty) {
       widget.tagging?.onSetTag(ids, pick);
       return;
@@ -2060,14 +2455,20 @@ class _TabStripState extends State<TabStrip> {
 
   /// [child], the slot's chip or group, taking a drag and drawing where it
   /// would drop: a hairline in the accent, before the slot it lands ahead of.
-  Widget _draggable(Object slot, int index, Widget child, int count) {
+  Widget _draggable(
+    Object slot,
+    int index,
+    Widget child,
+    int count, {
+    Map<Object, GlobalKey>? keys,
+  }) {
     final p = TermulThemeData.of(context).palette;
     final before = _dragging != null && _dropAt == index;
     final after = _dragging != null && _dropAt == count && index == count - 1;
     BorderSide mark(bool on) =>
         on ? BorderSide(color: p.accent, width: 2) : BorderSide.none;
     return Listener(
-      key: _slotKeys.putIfAbsent(slot, GlobalKey.new),
+      key: (keys ?? _slotKeys).putIfAbsent(slot, GlobalKey.new),
       onPointerDown: (e) => _slotDown(slot, e),
       onPointerMove: _slotMove,
       onPointerUp: _slotUp,
@@ -2504,7 +2905,7 @@ class _TabStripState extends State<TabStrip> {
       },
     );
     if (target == null || !mounted) return;
-    groups.join(id, target);
+    groups.join(id, target, stacked: _phone);
     selects[id]?.call();
   }
 
@@ -2739,6 +3140,7 @@ class _TabStripState extends State<TabStrip> {
     _fullList = full;
     _slotList = visible;
     _slotKeys.removeWhere((slot, _) => !visible.contains(slot));
+    _openSlotKeys.removeWhere((slot, _) => !visible.contains(slot));
 
     // A lone tab takes the whole strip, the way Terminus lays it out: there
     // is nothing to scroll to or to make room for, so capping it would only
@@ -2765,6 +3167,7 @@ class _TabStripState extends State<TabStrip> {
     menus.clear();
     actions.clear();
     _activeOps = null;
+    final phoneTabs = <String, PhoneTab>{};
 
     for (final tab in tabs) {
       final id = _idOf(tab);
@@ -2817,6 +3220,29 @@ class _TabStripState extends State<TabStrip> {
       if (tab.kind == TabKind.terminal) {
         actions[id] = _actionsFor(tab, id, slots, names, selects, ops);
       }
+      phoneTabs[id] = PhoneTab(
+        icon: _iconOf(tab),
+        name: () => _phoneName(tab),
+        // Says it is Claude's, whatever the session is called.
+        closeLabel: tab.kind == TabKind.chat
+            ? () => switch (_phoneName(tab)) {
+                'Claude' => 'Close Claude',
+                final name => 'Close Claude, $name',
+              }
+            : null,
+        about: () => _phoneAbout(tab),
+        changes: tab.kind == TabKind.chat ? tab.session.chat : null,
+        connected: tab.kind == TabKind.terminal && tab.session.isConnected,
+        selected: id == active,
+        menu: menus[id]!,
+        onTap: select,
+        onClose: () => widget.onClose(tab),
+        onReconnect:
+            (tab.kind == TabKind.terminal || tab.kind == TabKind.chat) &&
+                tab.session.ended
+            ? () => widget.onReconnect(tab.session)
+            : null,
+      );
     }
     for (final tab in databases) {
       final id = _dbIdOf(tab);
@@ -2824,18 +3250,19 @@ class _TabStripState extends State<TabStrip> {
       if (id == active) _activeOps = () => _paneOps(id);
       final dbName = names[id] = tagging?.titles[id] ?? tab.title;
       final select = selects[id] = () => widget.onSelectDatabase?.call(tab);
+      final mark = _envMarked(
+        tab.db.safety.env.color,
+        'tab-env-${tab.id}',
+        // A table or a query says which it is; its environment still shows.
+        tab.view == null
+            ? DbBadge(tab.db.kind, size: _TabChip._iconSize)
+            : Icon(_dbIcon(tab), size: _TabChip._iconSize),
+      );
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
         icon: _dbIcon(tab),
-        mark: _envMarked(
-          tab.db.safety.env.color,
-          'tab-env-${tab.id}',
-          // A table or a query says which it is; its environment still shows.
-          tab.view == null
-              ? DbBadge(tab.db.kind, size: _TabChip._iconSize)
-              : Icon(_dbIcon(tab), size: _TabChip._iconSize),
-        ),
+        mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
         selected: id == active,
         expand: single,
@@ -2847,6 +3274,19 @@ class _TabStripState extends State<TabStrip> {
           ..._tagMenu(id, tab.title),
           ..._moveMenu(id),
         ],
+      );
+      phoneTabs[id] = PhoneTab(
+        icon: _dbIcon(tab),
+        mark: mark,
+        name: () => tab.dirty ? '$dbName •' : dbName,
+        about: () => (
+          tab.hostName.isEmpty ? 'Database' : tab.hostName,
+          TabState.none,
+        ),
+        selected: id == active,
+        menu: menus[id]!,
+        onTap: select,
+        onClose: () => widget.onCloseDatabase?.call(tab),
       );
     }
     for (final page in widget.appPages) {
@@ -2882,6 +3322,28 @@ class _TabStripState extends State<TabStrip> {
               builder: (context, _) => chip(transfers.anyRunning),
             )
           : KeyedSubtree(key: key, child: chip(false));
+      phoneTabs[id] = PhoneTab(
+        icon: _pageIcon(page),
+        name: () => name,
+        about: () => ('This device', TabState.none),
+        connected: page == AppPage.transfers && transfers.anyRunning,
+        selected: id == active,
+        menu: menu,
+        onTap: select,
+        onClose: () => widget.onClosePage?.call(page),
+      );
+    }
+
+    _openIds = ids;
+    _followOpenTabs(active);
+    if (_phone) {
+      return _phoneStrip(
+        phoneTabs: phoneTabs,
+        full: full,
+        visible: visible,
+        activeSlot: activeSlot,
+        active: active,
+      );
     }
 
     final strip = [
@@ -2903,7 +3365,7 @@ class _TabStripState extends State<TabStrip> {
               ),
     ];
 
-    if (_vertical) return _sideList(p, strip, single, active);
+    if (widget.side != null) return _sideList(p, strip, single, active);
 
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of

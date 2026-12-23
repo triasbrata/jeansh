@@ -48,5 +48,7 @@ env:
     timeout: 3000
 - takeScreenshot: chat-mermaid-diagram
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

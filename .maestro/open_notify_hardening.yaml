@@ -79,10 +79,12 @@ env:
           visible: "Save to host"
           timeout: 20000
       - takeScreenshot: open-notify-nonce-opened
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*a\\.md.*"
       - extendedWaitUntil:
           notVisible: "Save to host"
           timeout: 10000
+      - runFlow: show_bar.yaml
       # A second tab on the same host.
       - longPressOn: "(?s)${HOST_LABEL}.*"
       - tapOn: "Duplicate session"
@@ -92,9 +94,8 @@ env:
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
           timeout: 30000
-      - assertVisible:
-          text: "(?s)Close .*"
-          index: 1
+      - runFlow: show_bar.yaml
+      - assertVisible: "Open tabs, 2"
       # Negative: the same sequence shown there opens nothing.
       - tapOn:
           point: 50%, 40%
@@ -105,8 +106,10 @@ env:
           optional: true
       - assertNotVisible: "Save to host"
       - takeScreenshot: open-notify-nonce-second-tab
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*"
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*"
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'

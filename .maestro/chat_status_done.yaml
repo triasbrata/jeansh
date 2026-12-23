@@ -20,10 +20,12 @@ env:
 - assertNotVisible: "(?s).*not opened since.*"
 - takeScreenshot: chat-status-done-seen
 
+- runFlow: show_bar.yaml
 # Tidying only: the sessions drawer may still be over the strip.
 - tapOn:
     text: "(?s)Close .*Claude.*"
     optional: true
+- runFlow: show_bar.yaml
 - tapOn:
     text: "Close ${HOST_LABEL}.*"
     optional: true

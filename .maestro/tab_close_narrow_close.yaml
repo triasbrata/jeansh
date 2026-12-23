@@ -5,6 +5,7 @@ appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
 ---
+- runFlow: show_bar.yaml
 - tapOn:
     text: "Close ${TITLE}"
     retryTapIfNoChange: false
@@ -16,4 +17,5 @@ env:
 - assertNotVisible: "Jeansh narrow heading"
 - assertNotVisible: "Reload"
 - assertVisible: "Browse files"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

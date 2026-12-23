@@ -10,8 +10,10 @@ env:
     timeout: 15000
 - takeScreenshot: chat-share-text
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
 - tapOn:
     point: 50%, 40%
 - pressKey: Enter
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

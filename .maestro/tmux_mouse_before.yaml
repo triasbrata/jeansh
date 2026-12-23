@@ -52,13 +52,15 @@ env:
     text: "never-shown-pause"
     optional: true
 
+# Inside the terminal: from lower down the swipe starts on the soft keyboard,
+# which types what it takes the slide for.
 - swipe:
-    start: 50%, 70%
-    end: 50%, 35%
+    start: 50%, 45%
+    end: 50%, 20%
     duration: 400
 - swipe:
-    start: 50%, 35%
-    end: 50%, 70%
+    start: 50%, 20%
+    end: 50%, 45%
     duration: 400
 - tapOn:
     text: "never-shown-pause"

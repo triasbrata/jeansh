@@ -72,5 +72,7 @@ env:
 - takeScreenshot: chat-usage-popup
 - back
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
