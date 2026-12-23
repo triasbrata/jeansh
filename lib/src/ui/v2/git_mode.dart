@@ -580,7 +580,14 @@ class _GitModeState extends State<GitMode> {
     return [
       SidebarRow(
         label: '$title (${entries.length})',
-        chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+        // A phone's heading is small capitals, a chevron only where it is
+        // shut and there is something to say so.
+        caps: widget.phone,
+        chevron: !open
+            ? SidebarChevron.closed
+            : widget.phone
+            ? null
+            : SidebarChevron.open,
         bold: true,
         tone: _p.muted,
         logName: '$title section',
@@ -633,22 +640,31 @@ class _GitModeState extends State<GitMode> {
         ? null
         : (Offset at) =>
               unawaited(_fileMenu(at, entry, open: open, stage: move));
+    final action = SidebarAction(
+      icon: staged ? Icons.remove : Icons.add,
+      tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
+      logName: staged ? 'Unstage' : 'Stage',
+      touch: widget.phone,
+      onPressed: _git.acting ? null : move,
+    );
     final row = SidebarRow(
       key: ValueKey(key),
       label: RemotePath.basename(entry.path),
-      leading: _Letter(change),
-      after: _Lines(counts),
+      // On a phone the letter is past the button and a file's icon leads;
+      // the lines gained and lost are the diff's own title to say.
+      icon: widget.phone ? Icons.description_outlined : null,
+      leading: widget.phone ? null : _Letter(change),
+      after: widget.phone ? null : _Lines(counts),
       detail: folder && cut > 0 ? entry.path.substring(0, cut) : null,
       selected: widget.activeKey == key,
       logName: 'Git change',
       onTap: open,
-      trailing: SidebarAction(
-        icon: staged ? Icons.remove : Icons.add,
-        tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
-        logName: staged ? 'Unstage' : 'Stage',
-        touch: widget.phone,
-        onPressed: _git.acting ? null : move,
-      ),
+      trailing: !widget.phone
+          ? action
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [action, const SizedBox(width: 4), _Letter(change)],
+            ),
     );
     if (menu == null) return row;
     return GestureDetector(

@@ -1348,6 +1348,38 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('headings are small capitals and a change’s letter is past '
+        'its button', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      Finder inRow(String row, Finder what) =>
+          find.descendant(of: _row(row), matching: what);
+      double x(Finder f) => tester.getCenter(f).dx;
+      final letter = inRow('limiter_test.go', find.text('A'));
+      final unstage = _action('Unstage limiter_test.go');
+      // In the sidebar, as before.
+      expect(_in('STAGED (1)'), findsNothing);
+      expect(x(letter), lessThan(x(unstage)));
+      expect(_in('+3'), findsOneWidget);
+
+      await _phone(tester);
+
+      expect(_in('STAGED (1)'), findsOneWidget);
+      expect(_in('CHANGES (1)'), findsOneWidget);
+      // A screen reader is not given capitals to spell out.
+      expect(_named(RegExp(r'Staged \(1\)')), findsOneWidget);
+      expect(x(letter), greaterThan(x(unstage)));
+      final icon = find.byIcon(Icons.description_outlined);
+      expect(inRow('limiter_test.go', icon), findsOneWidget);
+      expect(_in('+3'), findsNothing);
+      // A chevron only where there is something shut to say so.
+      final shut = inRow('Staged (1)', find.byIcon(Icons.keyboard_arrow_right));
+      expect(shut, findsNothing);
+      await _tap(tester, _in('STAGED (1)'));
+      expect(shut, findsOneWidget);
+      expect(_row('limiter_test.go'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('the branch menu, the repository picker and a new branch', (
       tester,
     ) async {
