@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -1168,15 +1169,31 @@ class _AgentTabViewState extends State<AgentTabView> {
   _Held? _draft;
   final Map<int, _Held> _edited = {};
 
+  /// The earlier sessions' prompts as they were when the walk began: one
+  /// arriving late would move every place in [_prompts].
+  List<String> _past = const [];
+
   /// This agent's own prompts, oldest first, as every device sees them: what
   /// the user typed, slash commands included, a run of the same prompt once.
   /// What Claude Code wrote itself (a task notification, a meta line) is not
-  /// one.
+  /// one. Those of its earlier sessions come first.
   List<String> get _prompts {
+    final here = <String>[
+      for (final e in _chat?.entries ?? const <ChatEntry>[]) ?promptOf(e),
+    ];
+    if (_recall == null) _past = _chat?.pastPrompts ?? const [];
+    // A session left while this device watched is in both: once.
+    var both = _past.length < here.length ? _past.length : here.length;
+    while (both > 0 &&
+        !listEquals(
+          _past.sublist(_past.length - both),
+          here.sublist(0, both),
+        )) {
+      both--;
+    }
     final out = <String>[];
-    for (final e in _chat?.entries ?? const <ChatEntry>[]) {
-      final p = promptOf(e);
-      if (p != null && (out.isEmpty || out.last != p)) out.add(p);
+    for (final p in [..._past, ...here.skip(both)]) {
+      if (out.isEmpty || out.last != p) out.add(p);
     }
     return out;
   }

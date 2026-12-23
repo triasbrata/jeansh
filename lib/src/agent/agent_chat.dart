@@ -92,6 +92,7 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.prompts,
     this.pictures,
     this.taskTail,
     this.subAgents,
@@ -127,6 +128,27 @@ class AgentChat extends ChangeNotifier {
 
   /// What reads a picture a message was too big to carry.
   final AgentPictures? pictures;
+
+  /// Asks the host for the prompts of the agent's earlier sessions.
+  final Future<List<String>> Function(String ws, String tab)? prompts;
+
+  /// What was typed to this agent before its current session, oldest first;
+  /// empty until the host said, and for a helper that cannot.
+  List<String> get pastPrompts => _pastPrompts;
+  List<String> _pastPrompts = const [];
+
+  Future<void> _loadPastPrompts() async {
+    final ask = prompts;
+    if (ask == null) return;
+    try {
+      final list = await ask(ws, tab);
+      if (_disposed) return;
+      _pastPrompts = list;
+      notifyListeners();
+    } catch (e) {
+      appLog.add('agent chat $tab: no earlier prompts (${e.runtimeType})');
+    }
+  }
 
   /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
   /// oldest dropped; those on their way; and those that could not be had,
@@ -1066,6 +1088,7 @@ class AgentChat extends ChangeNotifier {
         _replaying = true;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        unawaited(_loadPastPrompts());
       case 'gap':
         _onGap(ev);
       case 'live':
@@ -1187,6 +1210,7 @@ class AgentChat extends ChangeNotifier {
       case 'session_changed':
         final actual = ev['actual'];
         if (actual is String) sessionId = actual;
+        unawaited(_loadPastPrompts());
       case 'settings_changed':
         _permission =
             ChatPermission.reported(ev['permission_mode']) ?? _permission;
