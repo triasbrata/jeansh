@@ -1388,7 +1388,85 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       },
     );
     if (picked == null || !mounted) return;
-    await _guard(() => _ws.setIdle(wsId, e.tab.id, picked));
+    var tooOld = false;
+    await _guard(() async {
+      try {
+        await _ws.setIdle(wsId, e.tab.id, picked);
+      } on AgentCliException catch (err) {
+        if (err.code != AgentCliException.helperTooOld) rethrow;
+        tooOld = true;
+      }
+      return null;
+    });
+    if (tooOld && mounted) await _reloadDialog(wsId, e.tab.id, idle: picked);
+  }
+
+  /// "Update needed": the agent's relay is older than the helper on the host.
+  /// Says what a reload stops, then stops the agent and starts it again on the
+  /// same conversation; [idle] is the setting that found it out, applied after.
+  Future<void> _reloadDialog(String wsId, String tabId, {String? idle}) async {
+    final info = _ws.infoOf(wsId, tabId);
+    final bg = info?.bg ?? 0;
+    final cron = info?.cron ?? 0;
+    final stops = [
+      if (bg > 0) bg == 1 ? '1 background task' : '$bg background tasks',
+      if (cron > 0) cron == 1 ? '1 scheduled job' : '$cron scheduled jobs',
+    ];
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => TuiDialog(
+        title: 'Update needed',
+        message: 'Update needed: this agent runs an older helper. Reload agent.',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const TuiText(
+              'Claude Code stops and starts again on the same conversation. '
+              'A turn in progress is cut off.',
+              tone: TuiTextTone.muted,
+              size: 11,
+            ),
+            const SizedBox(height: 10),
+            const TuiText('What will stop:', size: 12),
+            if (stops.isEmpty)
+              const TuiText(
+                'Nothing listed. An older helper may not report everything.',
+                tone: TuiTextTone.muted,
+                size: 11,
+              )
+            else
+              for (final s in stops) TuiText('• $s', size: 11),
+          ],
+        ),
+        actions: [
+          TuiButton(
+            label: 'Cancel',
+            variant: TuiButtonVariant.ghost,
+            logName: 'Agent dialog cancel',
+            onPressed: () => Navigator.pop(ctx, false),
+          ),
+          TuiButton(
+            label: 'Reload agent',
+            logName: 'Agent dialog confirm',
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _guard(() async {
+      await _ws.cli.stop(wsId, tabId);
+      if (!mounted) return null;
+      _chats.remove('$wsId/$tabId')?.dispose();
+      await _ws.ensureStarted(wsId, tabId);
+      if (idle != null) await _ws.setIdle(wsId, tabId, idle);
+      await _ws.refreshStates();
+      return null;
+    });
+    if (!mounted) return;
+    setState(() {});
+    _openSelected();
   }
 
   /// What the agent list says under a running agent: when it sleeps, what
@@ -1418,6 +1496,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     },
     reset: _resetTabName,
     idle: _idleDialog,
+    reload: (e) => _reloadDialog(_ws.selected!.id, e.tab.id),
+    outdated: (e) =>
+        _ws.infoOf(_ws.selected!.id, e.tab.id)?.needsReload ?? false,
   );
 
   Future<void> _renameTabDialog(AgentEntryRef e) async {
@@ -2304,6 +2385,8 @@ class _TabNaming {
     required this.cancel,
     required this.reset,
     required this.idle,
+    required this.reload,
+    required this.outdated,
   });
 
   /// The agent whose name is being edited in place, if any.
@@ -2315,11 +2398,22 @@ class _TabNaming {
   final void Function(AgentEntryRef) reset;
   final void Function(AgentEntryRef) idle;
 
-  List<TuiMenuEntry<String>> menu() => const [
-    TuiMenuItem(value: 'rename', label: 'Rename…'),
-    TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
-    TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
-    TuiMenuItem(value: 'remove', label: 'Remove agent…', destructive: true),
+  /// Stops an agent whose helper is out of date and starts it again, offered
+  /// only for one that is.
+  final void Function(AgentEntryRef) reload;
+  final bool Function(AgentEntryRef) outdated;
+
+  List<TuiMenuEntry<String>> menu(AgentEntryRef e) => [
+    const TuiMenuItem(value: 'rename', label: 'Rename…'),
+    const TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
+    const TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
+    if (outdated(e))
+      const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
+    const TuiMenuItem(
+      value: 'remove',
+      label: 'Remove agent…',
+      destructive: true,
+    ),
   ];
 
   void select(String v, AgentEntryRef e, VoidCallback remove) {
@@ -2330,6 +2424,8 @@ class _TabNaming {
         reset(e);
       case 'idle':
         idle(e);
+      case 'reload':
+        reload(e);
       default:
         remove();
     }
@@ -2573,7 +2669,7 @@ class _TabChip extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final renaming = naming.renamingId == entry.tab.id;
     return TuiContextMenuRegion<String>(
-      entries: naming.menu(),
+      entries: naming.menu(entry),
       onSelected: (v) => naming.select(v, entry, onRemove),
       child: Semantics(
         button: true,
@@ -3104,7 +3200,7 @@ class _AgentsSection extends StatelessWidget {
                         : e.tab.name;
                     final renaming = naming.renamingId == e.tab.id;
                     return TuiContextMenuRegion<String>(
-                      entries: naming.menu(),
+                      entries: naming.menu(e),
                       onSelected: (v) => naming.select(v, e, () => onRemove(e)),
                       child: Semantics(
                         button: true,
