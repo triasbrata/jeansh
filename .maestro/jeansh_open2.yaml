@@ -66,6 +66,7 @@ env:
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
           timeout: 30000
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true
@@ -104,6 +105,7 @@ env:
           visible: "Save to host"
           timeout: 20000
       - takeScreenshot: jeansh-open2-opened
+      - runFlow: show_bar.yaml
       - tapOn: "(?s)Close .*a\\.md.*"
       - tapOn:
           point: 50%, 40%
@@ -118,33 +120,38 @@ env:
       - assertNotVisible: "Save to host"
       - takeScreenshot: jeansh-open2-no-secret-file
 
-      # 2. The file limit: seven files, five tabs. The last one opened is the
-      # one in front, so f5 is there and f6 and f7 are not.
+      # 2. The file limit: seven files, five tabs. The bar names the one in
+      # front, the last opened, so f5 is there; and it counts six tabs, the
+      # shell and five files, so f6 and f7 are not.
       - inputText: "jeansh f1 f2 f3 f4 f5 f6 f7 2>~/jo2.err; echo $? >~/jo2.rc"
       - pressKey: Enter
       - extendedWaitUntil:
-          visible: "(?s)Close .*f5.*"
+          visible: "Save to host"
           timeout: 30000
       - tapOn:
           text: "never-shown-pause"
           optional: true
+      - runFlow: show_bar.yaml
       - assertVisible: "(?s)Close .*f5.*"
-      - assertNotVisible: "(?s)Close .*f6.*"
-      - assertNotVisible: "(?s)Close .*f7.*"
+      - assertVisible: "Open tabs, 6"
       - takeScreenshot: jeansh-open2-seven
       # Back to the shell: the tabs closed, the one in front first.
       - tapOn:
           text: "(?s)Close .*f5.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*f4.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*f3.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*f2.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*f1.*"
           optional: true
@@ -155,22 +162,32 @@ env:
       - inputText: "jeansh g1 g2 g3 g4 g5 2>~/jo2b.err; echo $? >~/jo2b.rc"
       - pressKey: Enter
       - extendedWaitUntil:
-          visible: "(?s)Close .*g5.*"
+          visible: "Save to host"
           timeout: 30000
-      - assertNotVisible: "(?s)Close .*g6.*"
+      - tapOn:
+          text: "never-shown-pause"
+          optional: true
+      - runFlow: show_bar.yaml
+      - assertVisible: "(?s)Close .*g5.*"
+      - assertVisible: "Open tabs, 6"
       - takeScreenshot: jeansh-open2-five
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*g5.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*g4.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*g3.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*g2.*"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "(?s)Close .*g1.*"
           optional: true
@@ -186,6 +203,7 @@ env:
           optional: true
       - assertNotVisible: "Save to host"
       - takeScreenshot: jeansh-open2-onward
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 - runFlow:
@@ -205,6 +223,7 @@ env:
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
           timeout: 30000
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close ${HOST_LABEL}.*"
           optional: true

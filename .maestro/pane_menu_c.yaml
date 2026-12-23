@@ -5,6 +5,7 @@ appId: cloud.brata.terminal
 env:
   HOST_LABEL: "WSL via"
 ---
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Close pane"
 - tapOn:
@@ -14,8 +15,10 @@ env:
     text: "never-shown-pause"
     optional: true
 
+- runFlow: show_bar.yaml
 # The tab is still there, and its menu is that of one pane.
 - assertVisible: "(?s)Close ${HOST_LABEL}.*"
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - assertVisible: "Split right"
 - assertNotVisible: "Close pane"

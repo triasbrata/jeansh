@@ -69,8 +69,10 @@ env:
     optional: true
 - assertNotVisible: "(?s).*Not started.*"
 
+- runFlow: show_bar.yaml
 # Remembered across a relaunch: the tabs closed first, so none is restored.
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
 - stopApp
 - launchApp:
@@ -164,5 +166,7 @@ env:
 - assertNotVisible: "(?s).*Workspace not trusted.*"
 - takeScreenshot: chat-cwd-recovered
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

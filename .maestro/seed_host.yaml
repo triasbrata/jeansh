@@ -147,6 +147,7 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 20000
 
+- runFlow: show_bar.yaml
 # Leave the device on the host list with the session closed, so every flow
 # after this one starts from the same place.
 - tapOn: "(?s)Close .*"

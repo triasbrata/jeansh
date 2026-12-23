@@ -42,6 +42,8 @@ env:
 # The editor is not what is on screen.
 - assertNotVisible: "Save to host"
 
+- runFlow: show_bar.yaml
 # The selected tab is the page; closing it lands on the shell.
 - tapOn: "Close E2E page"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

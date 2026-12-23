@@ -75,7 +75,7 @@ env:
       - hideKeyboard
       - waitForAnimationToEnd
       - tapOn:
-          point: "8%,45%"
+          point: "8%,39%"
       - waitForAnimationToEnd
 
 - runFlow:
@@ -87,7 +87,7 @@ env:
       # third line, high enough that the keyboard coming up with the first
       # tap scrolls nothing before the second.
       - doubleTapOn:
-          point: "40%,39%"
+          point: "40%,33%"
       - waitForAnimationToEnd
       # The keyboard away first: its own b key is a "B" to Maestro too.
       - hideKeyboard
@@ -116,7 +116,7 @@ env:
       # The caret in the paragraph, by where it is drawn as for bold: the
       # runner then sends the hardware chords with adb.
       - tapOn:
-          point: "40%,39%"
+          point: "40%,33%"
       - waitForAnimationToEnd
 
 # The link file (jeansh-e2e-link.md): one long link, its label wrapping over
@@ -144,7 +144,7 @@ env:
     commands:
       # A plain tap puts the caret in the link and opens nothing.
       - tapOn:
-          point: "50%,36%"
+          point: "50%,30%"
       - waitForAnimationToEnd
       - hideKeyboard
       - waitForAnimationToEnd
@@ -157,7 +157,7 @@ env:
       true: ${STEP == 'link-press'}
     commands:
       - longPressOn:
-          point: "50%,36%"
+          point: "50%,30%"
       # The link opened, in a web tab beside the shell, as a link from the
       # terminal does on a phone.
       - extendedWaitUntil:

@@ -12,7 +12,7 @@
 # tree, never a guard of the blanking.
 #
 # Gboard is up from the open on, and the editor is the band between the
-# file's header and the keyboard, about 28% to 55% down the 320x640
+# file's header and the keyboard, about 22% to 55% down the 320x640
 # emulator: every swipe and tap stays in it. A swipe across Gboard
 # glide-types words, hideKeyboard with no keyboard up is Back, which closes
 # the tab, and a slow swipe is a long press that drags the caret, so the
@@ -84,7 +84,7 @@ env:
       true: ${STEP == 'focus'}
     commands:
       - tapOn:
-          point: "50%,42%"
+          point: "50%,36%"
       - waitForAnimationToEnd
 
 - runFlow:
@@ -104,7 +104,7 @@ env:
       - waitForAnimationToEnd
       - takeScreenshot: md-rich-speed-flung
       - tapOn:
-          point: "50%,42%"
+          point: "50%,36%"
       - waitForAnimationToEnd
 
 - runFlow:
@@ -128,7 +128,7 @@ env:
       # the end of the document, the far section, at the band's foot.
       - takeScreenshot: md-rich-speed-bottom
       - tapOn:
-          point: "50%,52%"
+          point: "50%,46%"
       - waitForAnimationToEnd
       - assertVisible: "${FAR}"
       - takeScreenshot: md-rich-speed-far-tapped
@@ -138,7 +138,7 @@ env:
       true: ${STEP == 'copy'}
     commands:
       - longPressOn:
-          point: "50%,45%"
+          point: "50%,39%"
       - extendedWaitUntil:
           visible: "Select all"
           timeout: 5000
@@ -175,13 +175,13 @@ env:
       # The file's one word, pastehere, where file_editor.yaml finds the
       # first word on this emulator; selected, so the paste replaces it.
       - longPressOn:
-          point: "25%,22%"
+          point: "25%,16%"
       - runFlow:
           when:
             notVisible: "Paste"
           commands:
             - longPressOn:
-                point: "25%,29%"
+                point: "25%,23%"
       - extendedWaitUntil:
           visible: "Paste"
           timeout: 5000

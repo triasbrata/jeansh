@@ -22,8 +22,10 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
-# The shell's tab carries the host's name. On the terminal page the host's card
-# is not drawn, so the name matches the tab and nothing else.
+- runFlow: show_bar.yaml
+# The shell's tab, on the bar under it, carries the host's name. On the
+# terminal page the host's card is not drawn, so the name matches the tab and
+# nothing else.
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Duplicate session"
 
@@ -36,13 +38,15 @@ env:
     visible: "Upload a file to /tmp"
     timeout: 30000
 
-# Two tabs now, so two close buttons: index 1 exists only if there is a second.
-- assertVisible:
-    text: "(?s)Close .*"
-    index: 1
+# Two tabs now, as the bar counts them.
+- runFlow: show_bar.yaml
+- assertVisible: "Open tabs, 2"
 
-# Close both, leaving the device on the host list as every other flow expects.
+- runFlow: show_bar.yaml
+# Close both, the bar showing the other once the first is gone, leaving the
+# device on the host list as every other flow expects.
 - tapOn: "(?s)Close .*"
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*"
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'

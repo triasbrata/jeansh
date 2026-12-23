@@ -13,6 +13,7 @@ import '../../files/file_browser.dart' show RemotePath;
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import '../../update/updater.dart';
+import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../settings_page.dart'
     show SettingsTabHost, openSettings, settingsTabHosts;
@@ -748,6 +749,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     child: ShellScope(
                       beside: beside,
                       showGit: _showGit,
+                      toModes: () => setState(() {
+                        _tabsShown = false;
+                        _revealed = null;
+                      }),
                       child: widget.child,
                     ),
                   ),
@@ -787,8 +792,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
     builder: (context, _) {
       final where = _where();
-      return PhoneHeader(
-        tabs: shellTabs(widget.sessions).length + 1,
+      final chats = [
+        for (final session in widget.sessions.sessions)
+          if (session.chatOpen && profileStore.shows(session.host.profileId))
+            session.chat,
+      ];
+      Widget header(bool needsYou) => PhoneHeader(
+        tabs: shellTabs(widget.sessions).length,
+        needsYou: needsYou,
         // Workspace and project say enough beside the profile's avatar.
         field: Breadcrumb(
           colour: null,
@@ -802,11 +813,19 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             waiting: widget.home.waiting,
             onDelete: widget.onDeleteProfile,
             onUpdates: () => unawaited(_update(avatar)),
+            onReport: () => unawaited(showBugReport(this.context)),
             onSettings: _settings,
           ),
         ),
-        // The tabs are listed in Home.
-        onTabs: () => _show(SidebarMode.home),
+        // Open tabs on a phone; a narrow desktop window lists them in Home.
+        onTabs: () {
+          if (!widget.tabs.openTabs()) _show(SidebarMode.home);
+        },
+      );
+      return ListenableBuilder(
+        listenable: Listenable.merge(chats),
+        builder: (context, _) =>
+            header(chats.any((chat) => chat.progress?.waitingFor != null)),
       );
     },
   );

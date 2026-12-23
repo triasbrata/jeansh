@@ -8,5 +8,7 @@ env:
     visible: "(?s).*\\[Image #1\\].*"
     timeout: 15000
 - takeScreenshot: chat-share-pic
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

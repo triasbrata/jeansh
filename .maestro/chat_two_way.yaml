@@ -61,7 +61,9 @@ env:
 - assertVisible: "(?i)typed at the terminal"
 - takeScreenshot: chat-two-way-terminal
 
+- runFlow: show_bar.yaml
 # No hideKeyboard: with none up it presses Back. The strip is reachable either
 # way.
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

@@ -149,5 +149,7 @@ env:
 - takeScreenshot: chat-effort-read-only
 - back
 
+- runFlow: show_bar.yaml
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"

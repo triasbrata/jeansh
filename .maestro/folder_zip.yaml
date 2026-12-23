@@ -50,11 +50,9 @@ env:
       # Android has no folder to put a tree in: only the zip is offered.
       - assertNotVisible: "Download folder"
       - tapOn: "Download as zip"
-      # The row is on the Transfers tab, which joins the strip as it starts.
+      # The row is on the Transfers tab, which joins the tabs as it starts.
       - tapOn: "Close files"
-      - tapOn:
-          text: "Transfers"
-          waitToSettleTimeoutMs: 500
+      - runFlow: open_transfers.yaml
       - extendedWaitUntil:
           visible: "(?s).*Compressing with zip.*"
           timeout: 15000
@@ -85,9 +83,11 @@ env:
       - assertNotVisible: "(?s).*Could not.*"
       - assertNotVisible: "(?s).*Compressing with.*"
       - takeScreenshot: folder-zip-done
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close Transfers"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 - runFlow:
@@ -141,17 +141,17 @@ env:
       - assertNotVisible: "(?s).*failed on the host.*"
       - assertNotVisible: "(?s).*No zip tool.*"
       - tapOn: "Close files"
-      - tapOn:
-          text: "Transfers"
-          waitToSettleTimeoutMs: 500
+      - runFlow: open_transfers.yaml
       - extendedWaitUntil:
           visible: "(?s).*Downloaded.*"
           timeout: 40000
       - assertNotVisible: "(?s).*failed on the host.*"
       - takeScreenshot: folder-zip-dash-done
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close Transfers"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 - runFlow:
@@ -196,12 +196,15 @@ env:
       - tapOn: "OK"
       - assertNotVisible: "(?s).*No zip tool.*"
       - tapOn: "Close files"
-      # No transfer began, so there is no Transfers tab on the strip.
-      - assertNotVisible: "Transfers"
+      # No transfer began, so there is no Transfers tab: the shell is alone.
+      - runFlow: show_bar.yaml
+      - assertVisible: "Open tabs, 1"
       - assertNotVisible: "Save"
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close Transfers"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 - runFlow:
@@ -253,18 +256,18 @@ env:
       - tapOn: "Save"
       - waitForAnimationToEnd
       - tapOn: "Close files"
-      - tapOn:
-          text: "Transfers"
-          waitToSettleTimeoutMs: 500
+      - runFlow: open_transfers.yaml
       - extendedWaitUntil:
           visible: "(?s).*Downloaded.*"
           timeout: 40000
       - assertNotVisible: "(?s).*No zip tool.*"
       - assertNotVisible: "(?s).*failed on the host.*"
       - takeScreenshot: folder-zip-targz-done
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close Transfers"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"
 
 - runFlow:
@@ -299,9 +302,7 @@ env:
       - assertNotVisible: "Download folder"
       - tapOn: "Download as zip"
       - tapOn: "Close files"
-      - tapOn:
-          text: "Transfers"
-          waitToSettleTimeoutMs: 500
+      - runFlow: open_transfers.yaml
       - extendedWaitUntil:
           visible: "(?s).*Compressing with zip.*"
           timeout: 20000
@@ -319,7 +320,9 @@ env:
       - waitForAnimationToEnd:
           timeout: 5000
       - assertNotVisible: "Save"
+      - runFlow: show_bar.yaml
       - tapOn:
           text: "Close Transfers"
           optional: true
+      - runFlow: show_bar.yaml
       - tapOn: "Close ${HOST_LABEL}.*"

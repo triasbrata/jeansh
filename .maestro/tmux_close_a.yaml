@@ -75,6 +75,7 @@ env:
 - back
 - assertNotVisible: "Resume a tmux session"
 
+- runFlow: show_bar.yaml
 # ✕ on a tab with Keep it running: the session stays (the host is asked after
 # this flow). The toast lives a second, too short for Maestro to catch reliably,
 # so it is optional here; the desktop test asserts it.

@@ -42,6 +42,7 @@ env:
 # One pane has no chrome at all.
 - assertNotVisible: "⠿"
 
+- runFlow: show_bar.yaml
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Split right"
 # Two panes: each carries its faint icon.
@@ -68,7 +69,8 @@ env:
 
 # A tap elsewhere, on the other pane's text area, folds them.
 - tapOn:
-    point: "30%,50%"
+    # Above the key bar, which is two rows tall over the keyboard.
+    point: "30%,30%"
 - extendedWaitUntil:
     notVisible: "Close pane"
     timeout: 5000
@@ -85,6 +87,7 @@ env:
     notVisible: "Close pane"
     timeout: 12000
 
+- runFlow: show_bar.yaml
 # The tab closed, which ends its tmux session, and the host as it was.
 - tapOn: "Close ${HOST_LABEL}.*"
 - tapOn: "Show menu"

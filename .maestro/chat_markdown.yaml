@@ -52,6 +52,8 @@ env:
 - assertNotVisible: "(?s).*\\*\\*markdown bold.*"
 - takeScreenshot: chat-markdown-sent
 
+- runFlow: show_bar.yaml
 # No hideKeyboard: with none up it presses Back.
 - tapOn: "(?s)Close .*Claude.*"
+- runFlow: show_bar.yaml
 - tapOn: "Close ${HOST_LABEL}.*"
