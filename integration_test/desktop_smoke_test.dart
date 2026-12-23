@@ -7510,10 +7510,11 @@ touch '${done.path}'
       await adeWait(tester, row('page.html'), 'the project folder again');
 
       // A shell, and Follow: a folder opened takes it there.
-      Future<bool> shellIn(String folder) async =>
-          (await adeSh('readlink /proc/[0-9]*/cwd 2>/dev/null; true'))
-              .split('\n')
-              .contains(folder);
+      // One readlink a process: given them all at once it says nothing on
+      // the runner, where some are not the user's to read.
+      Future<bool> shellIn(String folder) async => (await adeSh(
+        r'for p in /proc/[0-9]*; do readlink "$p/cwd" 2>/dev/null; done; true',
+      )).split('\n').contains(folder);
       await choose(row('sub'), 'Open in terminal');
       await _until(
         tester,
