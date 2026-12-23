@@ -9,6 +9,9 @@ import 'package:sshbox/src/agent/agent_cli.dart';
 class FakeAgentHost {
   final Map<String, Map<String, dynamic>> files = {};
   final List<String> commands = [];
+
+  /// What `jobs tail` prints.
+  String jobOutput = '';
   final Map<String, String> states = {};
   int _stamp = 0;
   int _sessions = 0;
@@ -72,6 +75,8 @@ class FakeAgentHost {
 
   Future<String> run(String command) async {
     commands.add(command);
+    if (command.contains(' jobs stop ')) return jsonEncode({'stopped': true});
+    if (command.contains(' jobs tail ')) return jobOutput;
     final put = RegExp(
       r"^printf %s '(.*)' \| \S+ ws put '([^']+)'(?: --if-updated '([^']*)')?$",
       dotAll: true,

@@ -1,0 +1,101 @@
+# The v2 phone's Files sheets (#676), as the review boards S9b draw them: the
+# tree's ⋮, a folder's long press and the path. u_v2_phone_files puts
+# jeansh-agent, 0-v2-dir/inner.txt and .0-v2-hidden in the host's home and
+# checks the host afterwards.
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Home mode"
+    timeout: 15000
+- tapOn: "Home mode"
+- tapOn: "Create a workspace"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?s)Workspace name.*"
+    timeout: 40000
+- tapOn: "(?s)Workspace name.*"
+- inputText: "e2efiles"
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "(?s)e2efiles .*"
+    timeout: 30000
+- tapOn: "Files mode"
+- extendedWaitUntil:
+    visible: "(?s)0-v2-dir.*"
+    timeout: 40000
+# Board 1: the toolbar's actions, as a sheet.
+- tapOn: "Tree actions"
+- extendedWaitUntil:
+    visible: "(?s)New file….*"
+    timeout: 10000
+- assertVisible: "(?s)New folder….*"
+- assertVisible: "(?s)Upload here….*"
+- assertVisible: "(?s)Refresh.*"
+- assertVisible: "(?s)Collapse all.*"
+- takeScreenshot: v2-files-tree-sheet
+- tapOn: "(?s)Show dotfiles.*"
+- extendedWaitUntil:
+    visible: "(?s)\\.0-v2-hidden.*"
+    timeout: 20000
+# Off again, as it is remembered for later flows.
+- tapOn: "Tree actions"
+- tapOn: "(?s)Show dotfiles.*"
+- extendedWaitUntil:
+    notVisible: "(?s)\\.0-v2-hidden.*"
+    timeout: 20000
+- tapOn: "Tree actions"
+- tapOn: "(?s)New folder….*"
+- inputText: "0-v2-made"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(?s)0-v2-made.*"
+    timeout: 20000
+# No hideKeyboard: the name field takes the keyboard with it, and a Back
+# with none up leaves the app (run 51340010382).
+# Board 3: a folder's long press.
+- longPressOn: "(?s)0-v2-dir.*"
+- extendedWaitUntil:
+    visible: "(?s)Set as root.*"
+    timeout: 10000
+- assertVisible: "(?s)New file….*"
+- assertVisible: "(?s)Download as zip.*"
+- assertVisible: "(?s)Copy path.*"
+- assertVisible: "(?s)Rename….*"
+# Download folder is the desktop's alone.
+- assertNotVisible: "(?s)Download folder.*"
+- takeScreenshot: v2-files-folder-sheet
+- tapOn: "(?s)Delete….*"
+- extendedWaitUntil:
+    visible: "(?s).*Delete 0-v2-dir\\?.*"
+    timeout: 10000
+- tapOn: "Cancel"
+- extendedWaitUntil:
+    visible: "(?s)0-v2-dir.*"
+    timeout: 10000
+- longPressOn: "(?s)0-v2-dir.*"
+- tapOn: "(?s)Set as root.*"
+- extendedWaitUntil:
+    visible: "(?s)inner\\.txt.*"
+    timeout: 20000
+- assertNotVisible: "(?s)0-v2-made.*"
+# Board 2: the path's sheet, over the new root.
+- tapOn: "(?s)~/0-v2-dir.*"
+- extendedWaitUntil:
+    visible: "(?s)Search file contents….*"
+    timeout: 10000
+- assertVisible: "(?s)Save root to host config.*"
+- assertVisible: "(?s)Follow in terminal.*"
+- takeScreenshot: v2-files-path-sheet
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible: "(?s)Search file contents….*"
+    timeout: 10000
+- tapOn: "Back to the previous folder"
+- extendedWaitUntil:
+    visible: "(?s)0-v2-made.*"
+    timeout: 20000

@@ -201,14 +201,19 @@ void main() {
     h.host.holds['blur/media-tests'] = {'jobs': 2};
     await _pump(tester, h);
 
-    Future<void> asks(Finder row, String item, Matcher says) async {
+    Future<void> asks(
+      Finder row,
+      String item,
+      Matcher says, {
+      String keep = 'KEEP IT',
+    }) async {
       await tester.longPress(row);
       await tester.pumpAndSettle();
       await tester.tap(find.text(item));
       await tester.pumpAndSettle();
-      final asked = find.textContaining('stopped');
+      final asked = find.textContaining(RegExp('stopped|leaves this list'));
       expect(tester.widgetList<Text>(asked).map((t) => t.data).join(), says);
-      await tester.tap(find.text('KEEP IT'));
+      await tester.tap(find.text(keep));
       await tester.pumpAndSettle();
     }
 
@@ -217,12 +222,14 @@ void main() {
     await asks(
       _tab('media-ui'),
       'Remove agent…',
-      endsWith('every device.\n\n1 running job will stop.'),
+      equals('Its conversation leaves this list. 1 running job will stop.'),
+      keep: 'CANCEL',
     );
     await asks(
       _tab('media-tests'),
       'Remove agent…',
-      endsWith('2 running jobs will stop.'),
+      equals('Its conversation leaves this list. 2 running jobs will stop.'),
+      keep: 'CANCEL',
     );
     await asks(_tab('media-old'), 'Remove agent…', endsWith('every device.'));
     await asks(
