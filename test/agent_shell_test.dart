@@ -22,6 +22,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
+import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
@@ -1580,6 +1581,22 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Search'));
       await tester.pumpAndSettle();
+      // A screen of its own, with what was opened lately before typing.
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        tester.getSize(find.byType(AgentPalette)),
+        const Size(400, 800),
+      );
+      expect(find.text('RECENT'), findsOneWidget);
+      // ‹ goes back to the agent.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AgentPalette), findsNothing);
+      expect(find.byKey(const ValueKey('agent-header')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('palette-field')),
         'export',
@@ -1596,12 +1613,24 @@ void main() {
         top('the export plan'),
       ];
       expect(order, [...order]..sort());
-      // The other agent's hit opens that agent.
+      // Each hit is headed by its agent's name.
+      for (final (name, line) in [
+        ('old', 'old export question'),
+        ('ui', 'the export plan'),
+      ]) {
+        final title = find.descendant(
+          of: find.byType(AgentPalette),
+          matching: find.text(name),
+        );
+        expect(tester.getTopLeft(title).dy, lessThan(top(line)));
+      }
+      // The other agent's hit opens that agent at that message.
       await tester.tap(
         find.textContaining('the export plan', findRichText: true),
       );
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'media-ui');
+      expect(h.reveals, contains('u-77'));
       await _end(tester);
     });
 

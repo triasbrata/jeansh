@@ -2223,6 +2223,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       search: search,
       recent: recents,
       first: first,
+      page: _phone(context),
     );
     search.dispose();
     if (choice == importChoice) {
