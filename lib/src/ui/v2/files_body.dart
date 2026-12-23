@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../../agent/workspace.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../session/local_transport.dart' show isLocalHostId;
 import '../../session/session_manager.dart';
+import '../terminal_link.dart';
 import 'files_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
@@ -38,6 +40,12 @@ typedef SidebarFileActions = ({
 
   /// The file or folder is called something else now.
   void Function(HostProfile host, String from, String to) renamed,
+
+  /// Follow in terminal: a shell of the host's goes to the folder.
+  void Function(HostProfile host, String folder) follow,
+
+  /// The folder the saved host's file tree opens at from now on.
+  Future<void> Function(HostProfile host, String root) saveRoot,
 });
 
 /// The sidebar's Files mode on the host and workspace Home picks: the header,
@@ -68,6 +76,9 @@ class FilesModeBody extends SidebarModeBody {
 
   /// By `host/workspace`.
   final Map<String, _Files> _files = {};
+
+  /// Follow in terminal, by host: off until asked for, as in the v1 drawer.
+  final Map<String, TerminalLink> _follows = {};
 
   /// The last one built in, to connect from.
   BuildContext? _context;
@@ -131,6 +142,11 @@ class FilesModeBody extends SidebarModeBody {
                 onRenamed: actions == null
                     ? null
                     : (from, to) => actions!.renamed(host, from, to),
+                follow: actions == null ? null : _followOf(host),
+                // This machine's own shells are saved nowhere.
+                onSaveRoot: actions == null || isLocalHostId(host.id)
+                    ? null
+                    : (root) => actions!.saveRoot(host, root),
                 onSelectProject: (id) {
                   files.controller.selectProject(id);
                   store.openProject(id);
@@ -141,6 +157,14 @@ class FilesModeBody extends SidebarModeBody {
         ],
       );
     },
+  );
+
+  TerminalLink _followOf(HostProfile host) => _follows.putIfAbsent(
+    host.id,
+    () => TerminalLink(
+      typePath: (path) => actions!.typePath(host, path),
+      changeDirectory: (folder) => actions!.follow(host, folder),
+    ),
   );
 
   /// The file the tab showing holds, where it is one of [host]'s.
@@ -242,6 +266,9 @@ class FilesModeBody extends SidebarModeBody {
 
   @override
   void dispose() {
+    for (final follow in _follows.values) {
+      follow.dispose();
+    }
     for (final files in _files.values) {
       files.gone = true;
       files.controller.dispose();

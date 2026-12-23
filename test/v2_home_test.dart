@@ -1087,6 +1087,8 @@ void main() {
             removed: (host, path) => asked.add('removed ${host.id} $path'),
             renamed: (host, from, to) =>
                 asked.add('renamed ${host.id} $from $to'),
+            follow: (host, folder) => asked.add('follow ${host.id} $folder'),
+            saveRoot: (host, root) async => asked.add('root ${host.id} $root'),
           );
         },
       );
@@ -1098,12 +1100,20 @@ void main() {
       mode.onOpenHtml!('/srv/api/a.html');
       mode.onRemoved!('/srv/api/old');
       mode.onRenamed!('/srv/api/a', '/srv/api/b');
+      unawaited(mode.onSaveRoot!('/srv/api/sub'));
+      mode.follow!.followTo('/srv/api/never');
+      mode.follow!.follow = true;
+      mode.follow!.followTo('/srv/api/sub');
+      mode.follow!.typePath('/srv/api/c');
       expect(asked, [
         'terminal mine /srv/api',
         'type mine /srv/api/a',
         'html mine /srv/api/a.html',
         'removed mine /srv/api/old',
         'renamed mine /srv/api/a /srv/api/b',
+        'root mine /srv/api/sub',
+        'follow mine /srv/api/sub',
+        'type mine /srv/api/c',
       ]);
       await rig.end(tester);
     });
@@ -1116,6 +1126,8 @@ void main() {
       expect(mode.onOpenTerminal, isNull);
       expect(mode.onTypePath, isNull);
       expect(mode.onOpenHtml, isNull);
+      expect(mode.follow, isNull);
+      expect(mode.onSaveRoot, isNull);
       expect(mode.onRemoved, isNull);
       expect(mode.onRenamed, isNull);
       await rig.end(tester);

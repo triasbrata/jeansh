@@ -12,6 +12,7 @@ import 'package:sshbox/src/files/folder_archive.dart';
 import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -231,11 +232,12 @@ void main() {
 
       expect(_menuLines(tester), [
         'Open',
+        'Download',
+        'Type path in terminal',
+        'Copy content',
         'Copy path',
         'Rename…',
-        'Download',
         'Delete…',
-        'Copy content',
       ]);
       expect(_row(tester, 'notes.txt').selected, isTrue);
       await tester.tapAt(const Offset(700, 500));
@@ -252,11 +254,13 @@ void main() {
         'New file…',
         'New folder…',
         'Upload here…',
-        'Copy path',
+        'Set as root',
+        'Download as zip',
         'Open in terminal',
+        'Type path in terminal',
+        'Copy path',
         'Rename…',
         'Delete…',
-        'Download as zip',
       ]);
     });
 
@@ -307,6 +311,7 @@ void main() {
         'New folder…',
         'Upload here…',
         'Open in terminal',
+        'Type path in terminal',
       ]);
       await _tap(tester, find.text('Open in terminal'));
       expect(fixture.terminals, [_root]);
@@ -353,7 +358,7 @@ void main() {
       await _menu(tester, 'dev');
 
       expect(find.text('Open in terminal'), findsNothing);
-      expect(find.byTooltip('Type path in terminal'), findsNothing);
+      expect(find.text('Type path in terminal'), findsNothing);
     });
 
     testWidgets('the project list says its workspace and the default', (
@@ -368,16 +373,17 @@ void main() {
       expect(find.text('✓'), findsOneWidget);
     });
 
-    testWidgets('Type path types the row last touched, else the project', (
+    testWidgets('Type path types the folder, the file or the project', (
       tester,
     ) async {
       final fixture = await _pump(tester);
 
-      await _tap(tester, find.byTooltip('Type path in terminal'));
+      await tester.longPressAt(_emptySpot(tester));
+      await _frames(tester);
+      await _tap(tester, find.text('Type path in terminal'));
+      await _pick(tester, 'dev', 'Type path in terminal');
       await _tap(tester, _rowNamed('dev'));
-      await _tap(tester, find.byTooltip('Type path in terminal'));
-      await _tap(tester, _rowNamed('main.dart'));
-      await _tap(tester, find.byTooltip('Type path in terminal'));
+      await _pick(tester, 'main.dart', 'Type path in terminal');
 
       expect(fixture.typed, [_root, '$_root/dev', '$_root/dev/main.dart']);
     });
@@ -842,6 +848,21 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
 
+    testWidgets('the toolbar\'s button uploads into the folder shown', (
+      tester,
+    ) async {
+      useFakePicker().next = [PhoneFile('a.bin')];
+      final browser = _Browser();
+      final fixture = await _pump(tester, browser: browser);
+      await fixture.controller.setRoot('$_root/dev');
+      await _frames(tester);
+
+      await _tap(tester, find.byTooltip('Upload here'));
+
+      expect(browser.uploads.single.to, '$_root/dev/a.bin');
+      await tester.pump(const Duration(seconds: 6));
+    });
+
     testWidgets('nothing picked, nothing done', (tester) async {
       useFakePicker();
       final browser = _Browser();
@@ -874,13 +895,153 @@ void main() {
 
     Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
 
+    List<String> options(WidgetTester tester) => [
+      for (final o in tester.widgetList<TuiSheetOption>(
+        find.byType(TuiSheetOption),
+      ))
+        o.label,
+    ];
+
+    Future<void> dismiss(WidgetTester tester) async {
+      await tester.tapAt(const Offset(10, 10));
+      await _frames(tester);
+      expect(find.byType(TuiSheetOption), findsNothing);
+    }
+
+    Future<void> treeActions(WidgetTester tester) =>
+        _tap(tester, find.byTooltip('Tree actions'));
+
+    testWidgets('⋮ opens the tree\'s actions, titled with the project', (
+      tester,
+    ) async {
+      final browser = _Browser()..putBinary('$_root/page.html', [60]);
+      final fixture = await _pump(tester, browser: browser, phone: screen);
+
+      await treeActions(tester);
+      expect(options(tester), [
+        'New file…',
+        'New folder…',
+        'Upload here…',
+        'Open in browser tab',
+        'Refresh',
+        'Collapse all',
+        'Show dotfiles',
+      ]);
+      // The project's name heads the sheet.
+      expect(find.text('svc-auth'), findsNWidgets(2));
+      expect(
+        tester.widget<TuiSheetOption>(option('Open in browser tab')).enabled,
+        isFalse,
+      );
+      await dismiss(tester);
+
+      await _tap(tester, _rowNamed('page.html'));
+      await treeActions(tester);
+      await _tap(tester, option('Open in browser tab'));
+      expect(fixture.html, ['$_root/page.html']);
+    });
+
+    testWidgets('⋮ refreshes, collapses, and ticks the dotfiles', (
+      tester,
+    ) async {
+      addTearDown(() => showDotfiles.value = false);
+      final browser = _Browser();
+      await _pump(tester, browser: browser, phone: screen);
+      await _tap(tester, _rowNamed('dev'));
+      browser.putBinary('$_root/late.txt', [1]);
+      expect(_rowNamed('late.txt'), findsNothing);
+
+      await treeActions(tester);
+      await _tap(tester, option('Refresh'));
+      expect(_rowNamed('late.txt'), findsOneWidget);
+      expect(_rowNamed('main.dart'), findsOneWidget);
+
+      await treeActions(tester);
+      await _tap(tester, option('Collapse all'));
+      expect(_rowNamed('main.dart'), findsNothing);
+
+      await treeActions(tester);
+      expect(find.text('✓'), findsNothing);
+      await _tap(tester, option('Show dotfiles'));
+      expect(showDotfiles.value, isTrue);
+
+      await treeActions(tester);
+      expect(
+        find.descendant(of: option('Show dotfiles'), matching: find.text('✓')),
+        findsOneWidget,
+      );
+      await _tap(tester, option('Show dotfiles'));
+      expect(showDotfiles.value, isFalse);
+    });
+
+    testWidgets('⋮ makes a file in the folder shown', (tester) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await treeActions(tester);
+      await _tap(tester, option('New file…'));
+      await _name(tester, 'top.go');
+
+      expect(fixture.opened, ['$_root/top.go']);
+    });
+
+    testWidgets('the path opens what acts on the folder, titled with it', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, phone: screen);
+
+      await _tap(tester, find.byKey(const ValueKey('files-path')));
+      expect(options(tester).last, 'Search file contents…');
+      expect(
+        find.text(fixture.controller.said(_root)),
+        findsAtLeastNWidgets(1),
+      );
+      await _tap(tester, option('Search file contents…'));
+
+      expect(fixture.controller.mode, FilesSearchMode.content);
+    });
+
+    testWidgets(
+      'a long press on a folder has its menu, with no Download folder',
+      (tester) async {
+        await _pump(tester, phone: screen);
+
+        await _menu(tester, 'dev');
+
+        expect(options(tester), [
+          'New file…',
+          'New folder…',
+          'Upload here…',
+          'Set as root',
+          'Download as zip',
+          'Open in terminal',
+          'Type path in terminal',
+          'Copy path',
+          'Rename…',
+          'Delete…',
+        ]);
+        expect(find.text('dev'), findsNWidgets(2));
+        expect(
+          tester.widget<TuiSheetOption>(option('Delete…')).destructive,
+          isTrue,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
     testWidgets('rows and buttons are sized for a finger', (tester) async {
       await _pump(tester, phone: screen);
 
       expect(height(tester, _rowNamed('notes.txt')), 44);
-      for (final button in ['Type path in terminal', 'Refresh']) {
-        expect(tester.getSize(find.byTooltip(button)), const Size(44, 44));
-      }
+      expect(
+        tester.getSize(find.byTooltip('Tree actions')),
+        const Size(44, 44),
+      );
+      // No tree toolbar on a phone.
+      expect(find.byTooltip('Refresh'), findsNothing);
+      expect(find.byTooltip('New file'), findsNothing);
+      expect(find.byKey(const ValueKey('files-dotfiles')), findsNothing);
+      expect(height(tester, find.byKey(const ValueKey('files-path'))), 44);
+      expect(tester.takeException(), isNull);
       expect(
         height(
           tester,
@@ -905,14 +1066,19 @@ void main() {
         tester
             .widgetList<TuiSheetOption>(find.byType(TuiSheetOption))
             .map((o) => o.label),
-        ['Open', 'Copy path', 'Rename…', 'Download', 'Delete…', 'Copy content'],
+        [
+          'Open',
+          'Download',
+          'Type path in terminal',
+          'Copy content',
+          'Copy path',
+          'Rename…',
+          'Delete…',
+        ],
       );
       // Full width, from the bottom, as tall as its rows.
       expect(tester.getSize(option('Open')), const Size(390, 48));
-      expect(
-        tester.getBottomLeft(option('Copy content')).dy,
-        closeTo(844 - 8, 1),
-      );
+      expect(tester.getBottomLeft(option('Delete…')).dy, closeTo(844 - 8, 1));
       await _tap(tester, option('Copy path'));
       expect(copied, ['$_root/notes.txt']);
       expect(find.byType(TuiSheetOption), findsNothing);
@@ -926,7 +1092,7 @@ void main() {
       await _menu(tester, 'notes.txt');
 
       expect(
-        tester.getBottomLeft(option('Copy content')).dy,
+        tester.getBottomLeft(option('Delete…')).dy,
         lessThanOrEqualTo(844 - 40),
       );
     });
