@@ -725,7 +725,12 @@ class HomeStore extends ChangeNotifier {
     final ws = await _guard(
       context,
       live,
-      () => live.model.create(name: name, path: path, projectName: projectName),
+      () => live.model.create(
+        name: name,
+        path: path,
+        projectName: projectName,
+        firstAgent: false,
+      ),
     );
     if (ws == null) return null;
     _picked[_profile] = host.id;

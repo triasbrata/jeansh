@@ -405,7 +405,8 @@ void main() {
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
     expect(_in('AGENTS · SHOP'), findsOneWidget);
-    expect(_row('main'), findsOneWidget);
+    expect(_in('No agents yet'), findsOneWidget);
+    expect(_row('main'), findsNothing);
     expect(_in('TERMINALS · SHOP'), findsOneWidget);
     expect(_in('No terminals yet'), findsOneWidget);
     await rig.end(tester);

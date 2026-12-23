@@ -453,6 +453,7 @@ void main() {
     final project = (made['projects'] as List).single as Map;
     expect(project['name'], 'svc-auth');
     expect(project['path'], '/home/me/edot/svc-auth');
+    expect(project['tabs'] ?? const [], isEmpty, reason: 'no agent yet');
     expect((rig.agents['box']!.prefs['default'] as Map)['edot'], 'svc-auth');
     expect(shownToasts, contains('Default set: edot / svc-auth'));
     expect(_text('Create your first project'), findsNothing);
