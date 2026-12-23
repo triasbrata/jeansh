@@ -11,11 +11,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/git/git_repo.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/local_process.dart';
+import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/ui/git_page.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
@@ -23,6 +27,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
@@ -31,6 +36,7 @@ import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_file_browser.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -68,6 +74,9 @@ class _Host extends ChangeNotifier {
 
   /// Keeps a shell from saying where it is until it is completed.
   Completer<void>? holdCwd;
+
+  /// Whether a folder can be listed.
+  bool unreadable = false;
 
   Stream<String> lines(String command) async* {
     asked.add(command);
@@ -206,6 +215,82 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// The same host's folders, read as they are on disk.
+class _Disk extends FakeFileBrowser {
+  _Disk(this.host);
+
+  final _Host host;
+
+  @override
+  Future<String> resolveHome() async => host.sandbox.path;
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async {
+    if (host.unreadable) {
+      throw const FileBrowserException('Permission denied.');
+    }
+    final found = Directory(path).listSync()
+      ..sort((a, b) {
+        final folders = (a is Directory ? 0 : 1) - (b is Directory ? 0 : 1);
+        return folders != 0 ? folders : a.path.compareTo(b.path);
+      });
+    return [
+      for (final entity in found)
+        RemoteEntry(
+          name: RemotePath.basename(entity.path),
+          path: entity.path,
+          kind: entity is Directory
+              ? RemoteEntryKind.directory
+              : RemoteEntryKind.file,
+        ),
+    ];
+  }
+}
+
+/// A terminal whose host can be browsed too.
+class _Browsing extends _Term implements FileBrowseCapable {
+  _Browsing(super.host);
+
+  @override
+  FileBrowser openFileBrowser() => _Disk(host);
+}
+
+/// A shell whose folder is free to ask for, counting how it was asked.
+class _Free extends LiveSession {
+  _Free({this.inTmux = false}) : super(host: mine);
+
+  final bool inTmux;
+  String where = '/a';
+  int folders = 0;
+  int asked = 0;
+
+  @override
+  bool get folderReadsFree => true;
+
+  @override
+  TmuxSession? get tmux => inTmux ? _FakeTmux() : null;
+
+  @override
+  Future<Foreground?> foreground() async {
+    folders++;
+    return (shellInForeground: true, program: 'zsh', cwd: where);
+  }
+
+  @override
+  Future<ForegroundCommand?> foregroundCommand() async {
+    asked++;
+    return (
+      shellInForeground: true,
+      program: 'zsh',
+      cwd: where,
+      argv: null,
+      exact: true,
+    );
+  }
+}
+
+class _FakeTmux extends Fake implements TmuxSession {}
+
 /// A shell that is up and says nothing, for a tab to sit beside.
 class _Up implements SessionTransport {
   @override
@@ -220,6 +305,7 @@ class _Rig {
   late final repository = HostRepository(secrets);
   final sessions = SessionManager();
   final tabs = TabsShellController();
+  final shell = V2ShellController();
   final opened = <GitDiff>[];
 
   /// What Git's terminal button asked for, and the tab answered with.
@@ -250,6 +336,7 @@ class _Rig {
   Future<void> show(WidgetTester tester) => tester.pumpWidget(
     MaterialApp(
       home: V2Shell(
+        controller: shell,
         repository: repository,
         secrets: secrets,
         sessions: sessions,
@@ -368,6 +455,7 @@ Future<_Rig> _open(
   bool hosts = true,
   bool holdConnect = false,
   bool reachable = true,
+  HostProfile Function(_Host host)? saved,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -384,7 +472,7 @@ Future<_Rig> _open(
   before(host);
   final rig = _Rig(host);
   addTearDown(rig.sessions.closeAll);
-  if (hosts) await rig.repository.upsert(mine);
+  if (hosts) await rig.repository.upsert(saved?.call(host) ?? mine);
   if (holdConnect) rig.holdConnect = Completer<void>();
   rig.reachable = reachable;
   await rig.show(tester);
@@ -1945,6 +2033,316 @@ void main() {
       expect(_button('Initialize'), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
+  });
+
+  group('with no workspace, Files', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final noWorkspace = find.text('No workspace yet');
+
+    Finder files(String text) => find.descendant(
+      of: find.byKey(FilesModeBody.bodyKey),
+      matching: find.text(text),
+    );
+    bool selected(WidgetTester tester, String label) =>
+        tester.widget<SidebarRow>(_row(label)).selected;
+
+    Future<(LiveSession, _Term)> shell(
+      WidgetTester tester,
+      _Rig rig,
+      String folder,
+    ) async {
+      final term = _Browsing(rig.host);
+      rig.host.cwd[term] = rig.host.path(folder);
+      final session = rig.sessions.open(mine, transport: (_, _) => term);
+      await tester.runAsync(() => session.connect(secrets: rig.secrets));
+      await _settle(tester);
+      return (session, term);
+    }
+
+    /// The sidebar on Files, with no connection of its own to the host.
+    Future<_Rig> open(
+      WidgetTester tester,
+      void Function(_Host host) before,
+    ) async {
+      final rig = await _open(tester, before: before, connect: false);
+      await _tap(tester, _named('Files').first);
+      return rig;
+    }
+
+    void two(_Host host) {
+      host.write('api/sub/deep.go', 'needle\n');
+      host.write('web/page.ts', 'x\n');
+    }
+
+    testWidgets('is the tree from home, opened down to the terminal\'s folder '
+        'and drawn there, and follows a cd at Refresh', (tester) async {
+      final rig = await open(tester, two);
+      expect(noWorkspace, findsOneWidget);
+      final (_, term) = await shell(tester, rig, 'api/sub');
+
+      expect(noWorkspace, findsNothing);
+      // The folder is the header: there is no project to pick.
+      expect(files('~'), findsOneWidget);
+      expect(_row('web'), findsOneWidget);
+      expect(_row('deep.go'), findsOneWidget);
+      expect(selected(tester, 'sub'), isTrue);
+      expect(selected(tester, 'api'), isFalse);
+
+      // Shut, it stays shut while the terminal stays where it is.
+      await _tap(tester, _row('sub'));
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(_row('deep.go'), findsNothing);
+
+      rig.host.cwd[term] = rig.host.path('web');
+      await _settle(tester);
+      expect(_row('page.ts'), findsNothing);
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(_row('page.ts'), findsOneWidget);
+      expect(selected(tester, 'web'), isTrue);
+      expect(selected(tester, 'sub'), isFalse);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is read again when another tab is shown, and goes with the '
+        'last terminal, coming back with the next', (tester) async {
+      final rig = await open(tester, two);
+      final (session, term) = await shell(tester, rig, 'api');
+      rig.host.cwd[term] = rig.host.path('web');
+      rig.sessions.select(null);
+      await _settle(tester);
+      expect(_row('page.ts'), findsOneWidget);
+
+      // A folder that could not be read is read again with the next shell.
+      rig.host.unreadable = true;
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(find.text('Could not read ~'), findsOneWidget);
+      rig.sessions.close(session.id);
+      await _settle(tester);
+      expect(noWorkspace, findsOneWidget);
+      rig.host.unreadable = false;
+      await shell(tester, rig, 'web');
+      expect(find.text('Could not read ~'), findsNothing);
+      expect(_row('page.ts'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('hangs from the host\'s root, and from a folder outside it '
+        'with a way back', (tester) async {
+      final rig = await _open(
+        tester,
+        before: two,
+        connect: false,
+        saved: (host) => mine.copyWith(fileRoot: host.path('api')),
+      );
+      await _tap(tester, _named('Files').first);
+      final (_, term) = await shell(tester, rig, 'web');
+
+      expect(files('~/web'), findsOneWidget);
+      expect(_row('page.ts'), findsOneWidget);
+      // A filter names the folder the tree is on.
+      await tester.enterText(find.byType(TextField), 'zzz');
+      await _settle(tester);
+      expect(find.text("No files match 'zzz' in ~/web"), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '');
+      await _settle(tester);
+      // Within the root again, the tree is the root's own.
+      rig.host.cwd[term] = rig.host.path('api/sub');
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(files('~/api'), findsOneWidget);
+      expect(selected(tester, 'sub'), isTrue);
+
+      rig.host.cwd[term] = rig.host.path('web');
+      await _tap(tester, find.byTooltip('Refresh'));
+      await _tap(tester, find.byTooltip('Back to the previous folder'));
+      expect(files('~/api'), findsOneWidget);
+      // Back where the user put it, and not taken away again.
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(files('~/api'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('scrolls to a folder far down the tree', (tester) async {
+      final rig = await open(tester, (host) {
+        for (var i = 0; i < 80; i++) {
+          host.write('d${'$i'.padLeft(2, '0')}/f', 'x');
+        }
+      });
+      await shell(tester, rig, 'd70');
+      expect(_row('d70').hitTestable(), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('searches and filters the folder, naming no project', (
+      tester,
+    ) async {
+      final rig = await open(tester, two);
+      await shell(tester, rig, 'api');
+
+      await tester.enterText(find.byType(TextField), 'zzz');
+      await _settle(tester);
+      expect(find.text("No files match 'zzz' in ~"), findsOneWidget);
+
+      // What ⌘⇧F asks, as with a workspace.
+      expect(rig.shell.searchFiles(), isTrue);
+      await _settle(tester);
+      expect(
+        find.text('Search runs across ~ as you type, ignoring case.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(find.byType(TextField), 'needle');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Searching…'), findsOneWidget);
+      await _settle(tester);
+      expect(find.text('1 result'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'nothing here');
+      await tester.pump(const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(find.text("Nothing matches 'nothing here' in ~."), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('waits for the host\'s workspaces to be read before it follows '
+        'a terminal', (tester) async {
+      final rig = await _open(
+        tester,
+        before: two,
+        connect: false,
+        holdConnect: true,
+      );
+      await shell(tester, rig, 'api');
+      await _tap(tester, _named('Files').first);
+      expect(_row('api'), findsNothing);
+
+      rig.holdConnect!.complete();
+      await _settle(tester);
+      expect(_row('api'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('follows the terminal where a workspace has no project too, '
+        'New project staying over it', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          two(host);
+          host.workspace(project: false);
+        },
+      );
+      await _tap(tester, _named('Files').first);
+      // With no terminal, the workspace says it has none.
+      expect(find.text('This workspace has no project.'), findsOneWidget);
+      expect(_row('New project'), findsNothing);
+      await shell(tester, rig, 'api');
+      expect(find.text('This workspace has no project.'), findsNothing);
+      expect(selected(tester, 'api'), isTrue);
+      expect(_row('New project'), findsOneWidget);
+      await _tap(tester, _row('New project'));
+      expect(find.byType(TuiDialog), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('on a phone has the same in its sheet', (tester) async {
+      final rig = await open(tester, two);
+      final (_, term) = await shell(tester, rig, 'api');
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, _named('Files mode'));
+      expect(selected(tester, 'api'), isTrue);
+
+      rig.host.cwd[term] = rig.host.path('web');
+      await _tap(tester, find.byTooltip('Tree actions'));
+      await _tap(tester, _inSheet('Refresh'));
+      expect(selected(tester, 'web'), isTrue);
+      await _end(tester, rig);
+    }, variant: mac);
+  });
+
+  group('a followed shell\'s folder', () {
+    Future<List<String>> follow(WidgetTester tester, _Free shell) async {
+      final read = <String>[];
+      addTearDown(shell.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ShellFolder(
+            shell: shell,
+            tab: 1,
+            onFolder: read.add,
+            builder: (_, _) => const SizedBox(),
+          ),
+        ),
+      );
+      await tester.pump();
+      return read;
+    }
+
+    testWidgets('is read every few seconds where asking is free, and not '
+        'while the app is away', (tester) async {
+      final shell = _Free();
+      final read = await follow(tester, shell);
+      expect(read, ['/a']);
+      shell.where = '/b';
+      await tester.pump(ShellFolder.every);
+      expect(read, ['/a', '/b']);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(ShellFolder.every);
+      expect(read, hasLength(2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      // Off screen, nothing asks.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(ShellFolder.every);
+      expect(shell.asked, 2);
+    });
+
+    testWidgets('in tmux is asked for alone, its program left be', (
+      tester,
+    ) async {
+      final shell = _Free(inTmux: true);
+      expect(await follow(tester, shell), ['/a']);
+      expect((shell.folders, shell.asked), (1, 0));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('over plain SSH is read once, and not polled', (tester) async {
+      final temp = Directory.systemTemp.createTempSync('v2-cwd');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final host = _Host(temp);
+      final term = _Term(host);
+      host.cwd[term] = '/srv';
+      final session = LiveSession(host: mine, transport: (_, _) => term);
+      addTearDown(session.dispose);
+      await tester.runAsync(
+        () => session.connect(secrets: InMemorySecretStore()),
+      );
+      expect(session.folderReadsFree, isFalse);
+      final read = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ShellFolder(
+            shell: session,
+            onFolder: read.add,
+            builder: (_, _) => const SizedBox(),
+          ),
+        ),
+      );
+      await tester.pump();
+      host.cwd[term] = '/var';
+      await tester.pump(ShellFolder.every * 2);
+      expect(read, ['/srv']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('is free to ask for on this machine', () {
+      final local = LiveSession(host: localHost());
+      addTearDown(local.dispose);
+      expect(local.folderReadsFree, localForegroundAvailable);
+    });
   });
 
   group('with a host and no workspace', () {

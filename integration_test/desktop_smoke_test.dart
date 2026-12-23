@@ -62,6 +62,7 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
+import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -4675,6 +4676,9 @@ touch '${done.path}'
         await prefs.remove(key);
       }
     }
+    // And what the sidebar remembers of the hosts: one test's workspace would
+    // still be listed for the next, whose host has none.
+    await prefs.remove(HomeStore.key);
     agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
@@ -8080,6 +8084,100 @@ touch '${done.path}'
       );
       expect(inBody(find.textContaining('Git · followed')), findsOneWidget);
       expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
+      );
+    },
+  );
+
+  // With no workspace, the sidebar's Files follows the open terminal's folder:
+  // the tree from home, opened down to it, on a host that has no jeansh-agent.
+  _test(
+    'agent mode: the sidebar Files follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed $adeHome/work/next && '
+        'echo one > $adeHome/work/followed/followed.txt && '
+        'echo two > $adeHome/work/next/next.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder drawn(String folder) => find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == folder && w.selected,
+      );
+      // The key bar has a files button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Files'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Files').evaluate().contains(e),
+        ),
+      );
+      // Reads again until the tree shows [file]: the first read may have run
+      // before the cd had.
+      Future<void> shows(String file) => _until(
+        tester,
+        () async {
+          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        '$file in the sidebar',
+        timeout: const Duration(seconds: 70),
+      );
+
+      await shows('followed.txt');
+      await adeWait(tester, drawn('followed'), 'the folder drawn selected');
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(inBody(find.text('~')), findsOneWidget);
+
+      _run(view, 'cd $adeHome/work/next');
+      await shows('next.txt');
+      await adeWait(tester, drawn('next'), 'the next folder drawn selected');
+      expect(drawn('followed'), findsNothing);
       expect(
         await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
         isEmpty,
