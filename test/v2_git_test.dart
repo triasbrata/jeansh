@@ -341,6 +341,7 @@ Future<_Rig> _open(
   bool connect = true,
   bool hosts = true,
   bool holdConnect = false,
+  bool reachable = true,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -359,6 +360,7 @@ Future<_Rig> _open(
   addTearDown(rig.sessions.closeAll);
   if (hosts) await rig.repository.upsert(mine);
   if (holdConnect) rig.holdConnect = Completer<void>();
+  rig.reachable = reachable;
   await rig.show(tester);
   await _settle(tester, 5);
   if (connect) {
@@ -897,6 +899,7 @@ void main() {
     );
     expect(rig.connects, 1);
     expect(_in('Connecting to my box…'), findsOneWidget);
+    expect(_in('Git status loads once the host is connected.'), findsOneWidget);
     expect(_in('Create a workspace'), findsNothing);
     expect(_in('Could not read Git status'), findsNothing);
 
@@ -907,6 +910,36 @@ void main() {
     expect(_row('limiter.go'), findsOneWidget);
     // Once: a later build does not connect again.
     expect(rig.connects, 1);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('opened right after a start with the host out of reach, says '
+      'Git could not be read and Retry connects it, not offering a workspace', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      before: _changes,
+      connect: false,
+      reachable: false,
+    );
+    expect(rig.connects, 1);
+    expect(_in('Could not read Git status'), findsOneWidget);
+    expect(
+      _in(
+        'my box is not connected. Retry reconnects, then reads the status '
+        'again.',
+      ),
+      findsOneWidget,
+    );
+    expect(_in('Create a workspace'), findsNothing);
+    expect(_in('Connecting to my box…'), findsNothing);
+
+    rig.reachable = true;
+    await _tap(tester, _named('Retry'));
+    expect(rig.connects, 2);
+    expect(_in('Could not read Git status'), findsNothing);
+    expect(_row('limiter.go'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

@@ -86,7 +86,23 @@ class GitModeBody extends SidebarModeBody {
               onPressed: onAddHost,
             ),
           if (host != null) HostHeader(store: store, quiet: true, touch: touch),
-          if (host != null && workspace == null && !waiting)
+          if (host != null && waiting)
+            GitHostCard.connecting(hostName: host.displayName),
+          // Never read, and not reachable: what a project's own Git says.
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              !store.known &&
+              !store.connected)
+            GitHostCard.failed(
+              hostName: host.displayName,
+              phone: touch,
+              onRetry: () => unawaited(store.ensureConnected(context)),
+            ),
+          if (host != null &&
+              workspace == null &&
+              !waiting &&
+              (store.known || store.connected))
             SidebarEmpty(
               touch: touch,
               detail: 'A workspace holds projects, agents and terminals.',
