@@ -270,7 +270,7 @@ void main() {
     expect(find.byType(HostsPage), findsOneWidget);
     expect(find.byType(HomeMode), findsNothing);
     expect(tester.widget<PhoneModeBar>(find.byType(PhoneModeBar)).mode, isNull);
-    expect(_named('Tabs, 1 open'), findsOneWidget);
+    expect(_named('Tabs, 0 open'), findsOneWidget);
     expect(rig.controller.openPalette(), isTrue);
     await _settle(tester);
     expect(find.byKey(paletteKey), findsOneWidget);
@@ -397,7 +397,7 @@ void main() {
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
       await _tap(tester, bar('Files'));
       expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
-      await _tap(tester, _named('Tabs, 1 open'));
+      await _tap(tester, _named('Tabs, 0 open'));
       expect(home, findsOneWidget);
       expect(
         tester.widget<PhoneModeBar>(find.byType(PhoneModeBar)).mode,
@@ -584,7 +584,7 @@ void main() {
       expect(find.byType(PhoneHeader), findsOneWidget);
       expect(find.byType(PhoneModeBar), findsOneWidget);
       expect(rig.crumbs(tester), 'Personal › Hosts');
-      expect(_named('Tabs, 2 open'), findsOneWidget);
+      expect(_named('Tabs, 1 open'), findsOneWidget);
     });
 
     testWidgets('the avatar opens the profiles, which switch, rename and take '

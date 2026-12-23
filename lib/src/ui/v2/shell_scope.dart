@@ -50,3 +50,17 @@ class ShellScope extends InheritedWidget {
   @override
   bool updateShouldNotify(ShellScope old) => old.beside != beside;
 }
+
+/// Whether a phone's soft keyboard is up, said by what sees the insets before
+/// a [Scaffold] below takes them.
+class KeyboardUp extends InheritedWidget {
+  const KeyboardUp({super.key, required this.up, required super.child});
+
+  final bool up;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<KeyboardUp>()?.up ?? false;
+
+  @override
+  bool updateShouldNotify(KeyboardUp old) => old.up != up;
+}

@@ -1367,8 +1367,8 @@ class _TabsShellState extends State<TabsShell> {
     // while the keyboard is up so the tab keeps its rows. Hosts and the mode
     // screens have neither, their header's count being the way to the tabs.
     final phone = !isDesktop && ShellScope.phone(context);
-    final bar =
-        phone && showing >= 0 && MediaQuery.viewInsetsOf(context).bottom == 0;
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bar = phone && showing >= 0 && !typing;
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
@@ -1383,7 +1383,7 @@ class _TabsShellState extends State<TabsShell> {
                       child: MediaQuery.removePadding(
                         context: context,
                         removeBottom: bar,
-                        child: content,
+                        child: KeyboardUp(up: typing, child: content),
                       ),
                     ),
                     // Kept when hidden: the tab menus the pages open are its,
@@ -1797,6 +1797,11 @@ class _TabStripState extends State<TabStrip> {
   List<Object> _fullList = const [];
   Object? _dragging;
   int? _dropAt;
+
+  /// In a phone's Open tabs: the tab a drop would split with, and the tag one
+  /// would join.
+  Object? _splitOn;
+  String? _intoTag;
   int? _pointer;
   Offset? _downAt;
   Timer? _armTimer;
@@ -1938,6 +1943,8 @@ class _TabStripState extends State<TabStrip> {
     _armTimer?.cancel();
     _dragging = null;
     _dropAt = null;
+    _splitOn = null;
+    _intoTag = null;
     if (event.kind == PointerDeviceKind.mouse &&
         event.buttons != kPrimaryMouseButton) {
       return;
@@ -1978,14 +1985,32 @@ class _TabStripState extends State<TabStrip> {
   /// Where along the strip [at] falls among the slots, and the edge scroll.
   void _track(Offset at) {
     final main = _vertical ? at.dy : at.dx;
-    var drop = _slotList.length;
+    int? drop;
+    Object? splitOn;
+    String? intoTag;
     final open = _openRoute != null;
     final keys = open ? _openSlotKeys : _slotKeys;
     final scroll = open ? _openScroll : _scroll;
+    final dragged = _dragging;
     for (final (i, slot) in _slotList.indexed) {
       final box = keys[slot]?.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.attached) continue;
       final start = box.localToGlobal(Offset.zero);
+      // Open tabs: a tag's line takes a tab in, and the middle of a tab
+      // splits the two.
+      final into = open ? (at.dy - start.dy) / box.size.height : -1.0;
+      if (dragged != null && dragged is! TagLabel && into >= 0 && into <= 1) {
+        if (slot is TagLabel) {
+          if (slot.tagId != _tagOfSlot(dragged)) intoTag = slot.tagId;
+          if (intoTag != null) break;
+        } else if (dragged is String &&
+            slot != dragged &&
+            into > 0.25 &&
+            into < 0.75) {
+          splitOn = slot;
+          break;
+        }
+      }
       final mid = _vertical
           ? start.dy + box.size.height / 2
           : start.dx + box.size.width / 2;
@@ -1994,7 +2019,14 @@ class _TabStripState extends State<TabStrip> {
         break;
       }
     }
-    if (drop != _dropAt) setState(() => _dropAt = drop);
+    if (splitOn == null && intoTag == null) drop ??= _slotList.length;
+    if (drop != _dropAt || splitOn != _splitOn || intoTag != _intoTag) {
+      setState(() {
+        _dropAt = drop;
+        _splitOn = splitOn;
+        _intoTag = intoTag;
+      });
+    }
     // Near the strip's end the strip scrolls on, so a far tab can be reached.
     final view = (open ? _openScrollKey : _scrollKey).currentContext
         ?.findRenderObject();
@@ -2020,6 +2052,8 @@ class _TabStripState extends State<TabStrip> {
     _armTimer?.cancel();
     final slot = _dragging;
     final at = _dropAt;
+    final splitOn = _splitOn;
+    final intoTag = _intoTag;
     _pointer = null;
     _pressed = null;
     if (slot == null) return;
@@ -2027,8 +2061,21 @@ class _TabStripState extends State<TabStrip> {
     setState(() {
       _dragging = null;
       _dropAt = null;
+      _splitOn = null;
+      _intoTag = null;
     });
-    if (event is PointerCancelEvent || from < 0 || at == null) return;
+    if (event is PointerCancelEvent || from < 0) return;
+    if (splitOn != null) {
+      appLog.add('action tab drop split');
+      widget.groups?.join(slot as String, _idsOf(splitOn).first, stacked: true);
+      return;
+    }
+    if (intoTag != null) {
+      appLog.add('action tab drop tag');
+      widget.tagging?.onSetTag(_idsOf(slot), intoTag);
+      return;
+    }
+    if (at == null) return;
     if (at == from || at == from + 1) return;
     appLog.add('action tab reorder');
     final tagging = widget.tagging;
@@ -2087,7 +2134,7 @@ class _TabStripState extends State<TabStrip> {
   String _phoneName(TabRef tab) =>
       widget.tagging?.titles[_idOf(tab)] ??
       switch (tab.kind) {
-        TabKind.chat => 'Claude',
+        TabKind.chat => tab.session.chat.watching?.name ?? 'Claude',
         TabKind.git => 'Git',
         // "host · main.dart · diff", less the host the line under says.
         TabKind.diff => tab.session
@@ -2098,26 +2145,31 @@ class _TabStripState extends State<TabStrip> {
         TabKind.terminal => tab.session.title,
       };
 
-  /// The line under it, and whether it asks for the user.
-  (String, bool) _phoneAbout(TabRef tab) {
+  /// The line under it, and its dot.
+  (String, TabState) _phoneAbout(TabRef tab) {
     final session = tab.session;
     final host = session.host;
     final where = isLocalHostId(host.id) ? 'This machine' : host.displayName;
     switch (tab.kind) {
       case TabKind.terminal:
-        if (session.ended) return ('$where · disconnected', true);
-        if (session.title != where) return (where, false);
-        return (host.target == where ? 'Shell' : host.target, false);
+        if (session.ended) {
+          return ('$where · disconnected', TabState.disconnected);
+        }
+        if (session.title != where) return (where, TabState.none);
+        return (
+          host.target == where ? 'Shell' : host.target,
+          TabState.none,
+        );
       case TabKind.chat:
         return chatAbout(where, session.chat.progress);
       case TabKind.git:
-        return ('$where · Git', false);
+        return ('$where · Git', TabState.none);
       case TabKind.diff:
-        return ('$where · Diff', false);
+        return ('$where · Diff', TabState.none);
       case TabKind.file:
-        return ('$where · File', false);
+        return ('$where · File', TabState.none);
       case TabKind.web:
-        return ('$where · Web', false);
+        return ('$where · Web', TabState.none);
     }
   }
 
@@ -2135,8 +2187,14 @@ class _TabStripState extends State<TabStrip> {
     return PhoneTab(
       icon: of.icon,
       mark: of.mark,
-      title: group.ids.map((id) => phoneTabs[id]!.title).join(' | '),
-      about: () => ('Split · ${group.ids.length} panes', false),
+      name: () => group.ids.map((id) => phoneTabs[id]!.title).join(' | '),
+      about: () => (
+        'Split · ${group.ids.length} panes',
+        pressing(group.ids.map((id) => phoneTabs[id]!.about().$2)),
+      ),
+      changes: Listenable.merge([
+        for (final id in group.ids) ?phoneTabs[id]!.changes,
+      ]),
       connected: of.connected,
       selected: group.ids.contains(active),
       tag: of.tag,
@@ -2165,7 +2223,8 @@ class _TabStripState extends State<TabStrip> {
       return PhoneTab(
         icon: tab.icon,
         mark: tab.mark,
-        title: tab.title,
+        name: tab.name,
+        closeLabel: tab.closeLabel,
         about: tab.about,
         changes: tab.changes,
         connected: tab.connected,
@@ -2184,15 +2243,24 @@ class _TabStripState extends State<TabStrip> {
     Widget tagLine(TagLabel label) {
       final tagging = widget.tagging!;
       final tag = tagging.tags.firstWhere((tag) => tag.id == label.tagId);
-      return PhoneTagRow(
-        tag: tag,
-        count: [
-          for (final slot in full)
-            if (slot is! TagLabel && _tagOfSlot(slot) == tag.id)
-              ..._idsOf(slot),
-        ].length,
-        onTap: () => tagging.onToggle(tag.id),
-        menu: _tagLabelMenu(tag),
+      final ids = [
+        for (final slot in full)
+          if (slot is! TagLabel && _tagOfSlot(slot) == tag.id) ..._idsOf(slot),
+      ];
+      return ListenableBuilder(
+        listenable: Listenable.merge([
+          for (final id in ids) ?phoneTabs[id]?.changes,
+        ]),
+        builder: (context, _) => PhoneTagRow(
+          tag: tag,
+          count: ids.length,
+          state: pressing([
+            for (final id in ids) ?phoneTabs[id]?.about().$2,
+          ]),
+          dropInto: _intoTag == tag.id,
+          onTap: () => tagging.onToggle(tag.id),
+          menu: _tagLabelMenu(tag),
+        ),
       );
     }
 
@@ -2205,7 +2273,10 @@ class _TabStripState extends State<TabStrip> {
               i,
               slot is TagLabel
                   ? tagLine(slot)
-                  : PhoneTabRow(tab: entry(slot)),
+                  : PhoneTabRow(
+                      tab: entry(slot),
+                      splitting: _splitOn == slot,
+                    ),
               visible.length,
               keys: _openSlotKeys,
             ),
@@ -2228,6 +2299,11 @@ class _TabStripState extends State<TabStrip> {
     };
 
     if (activeSlot == null) return const SizedBox.shrink();
+    // Whether a tab other than the one showing has an agent asking.
+    final others = [
+      for (final MapEntry(:key, :value) in phoneTabs.entries)
+        if (key != active && value.changes != null) value,
+    ];
     // A swipe goes through the tabs in Open tabs' order, folded ones too.
     final order = [
       for (final slot in full)
@@ -2237,6 +2313,11 @@ class _TabStripState extends State<TabStrip> {
     return PhoneTabBar(
       tab: entry(activeSlot),
       count: _openIds.length,
+      needsYou: () =>
+          others.any((tab) => tab.about().$2 == TabState.needsYou),
+      changes: Listenable.merge([
+        for (final tab in phoneTabs.values) ?tab.changes,
+      ]),
       position: at,
       positions: order.length,
       onBack: () => ShellScope.showModes(context),
@@ -2285,6 +2366,20 @@ class _TabStripState extends State<TabStrip> {
     if (pick == null || !mounted) return;
     if (pick == noTagChoice) {
       tagging.onSetTag(ids, null);
+      return;
+    }
+    if (pick == editTagChoice) {
+      final tag = tagging.tags.firstWhere((t) => t.id == tagging.tagOf[id]);
+      final made = await showTagDialog(
+        context,
+        title: 'Rename or recolour',
+        confirm: 'Save',
+        name: tag.name,
+        color: tag.color,
+      );
+      if (made == null || !mounted) return;
+      widget.tagging?.onRenameTag(tag.id, made.name);
+      widget.tagging?.onColorTag(tag.id, made.color);
       return;
     }
     if (pick.isNotEmpty) {
@@ -2818,7 +2913,7 @@ class _TabStripState extends State<TabStrip> {
       },
     );
     if (target == null || !mounted) return;
-    groups.join(id, target);
+    groups.join(id, target, stacked: _phone);
     selects[id]?.call();
   }
 
@@ -3135,7 +3230,14 @@ class _TabStripState extends State<TabStrip> {
       }
       phoneTabs[id] = PhoneTab(
         icon: _iconOf(tab),
-        title: _phoneName(tab),
+        name: () => _phoneName(tab),
+        // Says it is Claude's, whatever the session is called.
+        closeLabel: tab.kind == TabKind.chat
+            ? () => switch (_phoneName(tab)) {
+                'Claude' => 'Close Claude',
+                final name => 'Close Claude, $name',
+              }
+            : null,
         about: () => _phoneAbout(tab),
         changes: tab.kind == TabKind.chat ? tab.session.chat : null,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
@@ -3184,10 +3286,10 @@ class _TabStripState extends State<TabStrip> {
       phoneTabs[id] = PhoneTab(
         icon: _dbIcon(tab),
         mark: mark,
-        title: tab.dirty ? '$dbName •' : dbName,
+        name: () => tab.dirty ? '$dbName •' : dbName,
         about: () => (
           tab.hostName.isEmpty ? 'Database' : tab.hostName,
-          false,
+          TabState.none,
         ),
         selected: id == active,
         menu: menus[id]!,
@@ -3230,8 +3332,8 @@ class _TabStripState extends State<TabStrip> {
           : KeyedSubtree(key: key, child: chip(false));
       phoneTabs[id] = PhoneTab(
         icon: _pageIcon(page),
-        title: name,
-        about: () => ('This device', false),
+        name: () => name,
+        about: () => ('This device', TabState.none),
         connected: page == AppPage.transfers && transfers.anyRunning,
         selected: id == active,
         menu: menu,

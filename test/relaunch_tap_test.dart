@@ -243,7 +243,7 @@ Finder _onStrip(Finder finder) =>
 
 /// How a phone's Hosts says [count] tabs are open: it has no strip, only the
 /// header's count, which counts Hosts too.
-Finder _tabsOpen(int count) => find.bySemanticsLabel('Tabs, ${count + 1} open');
+Finder _tabsOpen(int count) => find.bySemanticsLabel('Tabs, $count open');
 
 /// A tab's own row in Open tabs, rather than the host card of the same name.
 Finder _row(String name) =>

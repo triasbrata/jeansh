@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
@@ -16,6 +17,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
+import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -43,7 +45,34 @@ const third = HostProfile(
   username: 'me',
 );
 
-class _Shell implements SessionTransport, TerminalSession {
+class _Shell implements SessionTransport, TerminalSession, ChannelCapable {
+  /// The transcript a chat reads of the session it watches: one turn, open.
+  @override
+  Future<CommandChannel> open(String command) async {
+    final history = !command.contains(' -f ') && command.contains('.jsonl');
+    final line =
+        '${jsonEncode({
+          'type': 'user',
+          'sessionId': _asking.sessionId,
+          'message': {'role': 'user', 'content': 'why is it slow?'},
+        })}\n';
+    return (
+      // As the host answers: the transcript's size, then its last bytes.
+      output: history
+          ? Stream.value(
+              Uint8List.fromList(
+                utf8.encode('${utf8.encode(line).length}\n$line'),
+              ),
+            )
+          // The follow goes on; anything else says nothing and ends.
+          : command.contains(' -f ')
+          ? StreamController<Uint8List>(onCancel: () async {}).stream
+          : const Stream<Uint8List>.empty(),
+      write: (Uint8List data) {},
+      close: () {},
+    );
+  }
+
   @override
   final ValueNotifier<SessionStatus> status = ValueNotifier(
     SessionStatus.connected,
@@ -75,6 +104,18 @@ class _Shell implements SessionTransport, TerminalSession {
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
+
+/// A watched session stopped at a permission prompt.
+const _asking = ClaudeAgent(
+  sessionId: '3cae97ea-5874-4a0b-b8bd-6ad88edf0e2f',
+  name: 'nginx look',
+  cwd: '/srv/app',
+  kind: 'background',
+  id: '3cae97ea',
+  status: 'idle',
+  waitingFor: 'permission prompt',
+  pid: 1241689,
+);
 
 class _Rig {
   final secrets = InMemorySecretStore();
@@ -195,6 +236,15 @@ Future<void> _drag(WidgetTester tester, Finder from, Offset to) async {
   await _settle(tester);
 }
 
+/// Just inside the top of the row titled [text]: ahead of it, not onto it.
+Offset _ahead(WidgetTester tester, String text) =>
+    tester
+        .getRect(
+          find.ancestor(of: _inPage(text), matching: find.byType(PhoneTabRow)),
+        )
+        .topCenter +
+    const Offset(0, 4);
+
 Future<void> _back(WidgetTester tester) async {
   await tester.binding.handlePopRoute();
   await _settle(tester);
@@ -227,7 +277,7 @@ void main() {
     expect(rig.sessions.sessions, hasLength(2), reason: 'nothing closed');
 
     // The header's count lists the tabs; Done comes back to where it was.
-    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _named('Tabs, 2 open'));
     expect(_page, findsOneWidget);
     expect(_rows(tester), ['my box', 'db box']);
     await _tap(tester, _named('Done'));
@@ -235,7 +285,7 @@ void main() {
     expect(find.byType(PhoneHeader), findsOneWidget);
 
     // The tab already showing comes over the mode screen again.
-    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _named('Tabs, 2 open'));
     await _tap(tester, _inPage('db box'));
     expect(_page, findsNothing);
     expect(_inBar('db box'), findsOneWidget);
@@ -287,11 +337,11 @@ void main() {
     expect(_bar, findsNothing);
 
     // The bar's own + and ✕.
-    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _named('Tabs, 2 open'));
     await _tap(tester, _inPage('my box'));
     await _tap(tester, _named('New tab'));
     expect(find.byType(HostsPage), findsOneWidget);
-    await _tap(tester, _named('Tabs, 3 open'));
+    await _tap(tester, _named('Tabs, 2 open'));
     await _tap(tester, _inPage('my box'));
     await _tap(tester, _named('Close my box'));
     expect(rig.sessions.sessions, hasLength(1));
@@ -300,7 +350,7 @@ void main() {
     await _openTabs(tester);
     await _tap(tester, find.byTooltip('Close me@10.0.0.7'));
     expect(_page, findsNothing);
-    await _tap(tester, _named('Tabs, 1 open'));
+    await _tap(tester, _named('Tabs, 0 open'));
     expect(_page, findsNothing, reason: 'none to list: Home, as before');
     expect(find.byType(HomeMode), findsOneWidget);
   });
@@ -404,11 +454,7 @@ void main() {
     await rig.shell(third);
     await _settle(tester);
     await _openTabs(tester);
-    await _drag(
-      tester,
-      _inPage('me@10.0.0.7'),
-      tester.getCenter(_inPage('my box')) - const Offset(0, 12),
-    );
+    await _drag(tester, _inPage('me@10.0.0.7'), _ahead(tester, 'my box'));
     expect(_rows(tester), ['me@10.0.0.7', 'my box', 'db box']);
     expect(find.text('Rename tab…'), findsNothing, reason: 'moved: no menu');
 
@@ -417,18 +463,10 @@ void main() {
     await _tap(tester, find.text('New tag…'));
     await tester.enterText(find.byType(TextField).last, 'api');
     await _tap(tester, _named('Create'));
-    // Dropped on the tag's row, ahead of what it holds.
-    await _drag(
-      tester,
-      _inPage('my box'),
-      tester.getCenter(_inPage('db box')) - const Offset(0, 12),
-    );
+    // Dropped inside the tag, ahead of what it holds.
+    await _drag(tester, _inPage('my box'), _ahead(tester, 'db box'));
     expect(rig.sessions.tabTags, hasLength(2));
-    await _drag(
-      tester,
-      _inPage('my box'),
-      tester.getCenter(_inPage('me@10.0.0.7')) - const Offset(0, 12),
-    );
+    await _drag(tester, _inPage('my box'), _ahead(tester, 'me@10.0.0.7'));
     expect(rig.sessions.tabTags, hasLength(1));
     expect(_rows(tester).first, 'my box');
   });
@@ -440,7 +478,7 @@ void main() {
     await rig.shell(other);
     await _settle(tester);
     await _hold(tester, _inBar('db box'));
-    await _tap(tester, find.text('Group with…'));
+    await _tap(tester, find.text('Split with…'));
     await _tap(tester, find.text('my box').last);
     await _openTabs(tester);
     expect(_rows(tester), ['my box | db box']);
@@ -498,6 +536,13 @@ void main() {
     expect(_named('Close my box'), findsNothing);
     await _openTabs(tester);
     expect(_inPage('my box · disconnected'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _page,
+        matching: find.byKey(const ValueKey('phone-dot-disconnected')),
+      ),
+      findsOneWidget,
+    );
     await _tap(tester, _named('Done'));
     await _tap(
       tester,
@@ -580,18 +625,257 @@ void main() {
 
   test('a chat\'s line says when it works and when it asks', () {
     final started = DateTime.utc(2026);
-    expect(chatAbout('box', null), ('box', false));
+    expect(chatAbout('box', null), ('box · Agent', TabState.none));
     expect(chatAbout('box', ChatProgress(started: started, tokens: 0)), (
-      'box · working',
-      false,
+      'Agent · working',
+      TabState.working,
     ));
     expect(
       chatAbout(
         'box',
         ChatProgress(started: started, tokens: 0, waitingFor: 'input needed'),
       ),
-      ('box · needs you', true),
+      ('Agent · needs you', TabState.needsYou),
     );
+    // A folded tag or a split says the most pressing of what it holds.
+    expect(pressing([]), TabState.none);
+    expect(
+      pressing([TabState.working, TabState.needsYou, TabState.disconnected]),
+      TabState.needsYou,
+    );
+    expect(
+      pressing([TabState.disconnected, TabState.working]),
+      TabState.disconnected,
+    );
+  });
+
+  test('a tab\'s sheet says the design\'s entries first, then v1\'s', () {
+    final ran = <String>[];
+    (String, VoidCallback) entry(String label) => (label, () => ran.add(label));
+    final menu = phoneMenu([
+      for (final label in [
+        'Duplicate session',
+        'Edit session…',
+        'Attach to a session…',
+        'Detach',
+        'Close and keep running',
+        'Split right',
+        'Pane record',
+        'Group with…',
+        'Ungroup',
+        'Add to tag…',
+        'Remove from tag',
+        'Rename tab…',
+        'Move to window…',
+      ])
+        entry(label),
+    ], () => ran.add('closed'));
+    expect(
+      [for (final (label, _) in menu) label],
+      [
+        'Rename tab…',
+        'Duplicate session',
+        'Add to tag…',
+        'Split with…',
+        'Attach tmux session…',
+        'Pane record',
+        'Detach · keep running',
+        'Edit session…',
+        'Split right',
+        'Ungroup',
+        'Move to window…',
+        'Close tab',
+      ],
+    );
+    for (final (_, run) in menu) {
+      run();
+    }
+    // The design's words run what v1's ran.
+    expect(ran, containsAll(['Group with…', 'Detach', 'closed']));
+    // A tab that offers its own Close tab keeps that one.
+    ran.clear();
+    phoneMenu([entry('Close tab')], () => ran.add('closed')).single.$2();
+    expect(ran, ['Close tab']);
+  });
+
+  testWidgets('an agent asking in another tab dots the count, and its row and '
+      'folded tag say so', (tester) async {
+    final rig = await _open(tester);
+    final session = await rig.shell(mine);
+    session.openChat();
+    await rig.shell(other);
+    await _settle(tester);
+    Finder dot(Finder within, TabState state) => find.descendant(
+      of: within,
+      matching: find.byKey(ValueKey('phone-dot-${state.name}')),
+    );
+    expect(_named('Open tabs, 3'), findsOneWidget);
+    expect(dot(_bar, TabState.needsYou), findsNothing);
+
+    await session.chat.continueFrom(_asking);
+    await _settle(tester);
+    expect(session.chat.progress?.waitingFor, 'permission prompt');
+    expect(_named('Open tabs, 3, one needs you'), findsOneWidget);
+    expect(dot(_bar, TabState.needsYou), findsOneWidget);
+
+    await _openTabs(tester);
+    expect(_rows(tester), ['my box', 'nginx look', 'db box']);
+    expect(_inPage('Agent · needs you'), findsOneWidget);
+    expect(dot(_page, TabState.needsYou), findsOneWidget);
+
+    // Folded away, its tag says it still.
+    await _hold(tester, _inPage('nginx look'));
+    await _tap(tester, find.text('Add to tag…'));
+    await _tap(tester, find.text('New tag…'));
+    await tester.enterText(find.byType(TextField).last, 'api');
+    await _tap(tester, _named('Create'));
+    expect(dot(_page, TabState.needsYou), findsOneWidget);
+    await _tap(tester, _named('Tag api, open'));
+    expect(_rows(tester), ['my box', 'db box']);
+    expect(dot(find.byType(PhoneTagRow), TabState.needsYou), findsOneWidget);
+    await _tap(tester, _named('Tag api, folded, 1 tab'));
+
+    // The header's count says it from any mode screen.
+    await _tap(tester, _named('Done'));
+    await _tap(tester, _named('Back to modes'));
+    expect(_named('Tabs, 3 open, one needs you'), findsOneWidget);
+
+    // On its own tab there is no other to point at.
+    await _tap(tester, _named('Tabs, 3 open, one needs you'));
+    await _tap(tester, _inPage('nginx look'));
+    expect(_inBar('nginx look'), findsOneWidget);
+    expect(_named('Close Claude, nginx look'), findsOneWidget);
+    expect(_named('Open tabs, 3'), findsOneWidget);
+    rig.sessions.closeAll();
+    await _settle(tester);
+  });
+
+  testWidgets('the tab sheet closes a tab, and the tag sheet renames the tag', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await _settle(tester);
+    await _hold(tester, _inBar('db box'));
+    expect(find.text('DB BOX'), findsOneWidget, reason: 'named by its tab');
+    double top(String label) => tester.getTopLeft(find.text(label)).dy;
+    expect(top('Rename tab…'), lessThan(top('Duplicate session')));
+    expect(top('Duplicate session'), lessThan(top('Add to tag…')));
+    expect(top('Add to tag…'), lessThan(top('Split with…')));
+    await _tap(tester, find.text('Add to tag…'));
+    expect(find.textContaining('Rename or recolour'), findsNothing);
+    await _tap(tester, find.text('New tag…'));
+    await tester.enterText(find.byType(TextField), 'api');
+    await _tap(tester, _named('Create'));
+
+    await _hold(tester, _inBar('db box'));
+    await _tap(tester, find.text('Add to tag…'));
+    await _tap(tester, find.text('Rename or recolour api…'));
+    await tester.enterText(find.byType(TextField), 'web');
+    await _tap(tester, _named('Save'));
+    await _openTabs(tester);
+    expect(_named('Tag web, open'), findsOneWidget);
+
+    await _hold(tester, _inPage('my box'));
+    await _tap(tester, find.text('Close tab'));
+    expect(rig.sessions.sessions, hasLength(1));
+    expect(_rows(tester), ['db box']);
+  });
+
+  testWidgets('a tab held over another splits the two, and over a tag joins '
+      'it', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await rig.shell(other);
+    await rig.shell(third);
+    await _settle(tester);
+    await _openTabs(tester);
+    await _hold(tester, _inPage('db box'));
+    await _tap(tester, find.text('Add to tag…'));
+    await _tap(tester, find.text('New tag…'));
+    await tester.enterText(find.byType(TextField).last, 'api');
+    await _tap(tester, _named('Create'));
+
+    Future<TestGesture> hold(String from, Finder over) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(_inPage(from)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await gesture.moveTo(tester.getCenter(over));
+      await tester.pump();
+      await tester.pump();
+      return gesture;
+    }
+
+    // Held over the middle of a tab: the two split, one above the other.
+    var gesture = await hold('me@10.0.0.7', _inPage('my box'));
+    expect(find.text('Drop to split'), findsOneWidget);
+    await gesture.up();
+    await _settle(tester);
+    expect(find.text('Drop to split'), findsNothing);
+    expect(_rows(tester), ['my box | me@10.0.0.7', 'db box']);
+
+    // Held over a tag's line, a split goes into the tag, both its tabs.
+    gesture = await hold('my box | me@10.0.0.7', find.byType(PhoneTagRow));
+    expect(find.text('Drop to add'), findsOneWidget);
+    await gesture.up();
+    await _settle(tester);
+    expect(find.text('Drop to add'), findsNothing);
+    expect(rig.sessions.tabTags, hasLength(3));
+
+    await _hold(tester, _inPage('my box | me@10.0.0.7'));
+    expect(find.text('Side by side'), findsOneWidget);
+  });
+
+  testWidgets('over the keyboard the key bar is two rows, the session\'s '
+      'buttons ahead and a key that puts it away', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    final bar = find.byType(TerminalKeyBar);
+    double left(String tooltip) =>
+        tester.getTopLeft(find.byTooltip(tooltip)).dx;
+    double top(Finder finder) => tester.getCenter(finder).dy;
+    Finder key(String label) =>
+        find.descendant(of: bar, matching: find.text(label));
+
+    final one = tester.getSize(bar).height;
+    expect(left('Browse files'), lessThan(left('Upload a file to /tmp')));
+    expect(left('Upload a file to /tmp'), lessThan(left('Git')));
+    expect(left('Git'), lessThan(left('Chat with Claude')));
+    expect(find.byTooltip('Hide the keyboard'), findsNothing);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await _settle(tester);
+    expect(tester.getSize(bar).height, one * 2);
+    // Esc, Tab and Ctrl stay beside the buttons; the rest go under them.
+    for (final label in ['ESC', 'TAB', 'CTRL']) {
+      expect(top(key(label)), top(find.byTooltip('Browse files')));
+    }
+    expect(top(key('ALT')), top(find.byTooltip('Hide the keyboard')));
+    expect(top(key('ALT')), greaterThan(top(key('ESC'))));
+    expect(find.byTooltip('Show the keyboard'), findsNothing);
+
+    final asked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.textInput,
+      (call) async {
+        asked.add(call.method);
+        return null;
+      },
+    );
+    await _tap(tester, find.byTooltip('Hide the keyboard'));
+    expect(asked, contains('TextInput.hide'));
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.textInput,
+      null,
+    );
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await _settle(tester);
+    expect(tester.getSize(bar).height, one);
+    expect(find.byTooltip('Show the keyboard'), findsOneWidget);
   });
 
   testWidgets('a narrow desktop window keeps its strip', (tester) async {

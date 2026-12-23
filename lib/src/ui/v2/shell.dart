@@ -775,8 +775,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
     builder: (context, _) {
       final where = _where();
-      return PhoneHeader(
-        tabs: shellTabs(widget.sessions).length + 1,
+      final chats = [
+        for (final session in widget.sessions.sessions)
+          if (session.chatOpen && profileStore.shows(session.host.profileId))
+            session.chat,
+      ];
+      Widget header(bool needsYou) => PhoneHeader(
+        tabs: shellTabs(widget.sessions).length,
+        needsYou: needsYou,
         // Workspace and project say enough beside the profile's avatar.
         field: Breadcrumb(
           colour: null,
@@ -798,6 +804,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         onTabs: () {
           if (!widget.tabs.openTabs()) _show(SidebarMode.home);
         },
+      );
+      return ListenableBuilder(
+        listenable: Listenable.merge(chats),
+        builder: (context, _) =>
+            header(chats.any((chat) => chat.progress?.waitingFor != null)),
       );
     },
   );
