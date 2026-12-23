@@ -33,16 +33,13 @@ Future<PaletteChoice?> showAgentPalette(
   BuildContext context, {
   required AgentSearch search,
   required List<PaletteRecent> recent,
-  bool conversation = false,
+  ({String ws, String tab})? first,
 }) => showDialog<PaletteChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
       .withValues(alpha: 0.25),
-  builder: (ctx) => AgentPalette(
-    search: search,
-    recent: recent,
-    conversation: conversation,
-  ),
+  builder: (ctx) =>
+      AgentPalette(search: search, recent: recent, first: first),
 );
 
 class AgentPalette extends StatefulWidget {
@@ -50,11 +47,12 @@ class AgentPalette extends StatefulWidget {
     super.key,
     required this.search,
     required this.recent,
-    this.conversation = false,
+    this.first,
   });
 
-  /// Searching one conversation: no recent agents and nothing to import.
-  final bool conversation;
+  /// The agent on show, on a phone: its hits come first, under a heading of
+  /// their own, and every other agent's below under another.
+  final ({String ws, String tab})? first;
 
   final AgentSearch search;
   final List<PaletteRecent> recent;
@@ -93,13 +91,22 @@ class _AgentPaletteState extends State<AgentPalette> {
   // "import claude sessions": with nothing typed Enter opens the first recent
   // agent, as it always did.
   bool get _importRow =>
-      !widget.conversation &&
       _typing &&
       'import claude sessions'.contains(_text.text.trim().toLowerCase());
 
+  bool _isFirst(AgentHit h) =>
+      h.ws == widget.first?.ws && h.tab == widget.first?.tab;
+
+  /// The hits in the order listed.
+  List<AgentHit> get _hits {
+    final hits = widget.search.state.hits;
+    if (widget.first == null) return hits;
+    return [...hits.where(_isFirst), ...hits.where((h) => !_isFirst(h))];
+  }
+
   int get _count =>
       (_importRow ? 1 : 0) +
-      (_typing ? widget.search.state.hits.length : widget.recent.length);
+      (_typing ? _hits.length : widget.recent.length);
 
   void _move(int by) {
     if (_count == 0) return;
@@ -113,7 +120,7 @@ class _AgentPaletteState extends State<AgentPalette> {
       i -= 1;
     }
     if (_typing) {
-      final h = widget.search.state.hits[i];
+      final h = _hits[i];
       Navigator.pop(context, (
         ws: h.ws,
         tab: h.tab,
@@ -155,13 +162,11 @@ class _AgentPaletteState extends State<AgentPalette> {
                   focusNode: _focus,
                   autofocus: true,
                   style: Theme.of(context).textTheme.bodyMedium,
-                  decoration: InputDecoration(
-                    hintText: widget.conversation
-                        ? 'Search this conversation…'
-                        : 'Search the agents of this host…',
+                  decoration: const InputDecoration(
+                    hintText: 'Search the agents of this host…',
                     border: InputBorder.none,
                     isDense: true,
-                    prefixIcon: const Icon(Icons.search, size: 18),
+                    prefixIcon: Icon(Icons.search, size: 18),
                   ),
                   onChanged: (v) {
                     widget.search.query(v);
@@ -192,14 +197,9 @@ class _AgentPaletteState extends State<AgentPalette> {
     final off = _importRow ? 1 : 0;
     if (!_typing) {
       if (widget.recent.isEmpty) {
-        return Padding(
-          padding: const EdgeInsets.all(16),
-          child: TuiText(
-            widget.conversation
-                ? 'Type to search what was said here.'
-                : 'Nothing opened lately.',
-            tone: TuiTextTone.muted,
-          ),
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: TuiText('Nothing opened lately.', tone: TuiTextTone.muted),
         );
       }
       return ListView(
@@ -236,10 +236,21 @@ class _AgentPaletteState extends State<AgentPalette> {
         ),
       );
     }
+    final hits = _hits;
+    final mine = widget.first == null ? 0 : hits.where(_isFirst).length;
     return ListView(
       shrinkWrap: true,
       children: [
-        for (final (i, h) in state.hits.indexed)
+        for (final (i, h) in hits.indexed) ...[
+          if (widget.first != null && (i == 0 || i == mine))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: TuiText(
+                i < mine ? 'THIS AGENT' : 'OTHER AGENTS',
+                tone: TuiTextTone.muted,
+                size: 11,
+              ),
+            ),
           _Row(
             key: ValueKey('palette-row-$i'),
             selected: i + off == _index,
@@ -255,6 +266,7 @@ class _AgentPaletteState extends State<AgentPalette> {
               if (h.time != null) agentAgo(h.time),
             ].join(' · '),
           ),
+        ],
         if (state.truncated)
           const Padding(
             padding: EdgeInsets.all(10),

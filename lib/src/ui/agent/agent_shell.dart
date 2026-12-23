@@ -2181,24 +2181,26 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _dropSubTabs('$wsId/');
   }
 
-  /// Search: every agent of the host, or [only] one conversation.
-  Future<void> _palette({({String ws, String tab})? only}) async {
+  /// Search: every agent of the host, the hits of [first] ahead of the rest.
+  Future<void> _palette({({String ws, String tab})? first}) async {
     if (_paletteOpen) return;
     _paletteOpen = true;
     try {
-      await _showPalette(only);
+      await _showPalette(first);
     } finally {
       _paletteOpen = false;
     }
   }
 
-  Future<void> _showPalette(({String ws, String tab})? only) async {
+  Future<void> _showPalette(({String ws, String tab})? first) async {
     final search = AgentSearch(
       widget.searchOpen ?? widget.session.openChannel,
-      only: only,
+      // As many as the helper gives, so the agent on show is not crowded out
+      // of its own group by newer matches elsewhere.
+      limit: first == null ? 50 : 1000,
     );
     final recents = <PaletteRecent>[];
-    for (final r in only == null ? await _recent.load() : const []) {
+    for (final r in await _recent.load()) {
       final ws = _ws.workspaces.where((w) => w.id == r.ws).firstOrNull;
       final project = ws?.projectOfTab(r.tab);
       final tab = project?.tabs.where((t) => t.id == r.tab).firstOrNull;
@@ -2220,7 +2222,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       context,
       search: search,
       recent: recents,
-      conversation: only != null,
+      first: first,
     );
     search.dispose();
     if (choice == importChoice) {
@@ -2401,6 +2403,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           TuiMenuButton<String>(
             key: const ValueKey('agent-header-more'),
             tooltip: 'More',
+            icon: '⋯',
             entries: const [],
             onPressed: () => unawaited(_openMore(ws, sel)),
           ),
@@ -2433,7 +2436,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       item(
         'Search',
         () => unawaited(
-          _palette(only: open ? (ws: ws.id, tab: sel.tab.id) : null),
+          _palette(first: open ? (ws: ws.id, tab: sel.tab.id) : null),
         ),
       ),
       if (open)

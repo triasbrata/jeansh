@@ -1565,43 +1565,47 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a phone’s Search looks through the conversation on show, '
-        'and only it', (tester) async {
+    testWidgets('a phone’s Search finds every agent’s hits, the one on show '
+        'first, each group under its heading', (tester) async {
       final h = _Harness();
       _size(tester, const Size(400, 800));
       await tester.pumpWidget(h.app());
       await tester.pumpAndSettle();
+      // The helper sends this one's hit after the other's.
       h.ws
         ..selectProject('blur', 'media')
-        ..selectTab('media-ui');
+        ..selectTab('media-old');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('agent-header-more')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Search'));
       await tester.pumpAndSettle();
-      expect(find.text('Search this conversation…'), findsOneWidget);
-      expect(find.text('RECENT'), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('palette-field')),
         'export',
       );
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pumpAndSettle();
-      expect(h.searches.single, contains('search --ws blur --limit 1000 '));
-      expect(
+      expect(h.searches.single, contains('search --limit 1000 -- '));
+      double top(String text) =>
+          tester.getTopLeft(find.textContaining(text, findRichText: true)).dy;
+      final order = [
+        top('THIS AGENT'),
+        top('old export question'),
+        top('OTHER AGENTS'),
+        top('the export plan'),
+      ];
+      expect(order, [...order]..sort());
+      // The other agent's hit opens that agent.
+      await tester.tap(
         find.textContaining('the export plan', findRichText: true),
-        findsOneWidget,
       );
-      expect(
-        find.textContaining('old export question', findRichText: true),
-        findsNothing,
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
+      expect(h.ws.selectedTabId, 'media-ui');
       await _end(tester);
     });
 
-    testWidgets('a phone’s ⋮ is a sheet headed by the agent, its items in '
+    testWidgets('a phone’s ⋯ is a sheet headed by the agent, its items in '
         'order, Reload only for an old helper and Remove asking first', (
       tester,
     ) async {
