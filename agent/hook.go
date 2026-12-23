@@ -29,6 +29,9 @@ import (
 const (
 	hookPre  = "presend"
 	hookList = "listagents"
+	// The note a resumed claude is given about its jobs: only in the settings
+	// of an agent started by ADE, never installed into the user's.
+	hookSession = "session-start"
 	// What the hook may wait for an agent to be reachable.
 	defaultHookWait = 10 * time.Second
 )
@@ -42,13 +45,15 @@ func hookWait() time.Duration {
 
 func cmdHook(args []string) int {
 	if len(args) == 0 {
-		return fail(2, "hook: presend | listagents | install | uninstall | status")
+		return fail(2, "hook: presend | listagents | session-start | install | uninstall | status")
 	}
 	switch args[0] {
 	case hookPre:
 		return hookPresend(os.Stdin, os.Stdout)
 	case hookList:
 		return hookListAgents(os.Stdout)
+	case hookSession:
+		return hookSessionStart(os.Stdin, os.Stdout)
 	case "install", "uninstall", "status":
 		return hookSettings(args[0], args[1:])
 	}
@@ -263,6 +268,10 @@ func hooksSettings(exe string) []byte {
 	h := map[string]any{}
 	for ev, es := range hookEntries(exe) {
 		h[ev] = es
+	}
+	if jobsSupported {
+		h["SessionStart"] = []any{map[string]any{"matcher": "resume", "hooks": []any{map[string]any{
+			"type": "command", "command": shellQuote(exe) + " hook " + hookSession, "timeout": 10}}}}
 	}
 	b, _ := json.MarshalIndent(map[string]any{"hooks": h}, "", " ")
 	return append(b, '\n')
