@@ -7942,10 +7942,14 @@ touch '${done.path}'
       expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
 
       await tester.tap(create);
+      // The host is connected by now, so the sheet opens at the name.
       await adeWait(
         tester,
-        find.text('No workspace on $adeLabel'),
-        'the sheet for a host that has the agent',
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Name your workspace'),
+        ),
+        'the sheet asking for the name',
       );
       Finder sheetField(String label) => find.descendant(
         of: find.byType(BottomSheet),
@@ -7961,8 +7965,7 @@ touch '${done.path}'
         of: find.byType(BottomSheet),
         matching: _label(label),
       );
-      await tester.tap(sheetButton('Continue'));
-      await adeWait(tester, sheetField('Workspace name'), 'the name step');
+      await adeWait(tester, sheetField('Workspace name'), 'the name field');
       await tester.enterText(sheetField('Workspace name'), 'beta');
       await tester.pump();
       await tester.tap(sheetButton('Continue'));
