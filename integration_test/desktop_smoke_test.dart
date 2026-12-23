@@ -7816,7 +7816,11 @@ touch '${done.path}'
         () => inBody(_label('e2e cache · sqlite')).evaluate().isNotEmpty,
         'the saved connection in the sidebar',
       );
-      expect(find.byType(Dialog), findsNothing);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
+      );
 
       Future<void> edit() async {
         await tester.tap(
@@ -7869,7 +7873,11 @@ touch '${done.path}'
         () => inBody(_label('No connections')).evaluate().isNotEmpty,
         'the connection gone',
       );
-      expect(find.byType(Dialog), findsNothing);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
+      );
     },
   );
 
