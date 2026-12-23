@@ -2,11 +2,13 @@
 // by jeansh-agent's tests. Triggers in a user message:
 //
 //	ASK     ask can_use_tool (Write) and act on the answer
+//	QUESTION ask one AskUserQuestion; the answers are in responses.log
 //	CANCEL  ask can_use_tool, then cancel it
 //	MANY    print 5000 small lines
 //	BIG     print 40 lines of ~256 KB each
 //	RECALL  answer with every message remembered so far (kept across --resume)
 //	EXIT3   exit with code 3
+//	HANG    a tool call that only a Stop (interrupt) ends, see interrupt.go
 //	WRITE f a|b   write file f (relative to the folder claude runs in) with the
 //	              lines a and b, as a Write tool call that succeeds
 //	EDIT f old new  replace the first old by new in f, as an Edit tool call
@@ -172,6 +174,8 @@ func main() {
 				"subtype": "success", "request_id": c.RequestID, "response": resp}})
 		}
 		switch c.Request.Subtype {
+		case "interrupt":
+			interrupt(c.RequestID)
 		case "set_permission_mode":
 			if c.Request.Mode == "bypassPermissions" && !launchedBypass {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
@@ -206,7 +210,7 @@ func main() {
 	responses := make(map[string]chan string)
 	var rmu sync.Mutex
 	nreq := 0
-	ask := func() (string, chan string) {
+	askFor := func(tool string, input map[string]any) (string, chan string) {
 		rmu.Lock()
 		nreq++
 		id := fmt.Sprintf("req-%d", nreq)
@@ -214,7 +218,7 @@ func main() {
 		responses[id] = ch
 		rmu.Unlock()
 		emit(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
-			"subtype": "can_use_tool", "tool_name": "Write", "input": map[string]any{"file_path": "x.txt", "content": "hi"}}})
+			"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": uniqueID("toolu_"), "input": input}})
 		return id, ch
 	}
 	ups := map[string]any{}
@@ -364,7 +368,7 @@ func main() {
 						cmu.Unlock()
 					}
 					remember(text)
-					go handle(text, memory, ask, result, runCmd)
+					go handle(text, memory, askFor, result, runCmd)
 				}
 			}
 		}
@@ -394,12 +398,18 @@ func absIn(rel string) string {
 	return mustWd() + "/" + rel
 }
 
-func handle(text string, memory []string, ask func() (string, chan string), result func(string), runCmd func(string)) {
+func handle(text string, memory []string, askFor func(string, map[string]any) (string, chan string), result func(string), runCmd func(string)) {
+	ask := func() (string, chan string) {
+		return askFor("Write", map[string]any{"file_path": "x.txt", "content": "hi"})
+	}
 	f := strings.Fields(text)
 	if handleBG(f, result) || handleCron(f, result) || handleJob(f, result) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(text, "HANG"):
+		hang(text)
+		return
 	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
 		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])
 		return
@@ -508,11 +518,27 @@ func handle(text string, memory []string, ask func() (string, chan string), resu
 		time.Sleep(50 * time.Millisecond)
 		emit(map[string]any{"type": "control_cancel_request", "request_id": id})
 		result("cancelled")
+	case strings.Contains(text, "QUESTION"):
+		_, ch := askFor("AskUserQuestion", map[string]any{"questions": []any{map[string]any{
+			"question": "What should change?", "header": "Change", "multiSelect": false,
+			"options": []any{
+				map[string]any{"label": "Nothing", "description": "Leave it."},
+				map[string]any{"label": "Everything", "description": "Start over."},
+			}}}})
+		select {
+		case <-ch:
+			result("answered")
+		case <-time.After(60 * time.Second):
+			result("timeout")
+		}
 	case strings.Contains(text, "ASK"):
 		id, ch := ask()
-		_ = id
+		t := interruptible(id)
 		select {
+		case <-t.abort:
+			interrupted("", " for tool use")
 		case b := <-ch:
+			answered(t)
 			if b == "allow" {
 				result("allowed")
 			} else {
