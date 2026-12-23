@@ -104,6 +104,9 @@ type server struct {
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
 
+	// A Stop that waits for the turn's end (interrupt.go).
+	intr *interruption
+
 	// Background jobs and held wakeups (jobs_relay.go).
 	jobs      []*jobRef
 	jobsSig   string // what the devices were last told
@@ -571,6 +574,7 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.sched.reset()
 		s.restartPend = nil
+		s.endInterruptLocked()
 		s.childAlive = false
 		if s.sleepReq && !s.stopping.Load() {
 			// closed on purpose: the relay keeps the agent's place
@@ -630,6 +634,7 @@ type evProbe struct {
 	Response struct {
 		Subtype   string `json:"subtype"`
 		RequestID string `json:"request_id"`
+		Error     string `json:"error"`
 	} `json:"response"`
 }
 
@@ -666,6 +671,20 @@ func (s *server) onClaudeLine(line []byte) {
 	}
 	s.sched.observe(line, time.Now())
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
+	if s.intr != nil {
+		switch {
+		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && p.Response.Subtype != "success":
+			s.emitLocked(line)
+			s.interruptRefusedLocked(p.Response.Error)
+			s.mu.Unlock()
+			return
+		case p.Type == "result":
+			s.emitLocked(line)
+			s.interruptedLocked(p.Subtype)
+			s.mu.Unlock()
+			return
+		}
+	}
 	switch p.Type {
 	case "control_response":
 		// Claude's answer to a change a device asked for: on success the
@@ -1269,6 +1288,10 @@ func (s *server) handleInput(c *client, line []byte) {
 		s.userInput(c, line)
 		return
 	case "control_request":
+		if p.Request.Subtype == "interrupt" {
+			s.interrupt(c, p.RequestID)
+			return
+		}
 		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":
@@ -1786,7 +1809,8 @@ func claudeVersion(claude string) string {
 
 // withoutImageData is the user line with the base64 of every image block taken
 // out of its source and "omitted" set, so a message with pictures can still be
-// echoed whole. False when the line has no image block or is not a message.
+// echoed whole. Each picture is kept and named by "ref" (see savePicture).
+// False when the line has no image block or is not a message.
 func withoutImageData(line []byte) ([]byte, bool) {
 	var m map[string]any
 	if json.Unmarshal(line, &m) != nil {
@@ -1801,7 +1825,12 @@ func withoutImageData(line []byte) ([]byte, bool) {
 			continue
 		}
 		if src, ok := blk["source"].(map[string]any); ok {
-			if _, has := src["data"]; has {
+			if data, has := src["data"]; has {
+				if text, _ := data.(string); text != "" {
+					if ref, ok := savePicture(text); ok {
+						src["ref"] = ref
+					}
+				}
 				src["data"] = ""
 				src["omitted"] = true
 				found = true

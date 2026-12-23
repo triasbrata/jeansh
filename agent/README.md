@@ -23,7 +23,8 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
 | `import status --session S` | `{"found","live","busy","id","state","status","cwd"}`: whether the session is still alive (`claude` refuses to resume one that runs in the background, "running in the background (id)", unless `--fork-session`; pass it to `start` after `--`). `found:false` for a session `claude agents` does not know |
-| `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
+| `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped, except that pictures are first taken out of it as for an echo, see Pictures); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
+| `picture --ref R` | a picture a message carried, as `{"data": base64}`. Pictures: where a message is too big to echo (over 256 KiB) or to print from a transcript (over 512 KiB), each image block's `data` is left empty with `omitted: true` and a `ref`, the SHA-256 of its bytes. They are kept in `<state>/pictures` (0600, on this host only, never logged), at most 200 MiB with the oldest removed first |
 | `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input. `ws list` also gives `prefs` |
 | `ws pref ID default\|archive\|restore PROJECT` | what every device shows alike, printed as `{"prefs":{…}}`: `default` also makes the workspace the default one; exit 4 = no such workspace |
 
@@ -130,6 +131,18 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `--resume` (`restarted`, then `started` with `resumed:true`). It is refused, with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
+
+Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
+which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's
+`result` is no success the relay logs `{"relay":"interrupted","by":label}` for every device,
+withdrawing any ask still open (`answered`, `cancelled`). A turn that had finished first says
+nothing. Claude is never killed for a Stop: with no end within 5 s
+(`JEANSH_AGENT_INTERRUPT_WAIT`), or an error answer, every device gets
+`interrupt_failed` with `request_id` and `reason`, and another Stop asks again. With no turn
+running the sender alone gets `interrupt_idle`. A relay from before Stop answers `rejected`
+with the `request_id`, which a current relay never does for a Stop. Measured on 2.1.357: a
+Stop ends the foreground command and the background sub-agents; background shells, jobs,
+scheduled jobs and wakeups go on; a message sent during the turn runs next.
 
 Background work (#574). Claude prints `system` events for what it runs in the background
 (`task_started`, `task_progress`, `task_updated`, `task_notification`, and

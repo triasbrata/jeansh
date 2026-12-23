@@ -787,6 +787,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            pictures: _ws.cli.picture,
             taskTail: _ws.cli.taskTail,
             subAgents: _ws.cli.subAgents,
             subAgentLines: _ws.cli.subAgentLines,
@@ -855,6 +856,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
+      pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,
       subAgents: _ws.cli.subAgents,
       subAgentLines: _ws.cli.subAgentLines,
@@ -2186,6 +2188,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
                 onRetry: () => _retryStart(ws.id, sel.tab.id),
                 onChangeFolder: () => _changeFolder(ws, sel.project),
+                outdated: () =>
+                    _ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false,
+                onUpdateNeeded: () =>
+                    unawaited(_reloadDialog(ws.id, sel.tab.id)),
                 onHoldWait: () => _holdWait(ws.id, sel.tab.id),
                 onHoldFork: () => _holdFork(ws.id, sel.tab.id),
                 onHoldStop: () => _holdStop(ws, sel.tab),
