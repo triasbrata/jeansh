@@ -890,6 +890,44 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('a share while a sidebar file shows on an Agent mode host goes '
+      'into a terminal', (tester) async {
+    final agent = theirs.copyWith(agentMode: true);
+    SharedPreferences.setMockInitialValues({
+      ..._prefs(active: work),
+      'sshbox.hosts.v1': jsonEncode([agent.toJson()]),
+    });
+    DraftStore.shared = DraftStore(InMemorySecretStore());
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('sshbox/share'),
+      (_) async => null,
+    );
+    final shell = _Noting();
+    await _start(tester, shell);
+    tester.widget<V2Shell>(find.byType(V2Shell)).onOpenFile(
+      agent,
+      '/home/me/notes.txt',
+    );
+    await _settle(tester);
+    expect(shell.shells, [false], reason: 'the file opened no shell');
+
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'sshbox/share',
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('shared', [
+          {'text': 'shared words'},
+        ]),
+      ),
+      (_) {},
+    );
+    await _settle(tester);
+    expect(shell.shells, [false, true]);
+    expect(_sessions(tester).activeKind, TabKind.terminal);
+    expect(shell.sent.join(), contains('shared words'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   group('Settings as a tab', () {
     final desk = TargetPlatformVariant.only(TargetPlatform.linux);
 

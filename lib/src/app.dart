@@ -1495,8 +1495,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
     // Straight to the session the user was last in. With no session there is
     // nowhere to upload to yet, so the files wait for the next host they open.
+    // A terminal, whatever the host: that is where the files' paths are typed,
+    // and an Agent mode host's window takes none.
     if (active != null) {
-      unawaited(openHost(active.host.id));
+      unawaited(openHost(active.host.id, terminal: true));
       return;
     }
     final context = _navigator.currentContext;
