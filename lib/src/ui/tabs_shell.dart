@@ -1588,19 +1588,16 @@ class TabsShellController {
 
   /// The bar under a tab (S8) for a page pushed over the tabs, [pill] in its
   /// middle: the count and + are the tabs' own. [leave] closes the page,
-  /// before a tab picked or a new one shows; [onBack] is ‹. [see] is told
-  /// while Open tabs is over the page, which must let the tabs below it be
-  /// laid out then: they build only so. Null where the tabs are a strip.
+  /// before a tab picked or a new one shows; [onBack] is ‹. Null where the
+  /// tabs are a strip.
   Widget? phoneBar(
     PhoneTab pill, {
     required VoidCallback leave,
     required VoidCallback onBack,
-    required ValueChanged<bool> see,
   }) => _state?._stripKey.currentState?.barOver(
     pill,
     leave: leave,
     onBack: onBack,
-    see: see,
   );
 }
 
@@ -1855,7 +1852,6 @@ class _TabStripState extends State<TabStrip> {
     PhoneTab pill, {
     required VoidCallback leave,
     required VoidCallback onBack,
-    required ValueChanged<bool> see,
   }) {
     if (!_phone) return null;
     return ValueListenableBuilder(
@@ -1869,14 +1865,8 @@ class _TabStripState extends State<TabStrip> {
         positions: 1,
         onBack: onBack,
         onCount: () {
-          see(true);
-          final opened = openTabs(
-            leave: leave,
-            closed: () => see(false),
-          );
           // None to list: Hosts, as the header's count goes.
-          if (!opened) {
-            see(false);
+          if (!openTabs(leave: leave)) {
             leave();
             widget.onSelect(null);
           }
@@ -1894,7 +1884,7 @@ class _TabStripState extends State<TabStrip> {
   /// as a duplicate, takes its place.
   Set<String> _idsAtOpen = const {};
 
-  bool openTabs({VoidCallback? leave, VoidCallback? closed}) {
+  bool openTabs({VoidCallback? leave}) {
     // With none to list, the header's count goes to Home as before.
     if (!_phone || _openRoute != null || _openIds.isEmpty) return false;
     appLog.add('action open tabs');
@@ -1926,7 +1916,6 @@ class _TabStripState extends State<TabStrip> {
     setState(() => _openRoute = route);
     unawaited(
       Navigator.of(context).push(route).whenComplete(() {
-        closed?.call();
         if (identical(_openRoute, route)) _leave = null;
         if (!mounted || !identical(_openRoute, route)) return;
         setState(() {

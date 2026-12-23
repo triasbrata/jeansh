@@ -1222,13 +1222,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
     final context = from.navigator.currentContext;
     if (context == null || !context.mounted) return;
-    late final _OverTabsRoute route;
+    late final MaterialPageRoute<void> route;
     // Closes this page, whatever is over it.
     void leave() {
       if (route.isActive) route.navigator?.removeRoute(route);
     }
 
-    route = _OverTabsRoute(
+    route = MaterialPageRoute(
       builder: (page) => _agentPage(
         from,
         host,
@@ -1243,7 +1243,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
               leave();
               sidebar.shell.showModes();
             },
-            see: route.seeThrough,
           );
         },
       ),
@@ -1906,17 +1905,4 @@ LocalShell? localShellFor(
         ? RefusedTransport(refused)
         : LocalTransport(wslDistro: distro, tmux: binary),
   );
-}
-
-/// A page over the tabs that can let them be laid out under it, which Open
-/// tabs opened over it needs: they follow their own changes only then.
-class _OverTabsRoute extends MaterialPageRoute<void> {
-  _OverTabsRoute({required super.builder});
-
-  void seeThrough(bool see) {
-    // The barrier under the page is what hides the routes below.
-    if (isActive && overlayEntries.isNotEmpty) {
-      overlayEntries.first.opaque = !see;
-    }
-  }
 }
