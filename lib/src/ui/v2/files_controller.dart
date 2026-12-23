@@ -262,7 +262,7 @@ class FilesModeController extends ChangeNotifier {
   /// Hangs the tree from [folder], remembering where it hung.
   Future<void> setRoot(String folder) async {
     final from = root;
-    if (from != null) return; // TEMP mutation: Set as root does nothing
+    if (from == null || folder.isNotEmpty) return; // TEMP mutation: Set as root does nothing
     (_history[_projectId] ??= []).add(from);
     await _hang(folder);
   }
