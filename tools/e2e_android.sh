@@ -1024,7 +1024,12 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
   flow md_rich_speed -e STEP=focus || status=1
   sleep 2
   adb exec-out screencap >/tmp/md-rich-speed-top.raw
-  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
+  # A keyboard's own events: Ctrl down, End down, End up, Ctrl up.
+  adb root >/dev/null; adb wait-for-device
+  local kbd
+  kbd=$(adb shell 'for d in /dev/input/event*; do getevent -p $d | grep -qw 006b && { echo $d; break; }; done' | tr -d '\r')
+  echo "DIAG keyboard device: $kbd"
+  adb shell "for e in '1 29 1' '0 0 0' '1 107 1' '0 0 0' '1 107 0' '0 0 0' '1 29 0' '0 0 0'; do sendevent $kbd \$e; sleep 0.05; done"
   sleep 3
   adb exec-out screencap >/tmp/md-rich-speed-end.raw
   echo "DIAG log:"; adb logcat -d -v time | grep -E "DIAG(K)?.*(code (123|113)|End|Control|after)" | tail -20 | cut -c1-200
