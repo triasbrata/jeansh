@@ -1,0 +1,120 @@
+# The v2 phone's connection editor (#611, #690): a page with Back and Save,
+# Import URI as a sheet that refuses a URI it cannot read and fills the
+# fields from one it can, an edit, and Delete last, behind a question.
+# u_v2_phone_db_editor empties the saved databases first.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Database mode"
+- extendedWaitUntil:
+    visible: "(?s)No connections.*"
+    timeout: 10000
+- tapOn: "Add connection"
+- extendedWaitUntil:
+    visible: "Add database"
+    timeout: 10000
+- assertVisible: "Back"
+- assertVisible: "Save"
+- takeScreenshot: v2-db-editor-page
+# Import URI: a sheet; one the app cannot read says why.
+- tapOn: "(?i)import uri"
+- extendedWaitUntil:
+    visible: "URI"
+    timeout: 10000
+- tapOn: "URI"
+- inputText: "rediss://cache.example:6380/0"
+- tapOn: "(?i)import"
+- extendedWaitUntil:
+    visible: "(?s).*rediss.*Redis over TLS.*"
+    timeout: 10000
+- takeScreenshot: v2-db-import-refused
+- tapOn: "(?s).*rediss://cache.example.*"
+- eraseText: 60
+- inputText: "redis://cache.example:6380/2"
+- tapOn: "(?i)import"
+- extendedWaitUntil:
+    notVisible: "(?s).*Redis over TLS.*"
+    timeout: 10000
+# The port sits below the engines: scrolled to, and back up.
+- scrollUntilVisible:
+    element: "(?s).*6380.*"
+    timeout: 20000
+- takeScreenshot: v2-db-import-filled
+- scrollUntilVisible:
+    element: "(?i)import uri"
+    direction: UP
+    timeout: 20000
+# SQLite from its own URI, named and saved.
+- tapOn: "(?i)import uri"
+- extendedWaitUntil:
+    visible: "URI"
+    timeout: 10000
+- tapOn: "URI"
+- inputText: "sqlite:///home/${SSH_USER}/e2e-v2ed.db"
+- tapOn: "(?i)import"
+- tapOn: "Name"
+- inputText: "e2e ed"
+- hideKeyboard
+# The file is the field at the foot of the page.
+- scrollUntilVisible:
+    element: "(?s).*e2e-v2ed\\.db.*"
+    timeout: 20000
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s)e2e ed .*"
+    timeout: 15000
+# Edit: the page again, with what was saved, renamed.
+- longPressOn: "(?s)e2e ed .*"
+- extendedWaitUntil:
+    visible: "(?s)Edit….*"
+    timeout: 10000
+- tapOn: "(?s)Edit….*"
+- extendedWaitUntil:
+    visible: "Edit database"
+    timeout: 10000
+- tapOn: "(?s)e2e ed.*"
+- eraseText: 20
+- inputText: "e2e ed two"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "(?s).*e2e-v2ed\\.db.*"
+    timeout: 20000
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s)e2e ed two .*"
+    timeout: 15000
+# Delete is the last item, and asks.
+- longPressOn: "(?s)e2e ed two .*"
+- tapOn: "(?s)Edit….*"
+- extendedWaitUntil:
+    visible: "Edit database"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "(?i)delete"
+    timeout: 20000
+- tapOn: "(?i)delete"
+- extendedWaitUntil:
+    visible: "Delete this database?"
+    timeout: 10000
+- takeScreenshot: v2-db-delete-asks
+- tapOn: "(?i)cancel"
+- extendedWaitUntil:
+    notVisible: "Delete this database?"
+    timeout: 10000
+- assertVisible: "Edit database"
+- tapOn: "(?i)delete"
+- extendedWaitUntil:
+    visible: "Delete this database?"
+    timeout: 10000
+- tapOn: "(?i)delete"
+- extendedWaitUntil:
+    visible: "(?s)No connections.*"
+    timeout: 15000
+- assertNotVisible: "(?s)e2e ed .*"
