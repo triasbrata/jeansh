@@ -35,6 +35,7 @@ class GitMode extends StatefulWidget {
     this.onOpenTerminal,
     this.activeKey,
     this.phone = false,
+    this.onPanel,
   });
 
   final GitModeController controller;
@@ -60,6 +61,9 @@ class GitMode extends StatefulWidget {
   /// The phone's layout: the body of a whole screen, rows and buttons sized
   /// for a finger, and a sheet from the bottom for each menu and question.
   final bool phone;
+
+  /// Opens the terminal's own Git panel; null leaves the button out.
+  final VoidCallback? onPanel;
 
   @override
   State<GitMode> createState() => _GitModeState();
@@ -181,6 +185,14 @@ class _GitModeState extends State<GitMode> {
               logName: 'Git open in terminal',
               touch: widget.phone,
               onPressed: widget.connected ? () => open(repo.root) : null,
+            ),
+          if (widget.onPanel case final panel?)
+            SidebarAction(
+              icon: Icons.view_sidebar_outlined,
+              tooltip: 'Open Git panel',
+              logName: 'Git panel',
+              touch: widget.phone,
+              onPressed: panel,
             ),
           if (_git.reading)
             SizedBox.square(

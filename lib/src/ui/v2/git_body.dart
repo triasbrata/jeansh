@@ -35,6 +35,7 @@ class GitModeBody extends SidebarModeBody {
     required this.onAddHost,
     required this.onOpenDiff,
     this.onOpenTerminal,
+    this.panel,
   });
 
   static const bodyKey = ValueKey('git-body');
@@ -49,6 +50,10 @@ class GitModeBody extends SidebarModeBody {
 
   /// Null leaves the header's terminal button out.
   final OpenGitTerminal? onOpenTerminal;
+
+  /// Opens the Git panel of the terminal this screen came from; null when it
+  /// came from none.
+  final VoidCallback? Function()? panel;
 
   /// The tab the button opened for each project, keyed as [_controllers]: the
   /// only one it types into again.
@@ -168,6 +173,7 @@ class GitModeBody extends SidebarModeBody {
         if (context.mounted) await store.ensureConnected(context);
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
+      onPanel: ShellScope.phone(context) ? panel?.call() : null,
       onOpenTerminal: onOpenTerminal == null
           ? null
           : (folder) => unawaited(() async {

@@ -174,6 +174,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   String _seen = '';
   Set<String> _known = {};
   String? _revealed;
+
+  /// The mode screen a phone's terminal opened, and that terminal's own panel.
+  ({SidebarMode mode, VoidCallback panel})? _from;
   bool _looking = false;
   bool _asked = false;
 
@@ -188,6 +191,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             onAddHost: _addHost,
             onOpenFile: widget.onOpenFile,
             actions: widget.fileActions,
+            panel: () => _panelOf(SidebarMode.files),
           ),
           SidebarMode.git => GitModeBody(
             store: widget.home,
@@ -196,6 +200,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             onAddHost: _addHost,
             onOpenDiff: widget.onOpenDiff,
             onOpenTerminal: widget.onOpenGitTerminal,
+            panel: () => _panelOf(SidebarMode.git),
           ),
           SidebarMode.database => DatabaseModeBody(
             store: widget.home,
@@ -300,6 +305,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   void _uncover() {
     if (_tabsShown) return;
     _tabsShown = true;
+    _from = null;
     _revealed = _seen.isEmpty ? null : _seen;
   }
 
@@ -309,6 +315,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (popped) return;
     // A page in an open drawer took this back: the drawer stays, and the tab.
     if (_drawerOpen(context)) return;
+    // A mode screen a terminal opened goes back to it.
+    if (!_tabsShown && _from != null) {
+      setState(() {
+        _tabsShown = true;
+        _from = null;
+      });
+      return;
+    }
     final kind = widget.sessions.activeKind;
     final file = widget.sessions.activeId != null && kind == TabKind.file;
     if (file || widget.sessions.activePage == AppPage.settings) return;
@@ -366,6 +380,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     setState(() {
       _mode = mode;
       _tabsShown = false;
+      _from = null;
     });
     if (_beside && _railed) _setCollapsed(false);
   }
@@ -388,6 +403,46 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (!home.connected) unawaited(home.ensureConnected(context));
     return true;
   }
+
+  /// A phone terminal's Files and Git: the mode screen on the project holding
+  /// the folder it is in. False, and nothing moved, where the sidebar knows
+  /// none: the terminal opens its own panel then.
+  Future<bool> _showFolder(
+    SidebarMode mode,
+    String hostId,
+    Future<String?> Function() folder,
+    VoidCallback panel,
+  ) async {
+    final home = widget.home;
+    // Nothing to ask the host where it has no project to match.
+    if (_beside || !home.hasProjects(hostId)) return false;
+    final cwd = await folder();
+    if (!mounted || cwd == null) return false;
+    final place = home.projectAt(hostId, cwd);
+    if (place == null) return false;
+    home.showPlace(hostId, place.workspace, place.project);
+    _show(mode);
+    _from = (mode: mode, panel: panel);
+    if (mode == SidebarMode.files) {
+      (_bodies[mode]! as FilesModeBody).show(place.project, cwd);
+    }
+    // The sidebar's connection is its own, and may not be up yet.
+    unawaited(home.ensureConnected(context));
+    return true;
+  }
+
+  /// Back to the terminal, its own panel open.
+  void _openPanel() {
+    final panel = _from!.panel;
+    setState(() {
+      _tabsShown = true;
+      _from = null;
+    });
+    panel();
+  }
+
+  VoidCallback? _panelOf(SidebarMode mode) =>
+      _from?.mode == mode ? _openPanel : null;
 
   bool _palette() {
     // Asked again before it is up, it is still the one palette.
@@ -695,8 +750,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             // Hosts is where back leaves the app, as ever.
             canPop:
                 beside ||
-                !_tabsShown ||
-                _activeTab().isEmpty ||
+                (_tabsShown ? _activeTab().isEmpty : _from == null) ||
                 _drawerOpen(context),
             onPopInvokedWithResult: _back,
             child: row,
@@ -749,9 +803,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     child: ShellScope(
                       beside: beside,
                       showGit: _showGit,
+                      showFolder: _showFolder,
                       toModes: () => setState(() {
                         _tabsShown = false;
                         _revealed = null;
+                        _from = null;
                       }),
                       child: widget.child,
                     ),

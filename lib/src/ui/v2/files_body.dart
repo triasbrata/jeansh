@@ -59,6 +59,7 @@ class FilesModeBody extends SidebarModeBody {
     required this.onAddHost,
     required this.onOpenFile,
     this.actions,
+    this.panel,
   });
 
   static const bodyKey = ValueKey('files-body');
@@ -73,6 +74,10 @@ class FilesModeBody extends SidebarModeBody {
 
   /// Null leaves out of the menus what only a window can do.
   final SidebarFileActions? actions;
+
+  /// Opens the file drawer of the terminal this screen came from; null when
+  /// it came from none.
+  final VoidCallback? Function()? panel;
 
   /// By `host/workspace`.
   final Map<String, _Files> _files = {};
@@ -122,6 +127,7 @@ class FilesModeBody extends SidebarModeBody {
                 key: ObjectKey(files.controller),
                 controller: files.controller,
                 phone: touch,
+                onPanel: touch ? panel?.call() : null,
                 activePath: _shownPath(host!),
                 onOpenFile: (path, {line, highlight}) =>
                     onOpenFile(host, path, line: line, highlight: highlight),
@@ -254,6 +260,10 @@ class FilesModeBody extends SidebarModeBody {
     if (host == null || workspace == null) return null;
     return _of(host, workspace).controller;
   }
+
+  /// Hangs the tree of [project], which holds [folder], from it.
+  void show(String project, String folder) =>
+      unawaited(current?.hangAt(project, folder));
 
   @override
   bool search() {

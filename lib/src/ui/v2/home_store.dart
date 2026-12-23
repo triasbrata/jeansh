@@ -351,6 +351,44 @@ class HomeStore extends ChangeNotifier {
     return null;
   }
 
+  /// Whether [hostId] is the profile's and has a project, by what was last
+  /// read of it.
+  bool hasProjects(String hostId) =>
+      _hosts.any((h) => h.id == hostId) &&
+      (_memos[hostId]?.cache ?? const []).any((w) => w.projects.isNotEmpty);
+
+  /// The workspace and project of [hostId] that hold [folder], by their ids:
+  /// the deepest, where one lies in another.
+  ({String workspace, String project})? projectAt(
+    String hostId,
+    String folder,
+  ) {
+    ({String workspace, String project})? found;
+    var depth = -1;
+    for (final ws in _memos[hostId]?.cache ?? const <Workspace>[]) {
+      for (final p in ws.projects) {
+        // A folder from home is known here only by how it ends.
+        final within = p.path.startsWith('~')
+            ? '$folder/'.contains('${p.path.substring(1)}/')
+            : '$folder/'.startsWith('${p.path}/');
+        if (within && p.path.length > depth) {
+          depth = p.path.length;
+          found = (workspace: ws.id, project: p.id);
+        }
+      }
+    }
+    return found;
+  }
+
+  /// Shows [project] of [workspace] on [hostId], without connecting.
+  void showPlace(String hostId, String workspace, String project) {
+    _picked[_profile] = hostId;
+    final memo = _memos[hostId]!;
+    memo.workspace = workspace;
+    memo.open[workspace] = project;
+    _changed();
+  }
+
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
   /// The one project open: the one opened last, else the default, else the
