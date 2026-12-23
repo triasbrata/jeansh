@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -30,10 +31,12 @@ import '../../agent/agent_permission_rules.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../copy_on_select.dart';
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
+import 'composer_row.dart';
 import 'prompt_pin.dart';
 import 'allow_scope_menu.dart';
 import 'attachment_preview.dart';
@@ -164,6 +167,10 @@ class _AgentTabViewState extends State<AgentTabView> {
   bool _sticking = false;
   bool _stickNext = false;
 
+  /// A mouse button is down on the conversation: what is under a drag that is
+  /// selecting must not move, so the end is not followed until it is up.
+  bool _held = false;
+
   /// What the reader has not seen: messages (the user's and Claude's) that
   /// arrived while they were away from the bottom.
   int _unseen = 0;
@@ -252,12 +259,16 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// measures what it builds as it goes, settles: the bottom is looked for
   /// again each frame until it stops moving.
   void _stick() {
-    if (!_savedReady || !_restoreDone) return;
+    if (!_savedReady || !_restoreDone || _held) return;
     _sticking = true;
     var tries = 0;
     double? last;
     void step() {
-      if (!mounted || !_scroll.hasClients || _target != null || !_pinned) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _target != null ||
+          !_pinned ||
+          _held) {
         _sticking = false;
         return;
       }
@@ -280,6 +291,12 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => step());
+  }
+
+  void _release() {
+    if (!_held) return;
+    _held = false;
+    if (_pinned) _stick();
   }
 
   /// The boxes of the messages built now, by message.
@@ -1779,91 +1796,98 @@ class _AgentTabViewState extends State<AgentTabView> {
         Expanded(
           child: Stack(
             children: [
-              NotificationListener<ScrollEndNotification>(
-                onNotification: (_) {
-                  _saveSoon();
-                  return false;
-                },
-                child: NotificationListener<ScrollMetricsNotification>(
-                  // The box grew or shrank under a reader at the bottom.
-                  onNotification: (n) {
-                    if (_pinned &&
-                        !_sticking &&
-                        n.metrics.maxScrollExtent - n.metrics.pixels >
-                            bottomSlack) {
-                      _stick();
-                    }
-                    return false;
-                  },
-                  child: ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 14,
-                    ),
-                    itemCount: entries.length,
-                    // Each message keeps its widget, and what it holds, as others
-                    // come and go around it.
-                    findChildIndexCallback: (key) {
-                      if (key is! ObjectKey) return null;
-                      final at = entries.indexOf(key.value! as ChatEntry);
-                      return at < 0 ? null : at;
+              Listener(
+                onPointerDown: (e) => _held = e.kind == PointerDeviceKind.mouse,
+                onPointerUp: (_) => _release(),
+                onPointerCancel: (_) => _release(),
+                child: CopyOnSelect(
+                  child: NotificationListener<ScrollEndNotification>(
+                    onNotification: (_) {
+                      _saveSoon();
+                      return false;
                     },
-                    itemBuilder: (context, i) {
-                      if (i < _minBuilt) _minBuilt = i;
-                      if (i > _maxBuilt) _maxBuilt = i;
-                      return _ItemProbe(
-                        key: ObjectKey(entries[i]),
-                        entry: entries[i],
-                        boxes: _boxes,
-                        child: Container(
-                          key: identical(entries[i], _target)
-                              ? _targetKey
-                              : null,
-                          color: identical(entries[i], _flash)
-                              ? p.selection
-                              : null,
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _timed(
-                            entries[i],
-                            days[i],
-                            SizedBox(
-                              width: double.infinity,
-                              child: _withSent(
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      // The box grew or shrank under a reader at the bottom.
+                      onNotification: (n) {
+                        if (_pinned &&
+                            !_sticking &&
+                            n.metrics.maxScrollExtent - n.metrics.pixels >
+                                bottomSlack) {
+                          _stick();
+                        }
+                        return false;
+                      },
+                      child: ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 14,
+                        ),
+                        itemCount: entries.length,
+                        // Each message keeps its widget, and what it holds, as others
+                        // come and go around it.
+                        findChildIndexCallback: (key) {
+                          if (key is! ObjectKey) return null;
+                          final at = entries.indexOf(key.value! as ChatEntry);
+                          return at < 0 ? null : at;
+                        },
+                        itemBuilder: (context, i) {
+                          if (i < _minBuilt) _minBuilt = i;
+                          if (i > _maxBuilt) _maxBuilt = i;
+                          return _ItemProbe(
+                            key: ObjectKey(entries[i]),
+                            entry: entries[i],
+                            boxes: _boxes,
+                            child: Container(
+                              key: identical(entries[i], _target)
+                                  ? _targetKey
+                                  : null,
+                              color: identical(entries[i], _flash)
+                                  ? p.selection
+                                  : null,
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _timed(
                                 entries[i],
-                                drawAgentEntry(
-                                  _linked(_withoutPictures(entries[i])),
-                                  onTapLink: _link,
-                                  question: (q) => ChatAskCard(
-                                    key: ObjectKey(q.ask),
-                                    ask: q.ask,
-                                    hint: chat.askHint(q.ask),
-                                    onAnswer: (ask, answers) =>
-                                        chat.answerAsk(ask, answers),
-                                    onDecline: chat.declineAsk,
-                                  ),
-                                  permission: (r) => PermissionCard(
-                                    key: ObjectKey(r),
-                                    request: r,
-                                    rules: chat.rulesForRequest(r),
-                                    onAllow: () => chat.allow(r),
-                                    onAllowScope: (scope) =>
-                                        chat.allow(r, scope: scope),
-                                    onDeny: () => chat.deny(r),
-                                  ),
-                                  refused: (run) => AllowRetryButton(
-                                    key: ValueKey('allow-retry-${run.id}'),
-                                    rules: chat.rulesForRun(run),
-                                    onPick: (scope) =>
-                                        chat.retryDenied(run, scope),
+                                days[i],
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: _withSent(
+                                    entries[i],
+                                    drawAgentEntry(
+                                      _linked(_withoutPictures(entries[i])),
+                                      onTapLink: _link,
+                                      question: (q) => ChatAskCard(
+                                        key: ObjectKey(q.ask),
+                                        ask: q.ask,
+                                        hint: chat.askHint(q.ask),
+                                        onAnswer: (ask, answers) =>
+                                            chat.answerAsk(ask, answers),
+                                        onDecline: chat.declineAsk,
+                                      ),
+                                      permission: (r) => PermissionCard(
+                                        key: ObjectKey(r),
+                                        request: r,
+                                        rules: chat.rulesForRequest(r),
+                                        onAllow: () => chat.allow(r),
+                                        onAllowScope: (scope) =>
+                                            chat.allow(r, scope: scope),
+                                        onDeny: () => chat.deny(r),
+                                      ),
+                                      refused: (run) => AllowRetryButton(
+                                        key: ValueKey('allow-retry-${run.id}'),
+                                        rules: chat.rulesForRun(run),
+                                        onPick: (scope) =>
+                                            chat.retryDenied(run, scope),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1957,109 +1981,123 @@ class _AgentTabViewState extends State<AgentTabView> {
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: p.border)),
                 ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      key: const ValueKey('attach-button'),
-                      tooltip: 'Attach a file or picture',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
-                      onPressed: _pickFiles,
-                      icon: const Icon(Icons.add),
-                    ),
-                    if (MediaQuery.sizeOf(context).width < composerSheetBelow &&
-                        _prompts.isNotEmpty)
-                      Builder(
-                        builder: (anchor) => IconButton(
-                          key: const ValueKey('history-button'),
-                          tooltip: 'Prompt history',
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 20,
-                          onPressed: () => unawaited(_historyList(anchor)),
-                          icon: const Icon(Icons.history),
-                        ),
+                child: ComposerRow(
+                  lead: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const ValueKey('attach-button'),
+                        tooltip: 'Attach a file or picture',
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 20,
+                        onPressed: _pickFiles,
+                        icon: const Icon(Icons.add),
                       ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Focus(
-                        canRequestFocus: false,
-                        skipTraversal: true,
-                        onKeyEvent: _onMentionKey,
-                        child: Actions(
-                          actions: {
-                            PasteTextIntent: _PasteImageOrText(_pasteImage),
-                          },
-                          child: TuiInput(
-                            controller: _text,
-                            focusNode: _focus,
-                            hint: 'Message ${t.tab.name}…',
-                            maxLines: composerMaxLines,
-                            onSubmitted: (_) => _send(),
+                      if (MediaQuery.sizeOf(context).width <
+                              composerSheetBelow &&
+                          _prompts.isNotEmpty)
+                        Builder(
+                          builder: (anchor) => IconButton(
+                            key: const ValueKey('history-button'),
+                            tooltip: 'Prompt history',
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 20,
+                            onPressed: () => unawaited(_historyList(anchor)),
+                            icon: const Icon(Icons.history),
                           ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (chat.permission != null) ...[
-                      // Claude's mode, changed for every device: live, or for Bypass
-                      // by the relay starting Claude again with --resume.
-                      ModeChip(
-                        mode: chat.permission!,
-                        enabled: chat.canChange,
-                        disabledHint: 'Not attached to the agent.',
-                        onPick: (mode) async {
-                          if (mode == chat.permission) return;
-                          if (mode == ChatPermission.bypass &&
-                              !await confirmBypass(context, restarts: true)) {
-                            return;
-                          }
-                          if (!chat.setPermission(mode) && context.mounted) {
-                            showToast(
-                              context,
-                              'Not changed: not attached to the agent yet.',
-                              type: TuiToastType.warning,
-                            );
-                          }
-                        },
-                      ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
                     ],
-                    InfoChip(
-                      listenable: chat,
-                      onPickModel: (alias) => chat.setModel(alias),
-                      onPickEffort: (level) {
-                        if (level != null) chat.setEffort(level);
+                  ),
+                  field: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onMentionKey,
+                    child: Actions(
+                      actions: {
+                        PasteTextIntent: _PasteImageOrText(_pasteImage),
                       },
-                      info: () {
-                        final id = chat.modelId ?? t.tab.model;
-                        return ComposerInfo(
-                          modelId: id,
-                          modelName:
-                              ChatModel.shortName(id) ??
-                              ChatModel.shortName(chat.modelAlias),
-                          modelAlias: chat.modelAlias,
-                          effort: chat.effort,
-                          contextTokens: chat.context?.recounting ?? false
-                              ? null
-                              : chat.context?.tokens,
-                          contextWindow: chat.context?.window,
-                          tokensIn: chat.tokensIn,
-                          tokensOut: chat.tokensOut,
-                          costUsd: chat.costUsd,
-                          limits: chat.quota?.windows ?? const [],
-                          title: t.tab.name,
-                          canPickModel: chat.canChange,
-                          canPickEffort: chat.canChange,
-                        );
-                      },
+                      child: TuiInput(
+                        controller: _text,
+                        focusNode: _focus,
+                        hint: 'Message ${t.tab.name}…',
+                        maxLines: composerMaxLines,
+                        onSubmitted: (_) => _send(),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    TuiButton(
-                      label: 'Send',
-                      logName: 'Agent send',
-                      onPressed: _send,
-                    ),
-                  ],
+                  ),
+                  chips: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (chat.permission != null) ...[
+                        // Claude's mode, changed for every device: live, or for
+                        // Bypass by the relay starting Claude again with
+                        // --resume.
+                        Flexible(
+                          child: ModeChip(
+                            mode: chat.permission!,
+                            enabled: chat.canChange,
+                            disabledHint: 'Not attached to the agent.',
+                            onPick: (mode) async {
+                              if (mode == chat.permission) return;
+                              if (mode == ChatPermission.bypass &&
+                                  !await confirmBypass(
+                                    context,
+                                    restarts: true,
+                                  )) {
+                                return;
+                              }
+                              if (!chat.setPermission(mode) &&
+                                  context.mounted) {
+                                showToast(
+                                  context,
+                                  'Not changed: not attached to the agent yet.',
+                                  type: TuiToastType.warning,
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: ComposerRow.gap),
+                      ],
+                      Flexible(
+                        child: InfoChip(
+                          listenable: chat,
+                          onPickModel: (alias) => chat.setModel(alias),
+                          onPickEffort: (level) {
+                            if (level != null) chat.setEffort(level);
+                          },
+                          info: () {
+                            final id = chat.modelId ?? t.tab.model;
+                            return ComposerInfo(
+                              modelId: id,
+                              modelName:
+                                  ChatModel.shortName(id) ??
+                                  ChatModel.shortName(chat.modelAlias),
+                              modelAlias: chat.modelAlias,
+                              effort: chat.effort,
+                              contextTokens: chat.context?.recounting ?? false
+                                  ? null
+                                  : chat.context?.tokens,
+                              contextWindow: chat.context?.window,
+                              tokensIn: chat.tokensIn,
+                              tokensOut: chat.tokensOut,
+                              costUsd: chat.costUsd,
+                              limits: chat.quota?.windows ?? const [],
+                              title: t.tab.name,
+                              canPickModel: chat.canChange,
+                              canPickEffort: chat.canChange,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  send: TuiButton(
+                    label: 'Send',
+                    logName: 'Agent send',
+                    onPressed: _send,
+                  ),
                 ),
               ),
             ),
