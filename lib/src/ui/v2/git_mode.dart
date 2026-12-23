@@ -120,7 +120,7 @@ class _GitModeState extends State<GitMode> {
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(),
+        if (widget.connected || !widget.connecting) _header(),
         Expanded(
           child: ListView(
             controller: _scroll,
@@ -221,7 +221,9 @@ class _GitModeState extends State<GitMode> {
   }
 
   List<Widget> _body() {
-    if (!widget.connected && widget.connecting) return const [];
+    if (!widget.connected && widget.connecting) {
+      return [GitHostCard.connecting(hostName: widget.hostName)];
+    }
     if (!widget.connected || _git.readError != null) {
       return [
         _Card(
@@ -906,21 +908,61 @@ class _Lines extends StatelessWidget {
 }
 
 /// A state that stands where the lists would, and what can be done about it.
+/// What Git mode says of a host that is not connected, where there is no
+/// project to read yet: it is being connected, or could not be.
+class GitHostCard extends StatelessWidget {
+  const GitHostCard.connecting({super.key, required this.hostName})
+    : onRetry = null,
+      phone = false;
+
+  const GitHostCard.failed({
+    super.key,
+    required this.hostName,
+    required VoidCallback this.onRetry,
+    this.phone = false,
+  });
+
+  final String hostName;
+  final VoidCallback? onRetry;
+  final bool phone;
+
+  @override
+  Widget build(BuildContext context) => onRetry == null
+      ? _Card(
+          title: 'Connecting to $hostName…',
+          detail: 'Git status loads once the host is connected.',
+        )
+      : _Card(
+          icon: Icons.warning_amber_rounded,
+          title: 'Could not read Git status',
+          detail:
+              '$hostName is not connected. Retry reconnects, then reads the '
+              'status again.',
+          action: 'Retry',
+          alarm: true,
+          phone: phone,
+          onPressed: onRetry,
+        );
+}
+
 class _Card extends StatelessWidget {
   const _Card({
-    required this.icon,
+    this.icon,
     required this.title,
     this.detail,
-    required this.action,
-    required this.onPressed,
+    this.action,
+    this.onPressed,
     this.alarm = false,
     this.phone = false,
   });
 
-  final IconData icon;
+  /// Null for the spinner of a card that is waiting.
+  final IconData? icon;
   final String title;
   final String? detail;
-  final String action;
+
+  /// Null for a card with no button.
+  final String? action;
   final VoidCallback? onPressed;
 
   /// Something failed: its edge and icon are red.
@@ -947,7 +989,13 @@ class _Card extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 16, color: alarm ? p.red : p.dim),
+              if (icon case final icon?)
+                Icon(icon, size: 16, color: alarm ? p.red : p.dim)
+              else
+                const SizedBox.square(
+                  dimension: 16,
+                  child: Center(child: SidebarSpinner(size: 14)),
+                ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -964,18 +1012,20 @@ class _Card extends StatelessWidget {
             const SizedBox(height: 8),
             Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
           ],
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: phone ? SidebarRow.touchHeight : 0,
+          if (action case final action?) ...[
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: phone ? SidebarRow.touchHeight : 0,
+              ),
+              child: TuiButton(
+                label: action,
+                logName: action,
+                variant: TuiButtonVariant.ghost,
+                onPressed: onPressed,
+              ),
             ),
-            child: TuiButton(
-              label: action,
-              logName: action,
-              variant: TuiButtonVariant.ghost,
-              onPressed: onPressed,
-            ),
-          ),
+          ],
         ],
       ),
     );
