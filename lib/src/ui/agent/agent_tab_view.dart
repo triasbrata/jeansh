@@ -145,6 +145,9 @@ class AgentTabContext {
   final void Function(String text)? onTypeInTerminal;
 }
 
+/// What the box holds: its words and what is attached to them.
+typedef _Held = ({String text, List<ComposerAttachment> attached});
+
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
   const AgentTabView({super.key, required this.tabContext, this.terminal});
@@ -771,12 +774,6 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _onText() {
     _syncTokens();
-    if (_recall != null && _text.text != _recalled) {
-      // An edit: what is in the box is now the reader's own.
-      _recall = null;
-      _recalled = null;
-      _draft = '';
-    }
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -851,14 +848,12 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   // --- Prompt history, as Claude Code's own ↑ ------------------------------
 
-  /// Where in [_prompts] the box is, or null when it holds the reader's own
-  /// text; and what that was before the first ↑.
+  /// Where in [_prompts] the box is, or null when it holds what is being
+  /// written. That, and a recalled prompt as it was left, edits and all, are
+  /// kept until the reader is back or has sent something.
   int? _recall;
-  String _draft = '';
-
-  /// What the box held as a recalled prompt was put in it: any other text is
-  /// an edit, which ends the browsing.
-  String? _recalled;
+  _Held? _draft;
+  final Map<int, _Held> _edited = {};
 
   /// This agent's own prompts, oldest first, as every device sees them: what
   /// the user typed, slash commands included, a run of the same prompt once.
@@ -879,24 +874,55 @@ class _AgentTabViewState extends State<AgentTabView> {
     return out;
   }
 
-  bool get _caretOnFirstLine {
-    final v = _text.value;
-    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
-    return !v.text.substring(0, v.selection.baseOffset).contains('\n');
+  /// Whether the caret, with nothing selected, stands on the same line of the
+  /// box as [offset]: a line as drawn, a wrapped one counting as its own.
+  bool _caretOnLineOf(int offset) {
+    final selection = _text.selection;
+    final box = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>()
+        ?.renderEditable;
+    if (box == null || !selection.isValid || !selection.isCollapsed) {
+      return false;
+    }
+    final caret = box.getLocalRectForCaret(selection.extent);
+    final other = box.getLocalRectForCaret(TextPosition(offset: offset));
+    return (caret.top - other.top).abs() < caret.height / 2;
   }
 
-  bool get _caretOnLastLine {
-    final v = _text.value;
-    if (!v.selection.isValid || !v.selection.isCollapsed) return false;
-    return !v.text.substring(v.selection.baseOffset).contains('\n');
+  /// Puts prompt [to] in the box, or for null the draft, keeping what is
+  /// there now: its text and what is attached to it.
+  void _step(int? to, List<String> all, {required bool atEnd}) {
+    final here = (text: _text.text, attached: [..._attached]);
+    if (_recall == null) {
+      _draft = here;
+    } else {
+      _edited[_recall!] = here;
+    }
+    final there = to == null
+        ? _draft!
+        : _edited[to] ?? (text: all[to], attached: const []);
+    _recall = to;
+    if (to == null) _forgetHistory();
+    _put(there, atEnd: atEnd);
+    setState(() {});
   }
 
-  void _show(String text, {required bool atEnd}) {
-    _recalled = text;
+  void _put(_Held held, {required bool atEnd}) {
+    // First, so that the text's tokens find what they name.
+    _attached
+      ..clear()
+      ..addAll(held.attached);
     _text.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: atEnd ? text.length : 0),
+      text: held.text,
+      selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
     );
+    _attachTick.poke();
+  }
+
+  void _forgetHistory() {
+    _recall = null;
+    _draft = null;
+    _edited.clear();
   }
 
   /// ↑ ↓ and Esc as the CLI has them; null for a key that is not these now.
@@ -911,57 +937,43 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final composing = _text.value.composing;
     if (composing.isValid && !composing.isCollapsed) return null;
-    if (key == LogicalKeyboardKey.escape && _recall != null) {
-      if (event is KeyDownEvent) _leaveHistory(restore: true);
+    // An upload writes its path into the box when it is done: the box stays.
+    if (_attached.any((a) => a.uploading)) return null;
+    final at = _recall;
+    if (key == LogicalKeyboardKey.escape && at != null) {
+      // Over an edit Esc is not history: what was typed stays.
+      final all = _prompts;
+      if (at >= all.length || _text.text != all[at]) return null;
+      if (event is KeyDownEvent) _step(null, all, atEnd: true);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowUp && _caretOnFirstLine) {
+    if (key == LogicalKeyboardKey.arrowUp && _caretOnLineOf(0)) {
       final all = _prompts;
-      final at = _recall == null ? all.length : _recall!;
-      if (at <= 0) return null;
-      if (event is KeyDownEvent) {
-        if (_recall == null) _draft = _text.text;
-        _recall = at - 1;
-        _show(all[at - 1], atEnd: false);
-        setState(() {});
-      }
+      final from = at ?? all.length;
+      if (from <= 0) return null;
+      if (event is KeyDownEvent) _step(from - 1, all, atEnd: false);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown &&
-        _recall != null &&
-        _caretOnLastLine) {
+        at != null &&
+        _caretOnLineOf(_text.text.length)) {
       if (event is KeyDownEvent) {
         final all = _prompts;
-        final next = _recall! + 1;
-        if (next >= all.length) {
-          _leaveHistory(restore: true);
-        } else {
-          _recall = next;
-          _show(all[next], atEnd: true);
-          setState(() {});
-        }
+        _step(at + 1 < all.length ? at + 1 : null, all, atEnd: true);
       }
       return KeyEventResult.handled;
     }
     return null;
   }
 
-  /// Back to the reader's own text, as it was before the first ↑.
-  void _leaveHistory({required bool restore}) {
-    if (restore) {
-      _show(_draft, atEnd: true);
-    }
-    _recall = null;
-    _recalled = null;
-    _draft = '';
-    setState(() {});
-  }
-
   /// The history list a phone opens, where there is no ↑.
   Future<void> _historyList(BuildContext anchor) async {
-    final all = _prompts.reversed.toList();
-    if (all.isEmpty) return;
-    final picked = await showComposerPopup<String>(
+    final all = _prompts;
+    if (all.isEmpty || _attached.any((a) => a.uploading)) return;
+    // A phone has no ↓ to come back by: what was being written is listed too.
+    final draft = _draft;
+    // A prompt's place in [all], or -1 for the draft.
+    final picked = await showComposerPopup<int>(
       context,
       anchor: anchor,
       builder: (ctx, close) {
@@ -975,10 +987,25 @@ class _AgentTabViewState extends State<AgentTabView> {
               padding: const EdgeInsets.only(bottom: 8),
               child: TuiText('PROMPT HISTORY', size: 10, tone: TuiTextTone.dim),
             ),
-            for (final (i, text) in all.take(30).indexed)
+            if (draft != null &&
+                (draft.text.isNotEmpty || draft.attached.isNotEmpty))
+              InkWell(
+                key: const ValueKey('history-draft'),
+                onTap: () => close(-1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Your draft: ${draft.text}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.accent, fontSize: 13),
+                  ),
+                ),
+              ),
+            for (final (i, text) in all.reversed.take(30).indexed)
               InkWell(
                 key: ValueKey('history-$i'),
-                onTap: () => close(text),
+                onTap: () => close(all.length - 1 - i),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
@@ -994,10 +1021,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       },
     );
     if (picked == null || !mounted) return;
-    _recall = null;
-    _recalled = null;
-    _show(picked, atEnd: true);
-    _recalled = null;
+    _step(picked < 0 ? null : picked, all, atEnd: true);
     _focus.requestFocus();
   }
 
@@ -1283,9 +1307,10 @@ class _AgentTabViewState extends State<AgentTabView> {
         _mention = null;
       });
       _attachTick.poke();
-      _recall = null;
-      _recalled = null;
-      _draft = '';
+      // A recalled prompt was sent: what was being written comes back.
+      final draft = _draft;
+      _forgetHistory();
+      if (draft != null) _put(draft, atEnd: true);
       // What was just sent is seen, wherever the reader was.
       _pinned = true;
       _stickNext = true;
