@@ -601,6 +601,14 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
       ),
       menuAction('History', () => unawaited(_editor.currentState?.history())),
       menuAction(
+        'Save to favorites',
+        () => unawaited(_editor.currentState?.saveFavorite()),
+      ),
+      menuAction(
+        'Favorites',
+        () => unawaited(_editor.currentState?.showFavorites()),
+      ),
+      menuAction(
         'Export result…',
         () => unawaited(_editor.currentState?.export()),
       ),
@@ -679,6 +687,10 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                                   '${db.kind.label} on ${widget.tab.hostName}',
                               gate: _gate,
                               history: PrefsQueryHistory(),
+                              // The connection's favorites: ★ Save, the list
+                              // and a star on each history entry, as in the
+                              // browser.
+                              favorites: _favorites,
                               initialText: widget.tab.draft ?? saved,
                               onText: _mark,
                             ),

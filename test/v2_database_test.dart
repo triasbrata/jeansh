@@ -688,6 +688,75 @@ void main() {
     expect(session.released, hasLength(1));
   });
 
+  testWidgets("a connection row marks its environment in the environment's "
+      'colour and a read-only connection', (tester) async {
+    const prod = DbConnection(
+      id: 'orders',
+      kind: DbKind.postgres,
+      hostId: 'mine',
+      port: 5432,
+      name: 'orders',
+      database: 'shop',
+      safety: DbSafety(env: DbEnvironment.production, level: 3, readOnly: true),
+    );
+    await _open(tester, databases: const [prod]);
+    expect(
+      _said('my box · Not connected · production · read-only'),
+      findsOneWidget,
+    );
+    final line = tester.widget<Text>(
+      _said('my box · Not connected · production · read-only'),
+    );
+    final production = (line.textSpan! as TextSpan).children!.first as TextSpan;
+    expect(production.style!.color, DbEnvironment.production.color);
+  });
+
+  testWidgets('a connection with no environment and not read-only wears no '
+      'mark', (tester) async {
+    await _open(tester);
+    expect(_said('my box · Not connected'), findsOneWidget);
+  });
+
+  testWidgets("a query tab has the connection's favorites: save, the list "
+      'and a star on each history entry', (tester) async {
+    final rig = await _open(tester, saved: const [('daily', 'SELECT 1')]);
+    await _tap(tester, _row('New query'));
+    Future<void> menu(String entry) async {
+      await _tap(tester, find.bySemanticsLabel('More'));
+      await _tap(tester, find.text(entry));
+    }
+
+    await menu('Favorites');
+    expect(find.text('daily'), findsWidgets);
+    expect(
+      find.text('No favorites yet. Save a query with ★ Save.'),
+      findsNothing,
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    await _type(tester, 'SELECT 7');
+    await menu('Save to favorites');
+    await tester.enterText(
+      find.byKey(const ValueKey('favorite-name')),
+      'seven',
+    );
+    await tester.pump();
+    await _tap(
+      tester,
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Save').last,
+    );
+    expect(
+      (await PrefsFavoriteQueries().list('orders')).map((f) => f.name),
+      contains('seven'),
+    );
+
+    await _tap(tester, find.text('RUN'));
+    expect(rig.server.engine.runs, contains('SELECT 7'));
+    await menu('History');
+    expect(find.byTooltip('Save to favorites'), findsWidgets);
+  });
+
   testWidgets('a query: running, its rows, then an error on its line', (
     tester,
   ) async {

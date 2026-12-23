@@ -9,6 +9,7 @@ import '../../data/secret_store.dart';
 import '../../db/db_links.dart';
 import '../../db/db_session.dart';
 import '../../db/history/favorite_queries.dart';
+import '../../db/safety/safety_settings.dart' show DbEnvironment;
 import '../../db/sql_engine.dart' show SqlRelation, SqlRelationKind;
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
@@ -347,13 +348,7 @@ class _Model extends ChangeNotifier {
               selected: _menuFor == db.id,
               logName: 'Database connection',
               onTap: () => _tapConnection(context, db),
-              subtitle: Text(
-                status,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(row).textTheme.bodySmall!
-                    .copyWith(fontSize: 11, color: failed ? p.red : p.dim),
-              ),
+              subtitle: _statusLine(row, db, status, failed ? p.red : p.dim),
               trailing: link.state == DbLinkState.connecting
                   ? const SidebarSpinner()
                   : Padding(
@@ -774,6 +769,41 @@ class _Model extends ChangeNotifier {
     await showModeActions(context, at, entries, sheet: touch, title: title);
     _menuFor = null;
     _tell();
+  }
+
+  /// Where the connection stands, then the environment it is tagged with
+  /// in its colour and a read-only mark, as the Hosts card shows them.
+  Widget _statusLine(
+    BuildContext row,
+    DbConnection db,
+    String status,
+    Color c,
+  ) {
+    final style = Theme.of(row).textTheme.bodySmall!
+        .copyWith(fontSize: 11, color: c);
+    final env = db.safety.env;
+    final marks = <InlineSpan>[
+      if (env != DbEnvironment.none)
+        TextSpan(
+          text: ' · ${env.label.toLowerCase()}',
+          style: TextStyle(color: env.color, fontWeight: FontWeight.w700),
+        ),
+      if (db.safety.readOnly) const TextSpan(text: ' · read-only'),
+    ];
+    if (marks.isEmpty) {
+      return Text(
+        status,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    return Text.rich(
+      TextSpan(text: status, children: marks),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
   }
 
   Future<void> _connectionMenu(
