@@ -1,0 +1,92 @@
+# The v2 phone's Database mode (#611, #690): a SQLite file on the host added
+# as a connection, connected from its row, a table opened over the screen and
+# back, a long press on the connection, and a query run, then refused on its
+# line. u_v2_phone_db puts ~/e2e-v2db.db (people: ann, bob) on the host and
+# empties the saved databases first.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+- tapOn: "Database mode"
+- extendedWaitUntil:
+    visible: "(?s)No connections.*"
+    timeout: 10000
+- tapOn: "Add connection"
+- extendedWaitUntil:
+    visible: "Add database"
+    timeout: 10000
+- tapOn: "SQLite.*"
+- tapOn: "Name"
+- inputText: "e2e v2 db"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "File on the host"
+    timeout: 20000
+- tapOn: "File on the host"
+- inputText: "~/e2e-v2db.db"
+- hideKeyboard
+- takeScreenshot: v2-db-editor-sqlite
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s)e2e v2 db .*"
+    timeout: 15000
+# A connection is one row, its host under it.
+- assertVisible: "(?s)e2e v2 db .*Not connected.*"
+- takeScreenshot: v2-db-row
+- tapOn: "(?s)e2e v2 db .*"
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "(?s)people.*"
+    timeout: 40000
+- takeScreenshot: v2-db-tree
+# A table comes over the screen, with neither the header nor the bar.
+- tapOn: "(?s)people.*"
+- extendedWaitUntil:
+    visible: "(?s).*bob.*"
+    timeout: 30000
+- assertVisible: "(?s).*ann.*"
+- assertNotVisible: "Database mode"
+- takeScreenshot: v2-db-table
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "(?s)people.*"
+    timeout: 10000
+- assertVisible: "Database mode"
+# A long press on the connection: its sheet.
+- longPressOn: "(?s)e2e v2 db .*"
+- extendedWaitUntil:
+    visible: "(?s)New query.*"
+    timeout: 10000
+- assertVisible: "(?s)Disconnect.*"
+- assertVisible: "(?s)Edit….*"
+- assertVisible: "(?s)Remove….*"
+- takeScreenshot: v2-db-connection-sheet
+- tapOn: "(?s)New query.*"
+- extendedWaitUntil:
+    visible: "(?i)run"
+    timeout: 20000
+- tapOn: "SELECT …"
+- inputText: "select name from people where id = 2"
+- tapOn: "(?i)run"
+- extendedWaitUntil:
+    visible: "(?s).*1 row · .*"
+    timeout: 30000
+- assertVisible: "bob"
+- takeScreenshot: v2-db-query-rows
+# A mistake is said on its card, the box staying as it was.
+# Typed after it, with the box still holding the focus: the statement under
+# the caret is the one that runs.
+- inputText: "; select nope from people"
+- tapOn: "(?i)run"
+- extendedWaitUntil:
+    visible: "(?s).*no such column.*"
+    timeout: 30000
+- takeScreenshot: v2-db-query-error
