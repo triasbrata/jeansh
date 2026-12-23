@@ -7940,6 +7940,14 @@ touch '${done.path}'
     final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
     await adeForgetConsent(host);
     await agentConsent.record(adeHostId, null);
+    // What the sidebar remembered of this host in an earlier test, and what
+    // was answered about the wake hooks.
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().toList()) {
+      if (key == 'sshbox.v2.home' || key.startsWith('sshbox.agent.wakeHooks.')) {
+        await prefs.remove(key);
+      }
+    }
     await adeLaunch(tester);
     return (requests: files.requests, tamper: files.tamper, hold: files.hold);
   }
