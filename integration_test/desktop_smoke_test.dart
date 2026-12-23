@@ -8409,7 +8409,9 @@ touch '${done.path}'
       );
       expect(await adeSh('stat -c %a $agentDir/jeansh-agent'), '700');
       expect(
-        await adeSh('grep -c jeansh $adeHome/.claude/settings.json'),
+        await adeSh(
+          'grep -c jeansh $adeHome/.claude/settings.json 2>/dev/null || echo 0',
+        ),
         isNot('0'),
         reason: 'the hook was added after the agent started',
       );

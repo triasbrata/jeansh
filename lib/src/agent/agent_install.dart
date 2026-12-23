@@ -402,8 +402,8 @@ const agentWords = {
 /// `fetch` downloads to a temp file in the folder with curl or wget; `prep`
 /// names a temp file for the app to send by SFTP; `finish` takes what was
 /// sent. Both then verify the hash, and only a match is made 0700 and
-/// renamed into place. `clean` removes the temp files of an install that was
-/// stopped and nothing else. Its last line is one of [agentWords].
+/// renamed into place. `clean` ends a download still going and removes the temp files of an
+/// install that was stopped, and nothing else. Its last line is one of [agentWords].
 String agentInstallScript() {
   const script = r'''
 IFS= read -r mode
@@ -413,7 +413,16 @@ IFS= read -r name
 case $mode in fetch|prep|finish|clean) ;; *) exit 1 ;; esac
 if [ "$mode" = clean ]; then
   d="$HOME/.local/share/jeansh"
-  if [ -d "$d" ] && [ ! -L "$d" ]; then rm -f "$d"/jeansh-agent.*; fi
+  if [ -d "$d" ] && [ ! -L "$d" ]; then
+    # A download still going is ended first, or it would finish and install
+    # what was stopped.
+    if [ -f "$d/.fetching" ] && [ ! -L "$d/.fetching" ]; then
+      read -r a b < "$d/.fetching"
+      case "$a$b" in *[!0-9]*|'') ;; *) kill $a $b 2>/dev/null ;; esac
+      rm -f "$d/.fetching"
+    fi
+    rm -f "$d"/jeansh-agent.*
+  fi
   echo cleaned; exit 0
 fi
 case $sum in *[!0-9a-f]*|'') exit 1 ;; esac
@@ -447,12 +456,16 @@ case $mode in
   fetch)
     f=$(mktemp "$d/jeansh-agent.XXXXXX") || exit 1
     if command -v curl >/dev/null 2>&1; then
-      curl -fsSL --max-time 300 -o "$f" "$url" || { rm -f "$f"; echo "download failed"; exit 0; }
+      curl -fsSL --max-time 300 -o "$f" "$url" &
     elif command -v wget >/dev/null 2>&1; then
-      wget -qO "$f" -T 300 "$url" || { rm -f "$f"; echo "download failed"; exit 0; }
+      wget -qO "$f" -T 300 "$url" &
     else
       rm -f "$f"; echo "no downloader"; exit 0
-    fi ;;
+    fi
+    p=$!
+    echo "$$ $p" > "$d/.fetching"
+    wait $p || { rm -f "$f" "$d/.fetching"; echo "download failed"; exit 0; }
+    rm -f "$d/.fetching" ;;
   finish)
     f="$d/$name"
     if [ -L "$f" ] || [ ! -f "$f" ]; then rm -f "$f"; exit 1; fi ;;

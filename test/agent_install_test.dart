@@ -465,6 +465,59 @@ void main() {
       },
     );
 
+    test('clean ends a download the host is still making, which would '
+        'otherwise finish and install what was stopped', () async {
+      final bin = Directory('${dir.path}/bin')..createSync();
+      for (final tool in [
+        'sh',
+        'uname',
+        'od',
+        'tr',
+        'cut',
+        'mktemp',
+        'chmod',
+        'mv',
+        'rm',
+        'mkdir',
+        'cat',
+        'sleep',
+        'sha256sum',
+        'shasum',
+        'echo',
+      ]) {
+        final found = await Process.run('/bin/sh', ['-c', 'command -v $tool']);
+        final path = '${found.stdout}'.trim();
+        if (found.exitCode == 0 && path.startsWith('/')) {
+          Link('${bin.path}/$tool').createSync(path);
+        }
+      }
+      // A curl that takes its time, and writes the file only at its end.
+      File('${bin.path}/curl')
+        ..writeAsStringSync(
+          '#!/bin/sh\nwhile [ \$# -gt 0 ]; do '
+          '[ "\$1" = -o ] && out=\$2; shift; done\n'
+          'sleep 3\ncat \'${bin.path}/payload\' > "\$out"\n',
+        )
+        ..createSync();
+      File('${bin.path}/payload').writeAsStringSync(_fakeAgent);
+      Process.runSync('chmod', ['755', '${bin.path}/curl']);
+      final remote = ShellRemote(home, path: bin.path);
+      final ui = RecordingUi();
+      final run = installer(remote).install(target, ui: ui);
+      final ended = expectLater(run, throwsA(isA<AgentInstallCancelled>()));
+      final fetching = File('$home/.local/share/jeansh/.fetching');
+      while (!fetching.existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      ui.cancel.cancel();
+      await ended;
+      await installer(remote).clean();
+      expect(fetching.existsSync(), isFalse);
+      await Future<void>.delayed(const Duration(seconds: 4));
+      expect(File(binary()).existsSync(), isFalse);
+      expect(leftovers(), isEmpty);
+    });
+
     test(
       'clean says nothing and touches nothing where no folder exists',
       () async {
