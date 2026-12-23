@@ -471,8 +471,10 @@ void main() {
   });
 
   group('the files of the agent', () {
-    testWidgets('lists what the agent read and edited, without counts, and a '
-        'peek shows before and after', (tester) async {
+    testWidgets('lists what the agent read and edited, the edited with their '
+        'counts at the right, and a peek shows before and after', (
+      tester,
+    ) async {
       final h = _Harness();
       h.files.files['/srv/svc/src/auth.go'] = 'package auth\nfunc New() {}\n';
       await _pump(tester, h);
@@ -485,9 +487,22 @@ void main() {
         of: _k('file-row-$path'),
         matching: find.text(word),
       );
-      expect(tag('/srv/svc/src/auth.go', 'edited'), findsOneWidget);
-      expect(find.text('+2'), findsNothing);
-      expect(find.text('−1'), findsNothing);
+      // The counts stand where the word was: green and red, at the right.
+      expect(tag('/srv/svc/src/auth.go', 'edited'), findsNothing);
+      final added = tag('/srv/svc/src/auth.go', '+2');
+      final removed = tag('/srv/svc/src/auth.go', '−1');
+      final row = tester.getRect(_k('file-row-/srv/svc/src/auth.go'));
+      expect(tester.getRect(removed).right, closeTo(row.right, 12));
+      expect(
+        tester.getRect(added).right,
+        lessThan(tester.getRect(removed).left),
+      );
+      Color? ink(Finder f) => tester.widget<Text>(f).style?.color;
+      final palette = TermulThemeData.of(
+        tester.element(_k('file-row-/srv/svc/src/auth.go')),
+      ).palette;
+      expect(ink(added), palette.green);
+      expect(ink(removed), palette.red);
       // A file only read is listed as read.
       h.wire.ev({
         'type': 'assistant',
@@ -1145,7 +1160,8 @@ void main() {
       await _frames(tester);
       expect(_k('file-row-/srv/svc/gone.md'), findsNothing);
       expect(_k('file-row-/srv/svc/b.md'), findsOneWidget);
-      expect(inRow('file-row-/srv/svc/b.md', 'edited'), findsOneWidget);
+      expect(inRow('file-row-/srv/svc/b.md', '+1'), findsOneWidget);
+      expect(inRow('file-row-/srv/svc/b.md', '−1'), findsOneWidget);
       expect(inRow('file-row-/srv/svc/a.md', 'read'), findsOneWidget);
       expect(
         tester.getTopLeft(_k('file-row-/srv/svc/b.md')).dy,

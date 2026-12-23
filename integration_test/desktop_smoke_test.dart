@@ -7504,7 +7504,7 @@ touch '${done.path}'
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'FILES to list notes.txt');
       expect(
-        find.descendant(of: row, matching: find.text('edited')),
+        find.descendant(of: row, matching: find.text('+3')),
         findsOneWidget,
       );
       // A refused write changed nothing: not listed, not on the host.
