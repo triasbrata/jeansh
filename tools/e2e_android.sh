@@ -870,11 +870,15 @@ PY
   # stays on show: one pushed off the top is scrolled back by the field's
   # own caret, which held the line with no _holdLine at all when the tap
   # was near the top (run 41759255035).
-  # 46%, not 47: the row at 47% is cut by the field's bottom edge (the page
-  # ends about 311 px down on the 640 px emulator), and the field scrolls a
-  # row that is cut into view by itself, 9 px, which is not the line jumping.
-  local y1=$((h * 46 / 100)) y2=$((h * 40 / 100))
-  local lo=$((h * 28 / 100)) hi=$((h * 55 / 100))
+  # On the lowest row that is whole, read off the screenshot: the page ends
+  # about 311 px down on the 640 px emulator, where the swipes leave a row
+  # cut or not by chance, and the field scrolls a cut row that is tapped into
+  # view by itself, 9 px, which is not the line jumping (run 51259214014).
+  local lo=$((h * 28 / 100)) hi=$((h * 55 / 100)) y1 y2
+  y1=$(python3 tools/e2e_whole_row.py "$EVIDENCE/md-rich-caret-before.raw" \
+    "$lo" $((h * 486 / 1000))) || y1=$((h * 44 / 100))
+  y2=$((y1 - h * 6 / 100))
+  echo "tapping the row at y=$y1, then at y=$y2"
   check 'the swipes scrolled the page' \
     [ "$(python3 tools/e2e_band_shift.py "$EVIDENCE/md-rich-caret-fence-tapped.raw" \
       "$EVIDENCE/md-rich-caret-before.raw" "$y1" 35 | cut -d' ' -f3)" != 0.00 ]
@@ -934,14 +938,18 @@ md_rich_speed() {
   python3 - "$orig" <<'PY'
 import sys
 parts = ['# Jeansh e2e speed\n\nA README-like file for Rich text.\n']
+# No code block or table in the first PLAIN sections: the typing lands among
+# them, and typed onto a fence line it would open the rest of the file as
+# code.
+PLAIN = 150
 i = 0
 while sum(map(len, parts)) < 200 * 1024:
     s = (f'## Section {i}\n\nSome **bold** text, _italic_, `code` and a '
          f'[link](https://example.com/{i}) in a paragraph long enough to wrap '
          f'onto a second line, word{i}x.\n\n- one {i}\n- [ ] task {i}\n')
-    if i % 5 == 0:
+    if i >= PLAIN and i % 5 == 0:
         s += f'\n```sh\necho {i}\n```\n'
-    if i % 7 == 0:
+    if i >= PLAIN and i % 7 == 0:
         s += f'\n| a | b |\n|---|---|\n| {i} | x |\n'
     parts.append(s)
     i += 1
@@ -962,11 +970,13 @@ PY
 
   flow md_rich_speed -e STEP=mid || status=1
   # Down 600 lines with the arrow key, from the top: touch flings left the
-  # page at its top on CI (run 41658674844).
+  # page at its top on CI (run 41658674844). Ten a call: a call's keys carry
+  # one time stamp, and Android drops those still waiting after 10 s, which
+  # left the caret somewhere else in every run.
   local _
-  for _ in 1 2 3 4 5 6; do
+  for _ in $(seq 60); do
     # shellcheck disable=SC2046
-    adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 100))
+    adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 10))
   done
   sleep 1
   # One key a call: `input text` gives all its keys one time stamp, and on
@@ -1012,8 +1022,24 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
 
   # To the end with Ctrl+End, the keyboard up from a tap first.
   flow md_rich_speed -e STEP=focus || status=1
-  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
   sleep 2
+  adb exec-out screencap >/tmp/md-rich-speed-top.raw
+  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
+  sleep 3
+  adb exec-out screencap >/tmp/md-rich-speed-end.raw
+  # The far section's words are in the accessibility text wherever the page
+  # is, so whether it got there is read off the screen: the editor's band is
+  # other text now. Report-only while Ctrl+End does not move the page.
+  local h moved
+  read -r _ h < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+  moved=$(python3 tools/e2e_band_shift.py /tmp/md-rich-speed-top.raw \
+    /tmp/md-rich-speed-end.raw $((h * 40 / 100)) 35 | cut -d' ' -f3)
+  if awk -v d="$moved" 'BEGIN { exit !(d > 8) }'; then
+    echo "ok: Ctrl+End moved the page (the band differs by $moved)"
+  else
+    echo "::warning::md_rich_speed: Ctrl+End did not move the page (the band differs by $moved)"
+  fi
+  rm -f /tmp/md-rich-speed-{top,end}.raw
   check "the far section tapped shows its words" \
     flow md_rich_speed -e STEP=bottom
   flow md_rich_speed -e STEP=copy || status=1
