@@ -1024,7 +1024,8 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
   flow md_rich_speed -e STEP=focus || status=1
   sleep 2
   adb exec-out screencap >/tmp/md-rich-speed-top.raw
-  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
+  adb shell input swipe 160 180 160 300 200
+  adb shell input swipe 160 180 160 300 200
   sleep 3
   adb exec-out screencap >/tmp/md-rich-speed-end.raw
   # The far section's words are in the accessibility text wherever the page
