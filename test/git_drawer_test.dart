@@ -230,6 +230,13 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'git')));
     expect(find.bySemanticsLabel('Open the git panel as'), findsOneWidget);
+    expect(
+      find.text(
+        "Not used where the sidebar shows the host's project: its Git mode "
+        'opens instead.',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.bySemanticsLabel('Drawer'));
     await tester.pump();
