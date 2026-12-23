@@ -348,9 +348,9 @@ String _blank(String run) {
 ///
 /// With [sectionBuilder], each of [MdLive.sections] that no end touches and
 /// that is not in [active] is one widget, its own text drawn there and laid
-/// out once, and the rest of it one hidden run: what is shaped again on a key
-/// is then the section being typed in and a few runs a section, not the whole
-/// document.
+/// out once, and the rest of it one hidden run. The field's paragraph still
+/// holds that run, so a key shapes the whole document again (#683); what is
+/// saved is the styles, and laying the sections' widgets out.
 ///
 /// [blankSections] puts spaces in place of that hidden run's characters,
 /// its line breaks kept: off while a screen reader reads the field's text.

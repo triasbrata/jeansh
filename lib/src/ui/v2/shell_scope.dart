@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'sidebar_mode.dart';
+
 /// Tells the tab strip it sits beside the v2 sidebar: the window's buttons
 /// are over the sidebar then, not over the strip, and the first tab is the
 /// hosts dashboard, named Hosts.
@@ -9,6 +11,7 @@ class ShellScope extends InheritedWidget {
     required this.beside,
     this.showGit,
     this.toModes,
+    this.showFolder,
     required super.child,
   });
 
@@ -21,6 +24,29 @@ class ShellScope extends InheritedWidget {
 
   /// Puts the mode screen in the tabs' place, on a phone.
   final VoidCallback? toModes;
+
+  /// Shows [mode]'s screen on a phone, on the folder a terminal of [hostId] is
+  /// in; false leaves the terminal its own [panel], which the screen opens too.
+  final Future<bool> Function(
+    SidebarMode mode,
+    String hostId,
+    Future<String?> Function() folder,
+    VoidCallback panel,
+  )?
+  showFolder;
+
+  static Future<bool> showSidebarFolder(
+    BuildContext context,
+    SidebarMode mode,
+    String hostId,
+    Future<String?> Function() folder,
+    VoidCallback panel,
+  ) async =>
+      await context
+          .getInheritedWidgetOfExactType<ShellScope>()
+          ?.showFolder
+          ?.call(mode, hostId, folder, panel) ??
+      false;
 
   static void showModes(BuildContext context) => context
       .getInheritedWidgetOfExactType<ShellScope>()

@@ -36,6 +36,7 @@ class GitMode extends StatefulWidget {
     this.onRefresh,
     this.activeKey,
     this.phone = false,
+    this.onPanel,
     this.canInit = true,
   });
 
@@ -69,6 +70,9 @@ class GitMode extends StatefulWidget {
   /// The phone's layout: the body of a whole screen, rows and buttons sized
   /// for a finger, and a sheet from the bottom for each menu and question.
   final bool phone;
+
+  /// Opens the terminal's own Git panel; null leaves the button out.
+  final VoidCallback? onPanel;
 
   @override
   State<GitMode> createState() => _GitModeState();
@@ -193,6 +197,14 @@ class _GitModeState extends State<GitMode> {
               logName: 'Git open in terminal',
               touch: widget.phone,
               onPressed: widget.connected ? () => open(repo.root) : null,
+            ),
+          if (widget.onPanel case final panel?)
+            SidebarAction(
+              icon: Icons.view_sidebar_outlined,
+              tooltip: 'Open Git panel',
+              logName: 'Git panel',
+              touch: widget.phone,
+              onPressed: panel,
             ),
           if (_git.reading)
             SizedBox.square(
@@ -428,15 +440,27 @@ class _GitModeState extends State<GitMode> {
   Future<void> _pickHistory(BuildContext anchor) async {
     logTap(context, 'History branch', 'row');
     final viewed = _git.viewed;
-    final picked = await _choose<VoidCallback>(
-      anchor,
-      _branchEntries(
+    final picked = await _choose<VoidCallback>(anchor, [
+      // A detached head has no branch to stand for it, so it gets an entry
+      // of its own, as in v1, to come back to.
+      if (_git.detached) ...[
+        TuiMenuItem(
+          value: () => unawaited(_git.view(null)),
+          label: '${_git.branch} (checked out)',
+          leading: Icon(Icons.commit, size: 14, color: _p.dim),
+          shortcut: viewed == null ? '✓' : null,
+          checked: viewed == null,
+          logName: 'View branch',
+        ),
+        const TuiMenuDivider(),
+      ],
+      ..._branchEntries(
         (branch) => unawaited(_git.view(branch)),
         chosen: (branch) =>
             viewed == null ? branch.current : branch.ref == viewed.ref,
         logName: 'View branch',
       ),
-    );
+    ]);
     picked?.call();
   }
 

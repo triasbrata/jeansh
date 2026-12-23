@@ -282,7 +282,9 @@ void main() {
       };
       await _pump(tester, h);
       expect(
-        find.text('Idle · 2 running · applies after 2 tasks finish'),
+        find.text(
+          'Idle · 1 running · 1 schedule · applies after 2 tasks finish',
+        ),
         findsWidgets,
       );
       await _end(tester);
@@ -383,13 +385,17 @@ void main() {
       final before = stopsAndStarts(h).length;
       await pickNever(tester);
       expect(
-        find.text(
-          'Update needed: this agent runs an older helper. Reload agent.',
-        ),
+        find.text('This agent runs an older helper. Reload agent.'),
         findsOneWidget,
       );
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
       // What the reload stops is listed before anything is stopped.
-      expect(find.text('What will stop:'), findsOneWidget);
+      expect(find.text('RELOAD TESTS?'), findsOneWidget);
+      expect(
+        find.text('These stop and do not start again:'),
+        findsOneWidget,
+      );
       expect(find.text('• 1 running job'), findsOneWidget);
       expect(find.text('• 2 background tasks'), findsOneWidget);
       expect(find.text('• 1 scheduled job'), findsOneWidget);
@@ -397,12 +403,25 @@ void main() {
       expect(h.host.idleSet, isEmpty);
 
       h.host.holds.clear();
-      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.tap(find.text('RELOAD'));
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
       expect(find.text('Update needed'), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);
+      await _end(tester);
+    });
+
+    testWidgets('a sleeping agent with an old helper says Update needed, in '
+        'the strip and in the side list', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'sleeping';
+      h.host.oldRelays.add('blur/media-tests');
+      await _pump(tester, h);
+      expect(find.text('Update needed'), findsOneWidget);
+      unawaited(agentLayout.choose(AgentTabsPlace.side));
+      await tester.pumpAndSettle();
+      expect(find.text('Update needed'), findsOneWidget);
       await _end(tester);
     });
 
@@ -421,12 +440,12 @@ void main() {
       await tester.tap(find.text('refused tests'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Update needed: this agent runs an older helper. Reload agent.',
-        ),
+        find.text('This agent runs an older helper. Reload agent.'),
         findsOneWidget,
       );
       await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RELOAD'));
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).where((c) => c == 'stop'), hasLength(1));
       await _end(tester);

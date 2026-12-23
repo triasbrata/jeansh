@@ -28,6 +28,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
         AppBar,
+        BottomSheet,
         Dialog,
         DropdownButton,
         IconButton,
@@ -60,8 +61,11 @@ import 'package:sshbox/src/files/file_browser.dart'
 import 'package:sshbox/src/files/local_file_browser.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
+import 'package:sshbox/src/ui/git_page.dart' show GitPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
+import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
+import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -4334,10 +4338,12 @@ touch '${done.path}'
     Future<HttpServer> server,
     List<String> requests,
     void Function(bool) tamper,
+    void Function(Completer<void>?) hold,
   })
   agentFiles() {
     final requests = <String>[];
     var tampered = false;
+    Completer<void>? gate;
     final real = File(Platform.environment['AGENT_BIN_NEW']!).readAsBytesSync();
     final sum = sha256.convert(real).toString();
     // The one binary under every name a release holds, so a Mac and a
@@ -4369,13 +4375,22 @@ touch '${done.path}'
           request.response.statusCode = 404;
         } else {
           request.response.contentLength = body.length;
+          // A binary held back, as a download that is still going.
+          if (request.method == 'GET' && names.contains(name)) {
+            await gate?.future;
+          }
           if (request.method != 'HEAD') request.response.add(body);
         }
         await request.response.close();
       });
       return s;
     });
-    return (server: server, requests: requests, tamper: (v) => tampered = v);
+    return (
+      server: server,
+      requests: requests,
+      tamper: (v) => tampered = v,
+      hold: (g) => gate = g,
+    );
   }
 
   Future<
@@ -4675,6 +4690,9 @@ touch '${done.path}'
         await prefs.remove(key);
       }
     }
+    // And what the sidebar remembers of the hosts: one test's workspace would
+    // still be listed for the next, whose host has none.
+    await prefs.remove(HomeStore.key);
     agentLayout.reset();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
@@ -6445,6 +6463,16 @@ touch '${done.path}'
       await _xdo(['windowsize', '--sync', appWindow, '1280', '900']);
       tester.view.reset();
       await tester.pump(const Duration(milliseconds: 800));
+      // This host's agents sleep after 3 s idle (e2e.yml), and the line that
+      // says so, coming in at the end, moves the conversation up a row: in
+      // the middle of a drag it takes the rows from under the pointer.
+      await _until(
+        tester,
+        () => _textHas('Sleeping.').evaluate().isNotEmpty,
+        'the agent to sleep',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
 
       /// The box of [words] in the paragraph [found] picks of those holding
       /// them.
@@ -6627,6 +6655,11 @@ touch '${done.path}'
         matching: find.byType(Image),
       );
       await adeWait(tester, thumb, 'the thumbnail in the sent prompt');
+      expect(
+        find.descendant(of: find.byType(TuiChatBubble), matching: thumb),
+        findsOneWidget,
+        reason: 'the tile is in the bubble',
+      );
       expect(
         (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l')).trim(),
         '1',
@@ -7363,7 +7396,8 @@ touch '${done.path}'
       await adeSend(tester, 'remember pineapple');
       await adeAnswer(tester, 'echo: remember pineapple');
       final modeChip = find.byKey(const ValueKey('mode-chip'));
-      final infoChip = find.byKey(const ValueKey('info-chip'));
+      final modelChip = find.byKey(const ValueKey('model-chip'));
+      final ring = find.byKey(const ValueKey('info-chip'));
       String mode() => tester
           .widget<Text>(
             find.descendant(of: modeChip, matching: find.byType(Text)),
@@ -7373,13 +7407,11 @@ touch '${done.path}'
           adeSh('cat $adeHome/.local/state/jeansh/agents/*/*/meta.json');
       Future<String> controls() =>
           adeSh('cat $adeState/controls.log 2>/dev/null; true');
-      Future<void> choose(Finder chip, String id, {String? row}) async {
+      Future<void> choose(Finder chip, String id) async {
         await tester.tap(chip);
         await tester.pump(const Duration(milliseconds: 500));
-        if (row != null) {
-          await tester.tap(find.byKey(ValueKey('detail-$row')));
-          await tester.pump(const Duration(milliseconds: 500));
-        }
+        await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(find.byKey(ValueKey('choice-$id')));
         await tester.pump(const Duration(milliseconds: 500));
       }
@@ -7397,9 +7429,20 @@ touch '${done.path}'
       expect(await controls(), contains('"mode":"plan"'));
       expect(await meta(), matches(RegExp(r'"permission_mode":\s*"plan"')));
 
-      // The model and the effort, from the info chip's details.
-      await choose(infoChip, 'haiku', row: 'Model');
-      await choose(infoChip, 'high', row: 'Effort');
+      // The context ring opens the SESSION card, and a click outside shuts it.
+      await tester.tap(ring);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('SESSION'), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-Model')), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('SESSION'), findsNothing);
+
+      // The model from its chip, the effort from the card's Effort row.
+      await choose(modelChip, 'haiku');
+      await tester.tap(ring);
+      await tester.pump(const Duration(milliseconds: 500));
+      await choose(find.byKey(const ValueKey('detail-Effort')), 'high');
       await _until(
         tester,
         () => find.text('high').evaluate().isNotEmpty,
@@ -7519,6 +7562,50 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       expect(tab, findsNothing);
       expect(output, findsNothing);
+    },
+  );
+
+  _test(
+    'agent mode: a scheduled job has a tab in the dock, with its runs, and is '
+    'cancelled by asking the agent',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSend(tester, 'CRON watch');
+      await adeAnswer(tester, 'scheduled watch');
+      final tab = find.byKey(const ValueKey('schedules-tab'));
+      await adeWait(tester, tab, 'the Schedules tab');
+      await tester.tap(tab);
+      final view = find.byKey(const ValueKey('schedules-view'));
+      Finder said(String words) =>
+          find.descendant(of: view, matching: _textHas(words));
+      await adeWait(tester, said('every minute'), 'how often it runs');
+      expect(said('next in'), findsWidgets);
+      // It runs on the minute.
+      final run = find.byKey(const ValueKey('schedule-run-0'));
+      await adeWait(tester, run, 'its first run', seconds: 90);
+      // The helper says how the turn went, on the run's own row.
+      await adeWait(
+        tester,
+        find.descendant(of: run, matching: _textHas('ran: watch')),
+        'what the run said, in its history row',
+      );
+      await tester.tap(run);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeWait(tester, _textHas('ran: watch'), 'the turn it ran');
+      await tester.tap(find.byKey(const ValueKey('schedule-cancel-c001')));
+      await adeWait(
+        tester,
+        _textHas('Delete the schedule c001'),
+        'the message that asks',
+      );
+      await _until(
+        tester,
+        () => tab.evaluate().isEmpty,
+        'the tab gone with its last schedule',
+        timeout: const Duration(seconds: 30),
+      );
+      expect(view, findsNothing);
     },
   );
 
@@ -7841,6 +7928,102 @@ touch '${done.path}'
     },
   );
 
+  // A narrow window is the phone's layout: the key bar's Files and Git show
+  // the mode screens on the folder the terminal is in, and those open v1's
+  // drawer and Git tab still.
+  _test(
+    'agent mode: a narrow window\'s key bar Files and Git open the mode screens '
+    'on the terminal\'s folder',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'git init -q $adeAlpha && mkdir -p $adeAlpha/sub && '
+            'echo x > $adeAlpha/sub/inner.txt',
+      );
+      await adeRestart(tester);
+
+      final files = find.byKey(const ValueKey('files-body'));
+      final git = find.byKey(const ValueKey('git-body'));
+      Finder row(Finder body, String name) => find.descendant(
+        of: body,
+        matching: find.widgetWithText(SidebarRow, name),
+      );
+
+      // The wide window reads the workspace, and opens a shell in sub.
+      await tester.tap(find.byTooltip('Files'));
+      var connecting = false;
+      await _until(
+        tester,
+        () async {
+          final trust = _label('Trust').hitTestable();
+          final create = find
+              .descendant(of: files, matching: _label('Create a workspace'))
+              .hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            await tester.tap(trust.first);
+          } else if (!connecting && create.evaluate().isNotEmpty) {
+            connecting = true;
+            await tester.tap(create.first);
+          } else {
+            return row(files, 'sub').evaluate().isNotEmpty;
+          }
+          return false;
+        },
+        'the sidebar Files on the host, its tree read',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(row(files, 'sub'), buttons: kSecondaryButton);
+      await adeWait(tester, find.text('Open in terminal'), 'the folder menu');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Open in terminal'));
+      await adeWait(tester, find.byTooltip('Browse files'), 'the shell in sub');
+
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(seconds: 1));
+
+      // Until the shell has made its cd, the key bar opens the project's own
+      // drawer or tree: asked again until the screen is on sub.
+      await _until(
+        tester,
+        () async {
+          if (row(files, 'inner.txt').evaluate().isNotEmpty) return true;
+          final button = find.byTooltip('Browse files').hitTestable();
+          if (button.evaluate().isNotEmpty) await tester.tap(button);
+          await tester.pump(const Duration(seconds: 2));
+          if (row(files, 'inner.txt').evaluate().isEmpty) {
+            await tester.binding.handlePopRoute();
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        'Files mode on the terminal\'s folder',
+        timeout: const Duration(seconds: 60),
+      );
+
+      await tester.tap(find.byTooltip('Open file drawer'));
+      await adeWait(tester, find.byType(FileBrowserPage), 'the v1 drawer');
+      await tester.pump(const Duration(milliseconds: 600));
+      // Shut at its scrim: Back walks the drawer's folders first.
+      await tester.tapAt(const Offset(20, 400));
+      await _until(
+        tester,
+        () async => find.byType(FileBrowserPage).evaluate().isEmpty,
+        'the v1 drawer shut',
+      );
+
+      await tester.tap(find.byTooltip('Git'));
+      await adeWait(tester, git, 'Git mode on the terminal\'s project');
+      final panel = find.byTooltip('Open Git panel');
+      await adeWait(tester, panel, 'the way to the v1 panel');
+      await tester.tap(panel);
+      await adeWait(tester, find.byType(GitPage), 'the v1 Git tab');
+      expect(git, findsNothing);
+    },
+  );
+
   // A host whose jeansh-agent holds no workspace: the sidebar says so, wide
   // and narrow, and its button makes the first one on the host.
   _test(
@@ -7877,9 +8060,15 @@ touch '${done.path}'
             await tester.tap(trust.first);
             return false;
           }
-          if (find.byType(TuiDialog).evaluate().isNotEmpty) {
+          // The setup card: the host has the agent, so it asks for the name.
+          if (find.text('Name your workspace').evaluate().isNotEmpty) {
             shown = true;
-            await tester.tap(_label('Cancel').last);
+            await tester.tap(
+              find.descendant(
+                of: find.byType(Dialog),
+                matching: _label('Cancel'),
+              ),
+            );
             await tester.pump(const Duration(milliseconds: 600));
             return false;
           }
@@ -7923,9 +8112,37 @@ touch '${done.path}'
       expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
 
       await tester.tap(create);
-      await tester.pump(const Duration(milliseconds: 600));
-      await adeFill(tester, 'beta', '$adeHome/other/beta');
-      await tester.tap(_label('Create'));
+      // The host is connected by now, so the sheet opens at the name.
+      await adeWait(
+        tester,
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Name your workspace'),
+        ),
+        'the sheet asking for the name',
+      );
+      Finder sheetField(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.descendant(
+          of: find.ancestor(
+            of: _label(label),
+            matching: _kind('TuiField', 'TuiField'),
+          ),
+          matching: find.byType(TextField),
+        ),
+      );
+      Finder sheetButton(String label) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: _label(label),
+      );
+      await adeWait(tester, sheetField('Workspace name'), 'the name field');
+      await tester.enterText(sheetField('Workspace name'), 'beta');
+      await tester.pump();
+      await tester.tap(sheetButton('Continue'));
+      await adeWait(tester, sheetField('Folder on the host'), 'the project step');
+      await tester.enterText(sheetField('Folder on the host'), '$adeHome/other/beta');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(sheetButton('Create project'));
       await adeWait(tester, header('beta · $adeLabel'), 'the new workspace');
       expect(title, findsNothing);
       expect(
@@ -8017,6 +8234,100 @@ touch '${done.path}'
       );
       expect(inBody(find.textContaining('Git · followed')), findsOneWidget);
       expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(
+        await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
+        isEmpty,
+        reason: 'the helper was installed without a yes',
+      );
+    },
+  );
+
+  // With no workspace, the sidebar's Files follows the open terminal's folder:
+  // the tree from home, opened down to it, on a host that has no jeansh-agent.
+  _test(
+    'agent mode: the sidebar Files follows the open terminal where the host has '
+    'no workspace',
+    skip: adeSkip,
+    (tester) async {
+      await adeReset();
+      addTearDown(adeReset);
+      await adeSh(
+        'mkdir -p $adeHome/work/followed $adeHome/work/next && '
+        'echo one > $adeHome/work/followed/followed.txt && '
+        'echo two > $adeHome/work/next/next.txt',
+      );
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
+      await adeForgetConsent(host);
+      await adeLaunch(tester);
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the terminal',
+        timeout: const Duration(seconds: 70),
+      );
+      final view = tester.widget<TerminalView>(find.byType(TerminalView).first);
+      await _until(
+        tester,
+        () => _text(view).isNotEmpty,
+        'the terminal to show a prompt',
+        timeout: const Duration(seconds: 40),
+      );
+      _run(view, 'cd $adeHome/work/followed');
+
+      final body = find.byKey(const ValueKey('files-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder drawn(String folder) => find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == folder && w.selected,
+      );
+      // The key bar has a files button too: this is the sidebar's.
+      final keyBar = find
+          .descendant(
+            of: find.byType(TerminalKeyBar),
+            matching: find.byTooltip('Files'),
+          )
+          .evaluate()
+          .toSet();
+      await tester.tap(
+        find.byElementPredicate(
+          (e) =>
+              !keyBar.contains(e) &&
+              find.byTooltip('Files').evaluate().contains(e),
+        ),
+      );
+      // Reads again until the tree shows [file]: the first read may have run
+      // before the cd had.
+      Future<void> shows(String file) => _until(
+        tester,
+        () async {
+          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
+          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          if (refresh.evaluate().isNotEmpty) {
+            await tester.tap(refresh.first);
+            await tester.pump(const Duration(seconds: 1));
+          }
+          return false;
+        },
+        '$file in the sidebar',
+        timeout: const Duration(seconds: 70),
+      );
+
+      await shows('followed.txt');
+      await adeWait(tester, drawn('followed'), 'the folder drawn selected');
+      expect(inBody(find.text('No workspace yet')), findsNothing);
+      expect(inBody(find.text('~')), findsOneWidget);
+
+      _run(view, 'cd $adeHome/work/next');
+      await shows('next.txt');
+      await adeWait(tester, drawn('next'), 'the next folder drawn selected');
+      expect(drawn('followed'), findsNothing);
       expect(
         await adeSh('ls $adeHome/.local/share/jeansh 2>/dev/null; true'),
         isEmpty,
@@ -8521,6 +8832,313 @@ touch '${done.path}'
         anyElement(greaterThan(500)),
         reason: 'nothing to scroll sideways to',
       );
+    },
+  );
+
+  // S13: the card that sets a host up for Agent mode from the sidebar, on a
+  // host with nothing on it: the question, the install of the real agent
+  // served as the release, the name, a folder picked from the host and the
+  // first project made the default. Cancel and a refused download leave
+  // nothing on the host.
+  Future<({List<String> requests, void Function(bool) tamper, void Function(Completer<void>?) hold})> adeFresh(
+    WidgetTester tester,
+  ) async {
+    final files = agentFiles();
+    final server = await files.server;
+    addTearDown(() => server.close(force: true));
+    await adeReset();
+    addTearDown(adeReset);
+    await adeSh(
+      'mkdir -p $adeHome/work/alpha $adeHome/work/beta && '
+      'rm -f $adeHome/.claude/settings.json',
+    );
+    final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+    await adeForgetConsent(host);
+    await agentConsent.record(adeHostId, null);
+    // What the sidebar remembered of this host in an earlier test, and what
+    // was answered about the wake hooks.
+    final prefs = await SharedPreferences.getInstance();
+    final kept = <String, String>{};
+    for (final key in prefs.getKeys().toList()) {
+      if (key == 'sshbox.v2.home' || key.startsWith('sshbox.agent.wakeHooks.')) {
+        kept[key] = prefs.getString(key) ?? '';
+        await prefs.remove(key);
+      }
+    }
+    // The tests after these meet the sidebar as they did.
+    addTearDown(() async {
+      for (final e in kept.entries) {
+        await prefs.setString(e.key, e.value);
+      }
+    });
+    await adeLaunch(tester);
+    return (requests: files.requests, tamper: files.tamper, hold: files.hold);
+  }
+
+  Finder cardIn(Finder f) => find.descendant(of: find.byType(Dialog), matching: f);
+
+  Future<void> cardOpen(WidgetTester tester) async {
+    final create = find
+        .descendant(of: find.byType(HomeMode), matching: _label('Create a workspace'))
+        .hitTestable();
+    await _until(
+      tester,
+      () => create.evaluate().isNotEmpty,
+      'the sidebar offering a workspace',
+      timeout: const Duration(seconds: 40),
+    );
+    await tester.tap(create.first);
+    await _until(
+      tester,
+      () => cardIn(_label('Set up $adeLabel for Agent mode')).evaluate().isNotEmpty,
+      'the setup card',
+    );
+  }
+
+  /// Set up tapped, the host key trusted, up to the install question.
+  Future<void> cardAsk(WidgetTester tester) async {
+    await tester.tap(cardIn(_label('Set up')).last);
+    await _until(
+      tester,
+      () {
+        if (_label('Trust').evaluate().isNotEmpty) {
+          tester.tap(_label('Trust'));
+          return false;
+        }
+        return cardIn(_label('Install jeansh-agent on $adeLabel?')).evaluate().isNotEmpty;
+      },
+      'the question before the install',
+      timeout: const Duration(seconds: 70),
+    );
+  }
+
+  _test(
+    'agent mode: the sidebar sets a host up, installs jeansh-agent, names the '
+    'workspace and makes its first project the default',
+    skip: adeSkip,
+    (tester) async {
+      final a = await adeFresh(tester);
+      await cardOpen(tester);
+      expect(await adeSh('[ -e $agentDir ] && echo there'), '');
+
+      // Cancel changes nothing.
+      await tester.tap(cardIn(_label('Cancel')).last);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the card gone after Cancel',
+      );
+      expect(await adeSh('[ -e $agentDir ] && echo there'), '');
+
+      await cardOpen(tester);
+      await cardAsk(tester);
+      expect(_textHas('~/.local/share/jeansh/ in your home folder'), findsWidgets);
+      expect(_textHas('0700 · no sudo · your account only'), findsWidgets);
+      expect(_textHas('alarm button in the agent window'), findsWidgets);
+      expect(await adeSh('[ -e $agentDir ] && echo there'), '');
+      expect(
+        a.requests.where((r) => r.startsWith('GET')),
+        isEmpty,
+        reason: 'nothing downloaded before Install',
+      );
+
+      // Not Install: Cancel at the question leaves the host as it was.
+      await tester.tap(cardIn(_label('Cancel')).last);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the card gone after Cancel at the question',
+      );
+      expect(await adeSh('[ -e $agentDir ] && echo there'), '');
+      expect(a.requests.where((r) => r.startsWith('GET')), isEmpty);
+
+      await cardOpen(tester);
+      await cardAsk(tester);
+      await tester.tap(cardIn(_label('Install')).last);
+      await _until(
+        tester,
+        () => cardIn(_label('Name your workspace')).evaluate().isNotEmpty,
+        'the name step by itself after the install',
+        timeout: const Duration(seconds: 90),
+      );
+      expect(
+        await adeSh('$agentDir/jeansh-agent version'),
+        contains('"version":"1.2.3"'),
+      );
+      expect(await adeSh('stat -c %a $agentDir/jeansh-agent'), '700');
+      expect(
+        await adeSh(
+          'grep -c jeansh $adeHome/.claude/settings.json 2>/dev/null || echo 0',
+        ),
+        isNot('0'),
+        reason: 'the hook was added after the agent started',
+      );
+      expect(await adeSh('ls $adeWsDir 2>/dev/null'), '', reason: 'no workspace yet');
+
+      Finder field(String label) => cardIn(
+        find.descendant(
+          of: find.ancestor(of: _label(label), matching: _kind('TuiField', 'TuiField')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(
+        tester.widget<TextField>(field('Workspace name')).controller!.text,
+        adeLabel,
+      );
+      await tester.enterText(field('Workspace name'), 'edot');
+      await tester.pump();
+      await tester.tap(cardIn(_label('Continue')).last);
+      await _until(
+        tester,
+        () => cardIn(_label('Create your first project')).evaluate().isNotEmpty,
+        'the project step',
+      );
+      await _until(
+        tester,
+        () => cardIn(find.text('work')).evaluate().isNotEmpty,
+        'the home folder listed from the host',
+        timeout: const Duration(seconds: 30),
+      );
+      await tester.tap(cardIn(find.text('work')));
+      await _until(
+        tester,
+        () => cardIn(find.text('alpha')).evaluate().isNotEmpty,
+        'the folders of work',
+      );
+      await tester.tap(cardIn(find.text('alpha')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        tester.widget<TextField>(field('Folder on the host')).controller!.text,
+        '$adeHome/work/alpha',
+      );
+      expect(tester.widget<TextField>(field('Project name')).controller!.text, 'alpha');
+      expect(await adeSh('ls $adeWsDir 2>/dev/null'), '', reason: 'still nothing made');
+      await tester.tap(cardIn(_label('Create project')).last);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the card closed with the project made',
+        timeout: const Duration(seconds: 30),
+      );
+      await _until(
+        tester,
+        () => _label('edot · $adeLabel').evaluate().isNotEmpty,
+        'the switcher naming the workspace and the host',
+      );
+      final home = find.byType(HomeMode);
+      expect(find.descendant(of: home, matching: _label('alpha')), findsWidgets);
+      expect(find.descendant(of: home, matching: _label('default')), findsWidgets);
+      expect(find.descendant(of: home, matching: _label('No agents yet')), findsWidgets);
+      expect(await adeSh('ls $adeWsDir'), contains('edot'));
+      expect(
+        await adeSh('grep -o "\\"path\\": *\\"[^\\"]*\\"" $adeWsDir/edot.json'),
+        contains('$adeHome/work/alpha'),
+      );
+    },
+  );
+
+  _test(
+    'agent mode: the sidebar setup says why a download was refused, leaves '
+    'nothing on the host and goes on with Retry',
+    skip: adeSkip,
+    (tester) async {
+      final a = await adeFresh(tester);
+      a.tamper(true);
+      await cardOpen(tester);
+      await cardAsk(tester);
+      await tester.tap(cardIn(_label('Install')).last);
+      await _until(
+        tester,
+        () => cardIn(_label("Couldn't install jeansh-agent")).evaluate().isNotEmpty,
+        'the failure card',
+        timeout: const Duration(seconds: 90),
+      );
+      expect(_textHas('did not match its checksum'), findsWidgets);
+      expect(_textHas('Unsupported system · disk full'), findsWidgets);
+      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'nothing half-installed');
+      a.tamper(false);
+      // The yes was given: Retry goes on to install, with no second question.
+      await tester.tap(cardIn(_label('Retry')).last);
+      await _until(
+        tester,
+        () => cardIn(_label('Name your workspace')).evaluate().isNotEmpty,
+        'the name step after Retry',
+        timeout: const Duration(seconds: 90),
+      );
+      expect(await adeSh('stat -c %a $agentDir/jeansh-agent'), '700');
+    },
+  );
+
+  _test(
+    'agent mode: Cancel while the sidebar setup downloads stops it and leaves '
+    'nothing on the host',
+    skip: adeSkip,
+    (tester) async {
+      final a = await adeFresh(tester);
+      final gate = Completer<void>();
+      a.hold(gate);
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await cardOpen(tester);
+      await cardAsk(tester);
+      await tester.tap(cardIn(_label('Install')).last);
+      await _until(
+        tester,
+        () => a.requests.any((r) => r.startsWith('GET jeansh-agent-linux')),
+        'the host asking for the binary',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(cardIn(_label('Installing jeansh-agent on $adeLabel...')), findsOneWidget);
+      await tester.tap(cardIn(_label('Cancel')).last);
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the card gone after Cancel',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'temp files cleaned');
+      gate.complete();
+      await tester.pump(const Duration(seconds: 3));
+      expect(await adeSh('ls $agentDir 2>/dev/null'), '', reason: 'and nothing arrives later');
+      // The yes was taken back: asked again, not installed by itself.
+      await cardOpen(tester);
+      await cardAsk(tester);
+      expect(await adeSh('ls $agentDir 2>/dev/null'), '');
+    },
+  );
+
+  _test(
+    'agent mode: Open in Git on a change leaves the agent for Git mode with '
+    'the file’s diff',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, prep: adeGitPrep);
+      await adeSh(
+        "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt",
+      );
+      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
+      await tester.tap(find.byTooltip('Refresh'));
+      final row = find.byKey(const ValueKey('git-base.txt'));
+      await adeWait(tester, row, 'the changed file in GIT');
+      await tester.tap(row);
+      final open = _label('Open in Git');
+      await adeWait(tester, open, 'Open in Git on the peek');
+      await tester.tap(open);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('git-body')),
+        'Git mode',
+        seconds: 60,
+      );
+      await adeWait(
+        tester,
+        find.byType(GitDiffPage),
+        'the file’s diff',
+        seconds: 60,
+      );
+      expect(_textHas('base.txt · diff'), findsWidgets);
+      expect(adePanel(), findsNothing);
     },
   );
 
@@ -10407,6 +11025,17 @@ touch '${done.path}'
       await stopped();
       await adeSend(tester, 'after esc');
       await adeAnswer(tester, 'echo: after esc');
+
+      // A message sent while the turn runs waits above the box, and Stop
+      // turns it into the next turn.
+      await hang('queue');
+      await adeSend(tester, 'queued words');
+      final queued = find.byKey(const ValueKey('queued-messages'));
+      await adeWait(tester, queued, 'the Queued bubble');
+      await adeWait(tester, stop, 'Stop with the box empty again');
+      await tester.tap(stop);
+      await adeAnswer(tester, 'echo: queued words');
+      expect(queued, findsNothing);
 
       // A sub-agent in the background ends with the turn: asked first.
       await adeSend(tester, 'SUB 600 reviewer');

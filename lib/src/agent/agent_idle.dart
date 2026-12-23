@@ -45,21 +45,51 @@ int _secs(String v) => switch (v) {
   _ => 0,
 };
 
+/// `next in 4 min`, to whole minutes rounded up.
+String nextInWords(Duration left) {
+  if (left.inSeconds < 60) return 'next in <1 min';
+  final min = (left.inSeconds / 60).ceil();
+  if (min < 60) return 'next in $min min';
+  if (min >= 24 * 60) return 'next in ${min ~/ (24 * 60)} d';
+  final rest = min % 60;
+  return rest == 0 ? 'next in ${min ~/ 60} h' : 'next in ${min ~/ 60} h $rest min';
+}
+
 String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
 
 /// The line under a running agent in the agent list: what holds it awake and
 /// when it will sleep. Null when there is nothing to add (it is working,
 /// asleep or stopped, which have their own word).
-String? agentIdleNote(AgentInfo? a, {DateTime? now, int? background}) {
+String? agentIdleNote(
+  AgentInfo? a, {
+  DateTime? now,
+  int? background,
+  int? schedules,
+  DateTime? next,
+}) {
   if (a == null || a.state != 'running') return null;
   // An older helper says nothing true about sleeping.
   if (a.needsReload) return 'Update needed';
-  final running = (background ?? a.bg) + a.cron;
-  if (running > 0) {
-    final held = 'Idle · $running running';
+  final running = background ?? a.bg;
+  final scheduled = schedules ?? a.cron;
+  if (running + scheduled > 0) {
+    final soonest =
+        next ??
+        (a.nextRun > 0
+            ? DateTime.fromMillisecondsSinceEpoch(a.nextRun)
+            : null);
+    final held = [
+      'Idle',
+      if (running > 0) '$running running',
+      if (scheduled > 0) ...[
+        scheduled == 1 ? '1 schedule' : '$scheduled schedules',
+        if (soonest != null)
+          nextInWords(soonest.difference(now ?? DateTime.now())),
+      ],
+    ].join(' · ');
     return a.restartPending.isEmpty
         ? held
-        : '$held · applies after ${_tasks(running)} finish';
+        : '$held · applies after ${_tasks(running + scheduled)} finish';
   }
   if (a.idleSecs == 0) return 'Never sleeps';
   if (a.sleepAt <= 0) return null; // a turn or an ask holds it: it is not idle

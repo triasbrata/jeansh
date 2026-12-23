@@ -49,7 +49,9 @@ class FilesMode extends StatefulWidget {
     this.onRenamed,
     this.onSaveRoot,
     this.follow,
+    this.onRefresh,
     this.phone = false,
+    this.onPanel,
   });
 
   final FilesModeController controller;
@@ -87,9 +89,15 @@ class FilesMode extends StatefulWidget {
   /// shell. Null leaves it out.
   final TerminalLink? follow;
 
+  /// Run with a Refresh: a followed terminal's folder is read again too.
+  final VoidCallback? onRefresh;
+
   /// The phone's layout: the body of a whole screen, rows and buttons sized
   /// for a finger, and a sheet from the bottom for each menu and question.
   final bool phone;
+
+  /// Opens the terminal's own file drawer; null leaves the button out.
+  final VoidCallback? onPanel;
 
   @override
   State<FilesMode> createState() => _FilesModeState();
@@ -365,41 +373,44 @@ class _FilesModeState extends State<FilesMode> {
           padding: const EdgeInsets.only(left: 6),
           child: Row(
             children: [
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: widget.phone ? 180 : 110),
-                child: Builder(
-                  builder: (button) => Semantics(
-                    container: true,
-                    button: true,
-                    child: InkWell(
-                      onTap: () => unawaited(_pickProject(button)),
-                      child: _touch(
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                project.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: _text(
-                                  widget.phone ? 14 : 12,
-                                  weight: FontWeight.w700,
+              if (!_files.loose)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: widget.phone ? 180 : 110,
+                  ),
+                  child: Builder(
+                    builder: (button) => Semantics(
+                      container: true,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => unawaited(_pickProject(button)),
+                        child: _touch(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  project.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _text(
+                                    widget.phone ? 14 : 12,
+                                    weight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Icon(
-                              Icons.keyboard_arrow_down,
-                              size: 14,
-                              color: _p.dim,
-                            ),
-                          ],
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: _p.dim,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
               if (_files.canGoBack)
                 _iconButton(
                   Icons.chevron_left,
@@ -409,7 +420,10 @@ class _FilesModeState extends State<FilesMode> {
               const SizedBox(width: 6),
               Expanded(
                 child: Align(
-                  alignment: Alignment.centerRight,
+                  // Alone in the row, the folder is its title.
+                  alignment: _files.loose
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
                   child: Builder(
                     builder: (button) => Semantics(
                       container: true,
@@ -422,7 +436,6 @@ class _FilesModeState extends State<FilesMode> {
                         child: _touch(
                           Row(
                             mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.end,
                             children: [
                               Flexible(
                                 child: LayoutBuilder(
@@ -452,6 +465,12 @@ class _FilesModeState extends State<FilesMode> {
                 ),
               ),
               if (widget.phone) ...[
+                if (widget.onPanel case final panel?)
+                  _iconButton(
+                    Icons.view_sidebar_outlined,
+                    'Open file drawer',
+                    panel,
+                  ),
                 if (_files.reading)
                   const Padding(
                     padding: EdgeInsets.all(5),
@@ -550,16 +569,17 @@ class _FilesModeState extends State<FilesMode> {
         if (_files.reading)
           const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
         else
-          _iconButton(
-            Icons.refresh,
-            'Refresh',
-            () => unawaited(_files.refresh()),
-          ),
+          _iconButton(Icons.refresh, 'Refresh', _refresh),
         _iconButton(Icons.unfold_less, 'Collapse all', _files.collapseAll),
         const Spacer(),
         _dotfilesToggle(dotfiles),
       ],
     );
+  }
+
+  void _refresh() {
+    widget.onRefresh?.call();
+    unawaited(_files.refresh());
   }
 
   /// The phone's toolbar, as a sheet.
@@ -578,12 +598,7 @@ class _FilesModeState extends State<FilesMode> {
           () => html(page!),
           enabled: page != null,
         ),
-      _item(
-        Icons.refresh,
-        'Refresh',
-        () => unawaited(_files.refresh()),
-        enabled: !_files.reading,
-      ),
+      _item(Icons.refresh, 'Refresh', _refresh, enabled: !_files.reading),
       _item(Icons.unfold_less, 'Collapse all', _files.collapseAll),
       TuiMenuItem(
         value: () => unawaited(showDotfiles.choose(!dotfiles)),
@@ -763,7 +778,7 @@ class _FilesModeState extends State<FilesMode> {
       onSecondaryTapUp: (d) => unawaited(_rootMenu(d.globalPosition)),
       onLongPressStart: (d) => unawaited(_rootMenu(d.globalPosition)),
       child: _files.nameText.text.isNotEmpty
-          ? _filtered(project.name)
+          ? _filtered(_files.loose ? _files.shownPath(project) : project.name)
           : _whole(),
     );
   }
@@ -782,7 +797,12 @@ class _FilesModeState extends State<FilesMode> {
       return _list([_note(hidden ? _onlyDotfiles : 'This folder is empty')]);
     }
     // A new folder, or another project's, is a new list.
-    return _TreeList(key: ValueKey('tree-$root'), files: _files, rows: rows);
+    return _TreeList(
+      key: ValueKey('tree-$root'),
+      files: _files,
+      rows: rows,
+      rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.minHeight,
+    );
   }
 
   Widget _lines(List<Widget> rows) => ListView.builder(
@@ -889,15 +909,18 @@ class _FilesModeState extends State<FilesMode> {
           _note('The file names could not be read.'),
       ]);
     }
-    if (found.count == 0) {
+    final (:rows, :count, :folders) = found;
+    if (count + folders == 0) {
       return _list([_note("No files match '$needle' in $projectName")]);
     }
-    final count = found.count == 1
-        ? '1 file matches'
-        : '${found.count} files match';
+    final said = [
+      if (count > 0) '$count ${count == 1 ? 'file' : 'files'}',
+      if (folders > 0) '$folders ${folders == 1 ? 'folder' : 'folders'}',
+    ].join(' and ');
+    final verb = count + folders == 1 ? 'matches' : 'match';
     return _lines([
-      ..._treeRows(found.rows, filtering: true),
-      _note("$count '$needle' in $projectName"),
+      ..._treeRows(rows, filtering: true),
+      _note("$said $verb '$needle' in $projectName"),
     ]);
   }
 
@@ -940,7 +963,9 @@ class _FilesModeState extends State<FilesMode> {
       markColor: mark == 'A' ? _p.green : _p.yellow,
       selected: _menuFor != null
           ? entry.path == _menuFor
-          : !folder && entry.path == (widget.activePath ?? _files.selected),
+          : folder
+          ? entry.path == _files.followed
+          : entry.path == (widget.activePath ?? _files.selected),
       logName: folder ? 'Folder' : 'File',
       // A filtered tree is every match, all open.
       onTap: folder && filtering ? null : () => _openEntry(entry),
@@ -1185,8 +1210,9 @@ class _FilesModeState extends State<FilesMode> {
         Padding(
           padding: const EdgeInsets.only(left: 4),
           child: _note(
-            "Nothing matches '${_files.searched}' in any project of "
-            '${_files.workspaceName}.',
+            "Nothing matches '${_files.searched}' in "
+            '${_files.loose ? _files.project!.name : 'any project of '
+                      '${_files.workspaceName}'}.',
           ),
         ),
       ]);
@@ -1194,7 +1220,11 @@ class _FilesModeState extends State<FilesMode> {
     final projects = _files.projects.length;
     return _list([
       if (_files.searching)
-        _busy('Searching $projects ${projects == 1 ? 'project' : 'projects'}…')
+        _busy(
+          _files.loose
+              ? 'Searching…'
+              : 'Searching $projects ${projects == 1 ? 'project' : 'projects'}…',
+        )
       else if (_files.capped)
         _note(
           'Showing first $searchCap results · refine your search',
@@ -1202,8 +1232,9 @@ class _FilesModeState extends State<FilesMode> {
         )
       else
         _note(
-          '$total ${total == 1 ? 'result' : 'results'} in ${groups.length} '
-          '${groups.length == 1 ? 'project' : 'projects'}',
+          '$total ${total == 1 ? 'result' : 'results'}'
+          '${_files.loose ? '' : ' in ${groups.length} '
+                    '${groups.length == 1 ? 'project' : 'projects'}'}',
         ),
       for (final group in groups) ...[
         SidebarRow(
@@ -1362,10 +1393,18 @@ class _FilesModeState extends State<FilesMode> {
 /// The tree's rows. Where it is scrolled to is kept by the controller, so the
 /// sidebar closed or showing another mode comes back to the same place.
 class _TreeList extends StatefulWidget {
-  const _TreeList({super.key, required this.files, required this.rows});
+  const _TreeList({
+    super.key,
+    required this.files,
+    required this.rows,
+    required this.rowHeight,
+  });
 
   final FilesModeController files;
   final List<Widget> rows;
+
+  /// Roughly how tall a row is, to find one by its place.
+  final double rowHeight;
 
   @override
   State<_TreeList> createState() => _TreeListState();
@@ -1383,11 +1422,35 @@ class _TreeListState extends State<_TreeList> {
     super.dispose();
   }
 
+  /// Brings the terminal's folder into view, once, when its row first shows.
+  void _show() {
+    final path = widget.files.unseen;
+    if (path == null) return;
+    final at = widget.rows.indexWhere((row) => row.key == ValueKey(path));
+    if (at < 0) return;
+    widget.files.unseen = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final view = _scroll.position;
+      final top = at * widget.rowHeight;
+      if (top >= view.pixels &&
+          top + widget.rowHeight <= view.pixels + view.viewportDimension) {
+        return;
+      }
+      _scroll.jumpTo(
+        (top - view.viewportDimension / 3).clamp(0.0, view.maxScrollExtent),
+      );
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => ListView.builder(
-    controller: _scroll,
-    padding: EdgeInsets.zero,
-    itemCount: widget.rows.length,
-    itemBuilder: (context, i) => widget.rows[i],
-  );
+  Widget build(BuildContext context) {
+    _show();
+    return ListView.builder(
+      controller: _scroll,
+      padding: EdgeInsets.zero,
+      itemCount: widget.rows.length,
+      itemBuilder: (context, i) => widget.rows[i],
+    );
+  }
 }

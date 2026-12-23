@@ -528,7 +528,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     connect: homeConnect(
       () => _window.sessions,
       _secrets,
-      transport: widget.transport,
+      transportFor: _agentTransport,
+    ),
+    connectUi: homeConnectUi(
+      () => _window.sessions,
+      _secrets,
+      transportFor: _agentTransport,
     ),
   );
 
@@ -1149,6 +1154,39 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await openHost(host.id, terminal: true, window: from);
   }
 
+  /// "Open in Git" in an agent's panel: the tabs window, brought forward where
+  /// there are windows, else what the agent page covers, on Git mode.
+  Future<void> _openGitOf(
+    AppWindow from,
+    HostProfile host,
+    String workspaceId,
+    String projectId,
+    String? file,
+  ) async {
+    final target = from.agentHost == null
+        ? from
+        : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
+    if (target == null) return;
+    if (target == from) {
+      final context = from.navigator.currentContext;
+      if (context == null || !context.mounted) return;
+      await Navigator.of(context).maybePop();
+    } else {
+      await _windowSet.backend.activate(target.id);
+    }
+    final shown = await _sidebarOf(
+      target,
+    ).shell.openGit(host.id, workspaceId, projectId, file);
+    final context = target.navigator.currentContext;
+    if (!shown && context != null && context.mounted) {
+      showToast(
+        context,
+        'Could not open that project in Git.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
   /// The Agent mode page of [host], on [from]'s sessions.
   Widget _agentPage(AppWindow from, HostProfile host, VoidCallback onClose) =>
       AgentWindowPage(
@@ -1157,6 +1195,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         secrets: _secrets,
         transport: _agentTransport(host),
         onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+        onOpenGit: (workspace, project, file) =>
+            unawaited(_openGitOf(from, host, workspace, project, file)),
         focus: _focusOf(host.id),
         onClose: onClose,
       );

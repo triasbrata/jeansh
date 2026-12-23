@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
+import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
@@ -43,6 +44,7 @@ import 'agent_launcher.dart';
 import 'agent_palette.dart';
 import 'agent_panel.dart';
 import 'process_view.dart';
+import 'schedules_view.dart';
 import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
@@ -82,6 +84,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.onClose,
     this.onReconnect,
     this.onOpenTerminal,
+    this.onOpenGit,
     this.focus,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
@@ -105,6 +108,11 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
   final VoidCallback? onOpenTerminal;
+
+  /// Shows a project of this host in Git mode, with a file's diff if one is
+  /// named. Null leaves "Open in Git" out.
+  final void Function(String workspaceId, String projectId, String? file)?
+  onOpenGit;
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
@@ -528,12 +536,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
     final agents = [
       for (final w in _ws.workspaces)
-        for (final t in w.allTabs)
-          (ref: (ws: w.id, tab: t.id), name: t.name),
+        for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
     ];
-    return [
-      for (final peer in chat.peers) _peerRow(peer, agents, own),
-    ];
+    return [for (final peer in chat.peers) _peerRow(peer, agents, own)];
   }
 
   PanelPeer _peerRow(
@@ -593,10 +598,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       key: ValueKey('panel-$key${fullPage ? '-page' : ''}'),
       browser: browser,
       root: sel.project.path,
-      changed: changedFiles(
-        chat?.entries ?? const [],
-        root: sel.project.path,
-      ),
+      changed: changedFiles(chat?.entries ?? const [], root: sel.project.path),
       files: sessionFiles(chat?.entries ?? const [], root: sel.project.path),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null
@@ -619,6 +621,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           : (sub) => unawaited(_stopSubAgent(chat, sel.tab.name, sub)),
       recent: _recentOf(ws.id, sel.tab.id),
       git: git,
+      onOpenInGit: widget.onOpenGit == null
+          ? null
+          : (file) {
+              if (fullPage) Navigator.of(context).pop();
+              widget.onOpenGit!(ws.id, sel.project.id, file);
+            },
       // Folded, a tapped path goes to the Files page instead.
       request: !fullPage && _panelFolded ? null : _peekRequest,
       fullPage: fullPage,
@@ -965,6 +973,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            prompts: _ws.cli.prompts,
             pictures: _ws.cli.picture,
             taskTail: _ws.cli.taskTail,
             subAgents: _ws.cli.subAgents,
@@ -1034,6 +1043,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
+      prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,
       subAgents: _ws.cli.subAgents,
@@ -1620,40 +1630,110 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       }
       return null;
     });
-    if (tooOld && mounted) await _reloadDialog(wsId, e.tab.id, idle: picked);
+    if (tooOld && mounted) await _updateNeeded(wsId, e.tab.id, idle: picked);
   }
 
-  /// "Update needed": the agent's relay is older than the helper on the host.
-  /// Says what a reload stops, then stops the agent and starts it again on the
-  /// same conversation; [idle] is the setting that found it out, applied after.
-  Future<void> _reloadDialog(String wsId, String tabId, {String? idle}) async {
-    final info = _ws.infoOf(wsId, tabId);
-    final bg = info?.bg ?? 0;
-    final cron = info?.cron ?? 0;
-    final jobs = info?.jobs ?? 0;
-    final stops = [
-      if (jobs > 0) jobs == 1 ? '1 running job' : '$jobs running jobs',
-      if (bg > 0) bg == 1 ? '1 background task' : '$bg background tasks',
-      if (cron > 0) cron == 1 ? '1 scheduled job' : '$cron scheduled jobs',
-    ];
+  /// "Update needed": the agent's relay is older than the helper on the host,
+  /// which an action just found out. [idle] is that action's setting, applied
+  /// after the reload.
+  Future<void> _updateNeeded(String wsId, String tabId, {String? idle}) async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => TuiDialog(
         title: 'Update needed',
-        message:
-            'Update needed: this agent runs an older helper. Reload agent.',
+        message: 'This agent runs an older helper. Reload agent.',
+        actions: [
+          TuiButton(
+            label: 'Cancel',
+            variant: TuiButtonVariant.ghost,
+            logName: 'Agent dialog cancel',
+            onPressed: () => Navigator.pop(ctx, false),
+          ),
+          TuiButton(
+            label: 'Reload agent',
+            logName: 'Agent dialog confirm',
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _reloadDialog(wsId, tabId, idle: idle);
+  }
+
+  /// What a reload of this agent stops: each shell, Monitor, sub-agent and
+  /// schedule its conversation knows of, and a count of those only the host's
+  /// listing does, as an older helper's may be.
+  List<String> _stoppedByReload(String wsId, String tabId) {
+    final info = _ws.infoOf(wsId, tabId);
+    final chat = _chats['$wsId/$tabId'];
+    final processes = [
+      if (chat != null)
+        for (final p in processesOf(chat))
+          if (p.running) p,
+    ];
+    final helpers = [
+      if (chat != null)
+        for (final t in chat.runningHelpers)
+          if (!t.ownedBySubagent) t,
+    ];
+    final schedules = [
+      if (chat != null)
+        for (final j in chat.schedules.jobs)
+          if (j.active) j,
+    ];
+    String line(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    String? rest(int counted, int listed, String one, String many) {
+      final n = counted - listed;
+      if (n <= 0) return null;
+      final more = listed > 0 ? 'more ' : '';
+      return n == 1 ? '1 $more$one' : '$n $more$many';
+    }
+
+    return [
+      for (final p in processes) line(p.command),
+      for (final t in helpers)
+        'Sub-agent: ${line(t.name.isEmpty ? t.description : t.name)}',
+      for (final j in schedules) 'Schedule: ${line(j.prompt)}',
+      ?rest(
+        info?.jobs ?? 0,
+        processes.where((p) => p.job).length,
+        'running job',
+        'running jobs',
+      ),
+      ?rest(
+        info?.bg ?? 0,
+        processes.where((p) => !p.job).length + helpers.length,
+        'background task',
+        'background tasks',
+      ),
+      ?rest(
+        info?.cron ?? 0,
+        schedules.length,
+        'scheduled job',
+        'scheduled jobs',
+      ),
+    ];
+  }
+
+  /// Says what a reload stops, then stops the agent and starts it again on the
+  /// same conversation; [idle] is applied after.
+  Future<void> _reloadDialog(String wsId, String tabId, {String? idle}) async {
+    final name = [
+      for (final p in _ws.selected?.projects ?? const <AgentProject>[])
+        for (final t in p.tabs)
+          if (t.id == tabId) t.name,
+    ].firstOrNull;
+    final stops = _stoppedByReload(wsId, tabId);
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => TuiDialog(
+        title: 'Reload ${name ?? 'agent'}?',
+        message: 'These stop and do not start again:',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const TuiText(
-              'Claude Code stops and starts again on the same conversation. '
-              'A turn in progress is cut off.',
-              tone: TuiTextTone.muted,
-              size: 11,
-            ),
-            const SizedBox(height: 10),
-            const TuiText('What will stop:', size: 12),
             if (stops.isEmpty)
               const TuiText(
                 'Nothing listed. An older helper may not report everything.',
@@ -1661,7 +1741,30 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 size: 11,
               )
             else
-              for (final s in stops) TuiText('• $s', size: 11),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 200),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final s in stops)
+                        TuiText(
+                          '• $s',
+                          size: 11,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            const TuiText(
+              'The conversation and its session carry on. A turn in progress '
+              'is cut off.',
+              tone: TuiTextTone.muted,
+              size: 11,
+            ),
           ],
         ),
         actions: [
@@ -1672,7 +1775,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             onPressed: () => Navigator.pop(ctx, false),
           ),
           TuiButton(
-            label: 'Reload agent',
+            label: 'Reload',
             logName: 'Agent dialog confirm',
             onPressed: () => Navigator.pop(ctx, true),
           ),
@@ -1697,11 +1800,79 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// What the agent list says under a running agent: when it sleeps, what
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
+    // An older helper is said of a sleeping agent too.
+    if (_ws.infoOf(wsId, tabId)?.needsReload ?? false) return 'Update needed';
     if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
+    final chat = _chats['$wsId/$tabId'];
+    final jobs = chat != null && chat.caughtUp
+        ? [
+            for (final j in chat.schedules.jobs)
+              if (j.active) j,
+          ]
+        : null;
     return agentIdleNote(
       _ws.infoOf(wsId, tabId),
       background: _runningOf(wsId, tabId),
+      // A conversation that has been told of none says nothing against the
+      // host's count.
+      schedules: jobs == null || jobs.isEmpty ? null : jobs.length,
+      next: jobs
+          ?.map((j) => j.next)
+          .whereType<DateTime>()
+          .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a),
     );
+  }
+
+  /// The schedules of [sel]'s agent, for its project's terminal dock; null
+  /// while it has none to come.
+  DockSchedules? _schedules(
+    Workspace ws,
+    ({AgentProject project, AgentTab tab})? sel,
+  ) {
+    if (sel == null) return null;
+    final chat = _chats['${ws.id}/${sel.tab.id}'];
+    if (chat == null) return null;
+    final all = chat.schedules;
+    final jobs = [
+      for (final j in all.jobs)
+        if (j.active) j,
+    ];
+    if (jobs.isEmpty) return null;
+    return DockSchedules(
+      jobs: jobs,
+      history: [
+        for (final j in [...all.jobs, ...all.past]) ...j.runs,
+        ...all.unmatched,
+      ]..sort((a, b) => b.at.compareTo(a.at)),
+      cancelling: chat.isCancelling,
+      onCancel: (id) {
+        if (!chat.cancelSchedule(id)) {
+          showToast(context, 'Not sent: no link to the agent just now.');
+        }
+      },
+      onRun: (run) => _showRun(chat, ws.id, sel.tab.id, run),
+    );
+  }
+
+  /// Brings the conversation to the turn a scheduled run began.
+  void _showRun(AgentChat chat, String wsId, String tabId, ScheduleRun run) {
+    final shown = run.uuid != null && chat.entryOfUuid(run.uuid!) != null;
+    // The line that asks a run is not drawn: what the turn said first is.
+    final turn = shown ? null : chat.turnOfSeq(run.seq);
+    final uuid = turn == null ? run.uuid : chat.idOf(turn);
+    if (uuid == null) {
+      showToast(context, 'That turn is no longer on show.');
+      return;
+    }
+    // A terminal filling the view would hide where it goes.
+    if (agentLayout.terminal == AgentTerminalSize.maximized) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    setState(() {
+      _showAgent();
+      _revealKey = '$wsId/$tabId';
+      _revealUuid = uuid;
+    });
   }
 
   /// What runs in the background for an agent: its shells, Monitors, jeansh
@@ -2456,8 +2627,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     ? _revealUuid
                     : null,
                 onRevealed: () {
-                  _revealKey = null;
-                  _revealUuid = null;
+                  if (!mounted) return;
+                  setState(() {
+                    _revealKey = null;
+                    _revealUuid = null;
+                  });
                 },
                 onPeek: _peekPath,
                 files: _browser,
@@ -2468,7 +2642,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 outdated: () =>
                     _ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false,
                 onUpdateNeeded: () =>
-                    unawaited(_reloadDialog(ws.id, sel.tab.id)),
+                    unawaited(_updateNeeded(ws.id, sel.tab.id)),
                 onHoldWait: () => _holdWait(ws.id, sel.tab.id),
                 onHoldFork: () => _holdFork(ws.id, sel.tab.id),
                 onHoldStop: () => _holdStop(ws, sel.tab),
@@ -2526,8 +2700,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           _TabStrip(
             entries: _entries(),
             selectedId: _activeFile == null && _activeSub == null
-                      ? _ws.selectedTabId
-                      : null,
+                ? _ws.selectedTabId
+                : null,
             showProject: _ws.selectedProjectId == null,
             statusOf: (e) => statusOf(ws.id, e.tab.id),
             noteOf: (e) => noteOf(ws.id, e.tab.id),
@@ -2695,6 +2869,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         openLink: _openTerminalLink,
                         processes: e.key == current
                             ? _processes(ws, sel)
+                            : null,
+                        schedules: e.key == current
+                            ? _schedules(ws, sel)
                             : null,
                         focus:
                             _focused?.workspace == e.value.ws.id &&
@@ -3140,7 +3317,8 @@ class _TabChip extends StatelessWidget {
     this.note,
   });
 
-  /// Under a running agent: when it sleeps, what holds it, or that it never does.
+  /// Under a running agent: when it sleeps, what holds it, or that it never
+  /// does; of any agent, that its helper is older.
   final String? note;
 
   final AgentEntryRef entry;
@@ -3201,9 +3379,9 @@ class _TabChip extends StatelessWidget {
                     const SizedBox(width: 6),
                     TuiText(model!, tone: TuiTextTone.muted, size: 10),
                   ],
-                  if (status == AgentTabStatus.sleeping ||
-                      status == AgentTabStatus.working ||
-                      status == AgentTabStatus.waking) ...[
+                  if (status == AgentTabStatus.working ||
+                      status == AgentTabStatus.waking ||
+                      status == AgentTabStatus.sleeping && note == null) ...[
                     const SizedBox(width: 6),
                     TuiText(_word(status), tone: _tone(status), size: 10),
                   ] else if (note != null) ...[
@@ -3726,31 +3904,37 @@ class _AgentsSection extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: renaming
-                                        ? Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: _InlineName(
-                                              initial: e.tab.name,
-                                              onDone: (v) =>
-                                                  naming.commit(e, v),
-                                              onCancel: naming.cancel,
-                                            ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (renaming)
+                                          _InlineName(
+                                            initial: e.tab.name,
+                                            onDone: (v) => naming.commit(e, v),
+                                            onCancel: naming.cancel,
                                           )
-                                        : TuiText(
+                                        else
+                                          TuiText(
                                             label,
                                             overflow: TextOverflow.ellipsis,
                                           ),
+                                        // Under the name: it can be longer
+                                        // than what is beside one.
+                                        if (note != null)
+                                          TuiText(
+                                            note,
+                                            tone: TuiTextTone.muted,
+                                            size: 10,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                   if (status != AgentTabStatus.running)
                                     TuiText(
                                       _word(status),
                                       tone: _tone(status),
-                                      size: 10,
-                                    )
-                                  else if (note != null)
-                                    TuiText(
-                                      note,
-                                      tone: TuiTextTone.muted,
                                       size: 10,
                                     ),
                                 ],

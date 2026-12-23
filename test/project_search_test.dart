@@ -137,18 +137,31 @@ void main() {
   });
 
   group('file list', () {
-    test('every file but those under .git and node_modules', () async {
+    test('every folder and file, .git and node_modules not walked', () async {
       write('a.go', '');
       write('dir/b c.go', '');
       write('.env', '');
       write('.git/HEAD', '');
       write('node_modules/x.js', '');
+      write('node_modules/deep/y.js', '');
+      // A file by a skipped name, as a worktree's .git is: neither walked.
+      write('sub/.git', '');
+      Directory('${root.path}/empty').createSync();
 
       final files = parseProjectFiles(
         await _run(projectFilesCommand(root.path)),
       )!;
 
-      expect(files..sort(), ['.env', 'a.go', 'dir/b c.go']);
+      expect(files..sort(), [
+        '.env',
+        '.git/',
+        'a.go',
+        'dir/',
+        'dir/b c.go',
+        'empty/',
+        'node_modules/',
+        'sub/',
+      ]);
     });
 
     test('nothing for a folder gone, null when cut short', () async {

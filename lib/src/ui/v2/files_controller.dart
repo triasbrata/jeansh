@@ -127,7 +127,12 @@ class FilesModeController extends ChangeNotifier {
     required this._projectId,
     required this.workspaceName,
     this.defaultProjectId,
+    this.loose = false,
   });
+
+  /// No workspace: the one project is the folder the tree hangs from, and
+  /// the tree follows a terminal, see [follow].
+  final bool loose;
 
   final FilesHost host;
 
@@ -259,12 +264,70 @@ class FilesModeController extends ChangeNotifier {
     return '~${path.substring(home.length)}';
   }
 
+  /// The terminal's folder, as last asked for and as last opened.
+  String? _asked;
+  String? followed;
+
+  /// [followed] until the tree has scrolled to it.
+  String? unseen;
+
+  /// Opens the tree down to the terminal's [folder] and draws it selected.
+  /// Only when the folder is another one than before, so a tree since moved or
+  /// shut stays as it was left. A folder outside the tree takes the tree
+  /// there, ‹ going back.
+  Future<void> follow(String folder) {
+    _asked = folder;
+    return _reveal();
+  }
+
+  Future<void> _reveal() async {
+    final home = _home;
+    final asked = _asked;
+    if (home == null || asked == null || !hasTree) return;
+    final path = RemotePath.resolve(asked, home);
+    if (path == followed) return;
+    followed = unseen = path;
+    if (!RemotePath.isWithin(path, root!)) {
+      final own = _roots[_projectId]!;
+      await setRoot(RemotePath.isWithin(path, own) ? own : path);
+    }
+    final top = root!;
+    final down = [
+      for (var at = path; at != top && at != '/'; at = RemotePath.parent(at))
+        at,
+    ];
+    _expanded.addAll(down);
+    _changed();
+    await Future.wait([
+      for (final at in down)
+        if (!_listings.containsKey(at)) _list(at, project),
+    ]);
+  }
+
   /// Hangs the tree from [folder], remembering where it hung.
   Future<void> setRoot(String folder) async {
     final from = root;
     if (from == null || folder == from) return;
     (_history[_projectId] ??= []).add(from);
     await _hang(folder);
+  }
+
+  /// Hangs the tree of project [id], which holds [folder], from it: read or
+  /// not yet.
+  Future<void> hangAt(String id, String folder) {
+    // Not selectProject: it reads the project's own root, which a read of
+    // [folder] would then wait behind.
+    if (id != _projectId) {
+      _projectId = id;
+      nameText.clear();
+      selected = focused = null;
+      editing = null;
+      _changed();
+    }
+    if (root != null) return folder == root ? open() : setRoot(folder);
+    _moved[id] = folder;
+    _changed();
+    return open();
   }
 
   /// Goes back to the folder the tree hung from before.
@@ -330,6 +393,7 @@ class FilesModeController extends ChangeNotifier {
       _listings[root] = await browser.list(root);
       _drop(false);
       _changed();
+      unawaited(_reveal());
       await Future.wait([
         _readMarks(id, root),
         for (final folder in _expanded.toList())
@@ -744,6 +808,7 @@ class FilesModeController extends ChangeNotifier {
       // hangs.
       final root = _roots[project.id];
       for (final file in _files[root] ?? const <String>[]) {
+        if (file.endsWith('/')) continue;
         final slash = file.lastIndexOf('/');
         yield (
           project: project,
@@ -754,23 +819,49 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  /// The tree narrowed to the files whose name holds what is typed, under the
-  /// folders leading to them, and how many there are. Null while the names
-  /// are not read.
-  ({List<FilesRow> rows, int count})? filtered({required bool dotfiles}) {
+  /// What the open folders inside .git and node_modules hold: the walk for
+  /// names stays out of them, and the filter looks where the tree is open.
+  Iterable<String> _openSkipped(
+    String folder, [
+    String relative = '',
+    bool inside = false,
+  ]) sync* {
+    for (final entry in _listings[folder] ?? const <RemoteEntry>[]) {
+      final path = relative.isEmpty ? entry.name : '$relative/${entry.name}';
+      final isFolder = entry.isTraversable;
+      if (inside) yield isFolder ? '$path/' : path;
+      if (isFolder && isExpanded(entry.path)) {
+        yield* _openSkipped(
+          entry.path,
+          path,
+          inside || projectSkip.contains(entry.name),
+        );
+      }
+    }
+  }
+
+  /// The tree narrowed to the files and folders whose name holds what is typed,
+  /// under the folders leading to them, and how many there are of each. Null
+  /// while the names are not read.
+  ({List<FilesRow> rows, int count, int folders})? filtered({
+    required bool dotfiles,
+  }) {
     final root = this.root;
     final files = _files[root];
     if (files == null || root == null) return null;
     final needle = nameText.text.toLowerCase();
-    final matches = <List<String>>[
-      for (final file in files)
-        if (file.split('/') case final parts
-            when parts.last.toLowerCase().contains(needle) &&
-                (dotfiles || !parts.any((part) => part.startsWith('.'))))
-          parts,
-    ];
+    final matches = <({List<String> parts, bool isFolder})>[];
+    for (final line in files.followedBy(_openSkipped(root))) {
+      final isFolder = line.endsWith('/');
+      final parts = (isFolder ? line.substring(0, line.length - 1) : line)
+          .split('/');
+      if (parts.last.toLowerCase().contains(needle) &&
+          (dotfiles || !parts.any((part) => part.startsWith('.')))) {
+        matches.add((parts: parts, isFolder: isFolder));
+      }
+    }
     final tree = <String, Object>{};
-    for (final parts in matches) {
+    for (final (:parts, :isFolder) in matches) {
       var folder = tree;
       for (final part in parts.take(parts.length - 1)) {
         folder = folder.putIfAbsent(
@@ -778,7 +869,11 @@ class FilesModeController extends ChangeNotifier {
           () => <String, Object>{},
         ) as Map<String, Object>;
       }
-      folder[parts.last] = true;
+      if (isFolder) {
+        folder.putIfAbsent(parts.last, () => <String, Object>{});
+      } else {
+        folder[parts.last] = true;
+      }
     }
     final rows = <FilesRow>[];
     void walk(Map<String, Object> folder, String path, int depth) {
@@ -807,7 +902,8 @@ class FilesModeController extends ChangeNotifier {
     }
 
     walk(tree, root, 0);
-    return (rows: rows, count: matches.length);
+    final folders = matches.where((match) => match.isFolder).length;
+    return (rows: rows, count: matches.length - folders, folders: folders);
   }
 
   // --- content search -------------------------------------------------

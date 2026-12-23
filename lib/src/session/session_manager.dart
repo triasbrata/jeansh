@@ -849,9 +849,7 @@ class LiveSession extends ChangeNotifier {
   /// transport carries only a terminal.
   Stream<String> Function(String command)? get commands {
     final session = _session;
-    return session is CommandCapable
-        ? (session as CommandCapable).run
-        : null;
+    return session is CommandCapable ? (session as CommandCapable).run : null;
   }
 
   /// Whether git can be run beside the shell at all. A transport that carries
@@ -1640,6 +1638,11 @@ class LiveSession extends ChangeNotifier {
     );
   }
 
+  /// Whether the shell's folder can be asked again and again: tmux answers on
+  /// the channel it has, and the kernel for a shell on this machine. Any other
+  /// takes a new exec channel a time.
+  bool get folderReadsFree => _tmux != null || _nativeLocal;
+
   /// What the terminal runs, with its whole command line, for Duplicate
   /// session. In tmux mode the focused pane's shell pid is asked of tmux and
   /// the same script reads what holds that pane's terminal.
@@ -2221,7 +2224,9 @@ class DbTab {
   final int id = _nextId++;
   static int _nextId = 0;
 
-  final DbConnection db;
+  /// The saved connection as last read; an edit saved while the tab is open
+  /// replaces it ([SessionManager.databaseChanged]).
+  DbConnection db;
 
   /// What the tab is called: the database's name, or its kind and host; a
   /// table's or a saved query's name.
@@ -2499,7 +2504,9 @@ class SessionManager extends ChangeNotifier {
     // A tab before the host list, which is always there to fall to.
     final tab =
         _recent.reversed
-            .where((tab) => tab.id != null || tab.db != null || tab.page != null)
+            .where(
+              (tab) => tab.id != null || tab.db != null || tab.page != null,
+            )
             .firstOrNull ??
         _recent.lastOrNull;
     if (tab == null) return false;
@@ -2636,6 +2643,22 @@ class SessionManager extends ChangeNotifier {
 
   /// A database tab's name or unsaved mark changed.
   void dbTabChanged() => notifyListeners();
+
+  /// The saved database [id] was edited, or removed when [now] is null: its
+  /// shared connection is let go, so the next one dials what is saved, and
+  /// its open tabs take the new settings, or close where it is gone.
+  void databaseChanged(String id, DbConnection? now) {
+    dbLinks.disconnect(id);
+    for (final tab in [..._dbTabs]) {
+      if (tab.db.id != id) continue;
+      if (now == null) {
+        closeDb(tab);
+      } else {
+        tab.db = now;
+      }
+    }
+    notifyListeners();
+  }
 
   /// Closes a database's tab, which lets its connection go. The one showing
   /// lands on its left-hand neighbour: the database before it, else the last

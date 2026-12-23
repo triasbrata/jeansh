@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_git
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_git
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -870,11 +870,15 @@ PY
   # stays on show: one pushed off the top is scrolled back by the field's
   # own caret, which held the line with no _holdLine at all when the tap
   # was near the top (run 41759255035).
-  # 46%, not 47: the row at 47% is cut by the field's bottom edge (the page
-  # ends about 311 px down on the 640 px emulator), and the field scrolls a
-  # row that is cut into view by itself, 9 px, which is not the line jumping.
-  local y1=$((h * 46 / 100)) y2=$((h * 40 / 100))
-  local lo=$((h * 28 / 100)) hi=$((h * 55 / 100))
+  # On the lowest row that is whole, read off the screenshot: the page ends
+  # about 311 px down on the 640 px emulator, where the swipes leave a row
+  # cut or not by chance, and the field scrolls a cut row that is tapped into
+  # view by itself, 9 px, which is not the line jumping (run 51259214014).
+  local lo=$((h * 28 / 100)) hi=$((h * 55 / 100)) y1 y2
+  y1=$(python3 tools/e2e_whole_row.py "$EVIDENCE/md-rich-caret-before.raw" \
+    "$lo" $((h * 486 / 1000))) || y1=$((h * 44 / 100))
+  y2=$((y1 - h * 6 / 100))
+  echo "tapping the row at y=$y1, then at y=$y2"
   check 'the swipes scrolled the page' \
     [ "$(python3 tools/e2e_band_shift.py "$EVIDENCE/md-rich-caret-fence-tapped.raw" \
       "$EVIDENCE/md-rich-caret-before.raw" "$y1" 35 | cut -d' ' -f3)" != 0.00 ]
@@ -934,14 +938,18 @@ md_rich_speed() {
   python3 - "$orig" <<'PY'
 import sys
 parts = ['# Jeansh e2e speed\n\nA README-like file for Rich text.\n']
+# No code block or table in the first PLAIN sections: the typing lands among
+# them, and typed onto a fence line it would open the rest of the file as
+# code.
+PLAIN = 150
 i = 0
 while sum(map(len, parts)) < 200 * 1024:
     s = (f'## Section {i}\n\nSome **bold** text, _italic_, `code` and a '
          f'[link](https://example.com/{i}) in a paragraph long enough to wrap '
          f'onto a second line, word{i}x.\n\n- one {i}\n- [ ] task {i}\n')
-    if i % 5 == 0:
+    if i >= PLAIN and i % 5 == 0:
         s += f'\n```sh\necho {i}\n```\n'
-    if i % 7 == 0:
+    if i >= PLAIN and i % 7 == 0:
         s += f'\n| a | b |\n|---|---|\n| {i} | x |\n'
     parts.append(s)
     i += 1
@@ -962,14 +970,25 @@ PY
 
   flow md_rich_speed -e STEP=mid || status=1
   # Down 600 lines with the arrow key, from the top: touch flings left the
-  # page at its top on CI (run 41658674844).
+  # page at its top on CI (run 41658674844). Ten a call: a call's keys carry
+  # one time stamp, and Android drops those still waiting after 10 s, which
+  # left the caret somewhere else in every run.
   local _
-  for _ in 1 2 3 4 5 6; do
+  for _ in $(seq 60); do
     # shellcheck disable=SC2046
-    adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 100))
+    adb shell input keyevent $(printf 'KEYCODE_DPAD_DOWN %.0s' $(seq 10))
   done
   sleep 1
-  adb shell input text "$typed"
+  # One key a call: `input text` gives all its keys one time stamp, and on
+  # this document each takes a few hundred ms, so Android drops the last ones
+  # as stale after 10 s. A call of its own stamps each key when it is sent.
+  local t0 i ms
+  t0=$(date +%s%N)
+  for ((i = 0; i < ${#typed}; i++)); do
+    adb shell input text "${typed:i:1}"
+  done
+  ms=$((($(date +%s%N) - t0) / 1000000 / ${#typed}))
+  echo "typed ${#typed} keys, $ms ms a key"
   sleep 2
   flow md_rich_speed -e STEP=save || status=1
   sleep 2
@@ -977,6 +996,16 @@ PY
 import sys
 a = open(sys.argv[1]).read()
 b = sys.stdin.read()
+typed = sys.argv[2]
+# Where the typed string went in unbroken, if it did. Asked of the whole
+# file, since a diff by prefix and suffix reads it shifted by one wherever
+# the text at the caret starts with the first letter typed.
+at = b.find(typed)
+while at >= 0 and b[:at] + b[at + len(typed):] != a:
+    at = b.find(typed, at + 1)
+if at >= 0:
+    print(f"{len(typed)} {typed!r} \x27\x27 {at / len(a):.2f}")
+    sys.exit()
 p = 0
 while p < min(len(a), len(b)) and a[p] == b[p]:
     p += 1
@@ -984,7 +1013,7 @@ s = 0
 while s < min(len(a), len(b)) - p and a[-1 - s] == b[-1 - s]:
     s += 1
 print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2f}")
-' "$orig")
+' "$orig" "$typed")
   echo "the save, against the original: grew by, inserted, removed, at: $verdict"
   check 'the save is the original with exactly the 20 typed characters' \
     [ "${verdict% *}" = "20 '$typed' ''" ]
@@ -993,8 +1022,30 @@ print(f"{len(b) - len(a)} {b[p:len(b) - s]!r} {a[p:len(a) - s]!r} {p / len(a):.2
 
   # To the end with Ctrl+End, the keyboard up from a tap first.
   flow md_rich_speed -e STEP=focus || status=1
-  adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_MOVE_END
   sleep 2
+  adb exec-out screencap >/tmp/md-rich-speed-top.raw
+  # As a keyboard sends it, through its event device: `input keycombination`
+  # sends the Ctrl down with no meta state, so Flutter lets Ctrl go at once
+  # and sees a bare End (run 51323315263).
+  adb root >/dev/null
+  adb wait-for-device
+  local kbd
+  kbd=$(adb shell 'for d in /dev/input/event*; do getevent -p $d | grep -qw 006b && { echo $d; break; }; done' | tr -d '\r')
+  adb shell "for e in '1 29 1' '0 0 0' '1 107 1' '0 0 0' '1 107 0' '0 0 0' '1 29 0' '0 0 0'; do sendevent $kbd \$e; sleep 0.05; done"
+  adb unroot >/dev/null
+  adb wait-for-device
+  sleep 3
+  adb exec-out screencap >/tmp/md-rich-speed-end.raw
+  # The far section's words are in the accessibility text wherever the page
+  # is, so whether it got there is read off the screen: the editor's band is
+  # other text now.
+  local h moved
+  read -r _ h < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+  moved=$(python3 tools/e2e_band_shift.py /tmp/md-rich-speed-top.raw \
+    /tmp/md-rich-speed-end.raw $((h * 40 / 100)) 35 | cut -d' ' -f3)
+  check "Ctrl+End moved the page (the band differs by $moved, over 8)" \
+    awk -v d="$moved" 'BEGIN { exit !(d > 8) }'
+  rm -f /tmp/md-rich-speed-{top,end}.raw
   check "the far section tapped shows its words" \
     flow md_rich_speed -e STEP=bottom
   flow md_rich_speed -e STEP=copy || status=1
@@ -4979,6 +5030,43 @@ v2_phone_shell() {
   echo "::endgroup::"
   return "$status"
 }
+# The v2 phone's Files sheets (#676, boards S9b): the tree's ⋮, a folder's
+# long press and the path. The same jeansh-agent as v2_phone_shell, and a
+# folder, a hidden one and a file of its own, removed again.
+v2_phone_files() {
+  local status=0 home=/home/$SSH_USER bin
+  local agent=$home/.local/share/jeansh
+  local dir=$home/0-v2-dir hidden=$home/.0-v2-hidden made=$home/0-v2-made
+  echo "::group::v2_phone_files: the sheets"
+  bin=$(mktemp -d)/jeansh-agent
+  if (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    sudo -u "$SSH_USER" mkdir -p "$agent" "$dir" "$hidden"
+    sudo rm -rf "$made"
+    sudo install -o "$SSH_USER" -m 0700 "$bin" "$agent/jeansh-agent"
+    echo 'inside' | sudo -u "$SSH_USER" tee "$dir/inner.txt" >/dev/null
+    flow v2_phone_files || status=1
+    if sudo test -d "$made"; then
+      echo "ok: New folder in the sheet made it on the host"
+    else
+      echo "::error::v2_phone_files: New folder in the sheet made nothing"
+      status=1
+    fi
+    if sudo test -f "$dir/inner.txt"; then
+      echo "ok: Cancel on Delete left the folder"
+    else
+      echo "::error::v2_phone_files: the folder is gone after Cancel on Delete"
+      status=1
+    fi
+    sudo rm -rf "$agent" "$dir" "$hidden" "$made"
+  else
+    echo "::error::jeansh-agent did not build"
+    status=1
+  fi
+  echo "::endgroup::"
+  return "$status"
+}
+
 # The v2 phone's Git mode (#674, #681, boards S9): a repository in the host's
 # home with a changed long line, a new file and a branch only on its remote.
 v2_phone_git() {
@@ -5231,6 +5319,7 @@ done
 u_editor_save() { report editor_save editor_save; }
 
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
+u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
 u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }

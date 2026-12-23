@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -589,16 +590,24 @@ class _AgentTabViewState extends State<AgentTabView> {
     // Going to a message, not to the end: nothing brings the view down.
     _pinned = false;
     unawaited(() async {
-      final found = await chat.reveal(uuid);
+      // This runs from a build: everything below waits for it to end.
+      await null;
       if (!mounted) return;
-      final entry = chat.entryOfUuid(uuid);
+      // An entry's own id, or the uuid of one still to be read.
+      var entry = chat.entryOfId(uuid);
+      final found = entry != null || await chat.reveal(uuid);
+      if (!mounted) return;
+      entry ??= chat.entryOfUuid(uuid);
       if (found && entry != null) {
+        final at = entry;
         setState(() {
           _pinned = false;
-          _target = entry;
+          _target = at;
         });
-        _seek(entry, 0);
+        _seek(at, 0);
       }
+      // The same message can be asked for again.
+      _revealing = null;
       widget.tabContext.onRevealed?.call();
     }());
   }
@@ -1171,15 +1180,31 @@ class _AgentTabViewState extends State<AgentTabView> {
   _Held? _draft;
   final Map<int, _Held> _edited = {};
 
+  /// The earlier sessions' prompts as they were when the walk began: one
+  /// arriving late would move every place in [_prompts].
+  List<String> _past = const [];
+
   /// This agent's own prompts, oldest first, as every device sees them: what
   /// the user typed, slash commands included, a run of the same prompt once.
   /// What Claude Code wrote itself (a task notification, a meta line) is not
-  /// one.
+  /// one. Those of its earlier sessions come first.
   List<String> get _prompts {
+    final here = <String>[
+      for (final e in _chat?.entries ?? const <ChatEntry>[]) ?promptOf(e),
+    ];
+    if (_recall == null) _past = _chat?.pastPrompts ?? const [];
+    // A session left while this device watched is in both: once.
+    var both = _past.length < here.length ? _past.length : here.length;
+    while (both > 0 &&
+        !listEquals(
+          _past.sublist(_past.length - both),
+          here.sublist(0, both),
+        )) {
+      both--;
+    }
     final out = <String>[];
-    for (final e in _chat?.entries ?? const <ChatEntry>[]) {
-      final p = promptOf(e);
-      if (p != null && (out.isEmpty || out.last != p)) out.add(p);
+    for (final p in [..._past, ...here.skip(both)]) {
+      if (out.isEmpty || out.last != p) out.add(p);
     }
     return out;
   }
@@ -1277,15 +1302,24 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// The history list a phone opens, where there is no ↑.
-  Future<void> _historyList(BuildContext anchor) async {
+  /// The composer's row, which the history card opens over.
+  final _composerKey = GlobalKey();
+
+  Future<void> _historyList() async {
+    final anchor = _composerKey.currentContext;
+    if (anchor == null) return;
     final all = _prompts;
     if (all.isEmpty || _attached.any((a) => a.uploading)) return;
-    // A phone has no ↓ to come back by: what was being written is listed too.
-    final draft = _draft;
+    // A phone has no ↓ to come back by: what was being written is listed too,
+    // from the box itself before anything was recalled.
+    final draft = _recall == null
+        ? (text: _text.text, attached: [..._attached])
+        : _draft;
     // A prompt's place in [all], or -1 for the draft.
     final picked = await showComposerPopup<int>(
       context,
       anchor: anchor,
+      card: true,
       builder: (ctx, close) {
         final p = TermulThemeData.of(ctx).palette;
         return Column(
@@ -1331,7 +1365,10 @@ class _AgentTabViewState extends State<AgentTabView> {
       },
     );
     if (picked == null || !mounted) return;
-    _step(picked < 0 ? null : picked, all, atEnd: true);
+    // Nothing was recalled: the draft is in the box still.
+    if (picked >= 0 || _recall != null) {
+      _step(picked < 0 ? null : picked, all, atEnd: true);
+    }
     _focus.requestFocus();
   }
 
@@ -1757,7 +1794,20 @@ class _AgentTabViewState extends State<AgentTabView> {
           ..why = e.why)
       : e;
 
-  /// A message the user sent, its attachments as chips above its bubble.
+  /// The pictures of a message the user sent, as tiles in its bubble.
+  Widget? _sentTiles(ChatEntry e) {
+    if (e is! ChatSaid || !e.mine || e.pictures.isEmpty) return null;
+    return AttachStrip(
+      items: () => [
+        for (final (i, pic) in e.pictures.indexed)
+          _sentPicture(e.pictures, i, 'image${i + 1}', pic),
+      ],
+      widthFactor: 1,
+      padding: EdgeInsets.zero,
+    );
+  }
+
+  /// A message the user sent, the files it names as chips above its bubble.
   Widget _withSent(ChatEntry e, Widget bubble) {
     if (e is! ChatSaid || !e.mine) return bubble;
     final items = _sentItems(e);
@@ -1770,16 +1820,14 @@ class _AgentTabViewState extends State<AgentTabView> {
           alignment: Alignment.centerRight,
           padding: const EdgeInsets.only(top: 8, bottom: 6, left: 48),
         ),
-        if (e.text.trim().isNotEmpty) bubble,
+        if (e.text.trim().isNotEmpty || e.pictures.isNotEmpty) bubble,
       ],
     );
   }
 
-  /// What a sent message carried, as chips: its pictures and each file it
-  /// names by `@.jeansh/uploads/…`, opened as the composer's own.
+  /// Each file a sent message names by `@.jeansh/uploads/…`, opened as the
+  /// composer's own.
   List<AttachItem> _sentItems(ChatSaid said) => [
-    for (final (i, pic) in said.pictures.indexed)
-      _sentPicture('image${i + 1}', pic),
     for (final path in uploadMentions(said.text))
       AttachItem(
         name: path.split('/').last,
@@ -1790,7 +1838,12 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// A sent picture's chip: its bytes from the message, else from the host,
   /// which is asked when the chip is first built.
-  AttachItem _sentPicture(String name, ChatPicture pic) {
+  AttachItem _sentPicture(
+    List<ChatPicture> all,
+    int i,
+    String name,
+    ChatPicture pic,
+  ) {
     final ref = pic.ref;
     final kept = pic.bytes == null && ref != null
         ? widget.tabContext.chat?.pictureOf(ref)
@@ -1807,7 +1860,9 @@ class _AgentTabViewState extends State<AgentTabView> {
       thumb: bytes,
       loading: bytes == null && !gone,
       onOpen: () {
-        if (bytes != null) {
+        if (bytes != null && all.length > 1) {
+          _openGallery(all, i);
+        } else if (bytes != null) {
           unawaited(
             showAttachmentPreview(
               context,
@@ -1835,6 +1890,27 @@ class _AgentTabViewState extends State<AgentTabView> {
           );
         }
       },
+    );
+  }
+
+  /// One message's pictures, opened at its [first]; the ones still on the
+  /// host are asked for as they are come to.
+  void _openGallery(List<ChatPicture> all, int first) {
+    final chat = widget.tabContext.chat;
+    if (chat == null) return;
+    unawaited(
+      showPictureGallery(
+        context,
+        count: all.length,
+        first: first,
+        name: (i) => 'image${i + 1}',
+        bytes: (i) {
+          final ref = all[i].ref;
+          return all[i].bytes ??
+              (ref == null ? null : chat.pictureOf(ref).bytes);
+        },
+        changes: chat,
+      ),
     );
   }
 
@@ -2052,6 +2128,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                                     entries[i],
                                     drawAgentEntry(
                                       _linked(_withoutPictures(entries[i])),
+                                      header: _sentTiles(entries[i]),
                                       onTapLink: _link,
                                       question: (q) => ChatAskCard(
                                         key: ObjectKey(q.ask),
@@ -2185,6 +2262,29 @@ class _AgentTabViewState extends State<AgentTabView> {
               loading: _filesLoading && _projectFiles == null,
               failed: _projectFiles == null ? _filesError : null,
             ),
+          if (chat.queued.isNotEmpty)
+            ConstrainedBox(
+              key: const ValueKey('queued-messages'),
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: SingleChildScrollView(
+                reverse: true,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final e in chat.queued)
+                      _withSent(
+                        e,
+                        drawAgentEntry(
+                          _withoutPictures(e),
+                          header: _sentTiles(e),
+                          onTapLink: _link,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           AttachStrip(items: _composerItems, changes: _attachTick),
           Focus(
             canRequestFocus: false,
@@ -2207,6 +2307,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                   border: Border(top: BorderSide(color: p.border)),
                 ),
                 child: ComposerRow(
+                  key: _composerKey,
                   lead: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2218,19 +2319,6 @@ class _AgentTabViewState extends State<AgentTabView> {
                         onPressed: _pickFiles,
                         icon: const Icon(Icons.add),
                       ),
-                      if (MediaQuery.sizeOf(context).width <
-                              composerSheetBelow &&
-                          _prompts.isNotEmpty)
-                        Builder(
-                          builder: (anchor) => IconButton(
-                            key: const ValueKey('history-button'),
-                            tooltip: 'Prompt history',
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 20,
-                            onPressed: () => unawaited(_historyList(anchor)),
-                            icon: const Icon(Icons.history),
-                          ),
-                        ),
                       const SizedBox(width: 4),
                     ],
                   ),
@@ -2254,6 +2342,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                   chips: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // A phone has no ↑: its history, left of the shield.
+                      if (MediaQuery.sizeOf(context).width <
+                              composerSheetBelow &&
+                          _prompts.isNotEmpty)
+                        IconButton(
+                          key: const ValueKey('history-button'),
+                          tooltip: 'Prompt history',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 20,
+                          onPressed: () => unawaited(_historyList()),
+                          icon: const Icon(Icons.history),
+                        ),
                       if (chat.permission != null) ...[
                         // Claude's mode, changed for every device: live, or for
                         // Bypass by the relay starting Claude again with
@@ -2287,6 +2387,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                       ],
                       Flexible(
                         child: InfoChip(
+                          split: true,
                           listenable: chat,
                           onPickModel: (alias) => chat.setModel(alias),
                           onPickEffort: (level) {
@@ -2309,7 +2410,6 @@ class _AgentTabViewState extends State<AgentTabView> {
                               tokensOut: chat.tokensOut,
                               costUsd: chat.costUsd,
                               limits: chat.quota?.windows ?? const [],
-                              title: t.tab.name,
                               canPickModel: chat.canChange,
                               canPickEffort: chat.canChange,
                             );

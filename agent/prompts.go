@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	pastSessionsMax = 20       // earlier sessions an agent remembers
+	promptsMax      = 100      // prompts `prompts` gives
+	promptMaxBytes  = 16 << 10 // a longer one is left out, never cut: it may be sent again
+)
+
+var (
+	commandNameRe = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
+	commandArgsRe = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+)
+
+// cmdPrompts: prompts --ws W --tab T. What the user typed to this agent in the
+// sessions before its current one, oldest first: {"prompts":[...]}. The current
+// session's are in the event log a device has already.
+func cmdPrompts(args []string) int {
+	fs := newFlags("prompts")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
+	if err := fs.Parse(args); err != nil {
+		return fail(exitUsage, "prompts: %v", err)
+	}
+	if !validID(*ws) || !validID(*tab) {
+		return fail(exitUsage, "prompts: --ws and --tab must match [a-z0-9-]{1,64}")
+	}
+	out := []string{}
+	if m, err := readMeta(agentDir(*ws, *tab)); err == nil {
+		for i := len(m.Past) - 1; i >= 0 && len(out) < promptsMax; i-- {
+			if !validSession(m.Past[i]) {
+				continue
+			}
+			out = append(sessionPrompts(findTranscriptBySession(m.Past[i])), out...)
+		}
+	}
+	if len(out) > promptsMax {
+		out = out[len(out)-promptsMax:]
+	}
+	return printJSON(map[string]any{"prompts": out})
+}
+
+// sessionPrompts reads what the user typed out of a transcript; none for a
+// path that cannot be read.
+func sessionPrompts(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		var l tline
+		if bytes.Contains(line, []byte(`"user"`)) && json.Unmarshal(line, &l) == nil && l.Type == "user" {
+			if p := typedPrompt(&l); p != "" && len(p) <= promptMaxBytes {
+				out = append(out, p)
+			}
+		}
+		if err != nil {
+			return out
+		}
+	}
+}
+
+// typedPrompt is a user line as it was typed, "" for one the user did not type.
+// A slash command is recorded as tags.
+func typedPrompt(l *tline) string {
+	if l.IsMeta || l.IsSidechain || l.IsCompactSummary {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(l.Message.Content, &s) == nil {
+		if name := commandNameRe.FindStringSubmatch(s); name != nil {
+			cmd := "/" + strings.TrimPrefix(strings.TrimSpace(name[1]), "/")
+			if a := commandArgsRe.FindStringSubmatch(s); a != nil {
+				cmd = strings.TrimSpace(cmd + " " + a[1])
+			}
+			return cmd
+		}
+	}
+	text, ok := messageText(l)
+	if !ok || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted") {
+		return ""
+	}
+	return strings.TrimSpace(text)
+}
+
+// keepPast carries an agent's earlier session ids into the meta about to be
+// written over old, adding old's own when the session changed.
+func keepPast(old, m *meta) {
+	if len(m.Past) == 0 {
+		m.Past = old.Past
+	}
+	if old.SessionID == "" || old.SessionID == m.SessionID {
+		return
+	}
+	// A session gone back to is the current one again, not an earlier one.
+	past := slices.DeleteFunc(slices.Clone(m.Past), func(id string) bool {
+		return id == old.SessionID || id == m.SessionID
+	})
+	past = append(past, old.SessionID)
+	m.Past = past[max(0, len(past)-pastSessionsMax):]
+}

@@ -37,6 +37,7 @@ class GitModeBody extends SidebarModeBody {
     required this.onAddHost,
     required this.onOpenDiff,
     this.onOpenTerminal,
+    this.panel,
   });
 
   static const bodyKey = ValueKey('git-body');
@@ -51,6 +52,10 @@ class GitModeBody extends SidebarModeBody {
 
   /// Null leaves the header's terminal button out.
   final OpenGitTerminal? onOpenTerminal;
+
+  /// Opens the Git panel of the terminal this screen came from; null when it
+  /// came from none.
+  final VoidCallback? Function()? panel;
 
   /// The tab the button opened for each project, keyed as [_controllers]: the
   /// only one it types into again.
@@ -80,6 +85,41 @@ class GitModeBody extends SidebarModeBody {
       return !store.known;
     }
     return store.connecting && !store.known;
+  }
+
+  GitModeController _controller(HostProfile host, String key, String path) =>
+      _controllers.putIfAbsent(
+        key,
+        () => GitModeController(run: _run(host.id), folder: path),
+      );
+
+  static String _key(HostProfile host, String workspace, String path) =>
+      '${host.id}/$workspace/$path';
+
+  /// Opens the diff of [file], as git names it, in the project's repository,
+  /// once that has been read. A file with nothing left to show opens none.
+  Future<void> reveal(
+    HostProfile host,
+    String workspace,
+    String path,
+    String file,
+  ) async {
+    final git = _controller(host, _key(host, workspace, path), path);
+    await git.refresh();
+    // A read the mode started since replaces this one: wait for that.
+    while (git.reading) {
+      final next = Completer<void>();
+      git.addListener(next.complete);
+      await next.future;
+      git.removeListener(next.complete);
+    }
+    final repo = git.repo;
+    final entry = git.status.where((e) => e.path == file).firstOrNull;
+    if (repo == null || entry == null) return;
+    onOpenDiff(
+      host,
+      git.fileDiff(repo, entry.path, staged: entry.worktree == null),
+    );
   }
 
   @override
@@ -156,7 +196,7 @@ class GitModeBody extends SidebarModeBody {
               child: _mode(
                 context,
                 host,
-                '${host.id}/${workspace.id}/${project.path}',
+                _key(host, workspace.id, project.path),
                 name: project.name,
                 path: project.path,
               ),
@@ -174,10 +214,7 @@ class GitModeBody extends SidebarModeBody {
     required String name,
     required String path,
   }) {
-    final controller = _controllers.putIfAbsent(
-      key,
-      () => GitModeController(run: _run(host.id), folder: path),
-    );
+    final controller = _controller(host, key, path);
     return GitMode(
       key: ObjectKey(controller),
       controller: controller,
@@ -190,6 +227,7 @@ class GitModeBody extends SidebarModeBody {
         if (context.mounted) await store.ensureConnected(context);
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
+      onPanel: ShellScope.phone(context) ? panel?.call() : null,
       onOpenTerminal: _terminal(host, key),
       activeKey: _shownDiff(host),
     );
@@ -223,6 +261,7 @@ class GitModeBody extends SidebarModeBody {
         onOpenDiff: (diff) => onOpenDiff(host, diff),
         onOpenTerminal: _terminal(host, key),
         activeKey: _shownDiff(host),
+        onPanel: ShellScope.phone(context) ? panel?.call() : null,
       ),
     );
   }

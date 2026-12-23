@@ -9,11 +9,13 @@ import '../../session/local_transport.dart' show isLocalHostId;
 import '../../session/session_manager.dart';
 import '../terminal_link.dart';
 import 'files_mode.dart';
+import 'followed_shell.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
 
 /// Opens a file of [host] in a tab: at a line, with a word marked there, for a
 /// search result.
@@ -59,6 +61,7 @@ class FilesModeBody extends SidebarModeBody {
     required this.onAddHost,
     required this.onOpenFile,
     this.actions,
+    this.panel,
   });
 
   static const bodyKey = ValueKey('files-body');
@@ -74,7 +77,11 @@ class FilesModeBody extends SidebarModeBody {
   /// Null leaves out of the menus what only a window can do.
   final SidebarFileActions? actions;
 
-  /// By `host/workspace`.
+  /// Opens the file drawer of the terminal this screen came from; null when
+  /// it came from none.
+  final VoidCallback? Function()? panel;
+
+  /// By `host/workspace`, or `follow/host` with no workspace.
   final Map<String, _Files> _files = {};
 
   /// Follow in terminal, by host: off until asked for, as in the v1 drawer.
@@ -90,9 +97,19 @@ class FilesModeBody extends SidebarModeBody {
       _context = context;
       final host = noHosts() ? null : store.host;
       final workspace = store.workspace;
-      final files = host == null || workspace == null
+      // With no project, and so with no workspace either, Files is on the
+      // open terminal's folder.
+      final shell = _shellFor(host);
+      final files = host == null
           ? null
-          : _of(host, workspace);
+          : shell != null
+          ? _loose(host)
+          : workspace != null
+          ? _of(host, workspace)
+          : null;
+      if (host != null && shell == null) {
+        _files['follow/${host.id}']?.connected = false;
+      }
       final touch = ShellScope.phone(context);
       return Column(
         key: bodyKey,
@@ -115,47 +132,82 @@ class FilesModeBody extends SidebarModeBody {
             touch
                 ? Expanded(child: NoWorkspace(store: store))
                 : NoWorkspace(store: store),
+          // Over a terminal's files it is a row, as over its Git.
+          if (shell != null && workspace != null)
+            SidebarRow(
+              label: 'New project',
+              icon: Icons.add,
+              touch: touch,
+              logName: 'New project',
+              onTap: () => unawaited(store.addProject(context)),
+            ),
           if (files != null) ...[
             const SizedBox(height: 8),
             Expanded(
-              child: FilesMode(
-                key: ObjectKey(files.controller),
-                controller: files.controller,
-                phone: touch,
-                activePath: _shownPath(host!),
-                onOpenFile: (path, {line, highlight}) =>
-                    onOpenFile(host, path, line: line, highlight: highlight),
-                onOpenTerminal: actions == null
-                    ? null
-                    : (folder) => actions!.openTerminal(host, folder),
-                onTypePath: actions == null
-                    ? null
-                    : (path) => actions!.typePath(host, path),
-                onOpenHtml: actions == null
-                    ? null
-                    : (path) => actions!.openHtml(host, path),
-                onRemoved: actions == null
-                    ? null
-                    : (path) => actions!.removed(host, path),
-                onRenamed: actions == null
-                    ? null
-                    : (from, to) => actions!.renamed(host, from, to),
-                follow: actions == null ? null : _followOf(host),
-                // This machine's own shells are saved nowhere.
-                onSaveRoot: actions == null || isLocalHostId(host.id)
-                    ? null
-                    : (root) => actions!.saveRoot(host, root),
-                onSelectProject: (id) {
-                  files.controller.selectProject(id);
-                  store.openProject(id);
-                },
-              ),
+              child: shell == null
+                  ? _mode(host!, files, touch)
+                  : ShellFolder(
+                      key: ValueKey('follow/${host!.id}'),
+                      shell: shell,
+                      tab: sessions.activeId,
+                      onFolder: (folder) =>
+                          unawaited(files.controller.follow(folder)),
+                      builder: (context, reread) =>
+                          _mode(host, files, touch, onRefresh: reread),
+                    ),
             ),
           ],
         ],
       );
     },
   );
+
+  Widget _mode(
+    HostProfile host,
+    _Files files,
+    bool touch, {
+    VoidCallback? onRefresh,
+  }) => FilesMode(
+    key: ObjectKey(files.controller),
+    controller: files.controller,
+    phone: touch,
+    onPanel: touch ? panel?.call() : null,
+    activePath: _shownPath(host),
+    onRefresh: onRefresh,
+    onOpenFile: (path, {line, highlight}) =>
+        onOpenFile(host, path, line: line, highlight: highlight),
+    onOpenTerminal: actions == null
+        ? null
+        : (folder) => actions!.openTerminal(host, folder),
+    onTypePath: actions == null
+        ? null
+        : (path) => actions!.typePath(host, path),
+    onOpenHtml: actions == null
+        ? null
+        : (path) => actions!.openHtml(host, path),
+    onRemoved: actions == null ? null : (path) => actions!.removed(host, path),
+    onRenamed: actions == null
+        ? null
+        : (from, to) => actions!.renamed(host, from, to),
+    follow: actions == null ? null : _followOf(host),
+    // This machine's own shells are saved nowhere.
+    onSaveRoot: actions == null || isLocalHostId(host.id)
+        ? null
+        : (root) => actions!.saveRoot(host, root),
+    onSelectProject: (id) {
+      files.controller.selectProject(id);
+      store.openProject(id);
+    },
+  );
+
+  /// The terminal Files follows: only with no project, and not while the
+  /// host's workspaces are still being read for the first time.
+  LiveSession? _shellFor(HostProfile? host) =>
+      host == null ||
+          store.project != null ||
+          (!store.known && store.connecting)
+      ? null
+      : followedShell(sessions, host);
 
   TerminalLink _followOf(HostProfile host) => _follows.putIfAbsent(
     host.id,
@@ -199,7 +251,47 @@ class FilesModeBody extends SidebarModeBody {
       ),
     );
     files.controller.workspaceName = workspace.name;
-    final connected = store.connected;
+    return _bring(
+      files,
+      projects,
+      projectId,
+      said,
+      connected: store.connected,
+      defaultProjectId: defaultId,
+    );
+  }
+
+  /// The controller for [host] with no workspace: one tree, from the host's
+  /// root or home, read over the shell it follows.
+  _Files _loose(HostProfile host) {
+    final set = host.fileRoot.trim();
+    final root = set.isEmpty ? '~' : set;
+    final projects = [AgentProject(id: '', name: root, path: root)];
+    final files = _files.putIfAbsent(
+      'follow/${host.id}',
+      () => _Files(
+        FilesModeController(
+          host: _shellHost(host),
+          projects: projects,
+          projectId: '',
+          workspaceName: host.displayName,
+          loose: true,
+        ),
+        root,
+      ),
+    );
+    return _bring(files, projects, '', root, connected: true);
+  }
+
+  /// [files] told of new projects, and read again where it is back.
+  _Files _bring(
+    _Files files,
+    List<AgentProject> projects,
+    String projectId,
+    String said, {
+    required bool connected,
+    String? defaultProjectId,
+  }) {
     final back = connected && !files.connected;
     final changed = files.said != said;
     files
@@ -213,7 +305,7 @@ class FilesModeBody extends SidebarModeBody {
           files.controller.update(
             projects,
             projectId,
-            defaultProjectId: defaultId,
+            defaultProjectId: defaultProjectId,
           );
         }
         // What could not be read while away is read now.
@@ -226,6 +318,22 @@ class FilesModeBody extends SidebarModeBody {
     }
     return files;
   }
+
+  /// The host as the followed shell's connection reads it, whichever shell
+  /// that is when asked.
+  FilesHost _shellHost(HostProfile host) => FilesHost(
+    name: host.displayName,
+    browser: () =>
+        followedShell(sessions, host)?.fileBrowser ??
+        (throw const FileBrowserException('Not connected.')),
+    run: (command) {
+      final run = followedShell(sessions, host)?.commands;
+      if (run == null) throw const FileBrowserException('Not connected.');
+      return run(command);
+    },
+    isConnected: () => followedShell(sessions, host) != null,
+    reconnect: () async {},
+  );
 
   FilesHost _hostOf(HostProfile host) => FilesHost(
     name: host.displayName,
@@ -247,13 +355,18 @@ class FilesModeBody extends SidebarModeBody {
     },
   );
 
-  /// The controller of the host and workspace showing, where there is one.
+  /// The controller of what is showing, where there is one.
   FilesModeController? get current {
     final host = noHosts() ? null : store.host;
+    if (host == null) return null;
+    if (_shellFor(host) != null) return _loose(host).controller;
     final workspace = store.workspace;
-    if (host == null || workspace == null) return null;
-    return _of(host, workspace).controller;
+    return workspace == null ? null : _of(host, workspace).controller;
   }
+
+  /// Hangs the tree of [project], which holds [folder], from it.
+  void show(String project, String folder) =>
+      unawaited(current?.hangAt(project, folder));
 
   @override
   bool search() {
@@ -275,7 +388,7 @@ class FilesModeBody extends SidebarModeBody {
   }
 }
 
-/// A workspace's controller, and what it was last told.
+/// A controller, and what it was last told.
 class _Files {
   _Files(this.controller, this.said);
 

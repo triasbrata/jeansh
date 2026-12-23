@@ -262,12 +262,16 @@ class _Harness {
   /// Gives the top bar its SSH terminal button.
   VoidCallback? onOpenTerminal;
 
+  /// Gives the panel "Open in Git".
+  void Function(String workspace, String project, String? file)? onOpenGit;
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
       onClose: () {},
       onOpenTerminal: onOpenTerminal,
+      onOpenGit: onOpenGit,
       workspaces: ws,
       browser: files,
       pollEvery: const Duration(days: 1),
@@ -1604,6 +1608,230 @@ void main() {
       );
       await tester.tap(find.bySemanticsLabel('Cancel'));
       await _frames(tester, 8);
+      await _end(tester);
+    });
+  });
+
+  group('the schedules of an agent', () {
+    Finder inside(String key, String text) =>
+        find.descendant(of: _k(key), matching: find.textContaining(text));
+
+    Map<String, dynamic> job(List<Map<String, dynamic>> runs) => {
+      'id': 's1',
+      'kind': 'cron',
+      'recurring': true,
+      'human': 'Every 15 minutes',
+      'prompt': 'check the deploy',
+      // A little under four minutes from now, said as four.
+      'next': DateTime.now()
+          .add(const Duration(minutes: 3, seconds: 30))
+          .millisecondsSinceEpoch,
+      'state': 'active',
+      'runs': runs,
+    };
+
+    void schedules(
+      _Harness h,
+      List<Map<String, dynamic>> jobs, [
+      List<Map<String, dynamic>> past = const [],
+    ]) => h.wire.ev({'relay': 'schedules', 'jobs': jobs, 'past': past});
+
+    testWidgets('a tab of their own while one is to come, on the row too, and '
+        'cancelled by asking the agent', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h);
+      expect(_k('schedules-tab'), findsNothing);
+      schedules(h, [job(const [])]);
+      await _frames(tester);
+      expect(
+        find.textContaining('Idle · 1 schedule · next in 4 min'),
+        findsOneWidget,
+      );
+      await tester.tap(_k('schedules-tab'));
+      await _frames(tester);
+      expect(inside('schedule-s1', 'check the deploy'), findsOneWidget);
+      expect(
+        inside('schedule-s1', 'every 15 minutes · next in 4 min'),
+        findsOneWidget,
+      );
+      expect(inside('schedules-view', 'Nothing yet.'), findsOneWidget);
+      await tester.tap(_k('schedule-cancel-s1'));
+      await _frames(tester);
+      expect(h.wire.written.join(), contains('Delete the schedule s1 '));
+      expect(inside('schedule-s1', 'Cancelling…'), findsOneWidget);
+      expect(_k('schedule-cancel-s1'), findsNothing);
+      // Gone once Claude says so, and its tab with it.
+      schedules(h, const [], [
+        {...job(const []), 'state': 'cancelled'},
+      ]);
+      await _frames(tester);
+      expect(_k('schedules-tab'), findsNothing);
+      expect(_k('schedules-view'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('the run history says how each went, and a row takes the '
+        'conversation back to it', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      final first = h.wire.seq + 1;
+      h.wire.say('deploy is green');
+      for (var i = 0; i < 40; i++) {
+        h.wire.say('later $i\n\nand more\n\nand more');
+      }
+      final at = DateTime.now().millisecondsSinceEpoch;
+      schedules(h, [
+        job([
+          {'at': at - 900000, 'seq': first, 'result': 'deploy is green'},
+          {'at': at, 'seq': h.wire.seq, 'result': 'timed out', 'failed': true},
+        ]),
+      ]);
+      await _frames(tester, 8);
+      final old = find.textContaining('deploy is green');
+      expect(old, findsNothing, reason: 'the conversation is at its end');
+      await tester.tap(_k('schedules-tab'));
+      await _frames(tester);
+      // Newest first.
+      expect(inside('schedule-run-0', 'timed out'), findsOneWidget);
+      expect(inside('schedule-run-1', 'deploy is green'), findsOneWidget);
+      final failed = tester.widget<TuiText>(
+        find.descendant(
+          of: _k('schedule-run-0'),
+          matching: find.byWidgetPredicate(
+            (w) => w is TuiText && w.data == 'timed out',
+          ),
+        ),
+      );
+      expect(failed.tone, TuiTextTone.red);
+      Future<void> goes() async {
+        await tester.tap(_k('schedule-run-1'));
+        await _frames(tester, 40);
+        // The conversation, not only the history's own row.
+        expect(old, findsNWidgets(2));
+      }
+
+      await goes();
+      // The same row works a second time.
+      await tester.drag(
+        find.textContaining('later 1').first,
+        const Offset(0, -20000),
+        warnIfMissed: false,
+      );
+      await _frames(tester, 8);
+      expect(old, findsOneWidget);
+      await goes();
+      await _end(tester);
+    });
+
+    testWidgets('a long line under a row of the side list is cut, under the '
+        'name', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.holds['blur/svc-main'] = {
+        'bg': 1,
+        'cron': 1,
+        'next_run': DateTime.now()
+            .add(const Duration(minutes: 3, seconds: 30))
+            .millisecondsSinceEpoch,
+      };
+      unawaited(agentLayout.choose(AgentTabsPlace.side));
+      _size(tester, const Size(1000, 800));
+      await tester.pumpWidget(h.app());
+      // An overflow anywhere in the row would fail the test here.
+      await tester.pumpAndSettle();
+      final note = find.textContaining('1 schedule · next in');
+      expect(note, findsOneWidget);
+      expect(
+        tester.getTopLeft(note).dy,
+        greaterThan(tester.getTopLeft(find.text('svc · main')).dy),
+      );
+      await _end(tester);
+    });
+  });
+
+  group('a reload', () {
+    testWidgets('lists each shell, sub-agent and schedule it stops, and counts '
+        'what only the host knows of', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.oldRelays.add('blur/svc-main');
+      // Four tasks and two scheduled jobs, by the host's listing.
+      h.host.holds['blur/svc-main'] = {'bg': 4, 'cron': 2};
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      h.wire.background('b2', 'bg2', 'tail -f api.log');
+      // Ended, so it is not stopped by anything.
+      h.wire.background('b3', 'bg3', 'npm test');
+      h.wire.updated('bg3', 'completed');
+      h.wire.subAgent('a1', 'Explore', 'map the routes');
+      h.wire.ev({
+        'relay': 'schedules',
+        'jobs': [
+          {
+            'id': 's1',
+            'kind': 'cron',
+            'recurring': true,
+            'human': 'Every 15 minutes',
+            'prompt': 'check the deploy',
+            'state': 'active',
+            'runs': <Object>[],
+          },
+        ],
+        'past': <Object>[],
+      });
+      await _frames(tester);
+      await tester.longPress(find.text('svc · main'));
+      await _frames(tester);
+      await tester.tap(find.text('Reload agent…'));
+      await _frames(tester);
+      expect(find.text('RELOAD MAIN?'), findsOneWidget);
+      for (final line in [
+        '• npm run dev',
+        '• tail -f api.log',
+        '• Sub-agent: d',
+        '• Schedule: check the deploy',
+        '• 1 more background task',
+        '• 1 more scheduled job',
+      ]) {
+        expect(find.text(line), findsOneWidget, reason: line);
+      }
+      expect(find.text('• npm test'), findsNothing);
+      await tester.tap(find.text('CANCEL'));
+      await _frames(tester);
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+  });
+
+  group('Open in Git', () {
+    testWidgets('is on the Git changes and on a change’s peek, naming the '
+        'project and the file', (tester) async {
+      final asked = <String>[];
+      final h = _Harness()
+        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
+        ..onOpenGit = (workspace, project, file) =>
+            asked.add('$workspace $project $file');
+      await _pump(tester, h);
+      await tester.tap(_k('git-open'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('git-src/a.go'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OPEN IN GIT'));
+      await tester.pumpAndSettle();
+      expect(asked, ['blur svc null', 'blur svc src/a.go']);
+      await _end(tester);
+    });
+
+    testWidgets('is nowhere where there is no sidebar to show it in', (
+      tester,
+    ) async {
+      final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
+      await _pump(tester, h);
+      expect(_k('git-open'), findsNothing);
+      await tester.tap(_k('git-src/a.go'));
+      await tester.pumpAndSettle();
+      expect(find.text('OPEN IN GIT'), findsNothing);
       await _end(tester);
     });
   });
