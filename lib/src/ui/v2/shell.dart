@@ -404,9 +404,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
-  /// A phone terminal's Files and Git: the mode screen on the project holding
-  /// the folder it is in. False, and nothing moved, where the sidebar knows
-  /// none: the terminal opens its own panel then.
+  /// A phone terminal's Files and Git: the mode screen on the folder it is in,
+  /// which is the project holding it, or the terminal's own where the host has
+  /// no workspace. False, and nothing moved, where the screen cannot show that
+  /// folder: the terminal opens its own panel then.
   Future<bool> _showFolder(
     SidebarMode mode,
     String hostId,
@@ -414,17 +415,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     VoidCallback panel,
   ) async {
     final home = widget.home;
-    // Nothing to ask the host where it has no project to match.
-    if (_beside || !home.hasProjects(hostId)) return false;
-    final cwd = await folder();
-    if (!mounted || cwd == null) return false;
-    final place = home.projectAt(hostId, cwd);
-    if (place == null) return false;
-    home.showPlace(hostId, place.workspace, place.project);
+    if (_beside) return false;
+    ({String workspace, String project})? place;
+    String? cwd;
+    // With no workspace the mode follows the terminal by itself.
+    if (!home.hasNoWorkspace(hostId)) {
+      // Nothing to ask the host where it has no project to match.
+      if (!home.hasProjects(hostId)) return false;
+      cwd = await folder();
+      if (!mounted || cwd == null) return false;
+      place = home.projectAt(hostId, cwd);
+      if (place == null) return false;
+    }
+    home.showPlace(hostId, place);
     _show(mode);
     _from = (mode: mode, panel: panel);
-    if (mode == SidebarMode.files) {
-      (_bodies[mode]! as FilesModeBody).show(place.project, cwd);
+    if (mode == SidebarMode.files && place != null) {
+      (_bodies[mode]! as FilesModeBody).show(place.project, cwd!);
     }
     // The sidebar's connection is its own, and may not be up yet.
     unawaited(home.ensureConnected(context));

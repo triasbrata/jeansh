@@ -351,6 +351,12 @@ class HomeStore extends ChangeNotifier {
     return null;
   }
 
+  /// Whether [hostId] is the profile's and was read to have no workspace:
+  /// Files and Git follow its terminal there.
+  bool hasNoWorkspace(String hostId) =>
+      _hosts.any((h) => h.id == hostId) &&
+      (_memos[hostId]?.cache?.isEmpty ?? false);
+
   /// Whether [hostId] is the profile's and has a project, by what was last
   /// read of it.
   bool hasProjects(String hostId) =>
@@ -380,12 +386,14 @@ class HomeStore extends ChangeNotifier {
     return found;
   }
 
-  /// Shows [project] of [workspace] on [hostId], without connecting.
-  void showPlace(String hostId, String workspace, String project) {
+  /// Shows [hostId], on the project at [place], without connecting.
+  void showPlace(String hostId, [({String workspace, String project})? place]) {
     _picked[_profile] = hostId;
-    final memo = _memos[hostId]!;
-    memo.workspace = workspace;
-    memo.open[workspace] = project;
+    if (place != null) {
+      final memo = _memos[hostId]!;
+      memo.workspace = place.workspace;
+      memo.open[place.workspace] = place.project;
+    }
     _changed();
   }
 

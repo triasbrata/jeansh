@@ -80,7 +80,7 @@ class _Shell
   }
 
   @override
-  FileBrowser openFileBrowser() => FakeFileBrowser();
+  FileBrowser openFileBrowser() => _Browser();
 
   @override
   Future<void> dispose() async {}
@@ -93,8 +93,19 @@ class _Browser extends FakeFileBrowser {
   @override
   Future<String> resolveHome() async => '/home/me';
 
+  static const _folders = {
+    '/home/me': ['api'],
+    '/home/me/api': ['lib', 'test', 'vendor'],
+  };
+
   @override
   Future<List<RemoteEntry>> list(String path) async => [
+    for (final name in _folders[path] ?? const <String>[])
+      RemoteEntry(
+        name: name,
+        path: '$path/$name',
+        kind: RemoteEntryKind.directory,
+      ),
     RemoteEntry(
       name: 'in-${RemotePath.basename(path)}.txt',
       path: '$path/in.txt',
@@ -142,11 +153,12 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// A phone with one terminal up, its shell in [folder]; [read] is whether the
-/// sidebar has read the host's workspaces before.
+/// sidebar has read the host's [workspaces] before.
 Future<_Rig> _open(
   WidgetTester tester, {
   String? folder = '/home/me/api/lib',
   bool read = true,
+  List<Workspace> workspaces = _workspaces,
 }) async {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
@@ -164,7 +176,7 @@ Future<_Rig> _open(
           _host.id: {
             'open': <String, String>{},
             'prefs': <String, Object>{},
-            'cache': [for (final w in _workspaces) w.toJson()],
+            'cache': [for (final w in workspaces) w.toJson()],
           },
         },
       }),
@@ -173,7 +185,7 @@ Future<_Rig> _open(
   await profileStore.load();
   addTearDown(profileStore.reset);
   final rig = _Rig();
-  for (final w in _workspaces) {
+  for (final w in workspaces) {
     rig.agent.files[w.id] = w.toJson();
   }
   addTearDown(rig.sessions.closeAll);
@@ -334,6 +346,24 @@ void main() {
 
     await _tap(tester, _git);
     expect(_gitMode, findsNothing);
+    expect(rig.sessions.activeKind, TabKind.git);
+    await _end(tester, rig);
+  });
+
+  testWidgets('a host with no workspace shows its terminal\'s folder on the '
+      'mode screens', (tester) async {
+    final rig = await _open(tester, workspaces: const []);
+    await _tap(tester, _files);
+    expect(_filesMode, findsOneWidget);
+    expect(find.text('in-lib.txt'), findsOneWidget);
+    await _tap(tester, _fileDrawer);
+    expect(_drawer, findsOneWidget);
+    Navigator.of(tester.element(_drawer)).pop();
+    await _settle(tester);
+
+    await _tap(tester, _git);
+    expect(_gitMode, findsOneWidget);
+    await _tap(tester, _gitPanel);
     expect(rig.sessions.activeKind, TabKind.git);
     await _end(tester, rig);
   });
