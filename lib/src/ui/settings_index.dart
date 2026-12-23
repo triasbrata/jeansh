@@ -209,8 +209,10 @@ final List<SettingEntry> settingsIndex = [
     'terminal.copy_select',
     'Copy on select',
     'terminal',
-    help: 'text selected with the mouse goes to the clipboard',
-    keywords: ['mouse', 'selection', 'clipboard'],
+    help:
+        'text selected with the mouse in a terminal or an agent conversation '
+        'goes to the clipboard',
+    keywords: ['mouse', 'selection', 'clipboard', 'agent', 'chat'],
     available: _desktop,
   ),
   SettingEntry(
