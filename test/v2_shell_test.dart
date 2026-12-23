@@ -278,6 +278,27 @@ void main() {
     expect(find.byKey(paletteKey), findsOneWidget);
   });
 
+  testWidgets('a window of 600 is the phone layout, 720 has the sidebar', (
+    tester,
+  ) async {
+    // The several-windows e2e phases once sized their windows 600 wide and
+    // waited for a tab's ✕ after opening a host: on a phone the new tab can
+    // stay unshown, the page stays, and no strip is over it. This keeps the
+    // narrow path in view.
+    await _open(tester, size: const Size(600, 450));
+    expect(V2Shell.narrowBelow, 720);
+    expect(find.byType(HomeMode), findsNothing);
+    expect(find.byType(PhoneModeBar), findsOneWidget);
+    expect(find.byType(HostsPage), findsOneWidget);
+
+    tester.view.physicalSize = const Size(720, 450);
+    await _settle(tester);
+    // Beside the sidebar, the rail at this width, and no mode bar under.
+    expect(find.byType(PhoneModeBar), findsNothing);
+    expect(find.byType(HostsPage), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, greaterThan(0));
+  });
+
   testWidgets('side tabs hold in a window the sidebar leaves narrow, and '
       'their column gives way to the page', (tester) async {
     tabPosition.value = TabPosition.left;

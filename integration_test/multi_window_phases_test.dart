@@ -205,16 +205,19 @@ Future<String> _xdoWindows(List<String> a) async {
   return '';
 }
 
-/// Where the two windows stand: side by side on Linux's 1280 wide display, and
-/// within the 1024 wide screen of the Windows runner, where a window placed
-/// further right has its buttons off the screen.
-final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '10' : '20');
+/// Where the two windows stand: side by side, each 780 wide on Linux's 1700
+/// wide display (tools/e2e_desktop.sh gives the several-windows phases that
+/// one) and 720 on a Mac. Under 720 v2 draws its phone layout, which has no
+/// tab ✕ to count or press, so no narrower will do. The Windows runner's
+/// 1024 wide screen holds two windows only at 490 each, so there they stay
+/// narrow and the phases that need a strip wait for a wider runner.
+final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '0' : '10');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
-final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
+final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _aH = '450';
-final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '520' : '650');
+final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '720' : '810');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
-final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '490' : '600');
+final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _bH = '450';
 
 /// The Windows windows in the order they were first seen.
@@ -433,7 +436,7 @@ Future<void> _newWindow(WidgetTester tester, String from, int count) async {
   // than the screen, its buttons off it: it is put inside, over the others.
   if (count == 3 && (Platform.isWindows || Platform.isMacOS)) {
     await _xdo(['windowmove', ids[2], '260', '300']);
-    await _xdo(['windowsize', ids[2], '490', '400']);
+    await _xdo(['windowsize', ids[2], Platform.isMacOS ? '720' : '490', '400']);
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
@@ -450,6 +453,15 @@ Future<void> _newWindow(WidgetTester tester, String from, int count) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
   }
+}
+
+/// A window made [_aW] wide is laid out at that size a moment later; a click
+/// aimed at a card before then lands where the card was at 1280, in v2 beside
+/// a wider sidebar.
+Future<void> _laidOut(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 1));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(milliseconds: 500));
 }
 
 Future<void> _launch(WidgetTester tester) async {
@@ -682,6 +694,7 @@ Future<void> _save(WidgetTester tester) async {
   await _xdo(['windowmove', ids[0], _aX, _aY]);
   _trace('save step 2');
   await _xdo(['windowsize', ids[0], _aW, _aH]);
+  await _laidOut(tester);
   _trace('save step 3');
   await _until(tester, () => _views().isNotEmpty, 'A to be drawn');
   _trace('save step 4');
@@ -856,6 +869,18 @@ Future<void> _last(WidgetTester tester) async {
     return wasPlatform?.call(error, stack) ?? false;
   };
   var ids = await _windowsAre(tester, 1);
+  // One window drawn: a view still being torn down or built beside it is not
+  // A, and says so in the trace if it never goes.
+  await _until(
+    tester,
+    () {
+      final views = _views();
+      if (views.length != 1) _trace('last: views now $views, windows $ids');
+      return views.length == 1;
+    },
+    'one view for the one window',
+    timeout: const Duration(seconds: 15),
+  );
   var a = _views().single;
   // A live shell in A, so closing it is asked.
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
@@ -1484,12 +1509,12 @@ Future<void> _t2(WidgetTester tester) async {
   // What 100 px of text comes to in that window: its text scaler, which is
   // what the UI text size sets, read where the tab strip's text is.
   double scale(int view) =>
-      MediaQuery.textScalerOf(_in(find.text('Home'), view).first).scale(100);
+      MediaQuery.textScalerOf(_in(find.text('Hosts'), view).first).scale(100);
   await _until(
     tester,
     () =>
-        _in(find.text('Home'), a).isNotEmpty &&
-        _in(find.text('Home'), b).isNotEmpty,
+        _in(find.text('Hosts'), a).isNotEmpty &&
+        _in(find.text('Hosts'), b).isNotEmpty,
     'Home in both windows',
   );
   final a0 = scale(a);
@@ -1653,7 +1678,7 @@ Future<void> _t4(WidgetTester tester) async {
     await _first(tester, _button('Close window'), b, 'Close window'),
   );
   await _windowsAre(tester, 1);
-  expect(_in(find.text('Home'), a), isNotEmpty, reason: 'A is gone too');
+  expect(_in(find.text('Hosts'), a), isNotEmpty, reason: 'A is gone too');
   _trace('t4: Close window closed B alone');
 }
 
@@ -1938,7 +1963,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await _until(tester, () => _mcTabs(a).isEmpty, 'the shell tab to close');
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
-  expect(_in(find.text('Home'), a), isNotEmpty);
+  expect(_in(find.text('Hosts'), a), isNotEmpty);
   _trace('mc: $chord closed the shell tab, window kept on Home');
 
   // A second window: the chord on its Home closes it, A stays.
@@ -1947,7 +1972,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await _mcFocus(ids[1]);
   await _xdo(['key', chord]);
   await _windowsAre(tester, 1);
-  expect(_in(find.text('Home'), a), isNotEmpty, reason: 'A went with B');
+  expect(_in(find.text('Hosts'), a), isNotEmpty, reason: 'A went with B');
   _trace('mc: $chord on a lone Home closed that window only');
 }
 
@@ -2208,6 +2233,7 @@ Future<void> _wfRun(WidgetTester tester) async {
   var ids = await _windowsAre(tester, 1);
   await _xdo(['windowmove', ids[0], _aX, _aY]);
   await _xdo(['windowsize', ids[0], _aW, _aH]);
+  await _laidOut(tester);
   await _until(tester, () => _views().isNotEmpty, 'A to be drawn');
   var a = _views().single;
   await _wfChat(tester, ids[0], a, 'A');

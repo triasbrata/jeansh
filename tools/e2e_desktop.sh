@@ -670,7 +670,11 @@ case "$target" in
     else
       run=exec
     fi
-    $run xvfb-run -a --server-args="-screen 0 1280x900x24" \
+    # The several-windows phases put two windows side by side, each wide
+    # enough for v2's strip (720 and up), which 1280 does not hold.
+    screen=1280x900
+    [ -z "${E2E_MW_ONLY:-}" ] || screen=1700x900
+    $run xvfb-run -a --server-args="-screen 0 ${screen}x24" \
       dbus-run-session "${bus[@]}" -- sh -c '
         unset WAYLAND_DISPLAY && export GDK_BACKEND=x11
         XDG_DATA_HOME=$(mktemp -d) && export XDG_DATA_HOME
