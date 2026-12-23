@@ -194,7 +194,7 @@ class SafetyGate extends ChangeNotifier implements DbSafetyGate {
   }
 
   @override
-  final DbConnection connection;
+  DbConnection connection;
 
   /// The connection's name as the tab shows it; the typed fallback asks for
   /// it.
@@ -217,6 +217,18 @@ class SafetyGate extends ChangeNotifier implements DbSafetyGate {
 
   @override
   DbSafety get safety => _safety;
+
+  /// The connection was edited and saved while this tab is open: its safety
+  /// settings are the saved ones again, and what this tab had lifted or
+  /// trusted is asked for anew.
+  void adopt(DbConnection edited) {
+    connection = edited;
+    _safety = edited.safety;
+    _readOnly = _safety.readOnly;
+    _level = _safety.level;
+    _sessionTrust.clear();
+    if (!_disposed) notifyListeners();
+  }
 
   @override
   bool get readOnly => _readOnly;
