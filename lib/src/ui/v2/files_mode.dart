@@ -1090,7 +1090,7 @@ class _FilesModeState extends State<FilesMode> {
           'Download as zip',
           () => download(zip: true),
         ),
-      if (folder && desktopDownloads && !widget.phone)
+      if (folder && desktopDownloads)
         _item(
           Icons.download_outlined,
           'Download folder',
