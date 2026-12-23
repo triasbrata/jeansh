@@ -38,14 +38,12 @@ func release(t *testing.T, v string) string {
 }
 
 // install puts version v where the rig's helper is, as the app does: a new
-// file renamed over the old one.
+// file renamed over the old one. A link, not a copy: a file this process had
+// open for writing could be refused at exec, "text file busy", while another
+// test is starting a program.
 func (r *rig) install(v string) {
 	r.t.Helper()
-	b, err := os.ReadFile(release(r.t, v))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if err := os.WriteFile(r.bin+".new", b, 0o700); err != nil {
+	if err := os.Link(release(r.t, v), r.bin+".new"); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := os.Rename(r.bin+".new", r.bin); err != nil {
