@@ -405,7 +405,7 @@ void main() {
       final h = _Harness();
       h.host.states['blur/media-tests'] = 'running';
       h.view = (context, t) => TextButton(
-        onPressed: t.onStopUnsupported,
+        onPressed: t.onUpdateNeeded,
         child: Text('refused ${t.tab.name}'),
       );
       await _pump(tester, h);

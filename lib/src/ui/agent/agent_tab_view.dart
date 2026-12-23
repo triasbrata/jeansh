@@ -69,13 +69,14 @@ class AgentTabContext {
     this.startError,
     this.onRetry,
     this.onChangeFolder,
+    this.outdated,
+    this.onUpdateNeeded,
     this.onHoldWait,
     this.onHoldFork,
     this.onHoldStop,
     this.holdWaiting = false,
     this.signInRetrying = false,
     this.onTypeInTerminal,
-    this.onStopUnsupported,
     this.openChannel,
     this.files,
     this.run,
@@ -124,6 +125,11 @@ class AgentTabContext {
   final VoidCallback? onRetry;
   final VoidCallback? onChangeFolder;
 
+  /// Whether the agent's relay is older than the helper on the host, and what
+  /// offers to reload it.
+  final bool Function()? outdated;
+  final VoidCallback? onUpdateNeeded;
+
   /// A session that runs in the background elsewhere (the chat's `hold`): what
   /// the banner's three buttons do, and whether Wait was pressed.
   final VoidCallback? onHoldWait;
@@ -138,10 +144,6 @@ class AgentTabContext {
   /// Types [text] into the project's terminal without Enter: what the sign-in
   /// card offers, so a password is only ever typed there.
   final void Function(String text)? onTypeInTerminal;
-
-  /// A Stop was refused by a helper from before Stop: offer to reload the
-  /// agent, which ends the turn too.
-  final VoidCallback? onStopUnsupported;
 }
 
 /// What the box holds: its words and what is attached to them.
@@ -619,7 +621,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     final refused = _chat?.stopUnsupported ?? 0;
     if (refused > _stopRefused) {
       _stopRefused = refused;
-      final reload = widget.tabContext.onStopUnsupported;
+      final reload = widget.tabContext.onUpdateNeeded;
       if (reload != null) {
         reload();
       } else {
@@ -1568,22 +1570,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// names by `@.jeansh/uploads/…`, opened as the composer's own.
   List<AttachItem> _sentItems(ChatSaid said) => [
     for (final (i, pic) in said.pictures.indexed)
-      if (pic.bytes != null)
-        AttachItem(
-          name: 'image${i + 1}',
-          subtitle: humanSize(pic.bytes!.length),
-          thumb: pic.bytes,
-          onOpen: () => unawaited(
-            showAttachmentPreview(
-              context,
-              AttachmentSource(
-                name: 'image${i + 1}',
-                size: pic.bytes!.length,
-                imageBytes: pic.bytes,
-              ),
-            ),
-          ),
-        ),
+      _sentPicture('image${i + 1}', pic),
     for (final path in uploadMentions(said.text))
       AttachItem(
         name: path.split('/').last,
@@ -1591,6 +1578,56 @@ class _AgentTabViewState extends State<AgentTabView> {
         onOpen: () => unawaited(_previewUpload(path)),
       ),
   ];
+
+  /// A sent picture's chip: its bytes from the message, else from the host,
+  /// which is asked when the chip is first built.
+  AttachItem _sentPicture(String name, ChatPicture pic) {
+    final ref = pic.ref;
+    final kept = pic.bytes == null && ref != null
+        ? widget.tabContext.chat?.pictureOf(ref)
+        : null;
+    final bytes = pic.bytes ?? kept?.bytes;
+    final gone = bytes == null && (kept == null || kept.gone);
+    return AttachItem(
+      name: name,
+      subtitle: bytes != null
+          ? humanSize(bytes.length)
+          : gone
+          ? 'picture no longer available'
+          : 'loading…',
+      thumb: bytes,
+      loading: bytes == null && !gone,
+      onOpen: () {
+        if (bytes != null) {
+          unawaited(
+            showAttachmentPreview(
+              context,
+              AttachmentSource(
+                name: name,
+                size: bytes.length,
+                imageBytes: bytes,
+              ),
+            ),
+          );
+        } else if (gone) {
+          final update = widget.tabContext.onUpdateNeeded;
+          final old =
+              (kept?.tooOld ?? false) ||
+              (widget.tabContext.outdated?.call() ?? false);
+          if (old && update != null) {
+            update();
+            return;
+          }
+          if (ref != null) widget.tabContext.chat?.retryPicture(ref);
+          showToast(
+            context,
+            'Picture no longer available.',
+            type: TuiToastType.warning,
+          );
+        }
+      },
+    );
+  }
 
   /// On a desktop, files dropped on the tab are attached, as the button does.
   Widget _dropTarget(Widget child) {

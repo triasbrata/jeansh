@@ -19,6 +19,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -6379,6 +6380,79 @@ touch '${done.path}'
       expect(find.text('/release-notes'), findsOneWidget);
       expect(find.text('/model'), findsNothing);
       expect(find.text('/login'), findsNothing);
+    },
+  );
+
+  // A picture too big for the helper to echo: the host keeps it, and the sent
+  // prompt asks for it by name and shows it.
+  _test(
+    'agent mode: a sent picture is a thumbnail in the prompt, fetched from the '
+    'host, and opens large',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // Noise, which no PNG makes small: well over what an echo carries.
+      final random = Random(7);
+      final pixels = Uint8List.fromList(
+        List.generate(400 * 400 * 4, (i) => i % 4 == 3 ? 255 : random.nextInt(256)),
+      );
+      final decoded = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        400,
+        400,
+        ui.PixelFormat.rgba8888,
+        decoded.complete,
+      );
+      final png = await (await decoded.future).toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      final dir = Directory.systemTemp.createTempSync('jeansh_sent');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/noise.png')
+        ..writeAsBytesSync(png!.buffer.asUint8List());
+      expect(file.lengthSync(), greaterThan(256 * 1024));
+      await _putPicture(file.path);
+
+      final box = find.byWidgetPredicate(
+        (w) => w is TuiInput && w.hint.startsWith('Message'),
+      );
+      await tester.tap(box);
+      await tester.pump(const Duration(milliseconds: 300));
+      await adeKeys(tester, LogicalKeyboardKey.keyV);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-image1')),
+        'the pasted picture on the composer',
+      );
+      // With the picture's token: what replaces the box must keep it.
+      await adeSend(tester, '[image1] what is in it');
+      await adeWait(
+        tester,
+        find.textContaining('[image image/png'),
+        'the agent to have got the picture',
+      );
+      final thumb = find.descendant(
+        of: find.byKey(const ValueKey('attach-image1')),
+        matching: find.byType(Image),
+      );
+      await adeWait(tester, thumb, 'the thumbnail in the sent prompt');
+      expect(
+        (await adeSh('ls $adeHome/.local/state/jeansh/pictures | wc -l')).trim(),
+        '1',
+      );
+      await tester.tap(thumb);
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('picture-viewer')),
+        'the picture to open large',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _until(
+        tester,
+        () => find.byKey(const ValueKey('picture-viewer')).evaluate().isEmpty,
+        'Escape to close it',
+      );
     },
   );
 
