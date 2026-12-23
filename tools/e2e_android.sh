@@ -4528,7 +4528,6 @@ ob_drop_ssh() {
   # OpenSSH 9.8 names a connection's processes sshd-session:, not sshd:.
   local conn="sshd(-session)?: $SSH_USER" i left
   sudo systemctl stop ssh
-  sudo pkill -f "$conn" || true
   for i in $(seq 10); do
     left=$(pgrep -fc "$conn" || true)
     [ "$left" = 0 ] && break
