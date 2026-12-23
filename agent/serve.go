@@ -594,9 +594,12 @@ func (s *server) startChild(resume bool) error {
 				go s.wake()
 			}
 		} else {
-			s.emitRelayLocked(ev)
+			// Written before it is said: a `start` that follows the news reads
+			// meta.json, and takes an agent not yet marked exited for a
+			// running one.
 			m.Exited, m.ExitCode, m.ClaudePid = true, &code, 0
 			s.setStateLocked("exited")
+			s.emitRelayLocked(ev)
 		}
 		s.mu.Unlock()
 		close(done)
