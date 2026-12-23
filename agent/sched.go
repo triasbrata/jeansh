@@ -116,6 +116,20 @@ func (c *sched) active(now time.Time) int {
 	return len(c.jobs)
 }
 
+// nextRun is when the soonest live job runs next, unix ms; 0 when no job says.
+func (c *sched) nextRun() int64 {
+	var soonest int64
+	for _, j := range c.jobs {
+		if j.next.IsZero() {
+			continue
+		}
+		if at := j.next.UnixMilli(); soonest == 0 || at < soonest {
+			soonest = at
+		}
+	}
+	return soonest
+}
+
 func (c *sched) put(id string, j *schedJob) {
 	if c.jobs == nil {
 		c.jobs = map[string]*schedJob{}
