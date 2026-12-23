@@ -901,6 +901,9 @@ class _SettingsPageState extends State<SettingsPage> {
   final _resultsFocus = FocusNode(debugLabel: 'Settings results');
   final _sectionsFocus = FocusNode(debugLabel: 'Settings sections');
 
+  /// Where the page's own keys land while nothing in it has the focus.
+  final _keys = FocusNode(debugLabel: 'Settings keys');
+
   /// The section a wide page shows, and a narrow one's list marks.
   late String _selected;
 
@@ -922,7 +925,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
+  void didUpdateWidget(SettingsPage old) {
+    super.didUpdateWidget(old);
+    // A tab hidden lost the focus, and autofocus asks only once.
+    if (widget.showing && !old.showing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_keys.hasFocus) _keys.requestFocus();
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _keys.dispose();
     _anchors.dispose();
     _query.dispose();
     _searchFocus.dispose();
@@ -1208,6 +1223,7 @@ class _SettingsPageState extends State<SettingsPage> {
               }
             },
             child: Focus(
+              focusNode: _keys,
               autofocus: true,
               onKeyEvent: _key,
               child: Scaffold(body: SafeArea(child: body)),
