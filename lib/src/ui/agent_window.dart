@@ -41,6 +41,7 @@ class AgentWindowPage extends StatefulWidget {
     required this.onClose,
     this.transport,
     this.onOpenTerminal,
+    this.onOpenGit,
     this.focus,
     @visibleForTesting this.connect,
     @visibleForTesting this.ensure,
@@ -60,6 +61,10 @@ class AgentWindowPage extends StatefulWidget {
 
   /// Opens a plain terminal on this host, from the window's top bar.
   final VoidCallback? onOpenTerminal;
+
+  /// "Open in Git": Git mode on a project of this host.
+  final void Function(String workspaceId, String projectId, String? file)?
+  onOpenGit;
 
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;
@@ -181,6 +186,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             session: session,
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
+            onOpenGit: widget.onOpenGit,
             focus: widget.focus,
             onReconnect: () => connectInSheet(
               context,

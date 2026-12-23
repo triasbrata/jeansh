@@ -46,6 +46,16 @@ class V2ShellController {
 
   /// ⌘⇧F: the Files mode and its search. False where there is no sidebar.
   bool searchFiles() => _state?._searchFiles() ?? false;
+
+  /// An agent's "Open in Git": the Git mode on that project of that host, with
+  /// [file]'s diff. False where it could not be shown.
+  Future<bool> openGit(
+    String hostId,
+    String workspaceId,
+    String projectId,
+    String? file,
+  ) async =>
+      await _state?._openGit(hostId, workspaceId, projectId, file) ?? false;
 }
 
 /// The v2 window: the sidebar, and the tabs in a panel beside it. A narrow
@@ -388,6 +398,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   bool _searchFiles() {
     _show(SidebarMode.files);
     _bodies[SidebarMode.files]!.search();
+    return true;
+  }
+
+  Future<bool> _openGit(
+    String hostId,
+    String workspaceId,
+    String projectId,
+    String? file,
+  ) async {
+    final home = widget.home;
+    await home.pickHost(context, hostId);
+    if (!mounted || home.host?.id != hostId) return false;
+    home
+      ..pickWorkspace(workspaceId)
+      ..openProject(projectId);
+    // The mode says for itself what it cannot read.
+    _show(SidebarMode.git);
+    final project = home.project;
+    if (project?.id != projectId) return false;
+    if (file != null && home.connected) {
+      final git = _bodies[SidebarMode.git]! as GitModeBody;
+      await git.reveal(home.host!, workspaceId, project!.path, file);
+    }
     return true;
   }
 
