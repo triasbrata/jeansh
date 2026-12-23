@@ -7440,24 +7440,31 @@ touch '${done.path}'
       Future<void> open() async {
         await tester.tap(find.byTooltip('Files'));
         var connecting = false;
-        await _until(tester, () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+        await _until(
+          tester,
+          () async {
+            // Awaited, and only what a tap can reach: a tap left running
+            // meets the next pump, and one at a button still covered says
+            // so in the log on every turn.
+            final trust = _label('Trust').hitTestable();
+            final create = inBody(_label('Create a workspace')).hitTestable();
+            final retry = inBody(_label('Retry')).hitTestable();
+            if (trust.evaluate().isNotEmpty) {
+              await tester.tap(trust.first);
+            } else if (!connecting && create.evaluate().isNotEmpty) {
+              connecting = true;
+              await tester.tap(create.first);
+            } else if (retry.evaluate().isNotEmpty) {
+              await tester.tap(retry.first);
+              await tester.pump(const Duration(seconds: 1));
+            } else {
+              return row('page.html').evaluate().isNotEmpty;
+            }
             return false;
-          }
-          final create = inBody(_label('Create a workspace'));
-          if (!connecting && create.evaluate().isNotEmpty) {
-            connecting = true;
-            tester.tap(create.first);
-            return false;
-          }
-          final retry = inBody(_label('Retry'));
-          if (retry.evaluate().isNotEmpty) {
-            tester.tap(retry.first);
-            return false;
-          }
-          return row('page.html').evaluate().isNotEmpty;
-        }, 'the sidebar Files on the host, its tree read');
+          },
+          'the sidebar Files on the host, its tree read',
+          timeout: const Duration(seconds: 60),
+        );
         await tester.pump(const Duration(milliseconds: 600));
       }
 
