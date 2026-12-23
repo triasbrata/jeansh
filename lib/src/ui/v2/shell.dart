@@ -218,7 +218,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         },
   };
 
-  bool _noHosts() => _hosts?.isEmpty ?? false;
+  /// This computer is a host of its own, saved or not.
+  bool _noHosts() => (_hosts?.isEmpty ?? false) && !widget.home.onMachine;
 
   @override
   void initState() {
@@ -843,7 +844,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             tabs: widget.tabs,
             store: widget.home,
             onOpenAgent: widget.onOpenAgent,
-            noHosts: _hosts?.isEmpty ?? false,
+            noHosts: _noHosts(),
             onAddHost: _addHost,
             listShells: phone,
           ),

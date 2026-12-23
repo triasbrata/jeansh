@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
+import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import '../right_click.dart';
@@ -13,6 +15,7 @@ import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
+import 'followed_shell.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
@@ -81,6 +84,9 @@ class HomeMode extends StatelessWidget {
           ),
           onTap: () => sessions.select(null),
         ),
+        // This computer's shells are listed here even with no workspace.
+        if (host != null && store.onMachine && store.workspace == null)
+          ..._shells(all, host),
         if (host != null) ..._workspace(context, host),
         if (others.isNotEmpty) ...[
           Padding(
@@ -111,6 +117,22 @@ class HomeMode extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  List<Widget> _shells(List<ShellTab> all, HostProfile host) {
+    final rows = <Widget>[
+      for (final tab in all)
+        if (tab.terminal && tab.hostId == host.id)
+          for (final session in sessions.sessions)
+            if (tab.id == '${TabKind.terminal.name}:${session.id}:')
+              _ShellRow(
+                key: ValueKey(tab.id),
+                tab: tab,
+                shell: session,
+                onClose: () => tabs.close(tab.id),
+              ),
+    ];
+    return rows.isEmpty ? rows : [const SidebarSection('Terminals'), ...rows];
   }
 
   /// The projects, then the open one's agents and terminals; or, with no
@@ -432,7 +454,10 @@ class HostHeader extends StatelessWidget {
     final workspace = store.workspace;
     // Not said until the host has been asked: there may be one. A phone says
     // it alone, the screen below naming the host.
-    final name = workspace?.name ?? (store.known ? 'No workspace' : null);
+    // This computer is named alone until it has a workspace.
+    final name =
+        workspace?.name ??
+        (store.known && !store.onMachine ? 'No workspace' : null);
     final label = name == null
         ? host.displayName
         : workspace == null && ShellScope.phone(context)
@@ -686,5 +711,67 @@ class SidebarEmpty extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// A shell of this computer's in the sidebar, the folder it is in under it.
+class _ShellRow extends StatefulWidget {
+  const _ShellRow({
+    super.key,
+    required this.tab,
+    required this.shell,
+    required this.onClose,
+  });
+
+  final ShellTab tab;
+  final LiveSession shell;
+  final VoidCallback onClose;
+
+  @override
+  State<_ShellRow> createState() => _ShellRowState();
+}
+
+class _ShellRowState extends State<_ShellRow> {
+  String? _folder;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final tab = widget.tab;
+    Widget row() => SidebarRow(
+      label: tab.label,
+      icon: tab.icon,
+      logName: 'Open tab',
+      selected: tab.active,
+      onTap: tab.select,
+      subtitle: _folder == null
+          ? null
+          : Text(
+              _folder!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall!
+                  .copyWith(color: p.dim, fontSize: 11),
+            ),
+      trailing: SidebarAction(
+        icon: Icons.close,
+        tooltip: 'Close ${tab.label}',
+        logName: 'Close tab',
+        onPressed: widget.onClose,
+      ),
+    );
+    if (!widget.shell.isConnected) return row();
+    return ShellFolder(
+      shell: widget.shell,
+      onFolder: (folder) => _folder = _fromHome(folder),
+      builder: (context, _) => row(),
+    );
+  }
+
+  static String _fromHome(String folder) {
+    final home = Platform.environment['HOME'] ?? '';
+    return home.length > 1 && RemotePath.isWithin(folder, home)
+        ? '~${folder.substring(home.length)}'
+        : folder;
   }
 }
