@@ -8412,6 +8412,28 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       expect(find.byType(TuiDialog), findsNothing);
+
+      // S14: a right-click on the shell's row in Home is its tab's menu.
+      await tester.tap(find.byTooltip('Home').hitTestable().first);
+      final rows = find.byWidgetPredicate(
+        (w) => switch (w.key) {
+          ValueKey(value: final String key) => key.startsWith('held:terminal:'),
+          _ => false,
+        },
+      );
+      await adeWait(tester, rows, "the shell's row in Home");
+      await tester.pump(const Duration(milliseconds: 600));
+      final before = rows.evaluate().length;
+      await tester.tap(rows.last, buttons: kSecondaryButton);
+      await adeWait(tester, find.text('Duplicate session'), "the row's menu");
+      // This machine is not a saved host.
+      expect(find.text('Edit session…'), findsNothing);
+      await _pick(tester, 'Duplicate session');
+      await _until(
+        tester,
+        () => rows.evaluate().length == before + 1,
+        'a second shell under Terminals',
+      );
       await _closeTabs(tester);
     },
   );
@@ -8554,6 +8576,170 @@ touch '${done.path}'
         tester,
         () => find.byType(Dialog).evaluate().isEmpty,
         'the dialog closed',
+      );
+    },
+  );
+
+  // An edit saved from the sidebar reaches the connection's open tab: the
+  // tab's environment bar follows it at once, and Reconnect dials the saved
+  // file, not the one the tab was opened with. Two SQLite files on the job's
+  // host, each with a table of its own, tell them apart.
+  _test(
+    'agent mode: editing a saved connection reaches its open tab, and '
+    'Reconnect uses the new settings',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        prep:
+            'mkdir -p $adeHome/e2e-edit && '
+            "sqlite3 $adeHome/e2e-edit/one.sqlite 'create table marker_one(a)' && "
+            "sqlite3 $adeHome/e2e-edit/two.sqlite 'create table marker_two(a)'",
+      );
+      await adeRestart(tester);
+
+      final body = find.byKey(const ValueKey('database-body'));
+      Finder inBody(Finder f) => find.descendant(of: body, matching: f);
+      Finder inDialog(Finder f) =>
+          find.descendant(of: find.byType(Dialog), matching: f);
+      Finder field(String label) => inDialog(
+        find.descendant(
+          of: find.ancestor(
+            of: _label(label),
+            matching: _kind('TuiField', 'TuiField'),
+          ),
+          matching: find.byType(TextField),
+        ),
+      );
+      final envBar = find.byKey(const ValueKey('db-env-bar'));
+      Finder inBar(String text) =>
+          find.descendant(of: envBar, matching: _label(text));
+
+      await tester.tap(find.byTooltip('Database'));
+      await _until(
+        tester,
+        () => inBody(_label('No connections')).evaluate().isNotEmpty,
+        'the sidebar Database with no connection',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.tap(inBody(_label('Add connection')).last);
+      await _until(
+        tester,
+        () => inDialog(_label('Add database')).evaluate().isNotEmpty,
+        'the editor as a dialog',
+      );
+      await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(field('Name'), 'e2e lite');
+      await tester.enterText(
+        field('File on the host'),
+        '$adeHome/e2e-edit/one.sqlite',
+      );
+      await tester.tap(inDialog(_label('Save')));
+      await _until(
+        tester,
+        () => inBody(_label('e2e lite · sqlite')).evaluate().isNotEmpty,
+        'the saved connection in the sidebar',
+      );
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
+      );
+
+      // Connect it (the host key is trusted on the way) and open a query tab.
+      await tester.tap(inBody(_label('e2e lite · sqlite')));
+      await _until(
+        tester,
+        () {
+          if (_label('Trust').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust'));
+            return false;
+          }
+          return inBody(_label('New query')).evaluate().isNotEmpty;
+        },
+        'the connection listing its tables',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.tap(inBody(_label('New query')));
+      await _until(
+        tester,
+        () => envBar.evaluate().isNotEmpty,
+        'the query tab with its environment bar',
+      );
+      expect(inBar('PRODUCTION'), findsNothing);
+      expect(inBar('WRITABLE'), findsOneWidget);
+
+      // Edit: Production, and the second file.
+      await tester.tap(
+        inBody(_label('e2e lite · sqlite')),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label('Edit…'));
+      await _until(
+        tester,
+        () => inDialog(_label('Edit database')).evaluate().isNotEmpty,
+        'the editor on the connection',
+      );
+      await tester.enterText(
+        field('File on the host'),
+        '$adeHome/e2e-edit/two.sqlite',
+      );
+      final environment = _kind(
+        'TuiDropdown<DbEnvironment>',
+        'TuiDropdown<DbEnvironment>',
+      );
+      await tester.tap(inDialog(environment));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label('Production').last);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(inDialog(_label('Save')));
+      await _until(
+        tester,
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the dialog closed',
+      );
+
+      // The open tab took it: its bar is Production and read-only now.
+      await _until(
+        tester,
+        () => inBar('PRODUCTION').evaluate().isNotEmpty,
+        "the open tab's environment bar following the edit",
+      );
+      expect(inBar('READ-ONLY'), findsOneWidget);
+
+      // Reconnect dials the saved file: marker_two, never marker_one.
+      await _until(
+        tester,
+        () => _label('Reconnect').evaluate().isNotEmpty,
+        'Reconnect on the tab, its connection let go',
+      );
+      await tester.tap(_label('Reconnect').last);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _until(
+        tester,
+        () =>
+            _label('Reconnect').evaluate().isEmpty &&
+            _label('Connecting…').evaluate().isEmpty &&
+            _label('Not connected').evaluate().isEmpty,
+        'the tab connected again',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('sql-box')),
+        'SELECT name FROM sqlite_master',
+      );
+      await tester.tap(_label('Run').last);
+      await _until(
+        tester,
+        () => find.text('marker_two').evaluate().isNotEmpty,
+        'the second file read after Reconnect',
+      );
+      expect(
+        find.text('marker_one'),
+        findsNothing,
+        reason: 'Reconnect dialled the file the tab was opened with',
       );
     },
   );
