@@ -326,7 +326,7 @@ class _GitModeState extends State<GitMode> {
       const TuiMenuHeader('Branches'),
       for (final branch in _git.branches)
         TuiMenuItem(
-          value: () => unawaited(_git.switchTo(branch)),
+          value: () => unawaited(_confirmSwitch(branch)),
           label: branch.name,
           leading: icon,
           shortcut: branch.current ? '✓' : null,
@@ -342,6 +342,25 @@ class _GitModeState extends State<GitMode> {
       ),
     ]);
     picked?.call();
+  }
+
+  /// Checks [target] out once the user has said so: the files change under
+  /// whatever runs over them. A refusal (a merge half done, changes not
+  /// committed) comes after, in the row below the branch, as in v1's toast.
+  Future<void> _confirmSwitch(GitBranch target) async {
+    final confirmed = await showTuiConfirmDialog(
+      context,
+      title: 'switch branch',
+      message: 'Switch from ${_git.branch} to ${target.name}?',
+      detail:
+          'The files in ${_git.repo?.name ?? widget.title} change to that '
+          'branch\'s, under anything running over them.',
+      confirmLabel: 'Switch',
+      cancelLabel: 'Cancel',
+      confirmVariant: TuiButtonVariant.primary,
+    );
+    if (!confirmed || !mounted) return;
+    await _git.switchTo(target);
   }
 
   /// The branch row turned into a field, for a branch made from HEAD.

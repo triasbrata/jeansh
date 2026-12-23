@@ -332,11 +332,9 @@ class GitModeController extends ChangeNotifier {
   Future<void> switchTo(GitBranch target) async {
     if (target.current) return;
     branchError = null;
-    if (status.isNotEmpty) {
-      branchError = 'Cannot switch: you have uncommitted changes';
-      _tell();
-      return;
-    }
+    // The refusals are the repository's own, as v1 gave them: a merge or
+    // rebase half done, and changes not committed, counted on the host now
+    // rather than by the last read.
     final why = await _act((repo) => repo.switchTo(target));
     if (why != null) {
       branchError = 'Cannot switch: ${_reason(why)}';
