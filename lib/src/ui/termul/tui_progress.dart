@@ -60,6 +60,8 @@ class TuiProgressBar extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
                     widthFactor: value!.clamp(0.0, 1.0),
+                    // Without it the fill, which has no child, is no height.
+                    heightFactor: 1,
                     child: ColoredBox(color: fill),
                   ),
                 ),

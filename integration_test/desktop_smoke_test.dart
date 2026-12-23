@@ -109,6 +109,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_progress.dart' show TuiProgressBar;
 import 'package:sshbox/src/ui/termul/tui_text.dart' show TuiText;
 import 'package:sshbox/src/ui/termul/tui_side_list.dart' show TuiSideList;
 import 'package:sshbox/src/ui/settings_page.dart'
@@ -4815,13 +4816,22 @@ touch '${done.path}'
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
+    // A menu still closing ignores pointers over the whole route, so the tap
+    // and the text would both be lost (run 51028534412). Not a failure by
+    // itself: the taps below say so if it lasts.
+    for (var i = 0; i < 40 && input.hitTestable().evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.tap(input);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(input, text);
     await tester.pump();
+    // Read now: once sent, the Send button can give way to Stop, and [input],
+    // found from it, no longer matches anything (run 51025804969).
+    final composer = tester.widget<EditableText>(input).controller;
     await tester.tap(send, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
-    if (tester.widget<EditableText>(input).controller.text == text) {
+    if (composer.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump(const Duration(milliseconds: 300));
@@ -6997,7 +7007,15 @@ touch '${done.path}'
         () => adeTabs().evaluate().length == 2,
         'both agents again',
       );
-      await adeSh('pkill -x claude; rm -f $adeState/args.txt');
+      // Asleep, not killed: a claude killed while awake leaves its agent
+      // stopped, and a message no longer wakes it (run 51028510260).
+      await _until(
+        tester,
+        () async => (await adeSh('pgrep -u e2e -x claude | wc -l')) == '0',
+        'both agents to sleep',
+        timeout: const Duration(seconds: 30),
+      );
+      await adeSh('rm -f $adeState/args.txt');
       await tester.tap(adeTabs().last);
       await tester.pump(const Duration(milliseconds: 500));
       await adeSend(tester, 'wake up');
@@ -7664,6 +7682,19 @@ touch '${done.path}'
             .dx,
         tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
       );
+      // A chip still uploading ignores its tap (run 51025701705).
+      await _until(
+        tester,
+        () => find
+            .descendant(
+              of: find.byKey(const ValueKey('attach-ade-notes.txt')),
+              matching: find.textContaining('uploading', findRichText: true),
+            )
+            .evaluate()
+            .isEmpty,
+        'the file to be uploaded',
+        timeout: const Duration(seconds: 30),
+      );
       await tester.tap(find.byKey(const ValueKey('attach-ade-notes.txt')));
       await adeWait(
         tester,
@@ -8025,6 +8056,20 @@ touch '${done.path}'
         // Unset before the test ends: the framework checks it.
         binding.shouldPropagateDevicePointerEvents = false;
       }
+      // The window is closed again. Left open it stays on top of the first
+      // one, with no window manager to move it: the real clicks of the
+      // flows after this one went into it, under a view the test binding
+      // does not know, and hit nothing (runs 51000101214, 51006871564).
+      // Window ids start at 1, and an id no window has is ignored.
+      for (var id = 1; id <= 4; id++) {
+        await const MethodChannel('sshbox/windows')
+            .invokeMethod<void>('close', id);
+      }
+      await _until(
+        tester,
+        () => ui.PlatformDispatcher.instance.views.length == before,
+        'the second window to close',
+      );
     },
   );
 
@@ -8111,6 +8156,11 @@ touch '${done.path}'
   /// 1400x900, and a real click or drag lands where the X pointer is, not
   /// where the widgets think the pointer is.
   Future<void> adeFit(WidgetTester tester) async {
+    expect(
+      ui.PlatformDispatcher.instance.views,
+      hasLength(1),
+      reason: 'a window an earlier test left open takes the real clicks',
+    );
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pump(const Duration(milliseconds: 600));
   }
@@ -8507,6 +8557,129 @@ touch '${done.path}'
         reason: 'a drop on a folded dock said it uploaded',
       );
     }, real: true),
+  );
+
+  // The dock terminal's panes are tmux's: a split and a close from the pane's
+  // right-click menu, from the dock bar's split buttons and from a pane's own
+  // ×, each read back from tmux itself.
+  _test(
+    'agent mode: the terminal splits and closes panes from its menu, the bar '
+    'and a pane\'s ×, as tmux counts them',
+    skip: adeSkip,
+    (tester) async {
+      PaneChrome.debugAlwaysExpanded = true;
+      addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
+      await adeStart(tester);
+      await adeFit(tester);
+      await adeTerm(tester);
+      const tmux = 'env -u TMUX_TMPDIR tmux';
+      const session =
+          "\"\$($tmux ls -F '#{session_name}' | grep ^ade_ | head -1)\"";
+      // [count, how many distinct lefts, how many distinct tops]
+      Future<List<int>> panes() async {
+        final out = await adeSh(
+          "$tmux list-panes -t $session -F '#{pane_left} #{pane_top}'",
+        );
+        final rows = [
+          for (final l in out.split('\n'))
+            if (l.trim().isNotEmpty) l.trim().split(' '),
+        ];
+        return [
+          rows.length,
+          {for (final r in rows) r.first}.length,
+          {for (final r in rows) r.last}.length,
+        ];
+      }
+
+      Future<void> until(
+        List<int> want,
+        String what,
+      ) async {
+        var got = await panes();
+        for (var i = 0; i < 40 && got.join() != want.join(); i++) {
+          await tester.pump(const Duration(milliseconds: 500));
+          got = await panes();
+        }
+        expect(
+          got,
+          want,
+          reason: '$what: tmux has panes/lefts/tops $got, wanted $want',
+        );
+      }
+
+      Future<void> menu(String item) async {
+        final at = tester.getCenter(find.byType(TerminalView).first);
+        final click = await tester.startGesture(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await click.up();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(item));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(item));
+        await tester.pumpAndSettle();
+      }
+
+      await until([1, 1, 1], 'a fresh terminal is one pane');
+
+      // The menu: side by side, then close the new pane.
+      await menu('Split pane vertically');
+      await until([2, 2, 1], 'the menu splits side by side');
+      await menu('Close pane');
+      await until([1, 1, 1], 'the menu closes a pane');
+
+      // The bar: one above the other, then side by side, then the panes' ×.
+      await tester.tap(find.byKey(const ValueKey('terminal-split-down')));
+      await until([2, 1, 2], 'the bar splits one above the other');
+      await tester.tap(find.byKey(const ValueKey('terminal-split-right')));
+      await until([3, 2, 2], 'the bar splits side by side');
+      for (var left = 2; left >= 1; left--) {
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byTooltip('Close pane').last);
+        await tester.pumpAndSettle();
+        await until(
+          left == 2 ? [2, 1, 2] : [1, 1, 1],
+          'a pane\'s × closes it',
+        );
+      }
+    },
+  );
+
+  // A row left marked as a wrap and then ended by a line feed, which is what
+  // bash does with a prompt and command exactly as wide as the terminal. The
+  // bytes are printed here, so no host name, shell or typing speed decides
+  // whether it happens: a full row, a space that wraps, back up, a line feed.
+  _test(
+    'agent mode: a line feed onto a row once wrapped into leaves it a line of '
+    'its own',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeFit(tester);
+      final view = await adeTerm(tester);
+      await adePrinted(
+        tester,
+        view,
+        // The word is put together by printf, so the typed line has none.
+        r"""clear; printf '%*s \r\033M\r\nmenuword%s\n' "$COLUMNS" x qx""",
+        'menuwordqx',
+      );
+      final row = adeRow(view, 'menuwordqx');
+      // What makes this mean anything: the row above is full.
+      expect(
+        view.terminal.buffer.lines[row - 1].getText().length,
+        view.terminal.viewWidth,
+        reason: 'the row above is not full: ${_text(view)}',
+      );
+      final word = view.terminal.buffer.getWordBoundary(CellOffset(3, row))!;
+      expect(
+        view.terminal.buffer.getText(word),
+        'menuwordqx',
+        reason: 'the row is read with the one above: ${_text(view)}',
+      );
+    },
   );
 
   // 4. Focus.
@@ -13649,7 +13822,34 @@ touch '${done.path}'
         () => find.text('5-hour limit').evaluate().isNotEmpty,
         'the details',
       );
-      expect(find.text('90%'), findsOneWidget);
+      // Each bar is filled to its figure, which the row says only on hover.
+      expect(find.text('90%'), findsNothing);
+      final bars = find.byWidgetPredicate(
+        (w) => w is TuiProgressBar && w.height == 4,
+      );
+      for (final (n, fraction) in const [0.85, 0.9].indexed) {
+        final track = tester.getSize(bars.at(n));
+        final fill = tester.getSize(
+          find.descendant(of: bars.at(n), matching: find.byType(ColoredBox)),
+        );
+        expect(fill.width, closeTo(track.width * fraction, 1), reason: '$n');
+        expect(fill.height, 4, reason: '$n');
+      }
+      Future<void> pointer(Offset at) => _realPointer(
+        () => _osMouse(tester, ['move ${at.dx} ${at.dy}']),
+      );
+      await pointer(tester.getCenter(bars.at(1)));
+      await _until(
+        tester,
+        () => find.text('90%').evaluate().isNotEmpty,
+        'the limit percentage on hover',
+      );
+      await pointer(const Offset(5, 5));
+      await _until(
+        tester,
+        () => find.text('90%').evaluate().isEmpty,
+        'the percentage to go with the pointer',
+      );
       expect(find.text(r'$0.42'), findsOneWidget);
       await _escape(tester);
       await _until(
