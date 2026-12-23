@@ -179,6 +179,24 @@ back (a lingering relay is replaced); the internal `startChild` is the one place
 that (re)starts the child with `--resume <session>` in meta's cwd. A daemon killed
 hard makes claude exit on EOF; the next `start --resume` recovers.
 
+## A newer helper on disk
+
+A relay outlives the helper it was started from. It records its own version in meta
+(`helper_version`), and when the file it came from holds a newer one (`version` of that
+file) it execs it over itself at a safe moment: claude asleep, or idle for 2 s
+(`JEANSH_AGENT_RELOAD_EVERY`) with no turn, ask, background task, scheduled job or
+deferred restart. The pid, the lock and the listening socket are handed over and meta is
+read back, so settings stay; an asleep agent stays asleep, an awake one is closed and
+comes back with `--resume`. Attached clients get `{"relay":"reloading"}` and the channel
+closes; attaching again with `--from` goes on from there, after `{"relay":"reloaded",
+"version":…}`. An older or unnumbered (`dev`) file is left alone. Windows has no exec in
+place: a relay there changes only by `stop` and `start`.
+
+A relay from before this cannot reload itself. `list` marks it `needs_reload`, and a
+command it does not know fails with `{"error","code":"helper_too_old"}` (a relay that
+knows reloads answers an unknown command with `unknown_command`, which the command turns
+into the same code; an older one took the command for a device attaching).
+
 ## A saved sign-in (`~/.config/jeansh/claude.env`)
 
 A macOS host reached over SSH cannot read Claude Code's sign-in from its locked

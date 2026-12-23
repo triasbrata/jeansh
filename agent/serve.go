@@ -96,6 +96,9 @@ type server struct {
 	reqs       map[string]settingReq
 	wakeAfter  bool // a peer message wants it back as soon as the child is gone
 	restartReq bool // the child is being closed to come back with new flags
+	reloadWake bool // closed to take a newer helper: awake again after it
+	spoken     bool // the session has a conversation --resume can find
+	asOld      bool // behave as a relay from before reloads (tests)
 	restartBy  string
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
@@ -189,22 +192,39 @@ func cmdServe(args []string) int {
 	if err := os.Chdir(dir); err != nil {
 		return 1
 	}
-	lk, ok, err := lockFile(filepath.Join(dir, "lock"), true)
-	if err != nil || !ok {
-		return 0 // another daemon owns this agent
+	// A relay that execed this newer helper over itself hands on its lock and
+	// socket: the agent never stops being this process's.
+	lk, ln, mode, reloaded := takeHandover()
+	if !reloaded {
+		f, ok, err := lockFile(filepath.Join(dir, "lock"), true)
+		if err != nil || !ok {
+			return 0 // another daemon owns this agent
+		}
+		lk = f
 	}
 	defer lk.Close()
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
+	var kept *meta
+	if reloaded {
+		if m, err := readMeta(dir); err == nil {
+			kept = m
+		}
+	}
 	claude, claudeSource, err := findClaudeSource()
 	if err != nil {
-		return startupFail(err.Error())
+		if kept == nil || kept.ClaudePath == "" {
+			return startupFail(err.Error())
+		}
+		claude, claudeSource = kept.ClaudePath, kept.ClaudeSource
 	}
-	os.Remove(filepath.Join(dir, "sock"))
-	os.Remove(filepath.Join(dir, "ready"))
+	if !reloaded {
+		os.Remove(filepath.Join(dir, "sock"))
+		os.Remove(filepath.Join(dir, "ready"))
+	}
 
 	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]struct{}{},
-		maxLog: defaultLogMax, claude: claude, extra: extra}
+		maxLog: defaultLogMax, claude: claude, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
 	if v, err := strconv.ParseInt(os.Getenv("JEANSH_AGENT_LOG_MAX"), 10, 64); err == nil && v > 0 {
 		s.maxLog = v
 	}
@@ -239,21 +259,55 @@ func cmdServe(args []string) int {
 	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
 		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: effectiveIdle(override).String()}
+	if kept != nil {
+		// Everything set on the agent since its start is in meta, not in the
+		// arguments it was started with.
+		kept.ClaudeVersion, kept.ClaudePath, kept.ClaudeSource = s.meta.ClaudeVersion, claude, claudeSource
+		kept.Idle = effectiveIdle(kept.IdleOverride).String()
+		kept.Pid = os.Getpid()
+		s.meta = kept
+	}
+	if !s.asOld {
+		s.meta.HelperVersion = Version
+	}
+	s.spoken = *resume || mode == "awake"
+	if reloaded {
+		s.mu.Lock()
+		s.emitRelayLocked(map[string]any{"relay": "reloaded", "version": Version})
+		s.mu.Unlock()
+	}
 	s.loadJobs()
-	if err := s.startChild(*resume); err != nil {
-		return startupFail("cannot start Claude Code: " + err.Error())
+	if mode == "asleep" {
+		done := make(chan struct{})
+		close(done)
+		s.childDone, s.stdinClosed = done, true
+		s.sched.reset()
+		s.mu.Lock()
+		s.setStateLocked("sleeping")
+		s.statusLocked(true)
+		s.mu.Unlock()
+	} else {
+		resumeChild := *resume
+		if reloaded {
+			resumeChild = mode == "awake"
+		}
+		if err := s.startChild(resumeChild); err != nil {
+			return startupFail("cannot start Claude Code: " + err.Error())
+		}
+		s.mu.Lock()
+		s.setStateLocked("running")
+		s.mu.Unlock()
 	}
-	s.mu.Lock()
-	s.setStateLocked("running")
-	s.mu.Unlock()
 
-	ln, err := net.Listen("unix", "sock") // relative: socket paths are short-limited
-	if err != nil {
-		s.killChild(true)
-		<-s.currentDone()
-		return startupFail("cannot listen: " + err.Error())
+	if !reloaded {
+		ln, err = net.Listen("unix", "sock") // relative: socket paths are short-limited
+		if err != nil {
+			s.killChild(true)
+			<-s.currentDone()
+			return startupFail("cannot listen: " + err.Error())
+		}
+		os.Chmod("sock", 0o600)
 	}
-	os.Chmod("sock", 0o600)
 	writeFileAtomic(filepath.Join(dir, "ready"), []byte("1\n"))
 
 	go func() {
@@ -301,6 +355,7 @@ func cmdServe(args []string) int {
 	var lastState string
 	emptySince := time.Now()
 	checked := time.Now() // the version was read as the relay started
+	up := newUpgrade()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 loop:
@@ -310,6 +365,7 @@ loop:
 			break loop
 		case <-tick.C:
 		}
+		newer := up.look()
 		s.mu.Lock()
 		st, n := s.state, len(s.clients)
 		if n > 0 || st != lastState {
@@ -335,6 +391,15 @@ loop:
 		s.statusLocked(false)
 		s.schedSyncLocked()
 		switch {
+		case newer && s.reloadDueLocked():
+			if st == "running" { // claude goes first, and comes back after
+				s.reloadWake = true
+				s.beginSleepLocked()
+			} else {
+				s.mu.Unlock()
+				s.reload(ln, lk, up)
+				continue
+			}
 		case st == "running" && s.restartPend != nil && s.restartable() == "":
 			p := s.restartPend
 			s.restartPend = nil
@@ -927,6 +992,9 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
+	if s.asOld && (h.Cmd == "idle" || h.Cmd == "taskrunning") {
+		h.Cmd = "" // taken for a device attaching, as such a relay did
+	}
 	if h.Cmd == "stop" {
 		if s.stopFn != nil {
 			go s.stopFn()
@@ -978,6 +1046,15 @@ func (s *server) handleConn(conn net.Conn) {
 			r = s.trySleep()
 		}
 		b, _ := json.Marshal(r)
+		conn.Write(append(b, '\n'))
+		conn.Close()
+		return
+	}
+	if h.Cmd != "" && !s.asOld {
+		// Never attached as a device: a command this helper does not know
+		// says so.
+		b, _ := json.Marshal(map[string]any{"ok": false, "code": codeUnknownCommand,
+			"error": "unknown command " + strconv.Quote(h.Cmd)})
 		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
@@ -1400,6 +1477,7 @@ func (s *server) userInput(c *client, line []byte) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "claude is not running; start --resume brings it back"})
 		return
 	}
+	s.spoken = true
 	s.emitRelayLocked(ev)
 	s.lastActive = time.Now()
 	switch s.state {
@@ -1542,6 +1620,54 @@ func (s *server) trySleep() map[string]any {
 	return map[string]any{"ok": true, "state": "sleeping"}
 }
 
+// reloadDueLocked says nothing is lost by replacing this relay now: no job
+// runs, and claude is asleep, or idle long enough with no turn, ask, task or
+// scheduled job.
+func (s *server) reloadDueLocked() bool {
+	if s.jobsRunningLocked() > 0 {
+		return false
+	}
+	switch s.state {
+	case "sleeping":
+		return !s.childAlive && !s.wakeAfter && len(s.queue) == 0
+	case "running":
+		return s.sleepable() == "" && s.restartPend == nil &&
+			time.Since(s.idleClockLocked()) >= reloadEvery()
+	}
+	return false
+}
+
+// reload execs the newer helper over this relay, whose claude is not running.
+// It returns when a message came first, or when the exec failed.
+func (s *server) reload(ln net.Listener, lk *os.File, up *upgrade) {
+	s.mu.Lock()
+	s.emitRelayLocked(map[string]any{"relay": "reloading"})
+	s.mu.Unlock()
+	s.closeClients() // flushed; each device attaches again where it was
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping.Load() || s.state != "sleeping" || !s.reloadDueLocked() {
+		return // served first; reloads at the next safe moment
+	}
+	mode := "asleep"
+	if s.reloadWake {
+		mode = "fresh"
+		if s.spoken || transcriptSize(s.meta.SessionID) > 0 {
+			mode = "awake"
+		}
+	}
+	err := handover(up.self, ln, lk, mode)
+	// Still here: this file is not one to run, and the relay goes on.
+	up.bad, up.ready = up.seen, false
+	fmt.Fprintln(os.Stderr, "jeansh-agent: cannot reload:", err)
+	if s.reloadWake {
+		s.reloadWake = false
+		s.setStateLocked("waking")
+		s.emitRelayLocked(map[string]any{"relay": "waking"})
+		go s.wake()
+	}
+}
+
 // tryWake serves `hook presend`: wake a sleeping agent now (a message for it
 // is on its way from another Claude session), and say so once it is up or
 // coming up. A running agent is simply fine; an exited one cannot be woken.
@@ -1579,6 +1705,7 @@ func (s *server) wake() {
 	for {
 		s.mu.Lock()
 		if len(s.queue) == 0 {
+			s.reloadWake = false // it reloads once it is idle again
 			s.setStateLocked("running")
 			s.mu.Unlock()
 			return

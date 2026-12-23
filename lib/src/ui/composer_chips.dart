@@ -765,6 +765,7 @@ class _Details extends StatelessWidget {
       Widget value, {
       Widget? trailing,
       VoidCallback? onTap,
+      String? tip,
     }) {
       final content = Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
@@ -777,6 +778,9 @@ class _Details extends StatelessWidget {
           ],
         ),
       );
+      if (tip != null) {
+        return TuiTooltip(message: tip, showOnTap: true, child: content);
+      }
       return onTap == null
           ? content
           : InkWell(
@@ -848,26 +852,17 @@ class _Details extends StatelessWidget {
         else if (fraction != null)
           row(
             'Context',
+            tip: '${(fraction * 100).round()}%',
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    TuiText(
-                      '${(fraction * 100).round()}%',
-                      size: 12,
-                      bold: true,
-                      tone: fraction >= InfoChip.warnFraction
-                          ? TuiTextTone.yellow
-                          : TuiTextTone.normal,
-                    ),
-                    const Spacer(),
-                    TuiText(
-                      '${_count(i.contextTokens!)} of ${_count(i.contextWindow!)}',
-                      size: 11,
-                      tone: TuiTextTone.dim,
-                    ),
-                  ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TuiText(
+                    '${_count(i.contextTokens!)} of ${_count(i.contextWindow!)}',
+                    size: 11,
+                    tone: TuiTextTone.dim,
+                  ),
                 ),
                 bar(fraction, warn: fraction >= InfoChip.warnFraction),
               ],
@@ -891,47 +886,32 @@ class _Details extends StatelessWidget {
         for (final w in i.limits)
           row(
             windowNames[w.label] ?? w.label,
+            tip: '${w.percent.round()}%',
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    TuiText(
-                      '${w.percent.round()}%',
-                      size: 12,
-                      bold: true,
-                      tone: w.percent >= 90
-                          ? TuiTextTone.red
-                          : TuiTextTone.normal,
-                    ),
-                    const SizedBox(width: 8),
-                    // As wide as is left, from the right: a reset the host
-                    // printed in words can be long.
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child:
-                            w.resetsAt != null &&
-                                resetsIn(w.resetsAt!, now) != null
-                            ? TuiText(
-                                'resets in ${resetsIn(w.resetsAt!, now)}',
-                                size: 11,
-                                tone: w.percent >= 90
-                                    ? TuiTextTone.red
-                                    : TuiTextTone.dim,
-                              )
-                            : w.resetsText != null
-                            ? TuiText(
-                                'resets ${w.resetsText}',
-                                size: 11,
-                                tone: TuiTextTone.dim,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ),
-                  ],
+                // From the right; a reset the host printed in words can be
+                // long.
+                Align(
+                  alignment: Alignment.centerRight,
+                  child:
+                      w.resetsAt != null && resetsIn(w.resetsAt!, now) != null
+                      ? TuiText(
+                          'resets in ${resetsIn(w.resetsAt!, now)}',
+                          size: 11,
+                          tone: w.percent >= 90
+                              ? TuiTextTone.red
+                              : TuiTextTone.dim,
+                        )
+                      : w.resetsText != null
+                      ? TuiText(
+                          'resets ${w.resetsText}',
+                          size: 11,
+                          tone: TuiTextTone.dim,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : const SizedBox.shrink(),
                 ),
                 bar(w.percent / 100, danger: w.percent >= 90),
               ],

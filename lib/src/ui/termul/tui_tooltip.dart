@@ -34,7 +34,11 @@ class TuiTooltip extends StatelessWidget {
     this.preferBelow,
     this.excludeFromSemantics = false,
     this.enabled = true,
+    this.showOnTap = false,
   });
+
+  /// A tap shows it too, for a [child] with nothing of its own to tap.
+  final bool showOnTap;
 
   final String message;
   final Widget child;
@@ -63,7 +67,20 @@ class TuiTooltip extends StatelessWidget {
       verticalOffset: 12,
       decoration: look.decoration,
       textStyle: look.textStyle,
-      child: child,
+      child: showOnTap
+          ? Builder(
+              builder: (context) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                // A screen reader has the message already, and the child's
+                // own words stay their own.
+                excludeFromSemantics: true,
+                onTap: () => context
+                    .findAncestorStateOfType<TooltipState>()
+                    ?.ensureTooltipVisible(),
+                child: child,
+              ),
+            )
+          : child,
     );
   }
 }

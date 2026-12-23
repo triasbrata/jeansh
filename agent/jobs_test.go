@@ -486,3 +486,21 @@ func TestJobsNeedsAPlainID(t *testing.T) {
 		}
 	}
 }
+
+// A newer helper waits for a running job: the reload comes after it ended and
+// claude was told.
+func TestReloadWaitsForAJob(t *testing.T) {
+	r := jobRig(t, "JEANSH_AGENT_RELOAD_EVERY=200ms")
+	r.bin = filepath.Join(r.home, "jeansh-agent")
+	r.install("1.0.0")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("JOB 2500 slow")
+	a.mustWait("turn over", isType("result"))
+	r.install("2.0.0")
+	time.Sleep(time.Second)
+	if v := r.meta().HelperVersion; v != "1.0.0" {
+		t.Fatalf("reloaded with a job running: %s", v)
+	}
+	waitFor(t, "the newer helper", 30*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+}
