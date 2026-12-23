@@ -1400,8 +1400,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) return;
     if (hasWebView) return window.sessions.openHtml(session.id, path);
     final context = window.navigator.currentContext;
-    if (context == null || !context.mounted) return;
-    await openHtmlOutside(context, session.fileBrowser, path);
+    if (context != null && context.mounted) {
+      // Served while its notice is up.
+      await openHtmlOutside(context, session.fileBrowser, path);
+    }
+    // A connection made only to serve it has no tab to be closed by.
+    window.sessions.closeIfTabless(session.id);
   }
 
   /// Every open file of [host] at [path] or under it, in every window.
