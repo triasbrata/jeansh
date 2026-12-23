@@ -8,17 +8,24 @@
 //
 // A measure, never a gate: it prints `perf:` lines and passes unless the
 // typing itself went missing. The editor alone, with nothing else of the app,
-// so what is timed is the editor.
+// so what is timed is the editor. The 200 KB file (#683) goes through the
+// file page too, which does its own work on every key, and once with
+// semantics off, as with no screen reader or accessibility service on:
+// testWidgets turns them on unless told not to.
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
+
+import '../test/fake_file_browser.dart';
 
 /// A document of [sections] sections in a README's mix: headings, prose
 /// with marks and links, a list with a task, a fence and a table now and
@@ -37,6 +44,15 @@ String _doc(int sections) => [
         '${i % 7 == 0 ? '\n| a | b |\n|---|---|\n| $i | x |\n' : ''}',
 ].join('\n');
 
+/// The first of [_doc] to pass 200 KB, the size #683 measured.
+int _sections200k() {
+  var sections = 1;
+  while (_doc(sections).length < 200 * 1024) {
+    sections++;
+  }
+  return sections;
+}
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -44,14 +60,76 @@ void main() {
   int at(List<int> sorted, double q) =>
       sorted.isEmpty ? -1 : sorted[((sorted.length - 1) * q).round()];
 
+  /// Types 40 letters into the middle of the Rich text on screen and prints
+  /// what a key cost; [doc] is what it opened with.
+  Future<void> measure(WidgetTester tester, String name, String doc) async {
+    final lines = '\n'.allMatches(doc).length;
+    final field = find.descendant(
+      of: find.byType(MarkdownRichEditor),
+      matching: find.byType(EditableText),
+    );
+    await tester.showKeyboard(field);
+    final c = tester.widget<EditableText>(field).controller;
+    // Mid-document, at the end of a paragraph.
+    final caret = c.text.indexOf('screens.', c.text.length ~/ 2) + 8;
+    c.selection = TextSelection.collapsed(offset: caret);
+    await tester.pumpAndSettle();
+
+    final timings = <ui.FrameTiming>[];
+    void heard(List<ui.FrameTiming> t) => timings.addAll(t);
+    SchedulerBinding.instance.addTimingsCallback(heard);
+    final keys = <int>[];
+    final handled = <int>[];
+    for (var i = 0; i < 40; i++) {
+      final v = c.value;
+      final p = v.selection.baseOffset;
+      final next = TextEditingValue(
+        text: v.text.replaceRange(p, p, 'x'),
+        selection: TextSelection.collapsed(offset: p + 1),
+      );
+      final sw = Stopwatch()..start();
+      // What a key does to the field: the text one letter longer. Setting
+      // it runs everything that hears of a change before it returns.
+      c.value = next;
+      handled.add(sw.elapsedMicroseconds);
+      await tester.pump();
+      keys.add(sw.elapsedMicroseconds);
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    SchedulerBinding.instance.removeTimingsCallback(heard);
+
+    int ms(Duration d) => d.inMicroseconds;
+    final build = [for (final t in timings) ms(t.buildDuration)]..sort();
+    final raster = [for (final t in timings) ms(t.rasterDuration)]..sort();
+    keys.sort();
+    handled.sort();
+    String f(int us) => (us / 1000).toStringAsFixed(1);
+    debugPrint(
+      'perf: rich text, $name ($lines lines, ${doc.length} chars), '
+      '${kProfileMode
+          ? 'profile'
+          : kReleaseMode
+          ? 'release'
+          : 'debug'}: '
+      'a key, change to frame drawn: p50 ${f(at(keys, .5))} ms '
+      'p90 ${f(at(keys, .9))} ms max ${f(at(keys, 1))} ms, '
+      'of which hearing the change p50 ${f(at(handled, .5))} ms; '
+      '${timings.length} frames: build p50 ${f(at(build, .5))} ms '
+      'p90 ${f(at(build, .9))} ms, raster p50 ${f(at(raster, .5))} ms '
+      'p90 ${f(at(raster, .9))} ms',
+    );
+    expect(c.text.length, doc.length + 40, reason: 'keys lost');
+  }
+
+  Widget app(Widget home) =>
+      MaterialApp(theme: TermulTheme.of(TermulPalette.paper), home: home);
+
   for (final (name, sections) in [('500 lines', 60), ('1.5k lines', 180)]) {
     testWidgets('perf: a key in Rich text, $name', (tester) async {
       var text = _doc(sections);
-      final lines = '\n'.allMatches(text).length;
       await tester.pumpWidget(
-        MaterialApp(
-          theme: TermulTheme.of(TermulPalette.paper),
-          home: Scaffold(
+        app(
+          Scaffold(
             body: StatefulBuilder(
               builder: (context, setState) => MarkdownRichEditor(
                 text: text,
@@ -66,52 +144,22 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final field = find.byType(EditableText);
-      await tester.showKeyboard(field);
-      final c = tester.widget<EditableText>(field).controller;
-      // Mid-document, at the end of a paragraph.
-      final caret = c.text.indexOf('screens.', c.text.length ~/ 2) + 8;
-      c.selection = TextSelection.collapsed(offset: caret);
-      await tester.pumpAndSettle();
-
-      final timings = <ui.FrameTiming>[];
-      void heard(List<ui.FrameTiming> t) => timings.addAll(t);
-      SchedulerBinding.instance.addTimingsCallback(heard);
-      final keys = <int>[];
-      for (var i = 0; i < 40; i++) {
-        final v = c.value;
-        final p = v.selection.baseOffset;
-        final sw = Stopwatch()..start();
-        // What a key does to the field: the text one letter longer.
-        c.value = TextEditingValue(
-          text: v.text.replaceRange(p, p, 'x'),
-          selection: TextSelection.collapsed(offset: p + 1),
-        );
-        await tester.pump();
-        keys.add(sw.elapsedMicroseconds);
-      }
-      await tester.pumpAndSettle(const Duration(milliseconds: 100));
-      SchedulerBinding.instance.removeTimingsCallback(heard);
-
-      int ms(Duration d) => d.inMicroseconds;
-      final build = [for (final t in timings) ms(t.buildDuration)]..sort();
-      final raster = [for (final t in timings) ms(t.rasterDuration)]..sort();
-      keys.sort();
-      String f(int us) => (us / 1000).toStringAsFixed(1);
-      debugPrint(
-        'perf: rich text, $name ($lines lines, ${text.length} chars), '
-        '${kProfileMode
-            ? 'profile'
-            : kReleaseMode
-            ? 'release'
-            : 'debug'}: '
-        'a key, change to frame drawn: p50 ${f(at(keys, .5))} ms '
-        'p90 ${f(at(keys, .9))} ms max ${f(at(keys, 1))} ms; '
-        '${timings.length} frames: build p50 ${f(at(build, .5))} ms '
-        'p90 ${f(at(build, .9))} ms, raster p50 ${f(at(raster, .5))} ms '
-        'p90 ${f(at(raster, .9))} ms',
-      );
-      expect(text.length, _doc(sections).length + 40, reason: 'keys lost');
+      await measure(tester, name, _doc(sections));
     });
+  }
+
+  for (final semantics in [false, true]) {
+    final name =
+        '200 KB in the file page, semantics ${semantics ? 'on' : 'off'}';
+    testWidgets('perf: a key in Rich text, $name', (tester) async {
+      final doc = _doc(_sections200k());
+      final browser = FakeFileBrowser()..contents['/home/me/big.md'] = doc;
+      await tester.pumpWidget(
+        app(FileEditorPage(browser: browser, path: '/home/me/big.md')),
+      );
+      await tester.pumpAndSettle();
+      expect(SemanticsBinding.instance.semanticsEnabled, semantics);
+      await measure(tester, name, doc);
+    }, semanticsEnabled: semantics);
   }
 }
