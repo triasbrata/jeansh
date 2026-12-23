@@ -241,7 +241,9 @@ Future<void> _pumpSettings(WidgetTester tester) async {
   final fonts = systemFonts;
   systemFonts = () async => null;
   addTearDown(() => systemFonts = fonts);
-  await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'local')));
+  await tester.pumpWidget(
+    const MaterialApp(home: SettingsPage(initialSection: 'local')),
+  );
 }
 
 void main() {
@@ -558,6 +560,59 @@ void main() {
     session.sendRaw("sh -c 'printf \"\\033]0;my job\\007\"; exec sleep 3'\r");
     await until('my job');
     await until('Local shell');
+  }, skip: hasTmux ? false : 'tmux is not installed here');
+
+  test('a Local shell is a pty and no SSH login: it connects with no socket '
+      'at all, so with no sshd running — with a real tmux', () async {
+    final env = {
+      'HOME': dir.path,
+      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      'SHELL': '/bin/sh',
+      'TMUX_TMPDIR': dir.path,
+    };
+    // What the Local card connects through, tmux or not.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final on in [false, true]) {
+      final shell = localShellFor(localHostId, tmux: (on: on, path: ''))!;
+      expect(
+        shell.transport((_) async => false, (_) {}),
+        isA<LocalTransport>(),
+      );
+    }
+    debugDefaultTargetPlatformOverride = null;
+    final sockets = <String>[];
+    await IOOverrides.runZoned(
+      () async {
+        // The plain shell needs the app's pty library, which no test process
+        // loads: e2e opens it. Here the tmux one, whole.
+        final session = LiveSession(
+          host: localHost().copyWith(useTmux: true, recordPanes: false),
+          transport: (_, _) => LocalTransport(windows: false, environment: env),
+        );
+        addTearDown(session.dispose);
+        await session.connect(secrets: InMemorySecretStore());
+        expect(session.error, isNull);
+        expect(session.tmux, isNotNull);
+        addTearDown(
+          () => Process.run(
+            'tmux',
+            ['kill-session', '-t', '=${session.tmuxName}'],
+            environment: env,
+            includeParentEnvironment: false,
+          ),
+        );
+      },
+      socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+        sockets.add('$host:$port');
+        throw const SocketException('no sockets for a Local shell');
+      },
+      socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+        sockets.add('$host:$port');
+        throw const SocketException('no sockets for a Local shell');
+      },
+    );
+    expect(sockets, isEmpty);
   }, skip: hasTmux ? false : 'tmux is not installed here');
 
   testWidgets('a Local shell asks for tmux, and where it gets none says so '
