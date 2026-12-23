@@ -6486,6 +6486,18 @@ touch '${done.path}'
       await drag(from, to);
       await clipboardIs('these limiters', 'part of the sent prompt');
 
+      for (var n = 0; n < 25; n++) {
+        (from, _) = ends('a.rs', (f) => f.last);
+        (_, to) = ends('minus', (f) => f.last);
+        await put('untouched');
+        await drag(from, to);
+        final got = await clipboard();
+        final after = (ends('a.rs', (f) => f.last).$1, ends('minus', (f) => f.last).$2);
+        debugPrint('DIAG $n ${got == 'a.rs\tplus\nb.rs\tminus' ? "ok" : "BAD ${got.replaceAll('\n', '/')}"} from $from to $to after $after');
+        // Clear the selection before the next one.
+        (from, to) = prompt();
+        await drag(from, to);
+      }
       (from, _) = ends('a.rs', (f) => f.last);
       (_, to) = ends('minus', (f) => f.last);
       await drag(from, to);
