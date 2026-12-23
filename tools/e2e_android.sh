@@ -5058,6 +5058,17 @@ v2_phone_db() {
   return "$status"
 }
 
+# The v2 phone's connection editor (.maestro/v2_phone_db_editor.yaml). Nothing
+# is connected to, so no file is made on the host.
+v2_phone_db_editor() {
+  local status=0
+  echo "::group::v2_phone_db_editor: the page, Import URI, an edit and Delete"
+  app_no_databases
+  flow v2_phone_db_editor || status=1
+  echo "::endgroup::"
+  return "$status"
+}
+
 # The v2 phone's Files sheets (#676, boards S9b): the tree's ⋮, a folder's
 # long press and the path. The same jeansh-agent as v2_phone_shell, and a
 # folder, a hidden one and a file of its own, removed again.
@@ -5349,6 +5360,7 @@ u_editor_save() { report editor_save editor_save; }
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
 u_v2_phone_db() { report_bare v2_phone_db v2_phone_db; }
+u_v2_phone_db_editor() { report_bare v2_phone_db_editor v2_phone_db_editor; }
 u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
