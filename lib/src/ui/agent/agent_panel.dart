@@ -3,11 +3,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart'
+    show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
+import '../../agent/agent_background.dart' show SubAgentState;
 import '../../agent/agent_layout.dart';
+import '../../agent/agent_working.dart';
 import '../../files/file_browser.dart';
 import '../tui.dart';
 
@@ -59,6 +63,11 @@ class AgentRightPanel extends StatefulWidget {
     required this.root,
     required this.changed,
     required this.recent,
+    this.files = const [],
+    this.subAgents = const [],
+    this.peers = const [],
+    this.onOpenAgent,
+    this.onClose,
     required this.onOpenFull,
     required this.onPeeked,
     this.git,
@@ -75,6 +84,17 @@ class AgentRightPanel extends StatefulWidget {
   final String root;
   final List<ChangedFile> changed;
   final List<String> recent;
+
+  /// What the FILES and AGENTS sections list.
+  final List<SessionFile> files;
+  final List<PanelSubAgent> subAgents;
+  final List<PanelPeer> peers;
+
+  /// A tap on a session that is one of the sidebar's agents.
+  final void Function(AgentRef agent)? onOpenAgent;
+
+  /// The panel was closed with its ×.
+  final VoidCallback? onClose;
   final AgentGit? git;
   final PeekRequest? request;
 
@@ -105,6 +125,29 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   String? _current;
   int _handled = 0;
 
+  /// The file row last clicked, until a second click can no longer follow: a
+  /// double-click opens the file as a tab. Watched here rather than by the row,
+  /// which the first click replaces with the peek.
+  ({String path, Offset at})? _clicked;
+  Timer? _clickTimer;
+  Offset _pressed = Offset.zero;
+
+  void _press(PointerDownEvent e) {
+    _pressed = e.position;
+    final c = _clicked;
+    if (c == null || (e.position - c.at).distance > kDoubleTapSlop) return;
+    _clickTimer?.cancel();
+    _clicked = null;
+    widget.onOpenFull(c.path, null);
+  }
+
+  void _clickFile(String path) {
+    _clickTimer?.cancel();
+    _clicked = (path: path, at: _pressed);
+    _clickTimer = Timer(kDoubleTapTimeout, () => _clicked = null);
+    _openFile(path);
+  }
+
   _Peek? get _peek {
     for (final p in _peeks) {
       if (p.id == _current) return p;
@@ -132,6 +175,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   @override
   void dispose() {
+    _clickTimer?.cancel();
     agentLayout.removeListener(_changed);
     widget.git?.removeListener(_changed);
     super.dispose();
@@ -283,13 +327,14 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         ],
       ),
     );
-    if (widget.fullPage) return body;
+    final pressed = Listener(onPointerDown: _press, child: body);
+    if (widget.fullPage) return pressed;
     return SizedBox(
       key: const ValueKey('agent-panel'),
       width: width,
       child: Stack(
         children: [
-          Positioned.fill(child: body),
+          Positioned.fill(child: pressed),
           if (state == AgentPanelState.normal)
             Positioned(
               left: 0,
@@ -377,10 +422,22 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
           icon(
             'rail-file',
             Icons.description_outlined,
-            'File',
-            widget.changed.length,
+            'Files',
+            widget.files.length,
             () {
               unawaited(agentLayout.setFileCollapsed(false));
+              _unfold();
+            },
+          ),
+          icon(
+            'rail-agents',
+            Icons.smart_toy_outlined,
+            'Agents',
+            widget.subAgents
+                .where((a) => a.state == SubAgentState.running)
+                .length,
+            () {
+              unawaited(agentLayout.setAgentsCollapsed(false));
               _unfold();
             },
           ),
@@ -419,7 +476,15 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                   )
                 : const Padding(
                     padding: EdgeInsets.only(left: 12),
-                    child: TuiText('FILES', tone: TuiTextTone.muted, size: 11),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: TuiText(
+                        'Working with',
+                        size: 12,
+                        bold: true,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ),
           ),
           if (peeking)
@@ -448,6 +513,16 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.chevron_right, size: 18),
               onPressed: () => agentLayout.setPanel(AgentPanelState.minimized),
+            ),
+            IconButton(
+              key: const ValueKey('panel-close'),
+              tooltip: 'Close the panel',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close, size: 16),
+              onPressed: () {
+                unawaited(agentLayout.setPanel(AgentPanelState.closed));
+                widget.onClose?.call();
+              },
             ),
           ],
         ],
@@ -491,44 +566,42 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     );
   }
 
-  // ---- the two sections -----------------------------------------------------
+  // ---- the sections ---------------------------------------------------------
 
+  /// FILES and AGENTS over GIT CHANGES, with a divider between that drags.
   Widget _sections(TermulPalette p) {
     final git = widget.git;
-    final showGit = git?.isRepo == true;
-    final file = _fileSection(p);
-    if (!showGit) return file;
+    if (git?.isRepo != true) return _working(p);
     return LayoutBuilder(
       builder: (context, box) {
         const head = 32.0;
         const handle = 9.0;
         final h = box.maxHeight;
-        final fc = agentLayout.fileCollapsed;
+        final closed =
+            agentLayout.fileCollapsed && agentLayout.agentsCollapsed;
         final gc = agentLayout.gitCollapsed;
-        final double fileH;
-        if (fc && gc) {
-          fileH = head;
-        } else if (fc) {
-          fileH = head;
+        final double topH;
+        if (closed) {
+          topH = head * 2;
         } else if (gc) {
-          fileH = h - head - handle;
+          topH = h - head - handle;
         } else {
-          fileH = (h * agentLayout.panelSplit).clamp(
-            head * 2,
+          topH = (h * agentLayout.panelSplit).clamp(
+            math.min(head * 3, h - head * 2 - handle),
             h - head * 2 - handle,
           );
         }
         return Column(
           children: [
-            SizedBox(height: fileH, child: file),
-            if (!fc && !gc)
+            SizedBox(height: topH, child: _working(p)),
+            if (!closed && !gc)
               MouseRegion(
                 cursor: SystemMouseCursors.resizeRow,
                 child: GestureDetector(
                   key: const ValueKey('agent-panel-split'),
                   behavior: HitTestBehavior.opaque,
                   onVerticalDragUpdate: (d) =>
-                      agentLayout.dragPanelSplit((fileH + d.delta.dy) / h),
+                      agentLayout.dragPanelSplit((topH + d.delta.dy) / h),
                   onVerticalDragEnd: (_) => agentLayout.savePanelSplit(),
                   child: SizedBox(
                     height: handle,
@@ -544,6 +617,158 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       },
     );
   }
+
+  /// FILES, then AGENTS. Each scrolls by itself, so a long list of files never
+  /// pushes the agents out of sight: they take what they need up to half.
+  Widget _working(TermulPalette p) => LayoutBuilder(
+    builder: (context, box) {
+      final files = agentLayout.fileCollapsed;
+      final agents = agentLayout.agentsCollapsed;
+      const head = 32.0;
+      final room = math.max(0.0, box.maxHeight - head * 2);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _sectionHead(
+            p,
+            'FILES',
+            files,
+            (v) => agentLayout.setFileCollapsed(v),
+            key: const ValueKey('section-file'),
+          ),
+          if (!files)
+            Flexible(
+              child: ListView(
+                key: const ValueKey('panel-files'),
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 8),
+                children: _fileRows(p),
+              ),
+            ),
+          _sectionHead(
+            p,
+            'AGENTS',
+            agents,
+            (v) => agentLayout.setAgentsCollapsed(v),
+            key: const ValueKey('section-agents'),
+          ),
+          if (!agents)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: files ? room : room / 2,
+              ),
+              child: ListView(
+                key: const ValueKey('panel-agents'),
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 8),
+                children: _agentRows(p),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  List<Widget> _fileRows(TermulPalette p) => [
+    if (widget.files.isEmpty) _empty('Nothing yet.'),
+    for (final f in widget.files)
+      _row(
+        key: ValueKey('file-row-${f.path}'),
+        name: f.name,
+        dir: _dir(f.path),
+        onTap: () => _clickFile(f.path),
+        trailing: TuiText(
+          f.edited ? 'edited' : 'read',
+          size: 10,
+          tone: f.edited ? TuiTextTone.green : TuiTextTone.muted,
+        ),
+      ),
+    if (widget.recent.isNotEmpty) _label('Recently opened'),
+    for (final r in widget.recent)
+      _row(
+        key: ValueKey('recent-$r'),
+        name: r.split('/').last,
+        dir: _dir(r),
+        onTap: () => _clickFile(r),
+      ),
+  ];
+
+  List<Widget> _agentRows(TermulPalette p) => [
+    if (widget.subAgents.isEmpty && widget.peers.isEmpty)
+      _empty('Nothing yet.'),
+    for (final a in widget.subAgents)
+      _agentRow(
+        key: ValueKey('sub-${a.id}'),
+        name: a.name,
+        kind: 'sub-agent',
+        status: a.state.name,
+        tone: switch (a.state) {
+          SubAgentState.running => TuiTextTone.green,
+          SubAgentState.failed => TuiTextTone.red,
+          SubAgentState.done || SubAgentState.stopped => TuiTextTone.muted,
+        },
+        line: a.line,
+      ),
+    for (final s in widget.peers)
+      _agentRow(
+        key: ValueKey('peer-${s.peer.name}'),
+        name: s.peer.name,
+        kind: 'session',
+        status: s.status,
+        tone: s.needsYou ? TuiTextTone.yellow : TuiTextTone.muted,
+        line: s.peer.lastPreview,
+        link: s.agent != null,
+        onTap: s.agent == null || widget.onOpenAgent == null
+            ? null
+            : () => widget.onOpenAgent!(s.agent!),
+      ),
+  ];
+
+  Widget _agentRow({
+    required Key key,
+    required String name,
+    required String kind,
+    required String status,
+    required TuiTextTone tone,
+    required String line,
+    bool link = false,
+    VoidCallback? onTap,
+  }) => InkWell(
+    key: key,
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: TuiText(name, size: 12, overflow: TextOverflow.ellipsis),
+              ),
+              if (link)
+                const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: TuiText('↗', size: 11, tone: TuiTextTone.muted),
+                ),
+              const SizedBox(width: 8),
+              TuiText(kind, size: 10, tone: TuiTextTone.dim),
+              const Spacer(),
+              TuiText(status, size: 10, tone: tone),
+            ],
+          ),
+          if (line.isNotEmpty)
+            TuiText(
+              line,
+              size: 10,
+              tone: TuiTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+        ],
+      ),
+    ),
+  );
 
   Widget _sectionHead(
     TermulPalette p,
@@ -577,52 +802,12 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     ),
   );
 
-  Widget _fileSection(TermulPalette p) {
-    final collapsed = agentLayout.fileCollapsed;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _sectionHead(
-          p,
-          'FILE',
-          collapsed,
-          (v) => agentLayout.setFileCollapsed(v),
-          key: const ValueKey('section-file'),
-        ),
-        if (!collapsed)
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 8),
-              children: [
-                _label('Changed by the agent'),
-                if (widget.changed.isEmpty) _empty('Nothing yet.'),
-                for (final c in widget.changed)
-                  _row(
-                    key: ValueKey('changed-${c.path}'),
-                    name: c.name,
-                    dir: _dir(c.path),
-                    onTap: () => _openFile(c.path),
-                    trailing: _counts(c.added, c.removed),
-                  ),
-                _label('Recently opened'),
-                if (widget.recent.isEmpty) _empty('Nothing opened yet.'),
-                for (final r in widget.recent)
-                  _row(
-                    key: ValueKey('recent-$r'),
-                    name: r.split('/').last,
-                    dir: _dir(r),
-                    onTap: () => _openFile(r),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
   Widget _gitSection(TermulPalette p, AgentGit git) {
     final collapsed = agentLayout.gitCollapsed;
     final s = git.status!;
+    final edited = {for (final c in widget.changed) c.path};
+    bool mine(String path) =>
+        edited.contains(resolveAgentPath(path, widget.root));
     final sync = [
       if (s.ahead > 0) '↑${s.ahead}',
       if (s.behind > 0) '↓${s.behind}',
@@ -632,7 +817,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       children: [
         _sectionHead(
           p,
-          'GIT',
+          'GIT CHANGES',
           collapsed,
           (v) => agentLayout.setGitCollapsed(v),
           key: const ValueKey('section-git'),
@@ -685,6 +870,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                             name: f.name,
                             dir: _dir(f.path),
                             lead: f.mark,
+                            mine: mine(f.path),
                             onTap: () => _openDiff(f),
                             trailing: f.untracked
                                 ? const TuiText(
@@ -812,6 +998,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     String? lead,
     Widget? icon,
     double indent = 0,
+    bool mine = false,
   }) => InkWell(
     key: key,
     onTap: onTap,
@@ -845,6 +1032,14 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               ],
             ),
           ),
+          if (mine)
+            const Padding(
+              padding: EdgeInsets.only(right: 6),
+              child: Tooltip(
+                message: 'Edited by this agent',
+                child: Icon(Icons.smart_toy_outlined, size: 12),
+              ),
+            ),
           ?trailing,
         ],
       ),
