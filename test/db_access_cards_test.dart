@@ -462,4 +462,61 @@ void main() {
     );
     expect(find.textContaining('match.'), findsNothing);
   });
+
+  testWidgets('a grant seen only on the host is asked about here, for that '
+      'connection alone', (tester) async {
+    final answers = <(Set<String>, bool)>[];
+    var later = 0;
+    Future<void> show(bool workspace) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DbPickerCard(
+            key: ValueKey(workspace),
+            agent: 'backend',
+            workspace: 'edot',
+            host: 'dev-box',
+            choices: const [
+              DbCardChoice(
+                fp: 's',
+                name: 'sessions',
+                engine: 'redis',
+                via: 'dev-box',
+                env: DbEnvironment.development,
+              ),
+              DbCardChoice(
+                fp: 'o',
+                name: 'orders',
+                engine: 'postgres',
+                via: 'dev-box',
+                env: DbEnvironment.staging,
+              ),
+            ],
+            wanted: const {'s'},
+            confirming: workspace,
+            onAllow: (fps, whole) => answers.add((fps, whole)),
+            onNotNow: () => later++,
+          ),
+        ),
+      ),
+    );
+    await show(false);
+    expect(find.text('Allow it here too?'), findsOneWidget);
+    expect(find.textContaining('allow on this device too?'), findsOneWidget);
+    expect(find.textContaining('sessions'), findsOneWidget);
+    expect(find.textContaining('orders'), findsNothing);
+    expect(find.text('Granted to: backend'), findsOneWidget);
+    expect(find.textContaining('remembered on this device'), findsOneWidget);
+    // The grant's scope is not this device's to change.
+    expect(find.text('This agent'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Allow'));
+    await tester.tap(find.bySemanticsLabel('Not now'));
+    await show(true);
+    expect(find.text('Granted to: edot (workspace)'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Allow'));
+    expect(later, 1);
+    expect(
+      [for (final a in answers) (a.$1.single, a.$2)],
+      [('s', false), ('s', true)],
+    );
+  });
 }

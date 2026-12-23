@@ -296,7 +296,14 @@ class DbPickerCard extends StatefulWidget {
     this.wanted = const {},
     this.already = const [],
     this.phone = false,
+    this.confirming,
   });
+
+  /// Set where [wanted] is a grant this device has only seen in the host's
+  /// file, made on another device or written on the host: its user is asked
+  /// once, for that connection alone. True for the workspace's grant, false
+  /// for this agent's.
+  final bool? confirming;
 
   final String agent;
   final String workspace;
@@ -328,8 +335,10 @@ class _DbPickerCardState extends State<DbPickerCard> {
 
   List<DbCardChoice> get _choices => [
     for (final c in widget.choices)
-      if (!c.never) c,
+      if (!c.never && (widget.confirming == null || _wantedHas(c))) c,
   ];
+
+  bool _wantedHas(DbCardChoice c) => widget.wanted.contains(c.fp);
 
   @override
   void dispose() {
@@ -356,7 +365,11 @@ class _DbPickerCardState extends State<DbPickerCard> {
         : choices;
     final rows = phone ? 4 : 5;
     final more = shown.length - rows;
-    final subtitle = one
+    final confirming = widget.confirming;
+    final subtitle = confirming != null
+        ? 'Allowed on another device or on the server — allow on this '
+              'device too?'
+        : one
         ? '${widget.agent} can already use ${widget.already.join(', ')}.'
         : searching
         ? '${_ticked.length} selected of ${choices.length} connections.'
@@ -391,7 +404,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
       logName: 'Database allow',
       onPressed: _ticked.isEmpty
           ? null
-          : () => widget.onAllow({..._ticked}, _wholeWorkspace),
+          : () => widget.onAllow({..._ticked}, confirming ?? _wholeWorkspace),
     );
     return Container(
       key: const ValueKey('db-picker'),
@@ -412,7 +425,9 @@ class _DbPickerCardState extends State<DbPickerCard> {
                 child: Semantics(
                   header: true,
                   child: Text(
-                    one
+                    confirming != null
+                        ? 'Allow it here too?'
+                        : one
                         ? 'Also allow ${choices.single.label}?'
                         : 'Let ${widget.agent} use a database?',
                     style: TextStyle(
@@ -470,16 +485,30 @@ class _DbPickerCardState extends State<DbPickerCard> {
               if (_ticked.contains(c.fp) && c.env.isProduction) c.name,
           ], phone: phone),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 16,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (!phone) Text('Allow for', style: muted),
-              ...radios,
-            ],
-          ),
-          const SizedBox(height: 8),
-          DbStorageNote(host: widget.host),
+          if (confirming == null) ...[
+            Wrap(
+              spacing: 16,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (!phone) Text('Allow for', style: muted),
+                ...radios,
+              ],
+            ),
+            const SizedBox(height: 8),
+            DbStorageNote(host: widget.host),
+          ] else ...[
+            Text(
+              'Granted to: '
+              '${confirming ? '${widget.workspace} (workspace)' : widget.agent}',
+              style: muted,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Results are sent to Anthropic with this conversation.\n'
+              'Your answer is remembered on this device.',
+              style: muted,
+            ),
+          ],
           const SizedBox(height: 10),
           if (phone)
             Row(
