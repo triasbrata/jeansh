@@ -33,6 +33,7 @@ import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -314,10 +315,14 @@ class _Rig {
   bool reachable = true;
   int connects = 0;
 
+  /// Whether this computer is a host here, as on a desktop.
+  bool machine = false;
+
   /// Keeps a connection from being made until it is completed.
   Completer<void>? holdConnect;
 
   late final home = HomeStore(
+    machine: (id) => machine ? localAgentHost() : null,
     connect: (context, profile) async {
       connects++;
       await holdConnect?.future;
@@ -457,6 +462,7 @@ Future<_Rig> _open(
   bool holdConnect = false,
   bool reachable = true,
   HostProfile Function(_Host host)? saved,
+  bool machine = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -479,6 +485,7 @@ Future<_Rig> _open(
   if (hosts) await rig.repository.upsert(saved?.call(host) ?? mine);
   if (holdConnect) rig.holdConnect = Completer<void>();
   rig.reachable = reachable;
+  rig.machine = machine;
   await rig.show(tester);
   await _settle(tester, 5);
   if (connect) {
@@ -2330,6 +2337,208 @@ void main() {
       await _tap(tester, find.byTooltip('Tree actions'));
       await _tap(tester, _inSheet('Refresh'));
       expect(selected(tester, 'web'), isTrue);
+      await _end(tester, rig);
+    }, variant: mac);
+  });
+
+  group('This machine', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final noWorkspace = find.text('No workspace yet');
+
+    final closes = find.byWidgetPredicate(
+      (w) => w is SidebarAction && w.tooltip.startsWith('Close '),
+    );
+
+    // Its folder is asked of the stand-in shell, not of this computer's kernel.
+    setUp(() => localForegroundAvailable = false);
+    tearDown(
+      () => localForegroundAvailable = Platform.isMacOS || Platform.isLinux,
+    );
+
+    Future<LiveSession> shell(
+      WidgetTester tester,
+      _Rig rig,
+      String folder,
+    ) async {
+      final term = _Browsing(rig.host);
+      rig.host.cwd[term] = folder;
+      final session = rig.sessions.open(localHost(), transport: (_, _) => term);
+      await tester.runAsync(() => session.connect(secrets: rig.secrets));
+      rig.home.opened(localHostId);
+      await _settle(tester);
+      return session;
+    }
+
+    testWidgets('is a host of its own with no host saved: its shells under '
+        'TERMINALS, Files and Git on their folder, and nothing connected', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) => host.repository('api'),
+        connect: false,
+        hosts: false,
+        machine: true,
+      );
+      await _tap(tester, _named('Home').first);
+      expect(_button('Add host'), findsOneWidget);
+      await shell(tester, rig, rig.host.path('api'));
+
+      expect(find.text('This machine'), findsOneWidget);
+      expect(_button('Add host'), findsNothing);
+      expect(find.text('TERMINALS'), findsOneWidget);
+      expect(find.text(rig.host.path('api')), findsOneWidget);
+      expect(noWorkspace, findsOneWidget);
+      expect(find.text('Create a workspace on this machine.'), findsOneWidget);
+
+      await _tap(tester, _named('Files').first);
+      expect(_row('limiter.go'), findsOneWidget);
+      expect(noWorkspace, findsNothing);
+      await _tap(tester, _named('Git').first);
+      expect(_in('Git · api'), findsOneWidget);
+      // A database is reached through a saved host, and there is none.
+      await _tap(tester, _named('Database').first);
+      expect(_button('Add host'), findsOneWidget);
+      expect(rig.connects, 0);
+
+      // Closed from its row, there is nothing left to follow.
+      await _tap(tester, _named('Home').first);
+      await _tap(tester, closes.first);
+      expect(find.text('TERMINALS'), findsNothing);
+      await _tap(tester, _named('Files').first);
+      expect(noWorkspace, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('has its folder said from home, and a shell that is down '
+        'listed with none', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        connect: false,
+        machine: true,
+      );
+      await _tap(tester, _named('Home').first);
+      final home = Platform.environment['HOME']!;
+      await shell(tester, rig, '$home/code');
+      expect(find.text('~/code'), findsOneWidget);
+      final other = _Browsing(rig.host);
+      rig.host.cwd[other] = rig.host.path('api');
+      final down = rig.sessions.open(localHost(), transport: (_, _) => other);
+      await _settle(tester);
+      expect(down.isConnected, isFalse);
+      expect(closes, findsNWidgets(2));
+      expect(find.text('~/code'), findsOneWidget);
+      // Up, it says its folder at once, not at the next look.
+      await tester.runAsync(() => down.connect(secrets: rig.secrets));
+      await _settle(tester);
+      expect(find.text('~/code'), findsOneWidget);
+      expect(find.text(rig.host.path('api')), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is picked from the switcher unconnected, left for a host '
+        'opened, and connected for its workspaces alone', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (_) {},
+        connect: false,
+        machine: true,
+      );
+      await _tap(tester, _named('Home').first);
+      expect(rig.home.host?.id, 'mine');
+      final before = rig.connects;
+      await tester.runAsync(
+        () => rig.home.pickHost(
+          tester.element(find.byType(V2Shell)),
+          localHostId,
+        ),
+      );
+      await _settle(tester);
+      expect(rig.home.onMachine, isTrue);
+      expect(rig.connects, before);
+      expect(rig.home.otherHosts.map((h) => h.id), ['mine']);
+
+      // A shell opened on a saved host takes the sidebar back; after that,
+      // another's does not move it.
+      rig.home.opened('mine');
+      expect(rig.home.host?.id, 'mine');
+      expect(rig.home.otherHosts.map((h) => h.id), [localHostId]);
+      await tester.runAsync(
+        () => rig.repository.upsert(mine.copyWith(id: 'two', label: 'Two')),
+      );
+      rig.home.show(profileStore.activeId, [
+        mine,
+        mine.copyWith(id: 'two', label: 'Two'),
+      ]);
+      // Only the switcher moves between saved hosts.
+      rig.home.opened('two');
+      expect(rig.home.host?.id, 'mine');
+      rig.home.show(profileStore.activeId, [mine]);
+      rig.home.opened(localHostId);
+
+      await _settle(tester);
+      // The setup card asks first: nothing is connected until it is told to.
+      await _tap(tester, _button('Create a workspace'));
+      expect(rig.connects, before);
+      await _tap(tester, _button('Set up'));
+      expect(rig.connects, before + 1);
+      await _tap(tester, _button('Cancel'));
+      expect(rig.home.known, isTrue);
+      expect(rig.home.connectsUnasked, isTrue);
+      // Named alone, asked and found without one.
+      expect(find.text('This machine'), findsOneWidget);
+
+      // Saved nowhere, and kept all the same.
+      rig.home.prune(const {});
+      await _settle(tester);
+      expect(rig.home.linkTo(localHostId), isNotNull);
+      expect(rig.home.onMachine, isTrue);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('has its agents in the palette with no host saved', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.workspace();
+          final project =
+              (host.agent.files['shop']!['projects']! as List).single as Map;
+          project['tabs'] = [
+            {'id': 't1', 'name': 'backend'},
+          ];
+        },
+        connect: false,
+        hosts: false,
+        machine: true,
+      );
+      rig.home.opened(localHostId);
+      await tester.runAsync(
+        () => rig.home.ensureConnected(tester.element(find.byType(V2Shell))),
+      );
+      await _settle(tester);
+      expect(rig.shell.openPalette(), isTrue);
+      await _settle(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(paletteKey),
+          matching: find.text('backend'),
+        ),
+        findsOneWidget,
+      );
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is no host where there are no shells of its own', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: (_) {}, connect: false);
+      rig.home.opened(localHostId);
+      await _settle(tester);
+      expect(rig.home.host?.id, 'mine');
+      expect(rig.home.onMachine, isFalse);
       await _end(tester, rig);
     }, variant: mac);
   });

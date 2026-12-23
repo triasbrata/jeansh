@@ -536,6 +536,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       _secrets,
       transportFor: _agentTransport,
     ),
+    // Named for the sidebar, not for a tab.
+    machine: (id) {
+      if (!isDesktop) return null;
+      final distro = wslDistroOf(id);
+      return distro == null ? localAgentHost() : wslHost(distro);
+    },
   );
 
   /// What the sidebar asked each host's Agent mode window to show last.
@@ -920,9 +926,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// What an Agent window connects through: this machine's own transport for
   /// [localAgentHost], else SSH's (or a test's stand-in).
-  TransportMaker? _agentTransport(HostProfile host) =>
-      host.id == localHostId
-      ? _localShell(localHostId)?.transport
+  TransportMaker? _agentTransport(HostProfile host) => isLocalHostId(host.id)
+      ? _localShell(host.id)?.transport
       : widget.transport;
 
   /// The machines and distros whose tmux could not be used since the setting
@@ -1061,6 +1066,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     window ??= _window;
     final sessions = window.sessions;
     final navigator = window.navigator;
+    _home.opened(hostId);
     // This machine's own shells are saved nowhere, so the repository has no
     // host to find for them — and none has gone missing either. Otherwise
     // they go as a saved host's do: back to one already open unless another
@@ -1263,6 +1269,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final shell = _localShell(hostId);
     final context = window.navigator.currentContext;
     if (shell == null || context == null || !context.mounted) return;
+    _home.opened(hostId);
     await openInSheet(
       context,
       window.sessions,
@@ -1324,6 +1331,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       if (restored != null) {
         if (!await _connectRestored(window, restored)) return null;
         session = restored;
+      } else if (_localShell(host.id) case final shell?) {
+        session = await _openLocal(window, shell);
       } else {
         final context = window.navigator.currentContext;
         if (context == null || !context.mounted) return null;
@@ -1359,6 +1368,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   Future<LiveSession?> _newTerminal(AppWindow window, HostProfile host) async {
+    if (_localShell(host.id) case final shell?) {
+      return _openLocal(window, shell);
+    }
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return null;
     return openInSheet(
@@ -1466,8 +1478,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) return;
     if (hasWebView) return window.sessions.openHtml(session.id, path);
     final context = window.navigator.currentContext;
-    if (context == null || !context.mounted) return;
-    await openHtmlOutside(context, session.fileBrowser, path);
+    if (context != null && context.mounted) {
+      // Served while its notice is up.
+      await openHtmlOutside(context, session.fileBrowser, path);
+    }
+    // A connection made only to serve it has no tab to be closed by.
+    window.sessions.closeIfTabless(session.id);
   }
 
   /// Every open file of [host] at [path] or under it, in every window.
@@ -1565,7 +1581,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// and no sign-in to finish, so the tab opens straight away and whatever the
   /// shell has to say about itself it says in the terminal. A tap when one is
   /// already open adds another, as a tap on a host's card does.
-  Future<void> _openLocal(AppWindow window, LocalShell shell) async {
+  Future<LiveSession> _openLocal(AppWindow window, LocalShell shell) async {
     final session = window.sessions.create(
       shell.host,
       transport: shell.transport,
@@ -1576,6 +1592,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session.host.useTmux && session.isConnected && session.tmux == null) {
       _noTmux.add(session.host.id);
     }
+    return session;
   }
 
   /// Files and texts shared into the app before there was anywhere to put

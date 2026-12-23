@@ -14,7 +14,7 @@ import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
-import '../../session/local_transport.dart' show localHostId;
+import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
 import '../agent/agent_shell.dart' show agentDeviceName;
@@ -123,8 +123,9 @@ _connector(
     transport: transport ?? transportFor?.call(host),
     agentWindow: true,
   );
-  if (host.id == localHostId) {
-    // This machine: no address to reach, no host key, no sign-in.
+  if (isLocalHostId(host.id)) {
+    // This machine and its distros: no address to reach, no host key, no
+    // sign-in.
     await session.connect(secrets: secrets);
     if (!session.isConnected) {
       final why = session.error ?? 'A shell on this machine could not start.';
@@ -273,7 +274,13 @@ class HomeStore extends ChangeNotifier {
     required this.connect,
     this.connectUi,
     this.pollEvery = const Duration(seconds: 5),
+    this.machine,
   });
+
+  /// This computer's own shells as a host, by id (`local`, `wsl:<distro>`);
+  /// null where it has none, as on a phone. Saved nowhere, so no profile
+  /// lists it.
+  final HostProfile? Function(String id)? machine;
 
   static const key = 'sshbox.v2.home';
 
@@ -356,7 +363,11 @@ class HomeStore extends ChangeNotifier {
   void prune(Set<String> saved) {
     unawaited(() async {
       await load();
-      final gone = {..._memos.keys, ..._live.keys}.difference(saved);
+      // This computer's host is saved nowhere.
+      final gone = {
+        ..._memos.keys,
+        ..._live.keys,
+      }.difference(saved).where((id) => !isLocalHostId(id)).toSet();
       if (gone.isEmpty) return;
       for (final id in gone) {
         _memos.remove(id);
@@ -372,18 +383,44 @@ class HomeStore extends ChangeNotifier {
 
   /// The host whose workspaces show: the one picked, else the first with
   /// Agent mode on, else the first.
-  HostProfile? get host =>
-      _all.where((h) => h.id == _picked[_profile]).firstOrNull ??
-      _hosts.where((h) => h.agentMode).firstOrNull ??
-      _hosts.firstOrNull;
+  HostProfile? get host {
+    final picked = _picked[_profile];
+    return _all.where((h) => h.id == picked).firstOrNull ??
+        (picked != null && isLocalHostId(picked)
+            ? machine?.call(picked)
+            : null) ??
+        _hosts.where((h) => h.agentMode).firstOrNull ??
+        _hosts.firstOrNull;
+  }
 
-  List<HostProfile> get otherHosts => [
-    for (final h in _all)
-      if (h.id != host?.id) h,
-  ];
+  /// The host showing is this computer itself.
+  bool get onMachine => isLocalHostId(host?.id ?? '');
+
+  List<HostProfile> get otherHosts {
+    // This computer first, set up or not.
+    final mine = _extra[localHostId] ?? machine?.call(localHostId);
+    return [
+      if (mine != null && mine.id != host?.id) mine,
+      for (final h in _all)
+        if (h.id != host?.id && h.id != localHostId) h,
+    ];
+  }
 
   /// The profile's saved hosts, for the setup card's other machines.
   List<HostProfile> get hosts => List.unmodifiable(_hosts);
+
+  /// A shell was opened on [id]: this computer's brings its sidebar up, and
+  /// while that shows, another host's takes its place. Nothing is connected.
+  void opened(String id) {
+    if (!isLocalHostId(id) && !onMachine) return;
+    if (_picked[_profile] == id) return;
+    _picked[_profile] = id;
+    _changed();
+  }
+
+  /// Whether a mode may connect the host showing without being asked. This
+  /// computer is connected only for its workspaces, once it has been.
+  bool get connectsUnasked => !onMachine || known;
 
   _Memo get _memo => _memos.putIfAbsent(host?.id ?? '', _Memo.new);
   _Live? get _here => _live[host?.id];
@@ -599,7 +636,7 @@ class HomeStore extends ChangeNotifier {
   Future<void> pickHost(BuildContext context, String id) async {
     _picked[_profile] = id;
     _changed();
-    await ensureConnected(context);
+    if (connectsUnasked) await ensureConnected(context);
   }
 
   Future<bool> ensureConnected(BuildContext context) async {
