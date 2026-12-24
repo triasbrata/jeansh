@@ -336,25 +336,32 @@ class _AgentTabViewState extends State<AgentTabView> {
   int _count = 0;
   static const _bulk = 30;
 
+  /// How many entries sat above the anchor when it was last looked for.
+  int _above = 0;
+
   /// How many of [entries] sit above the anchor.
   int _split(AgentChat chat, List<ChatEntry> entries) {
     final loaded = _pinned && entries.length - _count > _bulk;
     if (_count == 0 && entries.isNotEmpty) _showEnd();
     _count = entries.length;
     final id = _anchorId;
+    var from = entries.length - 1;
     if (!loaded) {
       if (id == null) return 0;
       for (var k = entries.length - 1; k >= 0; k--) {
-        if (chat.idOf(entries[k]) == id) return k + 1;
+        if (chat.idOf(entries[k]) == id) return _above = k + 1;
       }
+      // The anchor is gone. Under a reader the next message above takes its
+      // place, so that the two halves part where they did.
+      if (!_pinned) from = math.min(_above - 1, from);
     }
-    // Anchored anew, at the newest message.
+    // Anchored anew: at the newest message for one following the end.
     _showEnd();
-    for (var k = entries.length - 1; k >= 0; k--) {
+    for (var k = from; k >= 0; k--) {
       final last = chat.idOf(entries[k]);
       if (last == null) continue;
       _anchorId = last;
-      return k + 1;
+      return _above = k + 1;
     }
     _anchorId = null;
     return 0;
@@ -375,12 +382,13 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// One half of the list: the entry [at] gives for each of its [count] places,
   /// keeping its widget, and what it holds, as others come and go around it.
-  static Widget _rowSliver(
+  Widget _rowSliver(
     List<ChatEntry> entries, {
     required int count,
     required int Function(int) at,
     required Widget Function(BuildContext, int) row,
-  }) => SliverList(
+  }) => _HeldSliverList(
+    holding: () => !_pinned,
     delegate: SliverChildBuilderDelegate(
       (context, k) => row(context, at(k)),
       childCount: count,
@@ -398,21 +406,9 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// The boxes of the messages built now, by message.
   final Map<ChatEntry, RenderBox> _boxes = {};
 
-  /// What the reader is looking at: the first message still on show, how far
-  /// below the top of the list it starts, and the scroll offset the list was
-  /// last laid out at (not the view's own, which may already be a step on).
-  ({ChatEntry entry, double top, double pixels})? _anchor;
-
-  /// The scroll offset [box] was last laid out at, told from where it is and
-  /// where in the list it sits.
-  double? _laidOutAt(RenderBox box) {
-    final top = _listTop();
-    if (top == null) return null;
-    final reveal = RenderAbstractViewport.maybeOf(box)
-        ?.getOffsetToReveal(box, 0);
-    if (reveal == null) return null;
-    return reveal.offset - (box.localToGlobal(Offset.zero).dy - top);
-  }
+  /// What the reader is looking at: the first message still on show and how
+  /// far below the top of the list it starts. Kept for the next time.
+  ({ChatEntry entry, double top})? _anchor;
 
   double? _listTop() {
     final box = _scroll.hasClients
@@ -423,13 +419,11 @@ class _AgentTabViewState extends State<AgentTabView> {
         : null;
   }
 
-  /// After each frame: first holds what the reader was looking at where it
-  /// was, then notes it afresh for the next. Registered again from itself, so
-  /// it follows every frame there is and asks for none.
+  /// After each frame: notes what the reader is looking at, and the prompt
+  /// they are under. Registered again from itself, so it follows every frame
+  /// there is and asks for none.
   void _frameTick() {
     if (!mounted) return;
-    final a = _anchor;
-    if (a != null) _holdAnchor(a);
     _noteAnchor();
     _notePin();
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -447,14 +441,12 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final top = _listTop();
     if (top == null) return;
-    ({ChatEntry entry, double top, double pixels})? best;
+    ({ChatEntry entry, double top})? best;
     for (final e in _boxes.entries) {
       final box = e.value;
       if (!box.attached || !box.hasSize) continue;
       final y = box.localToGlobal(Offset.zero).dy - top;
       if (y + box.size.height <= 0) continue;
-      final at = _laidOutAt(box);
-      if (at == null) continue;
       // The first message that starts on show; one that began above the top
       // is not what is being read, and its own top does not move when its
       // bottom does. Only when none starts on show (a message as tall as the
@@ -466,27 +458,9 @@ class _AgentTabViewState extends State<AgentTabView> {
           : starts
           ? (!bestStarts || y < best.top)
           : (!bestStarts && y > best.top);
-      if (better) best = (entry: e.key, top: y, pixels: at);
+      if (better) best = (entry: e.key, top: y);
     }
     _anchor = best;
-  }
-
-  /// After the frame: what the reader was looking at has not moved, unless
-  /// they scrolled. A height that changed above it (a card answered, a picture
-  /// loaded) is taken out of the view's position.
-  void _holdAnchor(({ChatEntry entry, double top, double pixels}) a) {
-    if (!_scroll.hasClients) return;
-    final box = _boxes[a.entry];
-    final top = _listTop();
-    if (box == null || !box.attached || !box.hasSize || top == null) return;
-    final p = _scroll.position;
-    final at = _laidOutAt(box);
-    if (at == null) return;
-    final expected = a.top - (at - a.pixels);
-    final now = box.localToGlobal(Offset.zero).dy - top;
-    final drift = now - expected;
-    if (drift.abs() < 0.5) return;
-    p.jumpTo((p.pixels + drift).clamp(p.minScrollExtent, p.maxScrollExtent));
   }
 
   // --- The pinned prompt ---------------------------------------------------
@@ -3261,9 +3235,113 @@ class _EndPosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double min, double max) {
+    // Held where less follows than the view needs, a reader is at the end at
+    // once, not sprung there over the frames after. Asked before super, which
+    // starts the spring.
+    if (_controller.reading() &&
+        pixels - max > 0.5 &&
+        activity is IdleScrollActivity) {
+      correctPixels(max);
+      return false;
+    }
     final settled = super.applyContentDimensions(min, max);
     if (!_controller.toEnd || (max - pixels).abs() < 0.5) return settled;
     correctPixels(max);
     return false; // Laid out again, there.
+  }
+}
+
+/// Half of the conversation's list, holding what a reader scrolled up reads:
+/// while [holding], a row that changes height between the view and where the
+/// list is anchored moves the offset with it, as the list is laid out, so that
+/// no frame shows the reader moved.
+class _HeldSliverList extends SliverList {
+  const _HeldSliverList({required super.delegate, required this.holding});
+
+  final bool Function() holding;
+
+  @override
+  RenderSliverList createRenderObject(BuildContext context) => _RenderHeldList(
+    childManager: context as SliverMultiBoxAdaptorElement,
+    holding: holding,
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeldList r) =>
+      r.holding = holding;
+}
+
+class _RenderHeldList extends RenderSliverList {
+  _RenderHeldList({required super.childManager, required this.holding});
+
+  bool Function() holding;
+
+  /// The row at the view's top edge, and where its end nearer the anchor is,
+  /// counted from the anchor: scrolling leaves that alone, and a row nearer
+  /// the anchor that changes height does not.
+  ({RenderBox row, double at})? _held;
+
+  /// What the list has corrected the offset by itself since [_held] was taken.
+  /// Its own correction can be less than what it moves its rows by, when a row
+  /// it had dropped comes back another height.
+  double _moved = 0;
+
+  bool get _upwards => constraints.growthDirection == GrowthDirection.reverse;
+
+  double? _at(RenderBox row) {
+    final data = row.parentData! as SliverMultiBoxAdaptorParentData;
+    return data.keptAlive ? null : data.layoutOffset;
+  }
+
+  /// Growing upwards, the highest row whose foot shows: the head of the next
+  /// is what is read. Growing downwards, the first row that starts on show,
+  /// else the one that covers the view.
+  ({RenderBox row, double at})? _topRow() {
+    final shown = constraints.remainingPaintExtent;
+    if (shown <= 0) return null;
+    final from = constraints.scrollOffset;
+    ({RenderBox row, double at})? first, before;
+    for (var row = firstChild; row != null; row = childAfter(row)) {
+      final at = _at(row);
+      if (at == null) continue;
+      if (_upwards) {
+        if (at <= from + shown && (first == null || at > first.at)) {
+          first = (row: row, at: at);
+        }
+      } else if (at < from - 0.5) {
+        if (before == null || at > before.at) before = (row: row, at: at);
+      } else if (at < from + shown && (first == null || at < first.at)) {
+        first = (row: row, at: at);
+      }
+    }
+    return first ?? before;
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    // The list is putting itself right first.
+    final own = geometry!.scrollOffsetCorrection;
+    if (own != null) {
+      _moved += own;
+      return;
+    }
+    final held = _held;
+    // Off the view, what changes here is over the reader and moves nothing.
+    if (held != null &&
+        held.row.parent == this &&
+        constraints.remainingPaintExtent > 0 &&
+        holding()) {
+      final at = _at(held.row);
+      final off = at == null ? 0.0 : at - held.at - _moved;
+      if (off.abs() >= 0.5) {
+        _held = (row: held.row, at: at!);
+        _moved = 0;
+        geometry = SliverGeometry(scrollOffsetCorrection: off);
+        return;
+      }
+    }
+    _held = _topRow();
+    _moved = 0;
   }
 }

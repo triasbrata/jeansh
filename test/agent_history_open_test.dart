@@ -33,6 +33,75 @@ class _Wire {
     ),
   );
 
+  /// A permission card.
+  void ask() => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': ++seq,
+        'ev': {
+          'type': 'control_request',
+          'request_id': 'q1',
+          'request': {
+            'subtype': 'can_use_tool',
+            'tool_name': 'Bash',
+            'tool_use_id': 't1',
+            'input': {'command': 'echo one\necho two\necho three'},
+          },
+        },
+      })}\n',
+    ),
+  );
+
+  /// One message of 80 paragraphs, taller than the view.
+  void tall() => out.add(
+    utf8.encode(
+      '${jsonEncode({
+        'seq': ++seq,
+        'ev': {
+          'type': 'assistant',
+          'uuid': 'tall',
+          'message': {
+            'content': [
+              {
+                'type': 'text',
+                'text': [for (var k = 0; k < 80; k++) 'para $k.'].join('\n\n'),
+              },
+            ],
+          },
+        },
+      })}\n',
+    ),
+  );
+
+  void line(Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
+
+  /// A message sent while a turn runs, [uuid] its id.
+  void midTurn(String uuid) {
+    line({'type': 'system', 'subtype': 'init'});
+    line({
+      'relay': 'user',
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'uuid': uuid,
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'and this too'},
+          ],
+        },
+      },
+    });
+  }
+
+  /// Claude holds [uuid] until it can read it: it leaves the conversation.
+  void held(String uuid) => line({
+    'type': 'command_lifecycle',
+    'state': 'queued',
+    'command_uuid': uuid,
+  });
+
   /// Messages [from] to [to], in one piece, as a chunk of the replay is.
   void say(int from, int to) => out.add(
     utf8.encode(
@@ -157,6 +226,20 @@ int _onScreen(WidgetTester tester) {
     if (_msg(i).hitTestable().evaluate().isNotEmpty) return i;
   }
   throw StateError('no message on screen');
+}
+
+/// The first message that starts on show, at least [under] down.
+int _firstOnScreen(WidgetTester tester, {double under = 0}) {
+  final top = tester.getTopLeft(find.byType(CustomScrollView)).dy + under;
+  int? best;
+  var at = double.infinity;
+  for (var i = 0; i < 300; i++) {
+    final found = _msg(i).hitTestable();
+    if (found.evaluate().isEmpty) continue;
+    final y = tester.getTopLeft(found).dy;
+    if (y >= top && y < at) (best, at) = (i, y);
+  }
+  return best!;
 }
 
 Future<void> _end(WidgetTester tester, AgentChat chat) async {
@@ -345,6 +428,350 @@ void main() {
     }
     await _end(tester, chat);
   });
+
+  // A permission card answered is a row that gets shorter. [after] messages
+  // of the replay follow it and [live] ones arrive later, so it is in the half
+  // of the list that grows up or the one that grows down, under or over the
+  // reader.
+  for (final (what, before, after, live, over) in [
+    ('just under the reader', 100, 0, 0, false),
+    ('just over the reader', 100, 30, 0, true),
+    ('over a reader of what arrived since', 100, 0, 40, true),
+    ('over the reader of a short conversation', 6, 14, 0, true),
+  ]) {
+    testWidgets('a card answered $what moves them in no painted frame', (
+      tester,
+    ) async {
+      big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.say(0, before);
+      if (live == 0) wire.ask();
+      wire.say(before, before + after);
+      wire.relay('live');
+      await _frames(tester);
+      if (live > 0) wire.ask();
+      for (var i = 0; i < live; i++) {
+        wire.say(before + i, before + i + 1);
+        await tester.pump();
+      }
+      await _frames(tester);
+      final p = _list(tester);
+      final built = find.byType(PermissionCard, skipOffstage: false);
+      if (over) {
+        for (var i = 0; i < 40 && built.evaluate().isEmpty; i++) {
+          p.jumpTo(p.pixels - 200);
+          await tester.pump();
+        }
+        final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+        p.jumpTo(p.pixels + tester.getBottomLeft(built).dy - top + 80);
+      } else {
+        p.jumpTo(-250);
+      }
+      await _frames(tester);
+      final card = chat.entries.whereType<ChatPermissionRequest>().single;
+      expect(built, findsOneWidget, reason: 'not built: nothing to move');
+      expect(
+        p.maxScrollExtent - p.pixels,
+        greaterThan(100),
+        reason: 'at the end: following it',
+      );
+      final read = _firstOnScreen(tester);
+      final seen = <double>[];
+      var on = true;
+      addTearDown(() => on = false);
+      tester.binding.addPersistentFrameCallback((_) {
+        if (on) seen.add(tester.getTopLeft(_msg(read)).dy);
+      });
+      final y = tester.getTopLeft(_msg(read)).dy;
+      final tall = tester.getSize(built).height;
+
+      chat.deny(card);
+      await _frames(tester);
+
+      expect(
+        tester.getSize(built).height,
+        lessThan(tall - 20),
+        reason: 'the row did not change',
+      );
+      expect(seen, isNotEmpty);
+      expect(seen, everyElement(closeTo(y, 0.5)));
+      on = false;
+      await _end(tester, chat);
+    });
+  }
+
+  testWidgets('a card answered under a reader nearly at the end puts them '
+      'there in one frame', (tester) async {
+    big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.say(0, 100);
+    wire.ask();
+    wire.relay('live');
+    await _frames(tester);
+    // Less follows than the card gives up.
+    _list(tester).jumpTo(-60);
+    await _frames(tester);
+    final read = _firstOnScreen(tester);
+    final seen = <double>[];
+    var on = true;
+    addTearDown(() => on = false);
+    tester.binding.addPersistentFrameCallback((_) {
+      if (on) seen.add(tester.getTopLeft(_msg(read)).dy);
+    });
+
+    chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+    await _frames(tester);
+
+    expect(_list(tester).pixels, _list(tester).maxScrollExtent);
+    expect(seen, isNotEmpty);
+    expect(seen, everyElement(closeTo(seen.last, 0.5)));
+    on = false;
+    await _end(tester, chat);
+  });
+
+  testWidgets('a card answered at the top of the view keeps its own top '
+      'where it was', (tester) async {
+    big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.say(0, 100);
+    wire.ask();
+    wire.say(100, 130);
+    wire.relay('live');
+    await _frames(tester);
+    final p = _list(tester);
+    final built = find.byType(PermissionCard, skipOffstage: false);
+    for (var i = 0; i < 40 && built.evaluate().isEmpty; i++) {
+      p.jumpTo(p.pixels - 200);
+      await tester.pump();
+    }
+    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    p.jumpTo(p.pixels + tester.getTopLeft(built).dy - top - 8);
+    await _frames(tester);
+    final seen = <double>[];
+    var on = true;
+    addTearDown(() => on = false);
+    tester.binding.addPersistentFrameCallback((_) {
+      if (on) seen.add(tester.getTopLeft(built).dy);
+    });
+    final y = tester.getTopLeft(built).dy;
+
+    chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+    await _frames(tester);
+
+    expect(seen, isNotEmpty);
+    expect(seen, everyElement(closeTo(y, 0.5)));
+    on = false;
+    await _end(tester, chat);
+  });
+
+  // Nothing starts or ends on screen: the message read fills the view.
+  for (final (where, short) in [('under', false), ('over', true)]) {
+    testWidgets('a card answered $where a reader inside one long message '
+        'moves them in no painted frame', (tester) async {
+      big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      if (short) {
+        wire.say(0, 3);
+        wire.ask();
+        wire.tall();
+      } else {
+        wire.say(0, 60);
+        wire.tall();
+        wire.ask();
+      }
+      wire.relay('live');
+      await _frames(tester);
+      final p = _list(tester);
+      final built = find.byType(PermissionCard, skipOffstage: false);
+      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      for (var i = 0; i < 60 && built.evaluate().isEmpty; i++) {
+        p.jumpTo(p.pixels - 100);
+        await tester.pump();
+      }
+      // The card just off the view, the long message filling it.
+      p.jumpTo(
+        p.pixels +
+            (short
+                ? tester.getBottomLeft(built).dy - top + 80
+                : tester.getTopLeft(built).dy - top - 839 - 80),
+      );
+      await _frames(tester);
+      expect(built, findsOneWidget, reason: 'not built: nothing to move');
+      final para = find.textContaining(short ? 'para 20.' : 'para 60.');
+      final found = para.evaluate().isNotEmpty
+          ? para
+          : find.textContaining(
+              short ? 'para 20.' : 'para 60.',
+              findRichText: true,
+            );
+      final seen = <double>[];
+      var on = true;
+      addTearDown(() => on = false);
+      tester.binding.addPersistentFrameCallback((_) {
+        if (on) seen.add(tester.getTopLeft(found.first).dy);
+      });
+      final y = tester.getTopLeft(found.first).dy;
+      final tallness = tester.getSize(built).height;
+
+      chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+      await _frames(tester);
+
+      expect(tester.getSize(built).height, lessThan(tallness - 20));
+      expect(seen, isNotEmpty);
+      expect(seen, everyElement(closeTo(y, 0.5)));
+      on = false;
+      await _end(tester, chat);
+    });
+  }
+
+  // The list only learns of it when the reader comes back that far, and puts
+  // itself right: that is not to be held a second time.
+  testWidgets('a card answered while the reader is far from it moves them in '
+      'no frame of the way back', (tester) async {
+    big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.say(0, 100);
+    wire.ask();
+    wire.relay('live');
+    await _frames(tester);
+    final p = _list(tester);
+    for (var i = 0; i < 6; i++) {
+      p.jumpTo(p.pixels - 600);
+      await _frames(tester);
+    }
+    expect(
+      find.byType(PermissionCard, skipOffstage: false),
+      findsNothing,
+      reason: 'still built',
+    );
+    chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+    await _frames(tester);
+
+    while (p.pixels < -300) {
+      // Far enough down to still be on show after the step.
+      final read = _firstOnScreen(tester, under: 150);
+      final y = tester.getTopLeft(_msg(read)).dy;
+      p.jumpTo(p.pixels + 100);
+      await tester.pump();
+      expect(tester.getTopLeft(_msg(read)).dy, closeTo(y - 100, 0.5));
+      await tester.pump();
+      expect(tester.getTopLeft(_msg(read)).dy, closeTo(y - 100, 0.5));
+    }
+    await _end(tester, chat);
+  });
+
+  testWidgets('a jump out of the half of the list a card is answered in, in '
+      'one frame, goes where it was sent', (tester) async {
+    big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.say(0, 100);
+    wire.relay('live');
+    await _frames(tester);
+    wire.ask();
+    for (var i = 100; i < 125; i++) {
+      wire.say(i, i + 1);
+      await tester.pump();
+    }
+    await _frames(tester);
+    final p = _list(tester);
+    // Among what arrived since, the card just over the top of the view.
+    p.jumpTo(600);
+    await _frames(tester);
+    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final built = find.byType(PermissionCard, skipOffstage: false);
+    p.jumpTo(p.pixels + tester.getBottomLeft(built).dy - top + 2);
+    await _frames(tester);
+    expect(
+      find.byType(PermissionCard, skipOffstage: false),
+      findsOneWidget,
+      reason: 'not built: nothing to move',
+    );
+
+    chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+    // Just far enough that half is off the view, its rows still laid out.
+    p.jumpTo(-30);
+    await _frames(tester);
+
+    expect(p.pixels, -30);
+    await _end(tester, chat);
+  });
+
+  // The message the list is anchored at can be taken back: a turn holds one
+  // sent in the middle of it.
+  for (final (what, since, to) in [
+    ('the newest there is', 0, -250.0),
+    ('read above, more having arrived since', 30, -250.0),
+    ('read below, more having arrived since', 30, 500.0),
+  ]) {
+    testWidgets('the anchored message taken back, $what, moves the reader in '
+        'no painted frame', (tester) async {
+      big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.say(0, 100);
+      wire.midTurn('held-1');
+      wire.relay('live');
+      await _frames(tester);
+      for (var i = 100; i < 100 + since; i++) {
+        wire.say(i, i + 1);
+        await tester.pump();
+      }
+      await _frames(tester);
+      _list(tester).jumpTo(to);
+      await _frames(tester);
+      final read = _firstOnScreen(tester);
+      final seen = <double>[];
+      var on = true;
+      addTearDown(() => on = false);
+      tester.binding.addPersistentFrameCallback((_) {
+        if (on) seen.add(tester.getTopLeft(_msg(read)).dy);
+      });
+      final y = tester.getTopLeft(_msg(read)).dy;
+      final entries = chat.entries.length;
+
+      wire.held('held-1');
+      await _frames(tester);
+
+      expect(chat.entries.length, entries - 1, reason: 'not taken back');
+      expect(seen, isNotEmpty);
+      expect(seen, everyElement(closeTo(y, 0.5)));
+      on = false;
+      await _end(tester, chat);
+    });
+
+    testWidgets('a card answered just over a reader following the end leaves '
+        'the end where it was in every frame', (tester) async {
+      big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.say(0, 100);
+      wire.ask();
+      wire.say(100, 103);
+      wire.relay('live');
+      await _frames(tester);
+      final seen = <double>[];
+      var on = true;
+      addTearDown(() => on = false);
+      tester.binding.addPersistentFrameCallback((_) {
+        if (on) seen.add(tester.getTopLeft(_msg(102)).dy);
+      });
+      final y = tester.getTopLeft(_msg(102)).dy;
+
+      chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+      await _frames(tester);
+
+      expect(seen, isNotEmpty);
+      expect(seen, everyElement(closeTo(y, 0.5)));
+      on = false;
+      await _end(tester, chat);
+    });
+  }
 
   for (final reading in [false, true]) {
     testWidgets('history put above after a gap moves nothing'
