@@ -99,20 +99,29 @@ func (r *rig) cmd(args ...string) *exec.Cmd {
 }
 
 func (r *rig) run(stdin []byte, args ...string) (string, int) {
-	c := r.cmd(args...)
-	if stdin != nil {
-		c.Stdin = bytes.NewReader(stdin)
+	for try := 1; ; try++ {
+		c := r.cmd(args...)
+		if stdin != nil {
+			c.Stdin = bytes.NewReader(stdin)
+		}
+		var out bytes.Buffer
+		c.Stdout = &out
+		err := c.Run()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			r.t.Fatal(err)
+		}
+		// macOS now and then kills a freshly placed binary as it starts
+		// (syspolicyd: "Malware rejection"), which a rig that swaps its
+		// helper meets. It never ran, so it is run again.
+		if try < 3 && r.bin != "" && runtime.GOOS == "darwin" && out.Len() == 0 && c.ProcessState.String() == "signal: killed" {
+			r.t.Logf("macOS killed %v at its start; running it again", args)
+			continue
+		}
+		return strings.TrimSpace(out.String()), code
 	}
-	var out bytes.Buffer
-	c.Stdout = &out
-	err := c.Run()
-	code := 0
-	if ee, ok := err.(*exec.ExitError); ok {
-		code = ee.ExitCode()
-	} else if err != nil {
-		r.t.Fatal(err)
-	}
-	return strings.TrimSpace(out.String()), code
 }
 
 func (r *rig) start(ws, tab string, more ...string) (sid string) {

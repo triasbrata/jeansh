@@ -351,6 +351,11 @@ answer is `{"code":"helper_too_old","saved":true}`, exit 1: it holds from the
 agent's next relay on, after any stop and start. `list` shows it as `idle_set`
 already; until then the old relay sleeps by the idle time it was started with.
 
+Such a relay cannot take a newer helper by itself. Once it is asleep with
+nothing in the background, the next `list`, `attach` or `start` puts the current
+helper's relay in its place, asleep, on the same conversation and settings (not
+on Windows). An awake or working relay is left alone.
+
 `list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
 a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it
 will sleep, absent while something holds it or it never does), `next_run` (unix ms its

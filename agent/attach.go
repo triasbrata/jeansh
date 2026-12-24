@@ -25,6 +25,7 @@ func cmdAttach(args []string) int {
 		return fail(2, "attach: --ws and --tab must match [a-z0-9-]{1,64}")
 	}
 	dir := agentDir(*ws, *tab)
+	replaceOldRelay(*ws, *tab)
 	if !agentRunning(dir) {
 		return fail(1, "attach: agent %s/%s is not running", *ws, *tab)
 	}

@@ -595,7 +595,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(ListView),
+                of: find.byType(CustomScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1658,7 +1658,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(ListView),
+                of: find.byType(CustomScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1667,7 +1667,7 @@ void main() {
 
     // The first message whose top is on show: its text and where it is.
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(ListView)).dy;
+      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
@@ -1846,7 +1846,7 @@ void main() {
       }
       final card = chat.entries.whereType<ChatPermissionRequest>().single;
       // Up to the card, then until it is just above the top of the list.
-      final lt = tester.getTopLeft(find.byType(ListView)).dy;
+      final lt = tester.getTopLeft(find.byType(CustomScrollView)).dy;
       for (
         var k = 0;
         k < 80 && find.byType(PermissionCard).evaluate().isEmpty;
@@ -1916,7 +1916,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(ListView),
+                of: find.byType(CustomScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1924,7 +1924,7 @@ void main() {
         .position;
 
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(ListView)).dy;
+      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),

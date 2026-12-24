@@ -184,6 +184,8 @@ func cmdServe(args []string) int {
 	perm := fs.String("permission-mode", "", "")
 	session := fs.String("session", "", "")
 	resume := fs.Bool("resume", false, "")
+	// In the place of an older relay whose claude slept (replace.go).
+	asleep := fs.Bool("asleep", false, "")
 	idleFlag := fs.String("idle", "", "")
 	if err := fs.Parse(args); err != nil || !validID(*ws) || !validID(*tab) || *session == "" {
 		return 2
@@ -209,10 +211,19 @@ func cmdServe(args []string) int {
 	defer lk.Close()
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
+	// Not when this same relay has since handed itself on: the handover says
+	// how claude was then.
+	took := *asleep && !reloaded
+	if took {
+		mode = "asleep"
+	}
 	var kept *meta
-	if reloaded {
+	if reloaded || took {
 		if m, err := readMeta(dir); err == nil {
 			kept = m
+			if took {
+				kept.ClaudePid = 0
+			}
 		}
 	}
 	claude, claudeSource, err := findClaudeSource()
@@ -283,7 +294,7 @@ func cmdServe(args []string) int {
 		s.meta.HelperVersion = Version
 	}
 	s.spoken = *resume || mode == "awake"
-	if reloaded {
+	if reloaded || took {
 		s.mu.Lock()
 		s.emitRelayLocked(map[string]any{"relay": "reloaded", "version": Version})
 		s.mu.Unlock()
