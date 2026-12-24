@@ -856,6 +856,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               autofocus: true,
                               minLines: 2,
                               maxLines: 8,
+                              // A phone's Return is a new line.
+                              textInputAction: narrow
+                                  ? TextInputAction.newline
+                                  : TextInputAction.send,
                               onSubmitted: (_) => _send(),
                             ),
                           ),

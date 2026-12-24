@@ -174,6 +174,8 @@ class _Place extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     return TuiTooltip(
       message: tip,
+      // A tap says it too: a phone has no pointer to rest there.
+      showOnTap: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

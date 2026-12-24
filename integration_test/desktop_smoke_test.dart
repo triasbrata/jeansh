@@ -10401,6 +10401,41 @@ touch '${done.path}'
     },
   );
 
+  // A window under 600 is the phone's composer: the model keeps its chip, the
+  // history sits right of the mode, and the ring's card compacts.
+  _test(
+    'agent mode: a narrow window has the phone composer, and its card compacts',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // Under 600 for the phone's composer, and room for the header, which
+      // the window buttons here make narrower than a phone's.
+      tester.view.physicalSize = const Size(560, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      final model = find.byKey(const ValueKey('model-chip'));
+      final history = find.byKey(const ValueKey('history-button'));
+      await adeWait(tester, model, 'the phone composer\'s model chip');
+      await adeWait(tester, history, 'the history button');
+      final mode = find.byKey(const ValueKey('mode-chip'));
+      expect(
+        tester.getRect(history).left,
+        greaterThanOrEqualTo(tester.getRect(mode).right),
+      );
+      expect(
+        tester.getRect(model).left,
+        greaterThanOrEqualTo(tester.getRect(history).right),
+      );
+      await tester.tap(find.byKey(const ValueKey('info-chip')));
+      final compact = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label == 'Compact now',
+      );
+      await adeWait(tester, compact, 'the session card');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(compact);
+      await adeAnswer(tester, 'echo: /compact');
+    },
+  );
+
   // Another file goes up over SFTP into the project's .jeansh/uploads and is
   // named in the text by a path the agent can read.
   _test(
