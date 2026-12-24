@@ -178,6 +178,119 @@ Future<({String address, SSHSocket socket})> firstToAnswer(
   return answered.future;
 }
 
+/// A connection that opens a session on a spare one where the host has no room
+/// for it here.
+///
+/// sshd takes `MaxSessions` sessions on one connection, 10 as it comes, and a
+/// shell, each agent's attach, each terminal and SFTP hold one for as long as
+/// they live: past that every read of history or of a picture was refused
+/// ("open failed"). Spares are made as they are needed, kept while they live,
+/// and closed with this one.
+class _RoomyClient extends SSHClient {
+  _RoomyClient(
+    super.socket, {
+    required super.username,
+    super.identities,
+    super.onPasswordRequest,
+    super.onUserInfoRequest,
+    super.onUserauthBanner,
+    super.authTimeout,
+    super.onVerifyHostKey,
+    super.algorithms,
+  }) {
+    done.catchError((Object _) {}).whenComplete(_closeSpares);
+  }
+
+  /// Signs another in to the same host; null on a spare itself.
+  Future<SSHClient> Function()? another;
+
+  final _spares = <Future<SSHClient>>[];
+  static const _most = 4;
+
+  /// When the host last would not take another: not asked again at once, as
+  /// each try is a sign-in it logs.
+  DateTime? _refused;
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) => _room(
+    () => super.execute(command, pty: pty, x11: x11, environment: environment),
+    (spare) =>
+        spare.execute(command, pty: pty, x11: x11, environment: environment),
+  );
+
+  @override
+  Future<SftpClient> sftp() => _room(super.sftp, (spare) => spare.sftp());
+
+  @override
+  Future<void> close() {
+    _closeSpares();
+    return super.close();
+  }
+
+  void _closeSpares() {
+    another = null;
+    final spares = [..._spares];
+    _spares.clear();
+    for (final spare in spares) {
+      spare.then((s) => s.close(), onError: (Object _) {});
+    }
+  }
+
+  /// [here], or [there] on a spare when this connection is full. With no spare
+  /// to be had, the host's own refusal.
+  Future<T> _room<T>(
+    Future<T> Function() here,
+    Future<T> Function(SSHClient spare) there,
+  ) async {
+    try {
+      return await here();
+    } on SSHChannelOpenError {
+      for (var i = 0; i < _most; i++) {
+        final SSHClient spare;
+        try {
+          spare = await _spare(i);
+        } catch (_) {
+          break;
+        }
+        try {
+          return await there(spare);
+        } on SSHChannelOpenError {
+          // That one is full too.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<SSHClient> _spare(int i) {
+    if (i < _spares.length) return _spares[i];
+    final connect = another;
+    final refused = _refused;
+    if (connect == null ||
+        refused != null &&
+            DateTime.now().difference(refused) < const Duration(minutes: 1)) {
+      return Future.error(StateError('no spare connection'));
+    }
+    final made = connect();
+    _spares.add(made);
+    made.then(
+      (spare) => spare.done
+          .catchError((Object _) {})
+          .whenComplete(() => _spares.remove(made)),
+      onError: (Object _) {
+        _refused = DateTime.now();
+        _spares.remove(made);
+      },
+    );
+    return made;
+  }
+}
+
 /// [socket] with a `close` that cannot fail.
 ///
 /// dart:io's `close` hands back the socket's `done`, and a write that failed
@@ -397,7 +510,9 @@ class _Dartssh2Session
     final answered = await firstToAnswer({
       for (final address in addresses) address: () => open(address),
     });
-    if (answered.address != addresses.first) {
+    // Said while connecting: a spare connection dials again, unremarked.
+    if (answered.address != addresses.first &&
+        _status.value == SessionStatus.connecting) {
       _onNotice?.call(
         'Reached ${hop.displayName} at ${answered.address}\n'
         'Its alternative address answered first.',
@@ -410,6 +525,10 @@ class _Dartssh2Session
   /// through the jump host before it. Its credentials are read before
   /// dialling, so a host with nothing stored fails without a connection
   /// left open.
+  ///
+  /// The client can make [_RoomyClient.another] like itself when the host has
+  /// no room for one more session on it, asking the user nothing: no prompt,
+  /// no sign-in link, and only the host key already trusted.
   Future<SSHClient> _login(
     HostProfile host,
     SecretStore secrets,
@@ -419,59 +538,90 @@ class _Dartssh2Session
     final password = await _loadPassword(host, secrets);
     final isTailscale = host.authMethod == SshAuthMethod.tailscale;
 
-    final answered = await dial();
-    final prompts = _onPrompt;
-    final answerer = prompts == null || isTailscale
-        ? null
-        : KeyboardInteractiveAnswerer(savedPassword: password, ask: prompts);
-    return SSHClient(
-      _QuietCloseSocket(answered.socket),
-      username: host.username,
-      identities: identities,
-      // Offer nothing for Tailscale SSH. dartssh2 always appends `none` as
-      // the last method to try, so with no others configured that is the
-      // only one attempted — which is what tailscaled expects. Anything else
-      // would be tried first and rejected before we ever got there.
-      onPasswordRequest: isTailscale ? null : () => password,
-      // Never offered for Tailscale SSH, whose check is the banner below.
-      onUserInfoRequest: answerer == null
+    Future<_RoomyClient> signIn({required bool spare}) async {
+      final answered = await dial();
+      final AuthPromptHandler? prompts = !spare
+          ? _onPrompt
+          : _onPrompt == null
           ? null
-          : (request) async {
-              try {
-                return await answerer.answerOrCancel(request);
-              } on SignInCancelled {
-                _signInCancelled = 'Sign-in cancelled.';
-                // Thrown on, not answered with null: dartssh2 takes null for
-                // "this method is done", answers the server with nothing, and
-                // a PAM stack asks again. An error closes the connection
-                // there and then, and no other method starts.
-                rethrow;
-              }
-            },
-      onUserauthBanner: _onAuthBanner,
-      // The check is completed in a browser by a human, so the usual auth
-      // deadline is far too short.
-      authTimeout: isTailscale ? const Duration(minutes: 5) : null,
-      onVerifyHostKey: (type, fingerprint) => _verifyHostKey(
-        host,
-        answered.address,
-        utf8.decode(fingerprint),
-        type,
-      ),
-      // OpenSSH's own order. dartssh2 puts AES-GCM first, and pointycastle's
-      // GCM runs about 1.3 MB/s, some 30 times slower than ChaCha20 or
-      // AES-CTR, all of it on the UI isolate: a 70 MB download held it for
-      // a minute and Android called the app not responding.
-      algorithms: const SSHAlgorithms(
-        cipher: [
-          SSHCipherType.chacha20poly1305,
-          SSHCipherType.aes128ctr,
-          SSHCipherType.aes256ctr,
-          SSHCipherType.aes128gcm,
-          SSHCipherType.aes256gcm,
-        ],
-      ),
-    );
+          : (_) async => null;
+      final answerer = prompts == null || isTailscale
+          ? null
+          : KeyboardInteractiveAnswerer(savedPassword: password, ask: prompts);
+      return _RoomyClient(
+        _QuietCloseSocket(answered.socket),
+        username: host.username,
+        identities: identities,
+        // Offer nothing for Tailscale SSH. dartssh2 always appends `none` as
+        // the last method to try, so with no others configured that is the
+        // only one attempted — which is what tailscaled expects. Anything else
+        // would be tried first and rejected before we ever got there.
+        onPasswordRequest: isTailscale ? null : () => password,
+        // Never offered for Tailscale SSH, whose check is the banner below.
+        onUserInfoRequest: answerer == null
+            ? null
+            : (request) async {
+                try {
+                  return await answerer.answerOrCancel(request);
+                } on SignInCancelled {
+                  if (!spare) _signInCancelled = 'Sign-in cancelled.';
+                  // Thrown on, not answered with null: dartssh2 takes null for
+                  // "this method is done", answers the server with nothing,
+                  // and a PAM stack asks again. An error closes the connection
+                  // there and then, and no other method starts.
+                  rethrow;
+                }
+              },
+        onUserauthBanner: spare ? null : _onAuthBanner,
+        // The check is completed in a browser by a human, so the usual auth
+        // deadline is far too short; a spare has nobody to complete it.
+        authTimeout: spare
+            ? const Duration(seconds: 20)
+            : isTailscale
+            ? const Duration(minutes: 5)
+            : null,
+        onVerifyHostKey: (type, fingerprint) => spare
+            ? _knownHosts.trust(
+                host,
+                answered.address,
+                utf8.decode(fingerprint),
+                null,
+                keyType: type,
+              )
+            : _verifyHostKey(
+                host,
+                answered.address,
+                utf8.decode(fingerprint),
+                type,
+              ),
+        // OpenSSH's own order. dartssh2 puts AES-GCM first, and pointycastle's
+        // GCM runs about 1.3 MB/s, some 30 times slower than ChaCha20 or
+        // AES-CTR, all of it on the UI isolate: a 70 MB download held it for
+        // a minute and Android called the app not responding.
+        algorithms: const SSHAlgorithms(
+          cipher: [
+            SSHCipherType.chacha20poly1305,
+            SSHCipherType.aes128ctr,
+            SSHCipherType.aes256ctr,
+            SSHCipherType.aes128gcm,
+            SSHCipherType.aes256gcm,
+          ],
+        ),
+      );
+    }
+
+    final client = await signIn(spare: false);
+    client.another = () async {
+      final spare = await signIn(spare: true);
+      try {
+        await spare.authenticated;
+      } catch (_) {
+        spare.close();
+        rethrow;
+      }
+      return spare;
+    };
+    return client;
   }
 
   /// Servers can send text during authentication. Tailscale SSH uses it to
