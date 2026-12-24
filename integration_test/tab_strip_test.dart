@@ -565,6 +565,24 @@ Future<void> _noSidebar(WidgetTester tester) async {
   await _narrow(tester);
 }
 
+/// A window wide enough for the sidebar again.
+Future<void> _widen(WidgetTester tester) async {
+  final id = await _window();
+  final ratio = tester.view.devicePixelRatio;
+  await _xdo([
+    'windowsize',
+    id,
+    '${(1280 * ratio).round()}',
+    '${(700 * ratio).round()}',
+  ]);
+  await _until(
+    tester,
+    () => _logical(tester).width >= 880,
+    'a window wide enough for the sidebar',
+  );
+  await tester.pump(const Duration(seconds: 1));
+}
+
 /// A window narrower than the sidebar needs and wide enough for a side list.
 /// What is asked of the window manager is not quite what the app gets (GTK
 /// keeps a margin of its own), so any width in that range will do.
@@ -1413,12 +1431,17 @@ Future<void> _n2(WidgetTester tester) async {
   );
   await _sideColumn(tester, 'right');
   await _bugFlow(tester, 'right');
+  // A narrow window's shell tab has no way to Settings: the sidebar of a wide
+  // one does, and the strip is looked at narrow again.
+  await _widen(tester);
   await _choose(tester, 'Top');
+  await _narrow(tester);
   await _until(
     tester,
     () => !_isVertical(tester),
     'the strip to go back to the top',
   );
+  await _widen(tester);
   expect(_plusButton.evaluate(), isNotEmpty, reason: 'top again: no +');
   expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
   expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
