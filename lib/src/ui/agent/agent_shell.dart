@@ -2781,11 +2781,22 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               ? 'This machine · ${agentsLabel(agents)}'
               : '${widget.session.host.displayName} · SSH · '
                     '${agentsLabel(agents)}';
-          final step = wide
-              ? _headerStep(context, box.maxWidth, status, local: local)
-              : 0;
+          final step = _headerStep(
+            context,
+            box.maxWidth,
+            status,
+            wide: wide,
+            local: local,
+          );
           // The status and the actions are in the ⋮ menu.
           final more = step > 1;
+          // A narrow window beside its own buttons: no name, no badge.
+          final tight = step > 2;
+          final host = TuiText(
+            widget.session.host.displayName,
+            tone: TuiTextTone.muted,
+            overflow: TextOverflow.ellipsis,
+          );
           return Row(
             children: [
               if (!wide)
@@ -2797,18 +2808,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     onPressed: () => Scaffold.of(ctx).openDrawer(),
                   ),
                 ),
-              const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
-              const SizedBox(width: 12),
-              Flexible(
-                child: TuiText(
-                  widget.session.host.displayName,
-                  tone: TuiTextTone.muted,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
-              const Spacer(),
+              if (tight)
+                Expanded(child: host)
+              else ...[
+                const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
+                const SizedBox(width: 12),
+                Flexible(child: host),
+                const SizedBox(width: 10),
+                const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
+                const Spacer(),
+              ],
               if (!wide)
                 IconButton(
                   tooltip: 'Files',
@@ -2908,11 +2917,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// How much of the top bar gives way so that it fits [width]: 0 nothing,
   /// 1 the search field is its icon, 2 the status and the actions are in the
-  /// ⋮ menu too.
+  /// ⋮ menu too, 3 the app's name and the badge go as well. A narrow window
+  /// has no search field and no status chip, so it starts from icons alone.
   int _headerStep(
     BuildContext context,
     double width,
     String status, {
+    required bool wide,
     required bool local,
   }) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -2934,16 +2945,18 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return w;
     }
 
-    // The name, enough of the host to tell it by, the badge and, on this
-    // machine, the other devices' icon.
-    final left =
-        text('Jeansh', 13) +
-        12 +
-        80 +
-        10 +
-        text('AGENT MODE', 10) +
-        14 +
-        (local ? 24 : 0);
+    // The name, enough of the host to tell it by and the badge.
+    final name =
+        text('Jeansh', 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
+    if (!wide) {
+      // Workspaces, Files and Search, each an icon.
+      const icons = 3 * 40.0;
+      final actions = 40.0 + (widget.onOpenTerminal == null ? 0 : 40);
+      if (name + icons + actions <= width) return 0;
+      return name + icons + 40 <= width ? 2 : 3;
+    }
+    // On this machine, the other devices' icon too.
+    final left = name + (local ? 24 : 0);
     final actions =
         40.0 +
         (widget.onOpenTerminal == null ? 0 : text('SSH terminal', 13) + 40);
