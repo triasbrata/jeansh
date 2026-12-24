@@ -124,10 +124,9 @@ void main() {
       find.ancestor(of: notice, matching: find.byType(TuiToastCard)),
     );
     for (final (what, finder) in [
-      ('the header', find.bySemanticsLabel('Jeansh')),
-      ('Settings', find.byTooltip('Settings')),
-      ('the title', find.text('No hosts\nyet')),
-      ('Add', find.bySemanticsLabel('Add')),
+      ('the title', find.text('Welcome to Jeansh')),
+      ('the words', find.text('No hosts yet')),
+      ('Add host', find.bySemanticsLabel('Add host')),
     ]) {
       expect(
         card.overlaps(tester.getRect(finder.first)),

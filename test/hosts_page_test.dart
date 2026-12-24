@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
@@ -48,7 +47,7 @@ class _Shell implements SessionTransport, TerminalSession {
 
 void main() {
   // A phone in portrait, and a tablet.
-  for (final (width, columns) in [(400.0, 1), (1200.0, 3)]) {
+  for (final (width, columns) in [(400.0, 1), (1200.0, 4)]) {
     testWidgets('$columns host card(s) to a row at $width dp, all as tall', (
       tester,
     ) async {
@@ -191,19 +190,17 @@ void main() {
 
       // The arch is saved, but on no card.
       for (final arch in ['x86_64', 'aarch64', '·']) {
-        expect(find.textContaining(arch), findsNothing);
+        expect(
+          find.descendant(of: cards, matching: find.textContaining(arch)),
+          findsNothing,
+        );
       }
-      expect(find.text('2 ACTIVE SESSIONS'), findsOneWidget);
+      expect(find.text('2 active sessions'), findsOneWidget);
+      expect(find.text('4 hosts · 1 connected'), findsOneWidget);
       expect(find.text('OS not detected yet'), findsNothing);
       // The user and the OS are on the card once each, not again in an
       // `ssh, me, ubuntu` line.
       expect(find.textContaining('ssh,'), findsNothing);
-      // The tagline whole at either width: on a phone, beside five buttons,
-      // it was cut short.
-      final tagline = tester.renderObject<RenderParagraph>(
-        find.text('Terminal buddy in your pocket'),
-      );
-      expect(tagline.didExceedMaxLines, isFalse);
       expect(tester.takeException(), isNull);
     });
   }
@@ -223,6 +220,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byTooltip('Known hosts'));
     await tester.tap(find.byTooltip('Known hosts'));
     await tester.pumpAndSettle();
     expect(find.byType(KnownHostsPage), findsOneWidget);
@@ -486,16 +484,18 @@ void main() {
       expect(agents, ['a', 'a']);
     });
 
-    testWidgets('the connect verb is a split button: its chevron offers the '
-        'same two', (tester) async {
+    testWidgets('the card has a button for each: Connect the terminal, '
+        'Agent mode the agents', (tester) async {
       final (agents, terminals) = await pumpAgent(tester);
-      await tester.tap(find.byKey(const ValueKey('home-open-split')));
-      await tester.pumpAndSettle();
-      expect(find.text('Open agents'), findsOneWidget);
-      await tester.tap(find.text('Open terminal'));
+      await tester.tap(find.byKey(const ValueKey('host-connect')));
       await tester.pumpAndSettle();
       expect(terminals, ['a']);
       expect(agents, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('host-agent')));
+      await tester.pumpAndSettle();
+      expect(agents, ['a']);
+      expect(terminals, ['a']);
     });
 
     testWidgets('a long press opens the menu, as on a phone', (tester) async {
@@ -507,7 +507,7 @@ void main() {
 
     testWidgets('a host without Agent mode has neither choice', (tester) async {
       await pumpAgent(tester, agentMode: false);
-      expect(find.byKey(const ValueKey('home-open-split')), findsNothing);
+      expect(find.byKey(const ValueKey('host-agent')), findsNothing);
       await openMenu(tester);
       expect(find.text('Open terminal'), findsNothing);
       expect(find.text('Open agents'), findsNothing);

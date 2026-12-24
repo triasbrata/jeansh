@@ -12,7 +12,6 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 
-import 'tui_finders.dart';
 
 /// A database with one table, that answers any SQL with two rows and fails
 /// on `boom`.
@@ -132,25 +131,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // Hosts alone read as they always have: no headings.
-      expect(find.text('db box'), findsOneWidget);
-      expect(find.text('HOSTS'), findsNothing);
+      // No databases, so no heading for them.
+      expect(find.text('Databases'), findsNothing);
 
-      // Add stacks Database over Host over itself; a tap elsewhere puts
-      // them away.
-      expect(findTuiButton('Host'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Add'));
-      await tester.pumpAndSettle();
-      Rect fab(String label) => tester.getRect(findTuiButton(label));
-      expect(fab('Host').bottom, lessThanOrEqualTo(fab('Add').top));
-      expect(fab('Database').bottom, lessThanOrEqualTo(fab('Host').top));
-      await tester.tap(find.bySemanticsLabel('Jeansh'));
-      await tester.pumpAndSettle();
-      expect(findTuiButton('Host'), findsNothing);
-
-      await tester.tap(find.bySemanticsLabel('Add'));
-      await tester.pumpAndSettle();
-      await tester.tap(findTuiButton('Database'));
+      // The header has a button for each thing to add, and no menu.
+      expect(find.bySemanticsLabel('Add'), findsNothing);
+      expect(find.bySemanticsLabel('Add host'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Add database'));
       await tester.pumpAndSettle();
       // Filled from a URI, its password too. One the app cannot read says
       // why, and stays open.
@@ -176,7 +163,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Hosts'), findsOneWidget);
-      expect(find.text('DATABASES'), findsOneWidget);
+      expect(find.text('Databases'), findsOneWidget);
       expect(card, findsOneWidget);
       expect(find.text('PostgreSQL · ann@localhost:5432/shop'), findsOneWidget);
       final saved = (await loadDatabases()).single;
@@ -226,7 +213,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Delete'));
       await tester.pumpAndSettle();
-      expect(find.text('DATABASES'), findsNothing);
+      expect(find.text('Databases'), findsNothing);
       expect(await loadDatabases(), isEmpty);
       expect(await secrets.read(DbConnection.passwordKey(saved.id)), isNull);
       expect(link(), DbLinkState.off);
