@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -186,18 +187,39 @@ func withoutEnv(env []string, name string) []string {
 func TestReloadAfterAKilledVersionCheck(t *testing.T) {
 	r := versionRig(t, "1.0.0")
 	r.start("w", "t")
-	marker := filepath.Join(r.home, "killed-once")
-	script := "#!/bin/sh\nif [ ! -e '" + marker + "' ]; then : > '" + marker + "'; kill -9 $$; fi\n" +
-		"exec '" + release(t, "2.0.0") + "' \"$@\"\n"
-	if err := os.WriteFile(r.bin+".new", []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(r.bin+".new", r.bin); err != nil {
-		t.Fatal(err)
-	}
+	marker := r.killedOnce("2.0.0")
 	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("the first run was not killed")
+	}
+}
+
+// killedOnce puts where the rig's helper is one whose first run is killed, as
+// macOS does now and then, and every later one is release v.
+func (r *rig) killedOnce(v string) (marker string) {
+	r.t.Helper()
+	marker = filepath.Join(r.home, "killed-once")
+	script := "#!/bin/sh\nif [ ! -e '" + marker + "' ]; then : > '" + marker + "'; kill -9 $$; fi\n" +
+		"exec '" + release(r.t, v) + "' \"$@\"\n"
+	if err := os.WriteFile(r.bin+".new", []byte(script), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Rename(r.bin+".new", r.bin); err != nil {
+		r.t.Fatal(err)
+	}
+	return marker
+}
+
+// The rig runs again what macOS killed before it ran.
+func TestRigRunsAKilledStartAgain(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS kills them")
+	}
+	r := versionRig(t, "1.0.0")
+	marker := r.killedOnce("2.0.0")
+	out, code := r.run(nil, "version")
+	if _, err := os.Stat(marker); err != nil || code != 0 || !strings.Contains(out, "2.0.0") {
+		t.Fatalf("%d %q (killed: %v)", code, out, err)
 	}
 }
 
