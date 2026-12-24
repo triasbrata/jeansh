@@ -152,6 +152,12 @@ class AgentChat extends ChangeNotifier {
 
   /// What was typed to this agent before its current session, oldest first;
   /// empty until the host said, and for a helper that cannot.
+  /// What was typed first: of a conversation opened by its end, as the
+  /// host's index tells it.
+  String? get firstSaid => moreBefore
+      ? _sessionPrompts.firstOrNull?.text
+      : _entries.whereType<ChatSaid>().where((e) => e.mine).firstOrNull?.text;
+
   List<String> get pastPrompts {
     if (_sessionPrompts.isEmpty) return _pastPrompts;
     // This session's own, from before what is loaded.
@@ -1296,6 +1302,8 @@ class AgentChat extends ChangeNotifier {
         default:
           if (relay == 'answered') {
             _onAnswered(ev);
+          } else if (relay == 'db_ask') {
+            _relay('db_ask', ev);
           } else if (relay is String) {
             if (_relayRow(relay, ev) case final note?) _entries.add(note);
             exit = relay == 'exited';
@@ -1821,6 +1829,15 @@ class AgentChat extends ChangeNotifier {
       for (final run in _earlierRuns) {
         run.result ??= '';
       }
+      // Sub-agents from before are listed too, ahead of those on show.
+      final shown = Map.of(_subRuns);
+      _subRuns.clear();
+      for (final run in _earlierRuns) {
+        if (run.isSubAgentCall && !shown.containsKey(run.id)) {
+          _registerCall(run);
+        }
+      }
+      _subRuns.addAll(shown);
       notifyListeners();
     } catch (e) {
       appLog.add(
@@ -2031,6 +2048,7 @@ class AgentChat extends ChangeNotifier {
     _noteTasks.clear();
     _rows.clear();
     _subRuns.clear();
+    _dbAsks.clear();
     _stateEntries.clear();
     _historyUuids.clear();
     _filling.clear();
@@ -2142,7 +2160,9 @@ class AgentChat extends ChangeNotifier {
       final message = map(item['message']);
       if (message == null) {
         final at = _entries.length;
-        _controlRequest(item);
+        // A database card waits among Claude's own asks.
+        final relay = item['relay'];
+        relay is String ? _relay(relay, item) : _controlRequest(item);
         _stamp(at, parseStamp(item['_at']));
         continue;
       }
@@ -2266,10 +2286,7 @@ class AgentChat extends ChangeNotifier {
     final saved = List<ChatEntry>.of(_entries);
     final savedTools = Map.of(_tools);
     _entries.clear();
-    if (!onto) {
-      _dbAsks.clear();
-      _tools.clear();
-    }
+    if (!onto) _tools.clear();
     _onto = onto;
     _noticed.clear();
     String? model;

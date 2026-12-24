@@ -2421,11 +2421,16 @@ class _AgentTabViewState extends State<AgentTabView> {
                               const SliverToBoxAdapter(
                                 child: Padding(
                                   padding: EdgeInsets.symmetric(vertical: 8),
-                                  child: Center(
-                                    child: TuiText(
-                                      'Loading…',
-                                      tone: TuiTextTone.muted,
-                                    ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      TuiSpinner(size: 12),
+                                      SizedBox(width: 8),
+                                      TuiText(
+                                        'Loading…',
+                                        tone: TuiTextTone.muted,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),

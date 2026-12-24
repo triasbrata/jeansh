@@ -18,6 +18,7 @@ const (
 	bgEventsMax  = 500       // background task events a state banner carries
 	rowsMax      = 512 << 10 // bytes of past rows a state banner carries
 	rowStringMax = 16 << 10  // the longest string kept in a past card's input
+	dbAskID      = "db-"     // what a database card's request id starts with
 )
 
 type tailState struct {
@@ -89,7 +90,11 @@ func (t *tailState) resolve(id string, answer json.RawMessage) {
 func (t *tailState) withdrawn() {
 	for _, key := range t.order {
 		if kind, id, _ := strings.Cut(key, ":"); kind == "a" {
-			b, _ := json.Marshal(map[string]any{"type": "control_cancel_request", "request_id": id})
+			end := map[string]any{"type": "control_cancel_request", "request_id": id}
+			if strings.HasPrefix(id, dbAskID) {
+				end = map[string]any{"relay": "answered", "request_id": id, "cancelled": true}
+			}
+			b, _ := json.Marshal(end)
 			t.resolve(id, b)
 		}
 	}
@@ -270,6 +275,12 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.row(at, false, ev)
 	case "interrupted", "interrupt_idle":
 		t.working = false
+	case "db_ask":
+		// A database card (mcp-db): it waits and is answered as an ask.
+		if _, known := t.asks[e.RequestID]; !known && strings.HasPrefix(e.RequestID, dbAskID) {
+			t.asks[e.RequestID], t.askAt[e.RequestID] = ev, at
+			t.order = append(t.order, "a:"+e.RequestID)
+		}
 	case "answered":
 		t.resolve(e.RequestID, ev)
 	case "settings_changed":

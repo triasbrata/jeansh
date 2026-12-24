@@ -147,6 +147,8 @@ String _entry(ChatEntry e) => switch (e) {
     'permission ${e.requestId} ${e.tool} ${jsonEncode(e.input)} '
         '${e.state.name} ${e.answeredBy}',
   ChatNotice() => 'note ${e.text} ${e.failed}',
+  ChatDbRequest() =>
+    'database ${e.id} ${e.card['statement']} ${e.answered} ${e.cancelled}',
   _ => '${e.runtimeType}',
 };
 
@@ -213,6 +215,8 @@ void main() {
     for (final row in [
       'permission p0 Write',
       'permission c1 Edit',
+      'database 1 select 1 true false',
+      'database 2 select 2 false false',
       'note The restart to',
       'note Reloaded for Claude Code',
       'note Answered a message from',

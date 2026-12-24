@@ -12,7 +12,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_files.dart';
 import 'package:sshbox/src/agent/agent_history.dart';
+import 'package:sshbox/src/agent/agent_working.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -553,6 +555,37 @@ void main() {
     chat.dispose();
   });
 
+  test('the panel lists what was read and which sub-agents ran before the '
+      'page, and a tab is named for the first thing typed', () async {
+    String call(String id, String name, Map<String, dynamic> input) =>
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'c$id',
+          'message': {
+            'content': [
+              {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+            ],
+          },
+        });
+    final (chat, wire, index) = await _open(500);
+    index
+      ..typed = const [(uuid: 'u1', text: 'the first ask')]
+      ..wrote = [
+        call('r1', 'Read', {'file_path': '/src/old.txt'}),
+        call('a1', 'Agent', {
+          'description': 'look',
+          'subagent_type': 'Explore',
+        }),
+      ];
+    wire.tail(500);
+    await _until(() => chat.subAgentsOf(null).isNotEmpty);
+    expect(chat.subAgentsOf(null).single.toolUseId, 'a1');
+    expect(sessionFiles(chat.fileHistory).single.path, '/src/old.txt');
+    expect(changedFiles(chat.fileHistory), isEmpty);
+    expect(chat.firstSaid, 'the first ask');
+    chat.dispose();
+  });
+
   group('the helper is asked what it can do', () {
     AgentCli cli(String version, [List<String>? ran]) => AgentCli((c) async {
       ran?.add(c);
@@ -706,6 +739,7 @@ void main() {
         await frames(tester);
       }
       expect(find.text('Loading…'), findsOneWidget);
+      expect(find.byType(TuiSpinner), findsWidgets);
       final y = tester.getTopLeft(msg(250)).dy;
       final at = p.pixels;
 

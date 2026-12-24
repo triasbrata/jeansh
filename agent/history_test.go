@@ -318,6 +318,8 @@ func TestHistoryPromptsAndChanges(t *testing.T) {
 		said(7, "<command-name>/compact</command-name><command-args></command-args>"),
 		said(8, strings.Repeat("long ", promptMaxBytes)),
 		call(9, "open", "Write"),
+		call(10, "r", "Read"), gave(11, "r", "text of the file", false),
+		call(12, "a", "Agent"), gave(13, "a", "found", false),
 	})
 	out, code := r.run(nil, "history", "prompts", "--session", sDone)
 	var got struct{ Prompts []struct{ UUID, Text string } }
@@ -332,7 +334,9 @@ func TestHistoryPromptsAndChanges(t *testing.T) {
 
 	out, code = r.run(nil, "history", "changes", "--session", sDone)
 	lines := strings.Split(out, "\n")
-	if code != 0 || len(lines) != 2 || lines[0] != `{"truncated":false}` || !strings.Contains(lines[1], `"id":"w"`) {
+	if code != 0 || len(lines) != 4 || lines[0] != `{"truncated":false}` || !strings.Contains(lines[1], `"id":"w"`) ||
+		!strings.Contains(lines[2], `"id":"r"`) || !strings.Contains(lines[3], `"id":"a"`) ||
+		strings.Contains(out, "text of the file") {
 		t.Fatalf("changes: %d %s", code, out)
 	}
 	big := fmt.Sprintf(`{"type":"assistant","uuid":"%s","message":{"content":[{"type":"tool_use","id":"ID","name":"Write","input":{"content":"%s"}}]}}`, msgID(0), strings.Repeat("c", 400<<10))

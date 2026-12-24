@@ -702,11 +702,14 @@ func (s *histSource) prompts(w io.Writer, limit int) error {
 	return nil
 }
 
-var fileTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
+// The calls an app's panel lists from the whole conversation: files written
+// and read, and sub-agents.
+var panelTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true,
+	"Read": true, "NotebookRead": true, "Agent": true, "Task": true}
 
-// changes prints the calls that wrote files and whether each succeeded, the
-// newest within [histChanges] bytes, in order: what an app lists as changed by
-// the agent without reading the conversation. A header, then lines.
+// changes prints the calls of [panelTools] that succeeded, the newest within
+// [histChanges] bytes, in order: what an app's panel lists without reading the
+// conversation. A header, then lines.
 func (s *histSource) changes(w io.Writer) error {
 	results := map[string]bool{} // id -> failed
 	var lines [][]byte
@@ -741,7 +744,7 @@ func (s *histSource) changes(w io.Writer) error {
 			case "tool_use":
 				name, _ := b["name"].(string)
 				id, _ := b["id"].(string)
-				if failed, done := results[id]; fileTools[name] && done && !failed {
+				if failed, done := results[id]; panelTools[name] && done && !failed {
 					keep = append(keep, b)
 				}
 			}

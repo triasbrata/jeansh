@@ -28,7 +28,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `history page --session S --before ID\|--after ID [--limit N=50]` | the N messages before or after the message ID |
 | `history jump --session S --id ID [--around N=25]` | the message ID and N on either side |
 | `history prompts --session S [--limit N=100]` | `{"prompts":[{"uuid","text"}]}`: what was typed, oldest first, the newest N |
-| `history changes --session S` | `{"truncated"}`, then the transcript lines holding only the successful Write, Edit, MultiEdit and NotebookEdit calls (at most 1 MiB, the newest kept) |
+| `history changes --session S` | `{"truncated"}`, then the transcript lines holding only the successful Write, Edit, MultiEdit, NotebookEdit, Read, NotebookRead, Agent and Task calls (at most 1 MiB, the newest kept) |
 | `picture --ref R` | a picture a message carried, as `{"data": base64}`. Pictures: where a message is too big to echo (over 256 KiB) or to print from a transcript (over 512 KiB), each image block's `data` is left empty with `omitted: true` and a `ref`, the SHA-256 of its bytes. They are kept in `<state>/pictures` (0600, on this host only, never logged), at most 200 MiB with the oldest removed first |
 | `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input. `ws list` also gives `prefs` |
 | `ws pref ID default\|archive\|restore PROJECT` | what every device shows alike, printed as `{"prefs":{…}}`: `default` also makes the workspace the default one; exit 4 = no such workspace |
@@ -171,8 +171,8 @@ since Claude last said), `open` (asks waiting and messages said mid-turn not
 yet read, in the log's order), `bg` and `calls` (background tasks and the
 Agent calls behind them), `usage`, and the `started`, `init`, `status`,
 `rate` and `context` events last seen. It also has `rows`: what that part
-showed that the transcript does not hold (permission cards with how each
-ended, the ends of background tasks, the relay's notes), each `{"ts","ev"}`
+showed that the transcript does not hold (permission and database cards with
+how each ended, the ends of background tasks, the relay's notes), each `{"ts","ev"}`
 with the events that make it, at most 512 KiB with the oldest left out and a
 card's strings cut at 16 KiB; the app puts each where it happened once the
 conversation around it is loaded. The conversation of that part is read

@@ -2111,13 +2111,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   Future<void> _resetTabName(AgentEntryRef e) async {
     final wsId = _ws.selected!.id;
-    final first = _chats['$wsId/${e.tab.id}']?.entries
-        .whereType<ChatSaid>()
-        .where((c) => c.mine)
-        .firstOrNull;
-    await _guard(
-      () => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first?.text),
-    );
+    final first = _chats['$wsId/${e.tab.id}']?.firstSaid;
+    await _guard(() => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first));
   }
 
   static const _wakeHooksDetail =

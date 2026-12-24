@@ -238,6 +238,22 @@ func TestTailStateRows(t *testing.T) {
 			t.Errorf("after %s: %v", over, got)
 		}
 	}
+	// A database card is an ask of the relay's: it waits, is answered, and is
+	// withdrawn with its claude as the relay says it.
+	db := `{"relay":"db_ask","request_id":"db-1","kind":"read"}`
+	m := state(t, db, db, `{"relay":"db_ask","request_id":"claude-like"}`)
+	if open := m["open"].([]any); len(open) != 1 || open[0].(map[string]any)["request_id"] != "db-1" {
+		t.Errorf("open: %v", open)
+	}
+	if got := rows(state(t, db, `{"relay":"answered","request_id":"db-1"}`)); !slices.Equal(got, []string{"db_ask+answered"}) {
+		t.Errorf("answered: %v", got)
+	}
+	m = state(t, db, `{"relay":"exited","code":0}`)
+	ev := m["rows"].([]any)[0].(map[string]any)["ev"].([]any)[1].(map[string]any)
+	if ev["relay"] != "answered" || ev["cancelled"] != true {
+		t.Errorf("withdrawn: %v", ev)
+	}
+
 	// A long input is cut, and the oldest rows go past the cap.
 	long := strings.Repeat("é", rowStringMax)
 	var lines []string
@@ -246,7 +262,7 @@ func TestTailStateRows(t *testing.T) {
 		lines = append(lines, ask(id, "Write", `{"content":"`+long+`","more":["`+long+`",1]}`),
 			`{"relay":"answered","request_id":"`+id+`"}`)
 	}
-	m := state(t, lines...)
+	m = state(t, lines...)
 	all := m["rows"].([]any)
 	b, _ := json.Marshal(all)
 	if len(all) == 0 || len(all) >= 40 || len(b) > rowsMax+rowsMax/8 {
