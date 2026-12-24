@@ -39,8 +39,7 @@ import 'html_outside.dart';
 import 'hosts_page.dart';
 import 'pane_ops.dart';
 import 'pane_record_page.dart';
-import 'settings_page.dart'
-    show SettingsPage, askBeforeClosing, closeKeepsTmux;
+import 'settings_page.dart' show SettingsPage, askBeforeClosing, closeKeepsTmux;
 import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
@@ -767,8 +766,7 @@ class _TabsShellState extends State<TabsShell> {
     TabKind.file when !tab.session.canBrowseFiles =>
       _filePages[_idOf(tab)] ??
           BackCloses(
-            onBack: () =>
-                widget.sessions.closeFile(tab.session.id, tab.path!),
+            onBack: () => widget.sessions.closeFile(tab.session.id, tab.path!),
             child: Center(
               child: TuiButton(
                 label: tab.session.connecting ? 'Connecting…' : 'Connect',
@@ -1401,10 +1399,12 @@ class _TabsShellState extends State<TabsShell> {
                   ],
                 );
               }
-              // A phone-width window keeps the tabs on top. The window, not
-              // what a sidebar leaves of it.
+              // With the sidebar beside them it owns the list of tabs, and a
+              // side column would be a second one. A phone-width window
+              // keeps the tabs on top too.
               final side =
                   position == TabPosition.top ||
+                      ShellScope.besideSidebar(context) ||
                       MediaQuery.sizeOf(context).width <
                           TabPositionSetting.narrowBelow
                   ? null
@@ -2226,9 +2226,10 @@ class _TabStripState extends State<TabStrip> {
         TabKind.chat => tab.session.chat.watching?.name ?? 'Claude',
         TabKind.git => 'Git',
         // "host · main.dart · diff", less the host the line under says.
-        TabKind.diff => tab.session
-            .diffTabTitle(tab.path!)
-            .substring(tab.session.fileTabHost.length + 3),
+        TabKind.diff =>
+          tab.session
+              .diffTabTitle(tab.path!)
+              .substring(tab.session.fileTabHost.length + 3),
         TabKind.file => RemotePath.basename(tab.path!),
         TabKind.web => tab.web!.title,
         TabKind.terminal => tab.session.title,
@@ -2245,10 +2246,7 @@ class _TabStripState extends State<TabStrip> {
           return ('$where · disconnected', TabState.disconnected);
         }
         if (session.title != where) return (where, TabState.none);
-        return (
-          host.target == where ? 'Shell' : host.target,
-          TabState.none,
-        );
+        return (host.target == where ? 'Shell' : host.target, TabState.none);
       case TabKind.chat:
         return chatAbout(where, session.chat.progress);
       case TabKind.git:
@@ -2344,9 +2342,7 @@ class _TabStripState extends State<TabStrip> {
         builder: (context, _) => PhoneTagRow(
           tag: tag,
           count: ids.length,
-          state: pressing([
-            for (final id in ids) ?phoneTabs[id]?.about().$2,
-          ]),
+          state: pressing([for (final id in ids) ?phoneTabs[id]?.about().$2]),
           dropInto: _intoTag == tag.id,
           onTap: () => tagging.onToggle(tag.id),
           menu: _tagLabelMenu(tag),
@@ -2363,10 +2359,7 @@ class _TabStripState extends State<TabStrip> {
               i,
               slot is TagLabel
                   ? tagLine(slot)
-                  : PhoneTabRow(
-                      tab: entry(slot),
-                      splitting: _splitOn == slot,
-                    ),
+                  : PhoneTabRow(tab: entry(slot), splitting: _splitOn == slot),
               visible.length,
               keys: _openSlotKeys,
             ),
@@ -2406,8 +2399,7 @@ class _TabStripState extends State<TabStrip> {
     return PhoneTabBar(
       tab: entry(activeSlot),
       count: _openIds.length,
-      needsYou: () =>
-          others.any((tab) => tab.about().$2 == TabState.needsYou),
+      needsYou: () => others.any((tab) => tab.about().$2 == TabState.needsYou),
       changes: Listenable.merge([
         for (final tab in phoneTabs.values) ?tab.changes,
       ]),
@@ -3302,9 +3294,7 @@ class _TabStripState extends State<TabStrip> {
         expand: single,
         onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
-        onReconnect: _lost(tab)
-            ? () => widget.onReconnect(tab.session)
-            : null,
+        onReconnect: _lost(tab) ? () => widget.onReconnect(tab.session) : null,
         menu: menus[id] = [
           if (tab.kind == TabKind.terminal) ..._menuFor(tab),
           // The close button has become Reconnect: closing it is offered
@@ -3337,9 +3327,7 @@ class _TabStripState extends State<TabStrip> {
         menu: menus[id]!,
         onTap: select,
         onClose: () => widget.onClose(tab),
-        onReconnect: _lost(tab)
-            ? () => widget.onReconnect(tab.session)
-            : null,
+        onReconnect: _lost(tab) ? () => widget.onReconnect(tab.session) : null,
       );
     }
     for (final tab in databases) {
@@ -3377,10 +3365,8 @@ class _TabStripState extends State<TabStrip> {
         icon: _dbIcon(tab),
         mark: mark,
         name: () => tab.dirty ? '$dbName •' : dbName,
-        about: () => (
-          tab.hostName.isEmpty ? 'Database' : tab.hostName,
-          TabState.none,
-        ),
+        about: () =>
+            (tab.hostName.isEmpty ? 'Database' : tab.hostName, TabState.none),
         selected: id == active,
         menu: menus[id]!,
         onTap: select,
