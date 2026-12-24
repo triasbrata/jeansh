@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -478,5 +479,53 @@ func TestVersionNamesTheFeatures(t *testing.T) {
 	var v struct{ Features []string }
 	if json.Unmarshal([]byte(out), &v) != nil || strings.Join(v.Features, ",") != "history,tail" {
 		t.Errorf("version: %s", out)
+	}
+}
+
+// What was said while a turn ran is kept by Claude Code as an attachment; a
+// page has it as the user line it is, and ↑ recalls it.
+func TestHistoryHasWhatWasSaidMidTurn(t *testing.T) {
+	r := newRig(t)
+	queued := func(n int, mode, prompt, origin string, meta bool) string {
+		return fmt.Sprintf(`{"type":"attachment","uuid":"%s","timestamp":"2026-12-24T08:00:01Z","userType":"external",`+
+			`"attachment":{"type":"queued_command","commandMode":%q,"prompt":%s,"isMeta":%v%s}}`, msgID(n), mode, prompt, meta, origin)
+	}
+	r.writeTranscript(sDone, []string{
+		said(0, "first"),
+		queued(1, "prompt", `"said mid turn"`, "", false),
+		queued(2, "prompt", `[{"type":"text","text":"with blocks"}]`, `,"origin":{"kind":"human"}`, false),
+		queued(3, "task-notification", `"<task-notification>\n<task-id>t</task-id>\n</task-notification>"`,
+			`,"origin":{"kind":"task-notification"}`, false),
+		queued(4, "prompt", `"from another session"`, `,"origin":{"kind":"peer"}`, false),
+		queued(5, "prompt", `"a reminder"`, "", true),
+		queued(6, "bash", `"ls"`, "", false),
+		queued(7, "prompt", `""`, "", false),
+		`{"type":"attachment","uuid":"` + msgID(8) + `","attachment":{"type":"file","note":"queued_command"}}`,
+		answer(9, "done"),
+	})
+	p := r.history("open", "--session", sDone)
+	if want := []string{msgID(0), msgID(1), msgID(2), msgID(3), msgID(7), msgID(9)}; !slices.Equal(p.ids, want) {
+		t.Fatalf("messages: %v", p.ids)
+	}
+	var line struct {
+		Type, Timestamp string
+		Message         struct {
+			Role    string
+			Content any
+		}
+	}
+	if err := json.Unmarshal([]byte(p.lines[1]), &line); err != nil || line.Type != "user" ||
+		line.Message.Role != "user" || line.Message.Content != "said mid turn" || line.Timestamp != "2026-12-24T08:00:01Z" {
+		t.Errorf("the line: %v %s", err, p.lines[1])
+	}
+	out, _ := r.run(nil, "history", "prompts", "--session", sDone)
+	var got struct{ Prompts []struct{ Text string } }
+	json.Unmarshal([]byte(out), &got)
+	texts := []string{}
+	for _, x := range got.Prompts {
+		texts = append(texts, x.Text)
+	}
+	if !slices.Equal(texts, []string{"first", "said mid turn", "with blocks"}) {
+		t.Errorf("prompts: %q", texts)
 	}
 }

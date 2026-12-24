@@ -23,9 +23,14 @@ import 'package:sshbox/src/ui/tui.dart';
 
 const _sid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
+/// When message [i] was written, and half a second after it.
+String _ts(int i, [bool after = false]) =>
+    DateTime.utc(2026, 12, 24, 8, 0, i, after ? 500 : 0).toIso8601String();
+
 String _line(int i) => jsonEncode({
   'type': 'assistant',
   'uuid': 'u$i',
+  'timestamp': _ts(i),
   'message': {
     'content': [
       {
@@ -57,6 +62,9 @@ class _Index implements AgentHistoryPages {
   bool dry = false;
   bool noPrompts = false;
 
+  /// Lines other than [_line]'s, by their number.
+  final other = <int, String>{};
+
   int _at(String id) => int.parse(id.substring(1));
 
   Future<AgentHistoryPage> _page(String what, int from, int to) async {
@@ -68,7 +76,10 @@ class _Index implements AgentHistoryPages {
       at: a,
       total: total,
       generation: generation,
-      lines: [if (torn) '{torn', for (var i = a; i < b; i++) _line(i)],
+      lines: [
+        if (torn) '{torn',
+        for (var i = a; i < b; i++) other[i] ?? _line(i),
+      ],
     );
   }
 
@@ -109,12 +120,17 @@ class _Wire {
       out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
 
   /// An attach by the tail: the last few messages alone follow.
-  void tail(int total) {
+  void tail(
+    int total, {
+    List<Map<String, dynamic>> rows = const [],
+    List<Map<String, dynamic>> then = const [],
+  }) {
     send({'relay': 'attached', 'session_id': _sid, 'tail': true});
-    send({'relay': 'state', 'working': false});
+    send({'relay': 'state', 'working': false, 'rows': rows});
     for (var i = total - 5; i < total; i++) {
       send(jsonDecode(_line(i)) as Map<String, dynamic>);
     }
+    then.forEach(send);
     send({'relay': 'live'});
   }
 }
@@ -422,6 +438,121 @@ void main() {
     chat.dispose();
   });
 
+  test('what only the log held is put where it happened, once what is '
+      'around it is read', () async {
+    Map<String, dynamic> row(int after, List<Map<String, dynamic>> events) => {
+      'ts': _ts(after, true),
+      'ev': events,
+    };
+    Map<String, dynamic> card(int after, String id) => row(after, [
+      {
+        'type': 'control_request',
+        'request_id': id,
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'Bash',
+          'input': {'command': id},
+        },
+      },
+      {'relay': 'answered', 'request_id': id, 'by': 'phone'},
+    ]);
+    Map<String, dynamic> task(int after, String id) => row(after, [
+      {
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': id,
+        'task_type': 'local_bash',
+        'description': id,
+      },
+      {
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': id,
+        'status': 'completed',
+      },
+    ]);
+
+    final (chat, wire, index) = await _open(500);
+    // The transcript tells of one task's end itself.
+    index.other[460] = jsonEncode({
+      'type': 'user',
+      'uuid': 'u460',
+      'timestamp': _ts(460),
+      'message': {
+        'role': 'user',
+        'content':
+            '<task-notification>\n<task-id>told</task-id>\n'
+            '<status>completed</status>\n<summary>told ended</summary>\n'
+            '</task-notification>',
+      },
+    });
+    wire.tail(
+      500,
+      rows: [
+        {'ts': 'no time', 'ev': <dynamic>[]},
+        row(-1, [
+          {'relay': 'interrupt_failed', 'reason': 'at the start'},
+        ]),
+        card(100, 'far'),
+        card(300, 'between'),
+        card(420, 'older'),
+        task(460, 'told'),
+        task(470, 'untold'),
+        card(480, 'open'),
+        row(481, [
+          {'relay': 'exited', 'code': 1},
+        ]),
+      ],
+      // Another claude started since: the exit before it is no note.
+      then: [
+        {'relay': 'started', 'session_id': _sid},
+      ],
+    );
+    await _until(() => chat.moreBefore && !chat.loading);
+
+    List<String> seen() => [
+      for (final e in chat.entries)
+        switch (e) {
+          ChatSaid() => e.text.split('\n').first.substring(4),
+          ChatPermissionRequest() => e.requestId,
+          ChatNotice() => e.text,
+          _ => '${e.runtimeType}',
+        },
+    ];
+    void follows(String what, int message) {
+      final at = seen().indexOf(what);
+      expect(at, greaterThan(0), reason: '$what in ${seen()}');
+      expect(seen()[at - 1], '$message', reason: what);
+    }
+
+    follows('open', 480);
+    follows('Finished: untold', 470);
+    expect(seen().where((t) => t.contains('told ended')), hasLength(1));
+    expect(seen(), isNot(contains('Finished: told')));
+    expect(seen().where((t) => t.contains('exited')), isEmpty);
+    expect(seen(), isNot(contains('older')));
+
+    await chat.loadOlder();
+    follows('older', 420);
+    expect(seen(), isNot(contains('far')));
+
+    expect(await chat.reveal('u100'), isTrue);
+    follows('far', 100);
+    expect(seen(), isNot(contains('between')));
+    expect(seen(), isNot(contains('at the start')));
+    final hole = chat.entries.whereType<ChatHole>().single;
+    while (chat.entries.contains(hole) && !seen().contains('between')) {
+      await chat.fillHole(hole, down: true);
+    }
+    follows('between', 300);
+
+    while (chat.moreBefore) {
+      await chat.loadOlder();
+    }
+    expect(seen().first, 'at the start');
+    chat.dispose();
+  });
+
   group('the helper is asked what it can do', () {
     AgentCli cli(String version, [List<String>? ran]) => AgentCli((c) async {
       ran?.add(c);
@@ -569,8 +700,11 @@ void main() {
       }
       expect(index.asked, ['open', 'before u250']);
       expect(find.text('Loading…'), findsNothing, reason: 'still above');
-      p.jumpTo(p.minScrollExtent);
-      await frames(tester);
+      // The extent above is an estimate until the rows there are laid out.
+      for (var i = 0; i < 10 && find.text('Loading…').evaluate().isEmpty; i++) {
+        p.jumpTo(p.minScrollExtent);
+        await frames(tester);
+      }
       expect(find.text('Loading…'), findsOneWidget);
       final y = tester.getTopLeft(msg(250)).dy;
       final at = p.pixels;
