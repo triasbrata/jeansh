@@ -268,7 +268,14 @@ with a wakeup pending go to sleep.
 **Claude Code updates.** Every 15 minutes (`JEANSH_AGENT_VERSION_CHECK`) a running agent
 compares `claude --version` with the one it started. A different one is said once as
 `{"relay":"claude_update","running":…,"installed":…}` and as `claude_installed` in `list`.
-Nothing is restarted for it.
+The relay then closes claude and starts it again with `--resume` once that loses
+nothing: a conversation to resume, no turn, ask, queued message or pending restart, no background task but jobs
+(which run on), no scheduled job but a wakeup (which the relay holds), and 10 s of quiet
+(`JEANSH_AGENT_CLAUDE_SETTLE`). The idle clock is not reset by it, so the sleep setting
+holds as before. Each version is tried once. A sleeping agent is not woken: its next
+message starts the new claude. Whenever the claude started is not the one the agent ran
+last, the relay logs `{"relay":"claude_reloaded","version":…,"from":…}`, which the app shows
+as "Reloaded for Claude Code X". Works on Windows too.
 
 **Windows** has no jobs: the prefix is not set, and background tasks end with claude.
 

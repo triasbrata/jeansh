@@ -204,6 +204,8 @@ type meta struct {
 	Jobs int `json:"jobs,omitempty"`
 	// The installed claude, when it is no longer the running one.
 	ClaudeInstalled string `json:"claude_installed,omitempty"`
+	// The version a restart was last made for: one try each.
+	ClaudeReloadFor string `json:"claude_reload_for,omitempty"`
 	Pid             int    `json:"pid,omitempty"`
 	ClaudePid       int    `json:"claude_pid,omitempty"`
 	State           string `json:"state,omitempty"` // running | sleeping | waking | exited

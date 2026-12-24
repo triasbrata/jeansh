@@ -1322,6 +1322,13 @@ class AgentChat extends ChangeNotifier {
         _restartWaiting = text;
       case 'restarted':
         _restartWaiting = null;
+      case 'claude_reloaded':
+        // Started again as the version now installed on the host.
+        final version = BackgroundTask.text(ev['version'], 60);
+        final number = version.split(' ').first;
+        if (number.isEmpty) break;
+        _claudeVersion = version;
+        _entries.add(ChatNotice('Reloaded for Claude Code $number'));
     }
   }
 
