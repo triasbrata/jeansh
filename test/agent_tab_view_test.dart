@@ -26,6 +26,8 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/ui/slash_command_menu.dart'
+    show ListCard, ListCardHints;
 import 'package:sshbox/src/ui/composer_chips.dart' show composerSheetBelow;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
@@ -1296,7 +1298,9 @@ void main() {
       expect(find.byIcon(Icons.arrow_upward), findsNWidgets(2));
       expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
       expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
-      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      // Agent mode has no way to read them again, so no button that would do
+      // nothing.
+      expect(find.byIcon(Icons.refresh), findsNothing);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -2347,6 +2351,91 @@ void main() {
       expect(border(), palette.accent);
       await _close(tester, chat);
     });
+  });
+
+  group('composer v2 lists', () {
+    Finder key(String k) => find.byKey(ValueKey(k));
+
+    for (final (width, wide) in const [(1200.0, true), (420.0, false)]) {
+      testWidgets('at $width px / is a card over the strip, its commands '
+          '${wide ? 'in two columns with the keys at its foot' : 'two lines '
+                    'each and no keys'}', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 900);
+        addTearDown(tester.view.reset);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(_view(chat));
+        wire.ev({
+          'type': 'system',
+          'subtype': 'init',
+          'model': 'fake',
+          'slash_commands': ['compact', 'deploy-check'],
+          'skills': ['deploy-check'],
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.enterText(find.byType(EditableText), '/');
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Commands'), findsOneWidget);
+        expect(find.text('Skills'), findsOneWidget);
+        final card = tester.getRect(find.byType(ListCard));
+        final box = tester.getRect(key('composer-box'));
+        expect(card.width, box.width);
+        expect(
+          card.bottom,
+          lessThan(tester.getRect(key('composer-folder')).top),
+        );
+        final name = tester.getRect(find.text('/compact'));
+        final about = tester.getRect(
+          find.text('Summarize the conversation to free up context'),
+        );
+        if (wide) {
+          expect(about.center.dy, moreOrLessEquals(name.center.dy, epsilon: 2));
+          expect(about.left, greaterThan(name.right));
+        } else {
+          expect(about.top, greaterThanOrEqualTo(name.bottom));
+        }
+        expect(find.byType(ListCardHints), wide ? findsOne : findsNothing);
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      });
+
+      testWidgets('at $width px @ is a card headed by the project, each file '
+          'its name and folder apart', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 900);
+        addTearDown(tester.view.reset);
+        final (chat, _) = await _chat();
+        await tester.pumpWidget(
+          _view(chat, run: (_) async => 'lib/\nlib/src/domain.dart\n'),
+        );
+        await tester.enterText(find.byType(EditableText), 'see @');
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Files in svc'), findsOneWidget);
+        // A folder is named as one, with nothing to be in.
+        expect(
+          find.descendant(of: key('mention-lib/'), matching: find.text('lib/')),
+          findsOneWidget,
+        );
+        await tester.enterText(find.byType(EditableText), 'see @dom');
+        await tester.pump(const Duration(milliseconds: 100));
+        final row = key('mention-lib/src/domain.dart');
+        for (final part in ['domain.dart', 'lib/src']) {
+          expect(
+            find.descendant(of: row, matching: find.text(part)),
+            findsOneWidget,
+          );
+        }
+        expect(
+          tester.getRect(key('mention-list')).bottom,
+          lessThanOrEqualTo(tester.getRect(key('composer-folder')).top),
+        );
+        expect(find.byType(ListCardHints), wide ? findsOne : findsNothing);
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
   });
 
   group('the composer in a narrow window', () {

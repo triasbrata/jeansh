@@ -25,7 +25,13 @@ class SlashCommandMenu extends StatefulWidget {
     this.onOpen,
     this.openState,
     this.enabled = true,
+    this.card = false,
   });
+
+  /// Composer v2's card: rounded, each group under its heading with no heading
+  /// of the list's own, the name and what it does in two columns, and the keys
+  /// at its foot.
+  final bool card;
 
   /// Whether the box under it takes input. The list is shut, and answers no
   /// key, while it does not: what is picked from it would go nowhere.
@@ -207,20 +213,23 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
       showWhenUnlinked: false,
       targetAnchor: Alignment.topLeft,
       followerAnchor: Alignment.bottomLeft,
+      offset: widget.card ? const Offset(0, -8) : Offset.zero,
       child: Align(
         alignment: Alignment.bottomLeft,
         child: SizedBox(
           width: box.size.width,
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: room.clamp(48, 300)),
-            child: _menu(context),
+            constraints: BoxConstraints(
+              maxHeight: room.clamp(48, widget.card ? 360 : 300),
+            ),
+            child: _menu(context, box.size.width),
           ),
         ),
       ),
     );
   }
 
-  Widget _menu(BuildContext context) {
+  Widget _menu(BuildContext context, double width) {
     final p = TermulThemeData.of(context).palette;
     final matches = _matches;
     final snapshot = widget.commands;
@@ -274,11 +283,20 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
         itemBuilder: (context, index) => switch (rows[index]) {
           final SlashGroup group => Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: TuiSectionLabel(group.label),
+            child: widget.card
+                ? TuiText(
+                    group == SlashGroup.builtIn ? 'Commands' : group.label,
+                    tone: TuiTextTone.dim,
+                    size: 11,
+                    bold: true,
+                  )
+                : TuiSectionLabel(group.label),
           ),
           final SlashCommand command => _Row(
             command: command,
             highlighted: identical(command, highlighted),
+            card: widget.card,
+            columns: widget.card && width >= _columnsFrom,
             onTap: () => _pick(command),
           ),
           _ => const SizedBox.shrink(),
@@ -288,6 +306,28 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     }
     // Its height is the overlay's to cap; the list scrolls inside it.
     final media = MediaQuery.of(context);
+    final refresh = IconButton(
+      tooltip: 'Read the commands again',
+      visualDensity: VisualDensity.compact,
+      iconSize: 16,
+      onPressed: widget.onRefresh,
+      icon: const Icon(Icons.refresh),
+    );
+    if (widget.card) {
+      final hints = media.size.width >= _hintsFrom;
+      return ListCard(
+        footer: hints || widget.onRefresh != null
+            ? Row(
+                children: [
+                  if (hints) const ListCardHints(),
+                  const Spacer(),
+                  if (widget.onRefresh != null) refresh,
+                ],
+              )
+            : null,
+        child: body,
+      );
+    }
     return Material(
       type: MaterialType.transparency,
       child: DecoratedBox(
@@ -328,13 +368,7 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
                   SizedBox(width: 8),
                   TuiKeyHint(keys: 'esc', label: 'close'),
                 ],
-                IconButton(
-                  tooltip: 'Read the commands again',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: widget.onRefresh,
-                  icon: const Icon(Icons.refresh),
-                ),
+                refresh,
               ],
             ),
             TuiDivider(),
@@ -347,6 +381,9 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
 
   /// From this width the heading has room for its key hints.
   static const _hintsFrom = 600.0;
+
+  /// From this width a card's row has room for two columns.
+  static const _columnsFrom = 480.0;
 
   /// Scrolls the list so the highlighted row stays on screen as the arrows
   /// move it. ponytail: by the row's share of the list, rows being near one
@@ -377,11 +414,17 @@ class _Row extends StatelessWidget {
     required this.command,
     required this.highlighted,
     required this.onTap,
+    this.card = false,
+    this.columns = false,
   });
 
   final SlashCommand command;
   final bool highlighted;
   final VoidCallback onTap;
+  final bool card;
+
+  /// Name and description side by side rather than one over the other.
+  final bool columns;
 
   @override
   Widget build(BuildContext context) {
@@ -392,11 +435,15 @@ class _Row extends StatelessWidget {
       label: '/${command.name}',
       child: InkWell(
         onTap: onTap,
+        borderRadius: card ? BorderRadius.circular(8) : null,
         child: Container(
           // One height for every row, however narrow the page: each line
-          // is cut rather than wrapped, so the row is two lines tall at any
-          // text size, the content size from Settings among it.
-          color: highlighted ? p.selection : null,
+          // is cut rather than wrapped, so the row is as tall at any text
+          // size, the content size from Settings among it.
+          decoration: BoxDecoration(
+            color: highlighted ? p.selection : null,
+            borderRadius: card ? BorderRadius.circular(8) : null,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -405,10 +452,15 @@ class _Row extends StatelessWidget {
                 slashIcon(command),
                 key: ValueKey('slash-icon-${command.name}'),
                 size: 16,
-                color: p.dim,
+                color: card && highlighted ? p.accent : p.dim,
               ),
               const SizedBox(width: 10),
-              Expanded(child: _text(p)),
+              if (columns) ...[
+                SizedBox(width: 180, child: _name(p)),
+                const SizedBox(width: 8),
+                Expanded(child: _about()),
+              ] else
+                Expanded(child: _text(p)),
             ],
           ),
         ),
@@ -419,43 +471,105 @@ class _Row extends StatelessWidget {
   Widget _text(TermulPalette p) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
+    children: [_name(p), if (command.description.isNotEmpty) _about()],
+  );
+
+  Widget _name(TermulPalette p) => Row(
     children: [
-      Row(
-        children: [
-          Flexible(
-            flex: 3,
-            child: TuiText(
-              '/${command.name}',
-              tone: TuiTextTone.accent,
-              size: 13,
-              bold: true,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (command.argumentHint.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            Flexible(
-              flex: 2,
-              child: TuiText(
-                command.argumentHint,
-                tone: TuiTextTone.dim,
-                size: 12,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ],
-      ),
-      if (command.description.isNotEmpty)
-        TuiText(
-          command.description,
-          tone: TuiTextTone.muted,
-          size: 12,
+      Flexible(
+        flex: 3,
+        child: TuiText(
+          '/${command.name}',
+          tone: card ? TuiTextTone.normal : TuiTextTone.accent,
+          size: 13,
+          bold: true,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
+      ),
+      if (command.argumentHint.isNotEmpty) ...[
+        const SizedBox(width: 8),
+        Flexible(
+          flex: 2,
+          child: TuiText(
+            command.argumentHint,
+            tone: TuiTextTone.dim,
+            size: 12,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    ],
+  );
+
+  Widget _about() => TuiText(
+    command.description,
+    tone: TuiTextTone.muted,
+    size: 12,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+  );
+}
+
+/// The card a list over composer v2 is drawn in: rounded, its rows, and a
+/// [footer] under them.
+class ListCard extends StatelessWidget {
+  const ListCard({super.key, required this.child, this.footer});
+
+  final Widget child;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: p.panel,
+          border: Border.all(color: p.border),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(child: child),
+            if (footer != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 0, 0),
+                child: footer,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The keys a list card takes.
+class ListCardHints extends StatelessWidget {
+  const ListCardHints({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      TuiKeyHint(
+        keys: 'up and down',
+        icons: [Icons.arrow_upward, Icons.arrow_downward],
+        label: 'move',
+      ),
+      SizedBox(width: 8),
+      TuiKeyHint(
+        keys: 'enter',
+        icons: [Icons.keyboard_return],
+        label: 'insert',
+      ),
+      SizedBox(width: 8),
+      TuiKeyHint(keys: 'esc', label: 'close'),
     ],
   );
 }
