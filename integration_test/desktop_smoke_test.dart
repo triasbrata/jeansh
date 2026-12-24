@@ -5459,11 +5459,7 @@ touch '${done.path}'
         );
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
-        await adeWait(
-          tester,
-          find.text('Database access · alpha'),
-          'the list',
-        );
+        await adeWait(tester, find.text('Database access · alpha'), 'the list');
       }
 
       Future<void> close() async {
@@ -5562,11 +5558,10 @@ touch '${done.path}'
       );
       expect(find.text('Allow it here too?'), findsNothing);
       final saved = (await loadDatabases()).single;
-      expect((saved.name, saved.database, saved.hostId), (
-        'shop',
-        adeShop,
-        adeHostId,
-      ));
+      expect(
+        (saved.name, saved.database, saved.hostId),
+        ('shop', adeShop, adeHostId),
+      );
     },
   );
 
@@ -7677,6 +7672,13 @@ touch '${done.path}'
         tester,
         () => adeTabs().evaluate().length == 2,
         'the second agent',
+      );
+      // Named by the app until its first prompt is sent, then from it.
+      await _until(
+        tester,
+        () async =>
+            adeAgents(await adeWsFile()).any((a) => a['name'] == 'Ping'),
+        'the agent titled from its first prompt',
       );
       final made = adeAgents(await adeWsFile())
           .firstWhere((a) => a['name'] == 'Ping');
