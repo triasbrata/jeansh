@@ -16,6 +16,7 @@ import 'agent_jobs.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
+import 'agent_history.dart';
 import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
@@ -87,6 +88,14 @@ class _Grant {
 /// from here, and only while it is [PermissionState.pending]; and it stops
 /// being answerable the moment the relay says `answered` for its request,
 /// whichever device that was.
+/// A row of the log the transcript does not hold: see [AgentChat._placeRows].
+typedef _PastRow = ({
+  DateTime at,
+  List<ChatEntry> entries,
+  String? task,
+  bool exit,
+});
+
 class AgentChat extends ChangeNotifier {
   AgentChat({
     required this.open,
@@ -94,6 +103,8 @@ class AgentChat extends ChangeNotifier {
     required this.tab,
     required this.device,
     this.history,
+    this.pages,
+    this.tailBytes = agentTailBytes,
     this.prompts,
     this.pictures,
     this.taskTail,
@@ -128,6 +139,11 @@ class AgentChat extends ChangeNotifier {
   final String device;
   final AgentHistory? history;
 
+  /// The host's history a page at a time, where its helper has it: the attach
+  /// then asks for the last [tailBytes] of the log alone.
+  final AgentHistoryPages? pages;
+  final int tailBytes;
+
   /// What reads a picture a message was too big to carry.
   final AgentPictures? pictures;
 
@@ -136,8 +152,25 @@ class AgentChat extends ChangeNotifier {
 
   /// What was typed to this agent before its current session, oldest first;
   /// empty until the host said, and for a helper that cannot.
-  List<String> get pastPrompts => _pastPrompts;
+  /// What was typed first: of a conversation opened by its end, as the
+  /// host's index tells it.
+  String? get firstSaid => moreBefore
+      ? _sessionPrompts.firstOrNull?.text
+      : _entries.whereType<ChatSaid>().where((e) => e.mine).firstOrNull?.text;
+
+  List<String> get pastPrompts {
+    if (_sessionPrompts.isEmpty) return _pastPrompts;
+    // This session's own, from before what is loaded.
+    final loaded = _uuids.values.toSet();
+    return [
+      ..._pastPrompts,
+      for (final p in _sessionPrompts)
+        if (!loaded.contains(p.uuid)) p.text,
+    ];
+  }
+
   List<String> _pastPrompts = const [];
+  List<AgentPrompt> _sessionPrompts = const [];
 
   Future<void> _loadPastPrompts() async {
     final ask = prompts;
@@ -404,7 +437,7 @@ class AgentChat extends ChangeNotifier {
 
   // ---- background work ------------------------------------------------------
 
-  final BackgroundTasks _bg = BackgroundTasks();
+  BackgroundTasks _bg = BackgroundTasks();
   final Map<String, SubAgentRun> _subRuns = {};
 
   /// The task each "finished" row of the conversation stands for, and the
@@ -722,6 +755,9 @@ class AgentChat extends ChangeNotifier {
   /// when no history can be read or the message is not in it.
   Future<bool> reveal(String uuid) async {
     if (entryOfUuid(uuid) != null) return true;
+    if (await _paginate()) {
+      return entryOfUuid(uuid) != null || await _jump(uuid);
+    }
     final read = history;
     final sid = sessionId;
     if (read == null || sid == null) return false;
@@ -787,12 +823,19 @@ class AgentChat extends ChangeNotifier {
     notifyListeners();
     final generation = _generation;
     try {
+      var tail = 0;
+      // Only a device with nothing yet: one that has read goes on from there.
+      if (_lastSeq == 0 && !_noTail && pages != null) {
+        if (await pages!.supported()) tail = tailBytes;
+        if (_disposed || generation != _generation) return;
+      }
       final channel = await open(
         AgentCommands.attach(
           ws,
           tab,
           from: _lastSeq == 0 ? 0 : _lastSeq + 1,
           label: device,
+          tail: tail,
         ),
       );
       if (_disposed || generation != _generation) {
@@ -1214,8 +1257,118 @@ class AgentChat extends ChangeNotifier {
     if (at == null) return;
     for (var i = from; i < _entries.length; i++) {
       final e = _entries[i];
+      _timeOf[e] ??= at;
       if (e is ChatSaid) e.at ??= at;
     }
+  }
+
+  /// When each entry happened, to put the past rows among them.
+  final Expando<DateTime> _timeOf = Expando();
+
+  /// What the log showed before its end that the transcript does not hold
+  /// (cards answered, the relay's notes), waiting for the conversation around
+  /// it to be loaded.
+  final List<_PastRow> _rows = [];
+
+  /// Makes the entries of one such row of a state banner, as the events did
+  /// when they were read, and keeps them aside.
+  void _pastRow(Map<String, dynamic> row) {
+    final at = parseStamp(row['ts']);
+    final events = row['ev'];
+    if (at == null || events is! List) return;
+    final before = _entries.length;
+    final tasks = BackgroundTasks();
+    String? task;
+    var exit = false;
+    for (final ev in events.whereType<Map<String, dynamic>>()) {
+      final relay = ev['relay'];
+      switch (ev['type']) {
+        case 'control_request':
+          _controlRequest(ev, past: true);
+        case 'control_cancel_request':
+          _controlCancel(ev['request_id']);
+        case 'result':
+          _entries.addAll(_resultRows(ev));
+        case 'system':
+          tasks.apply(ev);
+          final id = ev['task_id'];
+          if (ev['subtype'] == 'task_notification' && id is String) {
+            final known = tasks.byId(id);
+            if (known != null) {
+              _entries.add(_taskRow(known));
+              task = id;
+            }
+          }
+        default:
+          if (relay == 'answered') {
+            _onAnswered(ev);
+          } else if (relay == 'db_ask') {
+            _relay('db_ask', ev);
+          } else if (relay is String) {
+            if (_relayRow(relay, ev) case final note?) _entries.add(note);
+            exit = relay == 'exited';
+          }
+      }
+    }
+    final made = _entries.sublist(before);
+    _entries.removeRange(before, _entries.length);
+    if (made.isEmpty) return;
+    for (var i = 0; i < made.length; i++) {
+      _timeOf[made[i]] = at;
+      _ids[made[i]] = 'r:${at.millisecondsSinceEpoch}:${_rows.length}:$i';
+    }
+    if (exit) _exits.addAll(made);
+    _rows.add((at: at, entries: made, task: task, exit: exit));
+  }
+
+  /// Puts each past row where it happened, once what is around it is loaded.
+  void _placeRows() {
+    if (_rows.isEmpty) return;
+    // A task's end the transcript told of has its row already.
+    final noted = {for (final e in _entries) ?_noteTasks[e]?.taskId};
+    _rows.removeWhere((row) {
+      if (noted.contains(row.task)) return true;
+      var i = _entries.indexWhere((e) => _timeOf[e]?.isAfter(row.at) ?? false);
+      if (i < 0) i = _entries.length;
+      if (i == 0 ? moreBefore : _entries[i - 1] is ChatHole) return false;
+      _entries.insertAll(i, row.entries);
+      return true;
+    });
+  }
+
+  /// The row a relay event leaves, read as it comes or long after.
+  ChatNotice? _relayRow(String kind, Map<String, dynamic> ev) {
+    switch (kind) {
+      case 'interrupt_failed':
+        return ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true);
+      case 'rejected':
+        return ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true);
+      case 'wake_failed':
+        return ChatNotice(
+          'The agent could not wake up: ${ev['error']}',
+          failed: true,
+        );
+      case 'exited':
+        return ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+      case 'restart_deferred':
+        return ChatNotice(
+          'The restart to ${_modeWord(ev['permission_mode'])} '
+          '${_deferred(ev)}.',
+        );
+      case 'claude_reloaded':
+        final number = BackgroundTask.text(ev['version'], 60).split(' ').first;
+        return number.isEmpty
+            ? null
+            : ChatNotice('Reloaded for Claude Code $number');
+    }
+    return null;
+  }
+
+  static String _deferred(Map<String, dynamic> ev) {
+    final n =
+        (ev['tasks'] is int ? ev['tasks'] as int : 0) +
+        (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
+    return 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
   }
 
   void _relay(String kind, Map<String, dynamic> ev) {
@@ -1229,15 +1382,29 @@ class AgentChat extends ChangeNotifier {
         _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        _tail = ev['tail'] == true;
+        if (_tail) {
+          // The log's end alone follows: the rest is read beside it.
+          final sid = ev['session_id'];
+          if (sid is String && sid.isNotEmpty) sessionId = sid;
+          _gapped = true;
+          _historyDone = false;
+          unawaited(_loadHistory());
+        }
         unawaited(_loadPastPrompts());
+      case 'state':
+        final before = _entries.length;
+        _applyState(ev);
+        _stateEntries.addAll(_entries.skip(before));
       case 'gap':
         _onGap(ev);
       case 'live':
         _link = AgentLink.live;
         _replaying = false;
-        _quiet = false;
         _liveMark = _entries.length;
         if (_gapped) _gapLive();
+        // A tail alone is not shown: it comes with what was before it.
+        _quiet = _tail && _gapped;
       case 'user':
         final sent = ev['message'];
         if (_working && sent is Map && sent['uuid'] is String) {
@@ -1269,6 +1436,7 @@ class AgentChat extends ChangeNotifier {
         if (_replaying) {
           _entries.removeWhere(_exits.contains);
           _exits.clear();
+          _rows.removeWhere((r) => r.exit);
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
@@ -1305,9 +1473,7 @@ class AgentChat extends ChangeNotifier {
         _entries.add(ChatNotice(_interrupted));
       case 'interrupt_failed':
         _stopAsk = null;
-        _entries.add(
-          ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'interrupt_idle':
         _working = false;
         _stopAsk = null;
@@ -1331,12 +1497,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = 'waking';
       case 'wake_failed':
         _sleep = null;
-        _entries.add(
-          ChatNotice(
-            'The agent could not wake up: ${ev['error']}',
-            failed: true,
-          ),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
@@ -1350,7 +1511,7 @@ class AgentChat extends ChangeNotifier {
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
-        final exit = ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+        final exit = _relayRow(kind, ev)!;
         _entries.add(exit);
         _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
@@ -1361,9 +1522,7 @@ class AgentChat extends ChangeNotifier {
           _stopUnsupported++;
           break;
         }
-        _entries.add(
-          ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'dropped':
         // Too slow a reader: the channel closes and reattaches by itself.
         break;
@@ -1382,21 +1541,17 @@ class AgentChat extends ChangeNotifier {
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.
-        final n =
-            (ev['tasks'] is int ? ev['tasks'] as int : 0) +
-            (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
-        final text = 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
-        if (_restartWaiting != text) {
-          _entries.add(
-            ChatNotice(
-              'The restart to ${_modeWord(ev['permission_mode'])} '
-              '$text.',
-            ),
-          );
-        }
+        final text = _deferred(ev);
+        if (_restartWaiting != text) _entries.add(_relayRow(kind, ev)!);
         _restartWaiting = text;
       case 'restarted':
         _restartWaiting = null;
+      case 'claude_reloaded':
+        // Started again as the version now installed on the host.
+        final note = _relayRow(kind, ev);
+        if (note == null) break;
+        _claudeVersion = BackgroundTask.text(ev['version'], 60);
+        _entries.add(note);
     }
   }
 
@@ -1471,12 +1626,27 @@ class AgentChat extends ChangeNotifier {
 
   Future<void> _loadHistory() async {
     List<String>? lines;
+    AgentHistoryPage? page;
+    final epoch = _epoch;
     // A connection busy just after a reload refuses a channel for a moment.
     for (var i = 0; i < 3 && lines == null; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
-      if (_disposed) return;
+      if (_disposed || epoch != _epoch) return;
       try {
-        lines = await history!(sessionId!);
+        final paged = pages;
+        if (paged != null && await paged.supported()) {
+          try {
+            page = await paged.open(sessionId!);
+            lines = page.lines;
+          } catch (_) {
+            // Where the whole log is here, the transcript's end does as it
+            // did before the index.
+            if (_tail || history == null) rethrow;
+          }
+        }
+        if (lines == null && history != null) {
+          lines = await history!(sessionId!);
+        }
       } catch (e) {
         // The cause, on one line; the log scrubs what names a host or a path.
         appLog.error(
@@ -1485,16 +1655,539 @@ class AgentChat extends ChangeNotifier {
         );
       }
     }
-    if (_disposed) return;
+    if (_disposed || epoch != _epoch) return;
+    // With no page to go with it, the log's end alone says too little: the
+    // whole of it again, as with an older helper.
+    if (_tail && page == null) return showAll();
     _historyFailed = lines == null;
     // Nothing at all says nothing by itself: the log keeps that too.
     if (lines != null && lines.isEmpty) {
       appLog.add('agent chat $tab: history read empty');
     }
     _historyEntries = _parse(lines ?? const []);
+    _historyPage = page;
     _historyDone = true;
-    if (!_replaying) _gapLive();
+    if (!_replaying) {
+      _gapLive();
+      _quiet = false;
+    }
     notifyListeners();
+  }
+
+  // ---- history a page at a time ----------------------------------------------
+
+  /// This attach sends the log's end alone; and history could not be had for
+  /// one, so the whole log is asked for from then on.
+  bool _tail = false, _noTail = false;
+
+  /// The page read for the merge at the end of a replay.
+  AgentHistoryPage? _historyPage;
+
+  /// Set once the conversation came from pages: [_firstAt] and [_firstId] are
+  /// then the number and name of the oldest message loaded.
+  bool _paged = false;
+  int _firstAt = 0;
+  String _firstId = '';
+  String _pageGeneration = '';
+
+  /// The messages loaded from pages: the log saying one again adds nothing.
+  final Set<String> _historyUuids = {};
+
+  /// What the state banner put on show, not the log's own lines.
+  final Set<ChatEntry> _stateEntries = {};
+
+  /// Whether there are older messages to read, and whether they are being.
+  bool get moreBefore => _paged && _firstAt > 0;
+  bool get loadingOlder => _loadingOlder;
+  bool _loadingOlder = false;
+  DateTime? _olderFailed;
+
+  /// How many of the messages said came from older pages: not news.
+  int get olderSaid => _olderSaid;
+  int _olderSaid = 0;
+
+  /// The calls that wrote files before what is loaded, then what is on show:
+  /// what "changed by the agent" is made of.
+  List<ChatEntry> get fileHistory {
+    if (_earlierRuns.isEmpty) return entries;
+    final earlier = {for (final r in _earlierRuns) r.id};
+    return [
+      ..._earlierRuns,
+      for (final e in _entries)
+        if (e is! ChatToolRun || !earlier.contains(e.id)) e,
+    ];
+  }
+
+  List<ChatToolRun> _earlierRuns = const [];
+
+  /// What still waits for an answer.
+  static bool _isWaiting(ChatEntry e) =>
+      (e is ChatPermissionRequest && e.pending) ||
+      (e is ChatQuestion && e.ask.open);
+
+  static String _lineUuid(String line) {
+    try {
+      final v = jsonDecode(line);
+      if (v is Map && v['uuid'] is String) return v['uuid'] as String;
+    } on FormatException {
+      // Not one of the helper's lines.
+    }
+    return '';
+  }
+
+  /// The log's end and the newest page of history, as one conversation: the
+  /// page's messages from before the log's end go above it.
+  void _mergePage(AgentHistoryPage page) {
+    final base = _historyEntries ?? const <ChatEntry>[];
+    _historyEntries = null;
+    _historyPage = null;
+    _gapped = false;
+    final shown = List<ChatEntry>.of(_entries);
+    final at = <String, int>{
+      for (var i = 0; i < base.length; i++) ?_keyOf(base[i]): i,
+    };
+    // Where the log's own messages meet the page.
+    var s = -1, b = base.length;
+    for (var i = 0; i < shown.length; i++) {
+      if (_stateEntries.contains(shown[i])) continue;
+      final found = at[_keyOf(shown[i])];
+      if (found != null) {
+        s = i;
+        b = found;
+        break;
+      }
+    }
+    // The log may reach back further than the page: those of its messages are
+    // paged in. What says something of its own stays.
+    final log = [
+      for (var i = 0; i < shown.length; i++)
+        if (i >= s ||
+            _stateEntries.contains(shown[i]) ||
+            _isWaiting(shown[i]) ||
+            (b > 0 && _keyOf(shown[i]) == null))
+          shown[i],
+    ];
+    final older = base.sublist(0, b);
+    final olderKeys = {for (final e in older) ?_keyOf(e)};
+    bool held(ChatEntry e) => _stateEntries.contains(e) && e is ChatSaid;
+    final logKeys = {
+      for (final e in log)
+        if (!held(e)) ?_keyOf(e),
+    };
+    // What the transcript has past the log's last message: written between
+    // the attach and the read.
+    var last = base.length - 1;
+    if (s >= 0) {
+      last = b;
+      for (final e in log) {
+        last = math.max(last, at[_keyOf(e)] ?? last);
+      }
+    }
+    final next = <ChatEntry>[
+      for (final e in older)
+        if (!logKeys.contains(_keyOf(e))) e,
+      for (final e in log)
+        if (!held(e) || !olderKeys.contains(_keyOf(e))) e,
+      for (final e in base.skip(last + 1))
+        if (_keyOf(e) != null && !logKeys.contains(_keyOf(e))) e,
+    ];
+    _entries
+      ..clear()
+      ..addAll(next);
+    _stateEntries.clear();
+    _indexRuns();
+    _paged = true;
+    _firstAt = page.at;
+    _firstId = page.lines.isEmpty ? '' : _lineUuid(page.lines.first);
+    _pageGeneration = page.generation;
+    _historyUuids.addAll([for (final l in page.lines) _lineUuid(l)]);
+    _historyUuids.remove('');
+    _placeRows();
+    if (moreBefore) unawaited(_loadEarlier());
+  }
+
+  void _indexRuns() {
+    for (final run in _entries.whereType<ChatToolRun>().toList()) {
+      _tools[run.id] = run;
+      if (run.isSubAgentCall) _registerCall(run);
+    }
+  }
+
+  /// What the pages not loaded hold that the app shows all the same: what was
+  /// typed (for ↑) and which files were written.
+  Future<void> _loadEarlier() async {
+    final read = pages;
+    final sid = sessionId;
+    if (read == null || sid == null) return;
+    try {
+      _sessionPrompts = await read.prompts(sid);
+      final lines = await read.changes(sid);
+      if (_disposed) return;
+      final shown = [
+        for (final e in _subRuns.entries) (e.key, e.value, e.value.call),
+      ];
+      final entries = _parse(lines);
+      _earlierRuns = [for (final e in entries.whereType<ChatToolRun>()) e];
+      // Only calls that succeeded are given.
+      for (final run in _earlierRuns) {
+        run.result ??= '';
+      }
+      // Reading them told of their sub-agents: those from before go ahead of
+      // the ones on show, which keep the calls on show.
+      final told = Map.of(_subRuns);
+      _subRuns.clear();
+      for (final (id, run, call) in shown) {
+        told.remove(id);
+        run.call = call ?? run.call;
+      }
+      _subRuns
+        ..addAll(told)
+        ..addEntries([for (final (id, run, _) in shown) MapEntry(id, run)]);
+      notifyListeners();
+    } catch (e) {
+      appLog.add(
+        'agent chat $tab: earlier turns not summed (${e.runtimeType})',
+      );
+    }
+  }
+
+  /// The entries of a page's [lines] that are not on show yet; a result among
+  /// them for a call that is goes to it.
+  List<ChatEntry> _pageEntries(List<String> lines) {
+    final have = {for (final e in _entries) ?_keyOf(e)};
+    final parsed = [
+      for (final e in _parse(lines, onto: true))
+        if (!have.contains(_keyOf(e))) e,
+    ];
+    _historyUuids.addAll([for (final l in lines) _lineUuid(l)]);
+    _historyUuids.remove('');
+    _olderSaid += parsed.whereType<ChatSaid>().length;
+    return parsed;
+  }
+
+  /// True when [page] was numbered by another index than what is loaded: the
+  /// conversation is then read again from its end.
+  bool _renumbered(AgentHistoryPage page) {
+    if (page.generation == _pageGeneration) return false;
+    _restart();
+    return true;
+  }
+
+  /// Reads the page of messages before the oldest loaded.
+  Future<void> loadOlder() async {
+    final read = pages;
+    final sid = sessionId;
+    final failed = _olderFailed;
+    if (read == null ||
+        sid == null ||
+        !moreBefore ||
+        _loadingOlder ||
+        // Not at once again after one that failed.
+        (failed != null &&
+            DateTime.now().difference(failed) < reconnectDelay)) {
+      return;
+    }
+    _loadingOlder = true;
+    notifyListeners();
+    try {
+      final page = await read.before(sid, _firstId);
+      if (_disposed || _renumbered(page)) return;
+      final lines = page.lines.take(math.max(0, _firstAt - page.at)).toList();
+      _entries.insertAll(0, _pageEntries(lines));
+      _indexRuns();
+      // A page with nothing new would be asked for over and over.
+      _firstAt = lines.isEmpty ? 0 : page.at;
+      if (lines.isNotEmpty) _firstId = _lineUuid(lines.first);
+      _placeRows();
+      _olderFailed = null;
+    } catch (e) {
+      _olderFailed = DateTime.now();
+      appLog.add('agent chat $tab: older turns not read (${e.runtimeType})');
+    } finally {
+      _loadingOlder = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  final Set<ChatHole> _filling = {};
+
+  /// Reads into [hole] the page after what is above it ([down]), or before
+  /// what is below it.
+  Future<void> fillHole(ChatHole hole, {required bool down}) async {
+    final read = pages;
+    final sid = sessionId;
+    if (read == null || sid == null || !_filling.add(hole)) return;
+    try {
+      final page = down
+          ? await read.after(sid, hole.afterId)
+          : await read.before(sid, hole.beforeId);
+      if (_disposed || !_entries.contains(hole) || _renumbered(page)) return;
+      final from = math.max(page.at, hole.from);
+      final to = math.min(page.end, hole.to);
+      if (to <= from) {
+        _entries.remove(hole);
+      } else {
+        final lines = page.lines.sublist(from - page.at, to - page.at);
+        final entries = _pageEntries(lines);
+        _entries.insertAll(_entries.indexOf(hole) + (down ? 0 : 1), entries);
+        _indexRuns();
+        if (down) {
+          hole
+            ..from = to
+            ..afterId = _lineUuid(lines.last);
+        } else {
+          hole
+            ..to = from
+            ..beforeId = _lineUuid(lines.first);
+        }
+        if (hole.from >= hole.to) _entries.remove(hole);
+      }
+      _placeRows();
+      notifyListeners();
+    } catch (e) {
+      appLog.add('agent chat $tab: missing turns not read (${e.runtimeType})');
+    } finally {
+      _filling.remove(hole);
+    }
+  }
+
+  /// Loads the message [uuid] and those around it from its page, leaving a
+  /// [ChatHole] between it and what was loaded when they do not meet.
+  Future<bool> _jump(String uuid) async {
+    final AgentHistoryPage page;
+    try {
+      page = await pages!.jump(sessionId!, uuid);
+    } catch (_) {
+      return false;
+    }
+    if (_disposed || _renumbered(page) || page.lines.isEmpty) return false;
+    if (page.at < _firstAt) {
+      final upTo = math.min(page.end, _firstAt) - page.at;
+      final lines = page.lines.sublist(0, upTo);
+      final hole = page.end < _firstAt
+          ? ChatHole(
+              from: page.end,
+              to: _firstAt,
+              afterId: _lineUuid(lines.last),
+              beforeId: _firstId,
+            )
+          : null;
+      _entries.insertAll(0, [..._pageEntries(lines), ?hole]);
+      _firstAt = page.at;
+      _firstId = _lineUuid(lines.first);
+    } else {
+      for (final hole in _entries.whereType<ChatHole>().toList()) {
+        final from = math.max(page.at, hole.from);
+        final to = math.min(page.end, hole.to);
+        if (to <= from) continue;
+        final lines = page.lines.sublist(from - page.at, to - page.at);
+        final i = _entries.indexOf(hole);
+        _entries.replaceRange(i, i + 1, [
+          if (from > hole.from)
+            ChatHole(
+              from: hole.from,
+              to: from,
+              afterId: hole.afterId,
+              beforeId: _lineUuid(lines.first),
+            ),
+          ..._pageEntries(lines),
+          if (to < hole.to)
+            ChatHole(
+              from: to,
+              to: hole.to,
+              afterId: _lineUuid(lines.last),
+              beforeId: hole.beforeId,
+            ),
+        ]);
+      }
+    }
+    _indexRuns();
+    _placeRows();
+    notifyListeners();
+    return entryOfUuid(uuid) != null;
+  }
+
+  /// Makes the conversation a paged one, where it can be: true once it is. A
+  /// replay or a history read under way is waited for.
+  Future<bool> _paginate() async {
+    final read = pages;
+    // A held session is read whole, from its transcript.
+    if (read == null ||
+        hold != null ||
+        sessionId == null ||
+        !await read.supported()) {
+      return false;
+    }
+    final until = DateTime.now().add(const Duration(seconds: 30));
+    while (!_disposed && (_replaying || _gapped)) {
+      if (DateTime.now().isAfter(until)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (_disposed) return false;
+    if (!_paged) {
+      _gapped = true;
+      _historyDone = false;
+      await _loadHistory();
+    }
+    return !_disposed && _paged;
+  }
+
+  // Counts those: what was asked for before one is dropped.
+  int _epoch = 0;
+
+  /// Forgets what was read and attaches again from nothing.
+  void _restart() {
+    _epoch++;
+    pause();
+    _entries.clear();
+    _tools.clear();
+    _permissions.clear();
+    _asks.clear();
+    _askHints.clear();
+    _uuids.clear();
+    _ids.clear();
+    _queued.clear();
+    _midTurn.clear();
+    _exits.clear();
+    _noticed.clear();
+    _noteTasks.clear();
+    _rows.clear();
+    _subRuns.clear();
+    _dbAsks.clear();
+    _stateEntries.clear();
+    _historyUuids.clear();
+    _filling.clear();
+    _bg = BackgroundTasks();
+    _lastSeq = 0;
+    _quietFrom = 0;
+    _tail = _gapped = _paged = _working = _notSignedIn = false;
+    _sleep = _restartWaiting = null;
+    _historyDone = true;
+    _historyEntries = null;
+    _historyPage = null;
+    _sessionPrompts = const [];
+    _earlierRuns = const [];
+    _costUsd = null;
+    _tokensIn = _tokensOut = null;
+    _link = AgentLink.connecting;
+    notifyListeners();
+    unawaited(connect());
+  }
+
+  /// The whole log again, as a device reads it from an older helper: for what
+  /// a tail leaves out, as the turn of a scheduled job's old run.
+  void showAll() {
+    _noTail = true;
+    _restart();
+  }
+
+  /// What the relay says is still true of the part of its log it left out.
+  void _applyState(Map<String, dynamic> ev) {
+    _rows.clear();
+    Map<String, dynamic>? map(Object? v) =>
+        v is Map<String, dynamic> ? v : null;
+    List<Map<String, dynamic>> list(Object? v) => [
+      if (v is List)
+        for (final m in v)
+          if (m is Map<String, dynamic>) m,
+    ];
+    final started = map(ev['started']);
+    if (started != null) {
+      _claudePath = started['claude_path'] as String?;
+      _claudeVersion = started['claude_version'] as String?;
+      _claudeDiag = started['diag'] as String?;
+    }
+    final init = map(ev['init']);
+    if (init != null) _stats(init);
+    final context = map(ev['context']);
+    if (context != null) {
+      _stats({'type': 'assistant', 'message': context});
+    }
+    final status = map(ev['status']);
+    if (status != null) _stats(status);
+    final rate = map(ev['rate']);
+    if (rate != null) _stats(rate);
+    // Changes the relay was told of since Claude last said how things stand.
+    final settings = map(ev['settings']);
+    if (settings != null) {
+      _relay('settings_changed', settings);
+    }
+    final usage = map(ev['usage']);
+    if (usage != null) {
+      final cost = usage['cost'];
+      _stats({
+        'type': 'result',
+        'total_cost_usd': cost,
+        'usage': {
+          'input_tokens': usage['input'],
+          'output_tokens': usage['output'],
+        },
+        'modelUsage': {
+          '': {'contextWindow': usage['window']},
+        },
+      });
+    }
+    for (final e in list(ev['bg'])) {
+      if (e['type'] == 'end_all') {
+        _bg.endAll();
+      } else {
+        _bg.apply(e);
+      }
+    }
+    // The sub-agents that run: known, without a row of their own here.
+    for (final call in list(ev['calls'])) {
+      final content = map(call['message'])?['content'];
+      for (final block in list(content)) {
+        final id = block['id'];
+        final name = block['name'];
+        if (block['type'] != 'tool_use' || id is! String || name is! String) {
+          continue;
+        }
+        final run = ChatToolRun(
+          id: id,
+          name: name,
+          input: map(block['input']) ?? {},
+        );
+        if (run.isSubAgentCall) {
+          _tools[id] = run;
+          _registerCall(run);
+        }
+      }
+    }
+    // Its note is among the rows; the relay says it again once live.
+    final restart = map(ev['restart']);
+    if (restart != null) _restartWaiting = _deferred(restart);
+    final rows = ev['rows'];
+    if (rows is List) rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
+    // The asks that wait, and the messages said while a turn ran that are not
+    // read yet, as they came.
+    for (final item in list(ev['open'])) {
+      final message = map(item['message']);
+      if (message == null) {
+        final at = _entries.length;
+        // A database card waits among Claude's own asks.
+        final relay = item['relay'];
+        relay is String ? _relay(relay, item) : _controlRequest(item);
+        _stamp(at, parseStamp(item['_at']));
+        continue;
+      }
+      final id = message['uuid'];
+      if (id is! String) continue;
+      _midTurn.add(id);
+      final before = _entries.length;
+      _content(message, fromRelay: true);
+      _stamp(before, parseStamp(message['_at']));
+      if (item['queued'] == true) {
+        _lifecycle({'command_uuid': id, 'state': 'queued'});
+      }
+    }
+    // The message and the init above name a model each: the later of them.
+    final model = ev['model'];
+    if (model is String) _modelId = model;
+    _working = ev['working'] == true;
+    _sleep = ev['sleep'] as String?;
+    _notSignedIn = ev['not_signed_in'] == true;
+    _bgRefused = _bgRefused || ev['bg_refused'] == true;
   }
 
   Future<void> _retryHistory() async {
@@ -1519,6 +2212,8 @@ class AgentChat extends ChangeNotifier {
   /// above what the log replayed.
   void _gapLive() {
     if (!_historyDone) return;
+    final page = _historyPage;
+    if (page != null) return _mergePage(page);
     final base = _historyEntries ?? const <ChatEntry>[];
     _historyEntries = null;
     _gapped = false;
@@ -1590,12 +2285,14 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  List<ChatEntry> _parse(List<String> lines) {
+  /// The entries of transcript [lines], what is on show left as it is. [onto]
+  /// keeps the calls known, so that a result among the lines goes to its own.
+  List<ChatEntry> _parse(List<String> lines, {bool onto = false}) {
     final saved = List<ChatEntry>.of(_entries);
     final savedTools = Map.of(_tools);
     _entries.clear();
-    _dbAsks.clear();
-    _tools.clear();
+    if (!onto) _tools.clear();
+    _onto = onto;
     _noticed.clear();
     String? model;
     for (final line in lines) {
@@ -1628,11 +2325,16 @@ class AgentChat extends ChangeNotifier {
     _entries
       ..clear()
       ..addAll(saved);
-    _tools
-      ..clear()
-      ..addAll(savedTools);
+    if (!onto) {
+      _tools
+        ..clear()
+        ..addAll(savedTools);
+    }
+    _onto = false;
     return parsed;
   }
+
+  bool _onto = false;
 
   static String _clean(String s) =>
       s.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), '');
@@ -1657,9 +2359,14 @@ class AgentChat extends ChangeNotifier {
       }
       if (type == 'system') _bg.apply(ev);
     }
+    final uuid = ev['uuid'];
+    // Said by the log after a page already brought it: it is on show.
+    if (!direct && !transcript && _historyUuids.contains(uuid)) {
+      _stats(ev);
+      return;
+    }
     final before = _entries.length;
     _dispatch(ev, fromRelay: fromRelay, transcript: transcript);
-    final uuid = ev['uuid'];
     if (uuid is String && uuid.isNotEmpty) {
       for (var i = before; i < _entries.length; i++) {
         // An entry taken up from the queue keeps its own message's.
@@ -1834,25 +2541,7 @@ class AgentChat extends ChangeNotifier {
       case 'result':
         _working = false;
         _stopAsk = null;
-        // A turn another Claude session started by messaging this agent.
-        final origin = ev['origin'];
-        if (origin is Map && origin['kind'] == 'peer') {
-          final from = origin['name'];
-          _entries.add(
-            ChatNotice(
-              from is String && from.trim().isNotEmpty
-                  ? 'Answered a message from ${from.trim()}, another Claude '
-                        'session.'
-                  : 'Answered a message from another Claude session.',
-            ),
-          );
-        }
-        if (ev['is_error'] == true && ev['subtype'] != 'success') {
-          final r = ev['result'];
-          if (r is String && r.isNotEmpty) {
-            _entries.add(ChatNotice(_clean(r), failed: true));
-          }
-        }
+        _entries.addAll(_resultRows(ev));
       case 'control_request':
         _controlRequest(ev);
       case 'control_cancel_request':
@@ -1896,6 +2585,9 @@ class AgentChat extends ChangeNotifier {
               continue;
             }
           }
+          // A page reaching back over what is loaded says the call again: the
+          // one on show keeps its place and takes the result.
+          if (_onto && _tools.containsKey(id)) continue;
           final run = ChatToolRun(id: id, name: name, input: input);
           _tools[id] = run;
           _entries.add(run);
@@ -1909,6 +2601,11 @@ class AgentChat extends ChangeNotifier {
   void _note(BackgroundTask? task) {
     if (task == null || task.running || task.ownedBySubagent) return;
     if (!_noticed.add(task.taskId)) return;
+    _entries.add(_taskRow(task));
+  }
+
+  /// The row a background task's end leaves.
+  ChatNotice _taskRow(BackgroundTask task) {
     final said = task.summary;
     final what = task.description.isEmpty
         ? 'A background task'
@@ -1921,7 +2618,7 @@ class AgentChat extends ChangeNotifier {
     };
     final entry = ChatNotice(text, failed: task.status == BgStatus.failed);
     _noteTasks[entry] = task;
-    _entries.add(entry);
+    return entry;
   }
 
   static String _cut(String s) {
@@ -1940,6 +2637,28 @@ class AgentChat extends ChangeNotifier {
         : _bg.apply(n.asEvent());
     _note(task);
     return true;
+  }
+
+  /// The notes a turn's end leaves: who it answered, or how it failed.
+  List<ChatNotice> _resultRows(Map<String, dynamic> ev) {
+    final origin = ev['origin'];
+    final result = ev['result'];
+    final from = origin is Map ? origin['name'] : null;
+    return [
+      // A turn another Claude session started by messaging this agent.
+      if (origin is Map && origin['kind'] == 'peer')
+        ChatNotice(
+          from is String && from.trim().isNotEmpty
+              ? 'Answered a message from ${from.trim()}, another Claude '
+                    'session.'
+              : 'Answered a message from another Claude session.',
+        ),
+      if (ev['is_error'] == true &&
+          ev['subtype'] != 'success' &&
+          result is String &&
+          result.isNotEmpty)
+        ChatNotice(_clean(result), failed: true),
+    ];
   }
 
   void _user(
@@ -2095,7 +2814,7 @@ class AgentChat extends ChangeNotifier {
 
   static String _resultText(Object? content) => toolResultText(content);
 
-  void _controlRequest(Map<String, dynamic> ev) {
+  void _controlRequest(Map<String, dynamic> ev, {bool past = false}) {
     final id = ev['request_id'];
     final request = ev['request'];
     if (id is! String || request is! Map<String, dynamic>) return;
@@ -2133,6 +2852,7 @@ class AgentChat extends ChangeNotifier {
     );
     _permissions[id] = card;
     _entries.add(card);
+    if (past) return;
     // The retry of a call the user allowed after it was refused: answered at
     // once, as they chose, and only the one time.
     _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);

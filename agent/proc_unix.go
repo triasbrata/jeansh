@@ -68,6 +68,14 @@ func dataRoot() string { return filepath.Join(home(), ".local", "share", "jeansh
 // stateBase is where each agent's socket, log and meta live.
 func stateBase() string { return filepath.Join(home(), ".local", "state", "jeansh") }
 
+// fileID names a file on its disk, so one put in another's place is told apart.
+func fileID(st os.FileInfo) (dev, ino uint64) {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return uint64(s.Dev), uint64(s.Ino)
+	}
+	return 0, 0
+}
+
 // claudeCandidates are the usual install places of the claude binary.
 func claudeCandidates(h string) []string {
 	return []string{

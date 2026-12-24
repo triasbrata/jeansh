@@ -143,6 +143,10 @@ func dataRoot() string { return filepath.Join(localAppData(), "jeansh") }
 // stateBase is %LOCALAPPDATA%\jeansh\state: agents\<ws>\<tab>\ below it.
 func stateBase() string { return filepath.Join(dataRoot(), "state") }
 
+// fileID is not had from a FileInfo here: the size and the hash of what was
+// indexed are what tell a file apart.
+func fileID(os.FileInfo) (dev, ino uint64) { return 0, 0 }
+
 func claudeCandidates(h string) []string {
 	out := []string{
 		filepath.Join(h, ".local", "bin", "claude.exe"),

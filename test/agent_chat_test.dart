@@ -94,6 +94,26 @@ Future<(AgentChat, _Attach, List<String>)> _open({
 }
 
 void main() {
+  test('a claude started again for a newer version says which, once', () async {
+    final (chat, attach, _) = await _open();
+    List<String> notices() => [
+      for (final n in chat.entries.whereType<ChatNotice>())
+        if (!n.failed) n.text,
+    ];
+    attach.relay('claude_reloaded', {'from': '2.1.357 (Claude Code)'});
+    await attach.flush();
+    expect(notices(), isEmpty, reason: 'no version, nothing to say');
+    expect(chat.claudeVersion, isNull);
+    attach.relay('claude_reloaded', {
+      'version': '2.1.360\u001b (Claude Code)',
+      'from': '2.1.357 (Claude Code)',
+    });
+    await attach.flush();
+    expect(notices(), ['Reloaded for Claude Code 2.1.360']);
+    expect(chat.claudeVersion, '2.1.360 (Claude Code)');
+    chat.dispose();
+  });
+
   test('a call a Stop cut short is not offered Allow and retry; a call '
       'refused is', () async {
     final out = StreamController<Uint8List>();
@@ -640,7 +660,15 @@ void main() {
         attach.ev(ev);
       }
       attach.relay('live', {'upto': 600});
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // Every outcome of the read leaves a note; a busy machine takes a while
+      // over the three tries.
+      for (
+        var i = 0;
+        i < 500 && !chat.entries.any((e) => e is ChatNotice);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       await attach.flush();
       return (chat, attach);
     }

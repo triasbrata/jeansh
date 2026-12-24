@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
+import 'package:sshbox/src/agent/agent_history.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
@@ -639,6 +640,118 @@ Subsystem sftp ${_sftpServer()}
     },
     skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  test(
+    'a big conversation opens by its end: the last page and the log tail, '
+    'far sooner than the whole replay',
+    () async {
+      const sid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      String id(int i) => '00000000-0000-4000-8000-${'$i'.padLeft(12, '0')}';
+      final pad = List.filled(600, 'words ').join();
+      String line(int i) => jsonEncode({
+        'type': i.isEven ? 'user' : 'assistant',
+        'uuid': id(i),
+        'timestamp': '2026-12-24T08:00:00Z',
+        'message': {
+          'role': i.isEven ? 'user' : 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'msg $i $pad'},
+          ],
+        },
+      });
+      // 30 000 messages of 3.6 KB: a transcript over 100 MB, and a relay
+      // log of its last 4 000, as an agent long at work leaves them.
+      const n = 30000, logged = 4000;
+      Directory('$home/.claude/projects/big').createSync(recursive: true);
+      final transcript = File('$home/.claude/projects/big/$sid.jsonl')
+          .openSync(mode: FileMode.write);
+      for (var i = 0; i < n; i++) {
+        transcript.writeStringSync('${line(i)}\n');
+      }
+      transcript.closeSync();
+      final agent = '$home/.local/state/jeansh/agents/big/t';
+      Directory(agent).createSync(recursive: true);
+      File('$agent/log').writeAsStringSync(
+        [
+          for (var i = n - logged; i < n; i++)
+            '{"seq":${i - (n - logged) + 1},"ev":${line(i)},'
+                '"ts":"2026-12-24T08:00:00Z"}\n',
+        ].join(),
+      );
+
+      final s = await device();
+      final remote = LiveAgentRemote(s);
+      await remote.exec(
+        '"\$HOME/.local/share/jeansh/jeansh-agent" start --ws big --tab t '
+        "--cwd '$home' --name t --resume $sid",
+      );
+      final cli = AgentCli(remote.exec, device: 'mac');
+
+      // From Open to the conversation standing, its newest message on show.
+      Future<(AgentChat, Duration)> open(AgentHistoryPages? pages) async {
+        final chat = AgentChat(
+          open: s.openChannel,
+          ws: 'big',
+          tab: 't',
+          device: 'mac',
+          sessionId: sid,
+          pages: pages,
+          history: cli.transcript,
+        );
+        final clock = Stopwatch()..start();
+        await chat.connect();
+        await until(
+          () =>
+              chat.link == AgentLink.live &&
+              !chat.loading &&
+              chat.entries.whereType<ChatSaid>().any(
+                (e) => e.text.startsWith('msg ${n - 1} '),
+              ),
+          seconds: 60,
+          what: 'the conversation',
+        );
+        return (chat, clock.elapsed);
+      }
+
+      // The index off: the whole log, as before it.
+      final (slow, whole) = await open(null);
+      // Claude's half of the log: its user lines are tool results only.
+      expect(slow.entries.length, greaterThanOrEqualTo(logged ~/ 2));
+      slow.dispose();
+
+      // The first open builds it beside that; timed for what it costs.
+      final build = Stopwatch()..start();
+      await cli.pages.open(sid);
+      final built = build.elapsed;
+
+      final (chat, paged) = await open(cli.pages);
+      expect(chat.moreBefore, isTrue);
+      expect(chat.entries.length, lessThan(400));
+      final had = chat.entries.length;
+      final older = Stopwatch()..start();
+      await chat.loadOlder();
+      final page = older.elapsed;
+      expect(chat.entries.length, greaterThan(had));
+      final jumping = Stopwatch()..start();
+      expect(await chat.reveal(id(100)), isTrue);
+      final jumped = jumping.elapsed;
+      expect(chat.entries.whereType<ChatHole>(), isNotEmpty);
+      chat.dispose();
+      // ignore: avoid_print
+      print(
+        'open to settled: whole replay ${whole.inMilliseconds} ms, '
+        'by the tail ${paged.inMilliseconds} ms; index built in '
+        '${built.inMilliseconds} ms; older page ${page.inMilliseconds} ms; '
+        'jump ${jumped.inMilliseconds} ms',
+      );
+      // The target is a second, met on a machine at rest (the print says);
+      // the bound leaves room for a shared runner under load. That the whole
+      // log was not replayed is checked above, by what was loaded.
+      expect(paged, lessThan(const Duration(seconds: 5)));
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 }
 

@@ -632,8 +632,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenDiff: (file) => _openPhoneDiff(git, file),
       browser: browser,
       root: sel.project.path,
-      changed: changedFiles(chat?.entries ?? const [], root: sel.project.path),
-      files: sessionFiles(chat?.entries ?? const [], root: sel.project.path),
+      changed: changedFiles(
+        chat?.fileHistory ?? const [],
+        root: sel.project.path,
+      ),
+      files: sessionFiles(
+        chat?.fileHistory ?? const [],
+        root: sel.project.path,
+      ),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null
           ? const []
@@ -688,6 +694,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((t) => t.id == tabId)
         .firstOrNull;
     if (tab == null || !tab.autoName) return;
+    // The first message loaded is not the first one sent.
+    if (chat.moreBefore) return;
     final first = chat.entries
         .whereType<ChatSaid>()
         .where((e) => e.mine)
@@ -1018,6 +1026,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
             pictures: _ws.cli.picture,
             taskTail: _ws.cli.taskTail,
@@ -2102,13 +2111,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   Future<void> _resetTabName(AgentEntryRef e) async {
     final wsId = _ws.selected!.id;
-    final first = _chats['$wsId/${e.tab.id}']?.entries
-        .whereType<ChatSaid>()
-        .where((c) => c.mine)
-        .firstOrNull;
-    await _guard(
-      () => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first?.text),
-    );
+    final first = _chats['$wsId/${e.tab.id}']?.firstSaid;
+    await _guard(() => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first));
   }
 
   static const _wakeHooksDetail =
