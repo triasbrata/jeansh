@@ -17,6 +17,10 @@ env:
     timeout: 15000
 - takeScreenshot: text-size-home-default
 
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
 - tapOn: "Terminal"
 - scrollUntilVisible:

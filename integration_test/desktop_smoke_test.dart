@@ -332,6 +332,8 @@ Future<TerminalView> _localShell(
   // its tabs, goes first, so one failure does not become the next test's.
   await _closeTabs(tester);
   // The card, not a tab of the same name brought back from a run before.
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   // Ready once a terminal holds focus and its shell has drawn a prompt: typed
   // before that, a command can reach a terminal with no shell behind it yet.
@@ -482,6 +484,12 @@ Finder _kind(String a, String b) => find.byWidgetPredicate((w) {
 /// main, a HomeRow in the redesign.
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
+
+/// Hosts' own Add host: the sidebar has one too while there is no host.
+Finder _addHost() => find.descendant(
+  of: _kind('HostsPage', 'HostsPage'),
+  matching: _label('Add host'),
+);
 
 /// Text on screen containing [part], whatever its case, in a Text or a RichText.
 Finder _textHas(String part) => find.byWidgetPredicate((w) {
@@ -1010,6 +1018,8 @@ Future<TerminalView> _sshTab(
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard(label));
+  await tester.pump();
   await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
@@ -1083,6 +1093,8 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard('e2e 2fa'));
+  await tester.pump();
   await tester.tap(_homeCard('e2e 2fa'));
   await _until(
     tester,
@@ -3070,8 +3082,8 @@ void main() {
 
     // If a plugin threw on the way up — secure storage with no Secret Service,
     // notifications, app_links — this is where it shows, as nothing drawn.
-    expect(_label('Jeansh'), findsWidgets);
-    expect(find.text('Terminal buddy in your pocket'), findsOneWidget);
+    expect(_kind('HostsPage', 'HostsPage'), findsOneWidget);
+    expect(_addHost(), findsOneWidget);
   });
 
   _test('a desktop offers a shell on the machine itself', (tester) async {
@@ -4807,6 +4819,8 @@ touch '${done.path}'
   /// The host's card tapped, the host key trusted, up to the consent question
   /// or, where it was given before, the workspaces.
   Future<void> adeTapCard(WidgetTester tester, String label) async {
+    await tester.ensureVisible(_homeCard(label));
+    await tester.pump();
     await tester.tap(_homeCard(label));
     await _until(
       tester,
@@ -5113,6 +5127,8 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 1));
       // The switch off: a tab, no Agent mode page, no second window.
       final views = ui.PlatformDispatcher.instance.views.length;
+      await tester.ensureVisible(_homeCard('e2e plain'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e plain'));
       await _until(
         tester,
@@ -8680,6 +8696,8 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
@@ -8768,6 +8786,8 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
@@ -11119,6 +11139,8 @@ touch '${done.path}'
       final binding = IntegrationTestWidgetsFlutterBinding.instance;
       binding.shouldPropagateDevicePointerEvents = true;
       try {
+        await tester.ensureVisible(_homeCard(adeLabel));
+        await tester.pump();
         await tester.tap(_homeCard(adeLabel));
         await _until(
           tester,
@@ -11865,6 +11887,8 @@ touch '${done.path}'
   /// Home's Local row, its menu's Agent mode, up to the question or the
   /// workspaces.
   Future<void> ladeOpen(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -12259,6 +12283,8 @@ touch '${done.path}'
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard('e2e lade ssh'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e lade ssh'));
       await _until(
         tester,
@@ -12706,6 +12732,8 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol up'));
       await _until(
         tester,
@@ -12734,6 +12762,8 @@ touch '${done.path}'
       expect(saved.wolFound, isNotEmpty);
       expect(saved.wol, isFalse, reason: 'on only when the user turns it on');
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e wol up')),
         buttons: kSecondaryMouseButton,
@@ -12780,6 +12810,8 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol down'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol down'));
       await _until(
         tester,
@@ -13442,9 +13474,9 @@ touch '${done.path}'
           m.entries.where((e) => e.key.startsWith('sshbox.password.'));
 
       Future<void> saveHost(String label, {String password = ''}) async {
-        await tester.tap(_label('Add'));
+        await tester.ensureVisible(_addHost());
+        await tester.tap(_addHost());
         await tester.pump(const Duration(milliseconds: 600));
-        await _pick(tester, 'Host');
         final plain = find.byWidgetPredicate(
           (w) => w is EditableText && !w.obscureText,
         );
@@ -13681,6 +13713,8 @@ touch '${done.path}'
       );
       await secrets.write(SecretKeys.password(id), null);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e keygen'));
       TerminalView? shown() => find
           .byType(TerminalView)
@@ -13704,6 +13738,8 @@ touch '${done.path}'
 
       // Negative: from Home's own Edit there is no connection to install on.
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e keygen')),
         kind: PointerDeviceKind.mouse,
@@ -13945,6 +13981,8 @@ touch '${done.path}'
 
       // Home's Known hosts, Import, pasted, and the dialog that answers.
       Future<String> importText(String text) async {
+        await tester.ensureVisible(find.byTooltip('Known hosts'));
+        await tester.pump();
         await tester.tap(find.byTooltip('Known hosts'));
         await _until(
           tester,
@@ -13998,6 +14036,8 @@ touch '${done.path}'
       // no terminal.
       expect(await importText(line(wrong)), contains('1 key pinned'));
       expect(await pinned(), isNotNull);
+      await tester.ensureVisible(_homeCard('e2e known'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e known'));
       await _until(
         tester,
@@ -14023,6 +14063,8 @@ touch '${done.path}'
       // Positive: the sshd's own key pinned by an import, no Trust prompt.
       expect(await importText(line(real)), contains('1 key pinned'));
       Future<void> connectsWithoutAsking() async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tap(_homeCard('e2e known'));
         TerminalView? shown() => find
             .byType(TerminalView)
@@ -14052,6 +14094,8 @@ touch '${done.path}'
 
       // Deleting the host asks about its key: Keep leaves the pin.
       Future<void> deleteHost(String answer) async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tapAt(
           tester.getCenter(_homeCard('e2e known')),
           kind: PointerDeviceKind.mouse,
@@ -14088,9 +14132,9 @@ touch '${done.path}'
       await deleteHost('Keep');
       expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
       // The host again, through the editor (Home reads its list as it opens).
-      await tester.tap(_label('Add'));
+      await tester.ensureVisible(_addHost());
+      await tester.tap(_addHost());
       await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
       final plain = find.byWidgetPredicate(
         (w) => w is EditableText && !w.obscureText,
       );
@@ -14120,15 +14164,15 @@ touch '${done.path}'
   ) async {
     await _launch(tester);
     int logged(String line) => line.allMatches(appLog.current).length;
-    final adds = logged('tap Add (home)');
+    final adds = logged('tap Add host (home)');
     final cards = logged('tap button (home)');
-    await tester.tap(_label('Add'));
+    await tester.ensureVisible(_addHost());
+    await tester.tap(_addHost());
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 1);
-    // Closed again with a second tap: one more, still the fixed name.
-    await tester.tap(_label('Add'));
+    expect(logged('tap Add host (home)'), adds + 1);
+    // Out of the editor it opened.
+    Navigator.of(tester.element(_label('Save'))).pop();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 2);
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
     expect(appLog.current, isNot(contains('tap Local shell')));
@@ -17672,6 +17716,8 @@ touch '${done.path}'
   /// A right-click on Home's Local shell row and its Resume session… item,
   /// the list waited for.
   Future<void> openResume(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -18053,6 +18099,8 @@ touch '${done.path}'
       // The same host again in this run: no second toast.
       await _closeTabs(tester);
       await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(_homeCard('Local shell'));
+      await tester.pump();
       await tester.tap(_homeCard('Local shell'));
       await _until(
         tester,
@@ -19026,9 +19074,9 @@ touch '${done.path}'
 
       // Saves a host through the editor; [record] taps the record switch.
       Future<void> saveHost(String label, {required bool record}) async {
-        await tester.tap(_label('Add'));
+        await tester.ensureVisible(_addHost());
+        await tester.tap(_addHost());
         await tester.pump(const Duration(milliseconds: 600));
-        await _pick(tester, 'Host');
         final plain = find.byWidgetPredicate(
           (w) => w is EditableText && !w.obscureText,
         );
@@ -19088,6 +19136,8 @@ touch '${done.path}'
       }
 
       Future<void> connectAndRun(String label, String marker) async {
+        await tester.ensureVisible(_homeCard(label));
+        await tester.pump();
         await tester.tap(_homeCard(label));
         await _until(
           tester,
@@ -19300,6 +19350,8 @@ touch '${done.path}'
 
       await _launch(tester);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e sshd'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e sshd'));
       // The first connection of a run asks to trust the host key; one after
       // an earlier test of the shard finds it already trusted.
@@ -23687,9 +23739,9 @@ touch '${done.path}'
 
       // 3. Negative: an obscured field logs nothing, not even Backspace.
       await _closeTabs(tester);
-      await tester.tap(_label('Add'));
+      await tester.ensureVisible(_addHost());
+      await tester.tap(_addHost());
       await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
       final obscured = find.byWidgetPredicate(
         (w) => w is EditableText && w.obscureText,
       );
