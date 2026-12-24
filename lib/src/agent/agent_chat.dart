@@ -87,6 +87,14 @@ class _Grant {
 /// from here, and only while it is [PermissionState.pending]; and it stops
 /// being answerable the moment the relay says `answered` for its request,
 /// whichever device that was.
+/// A row of the log the transcript does not hold: see [AgentChat._placeRows].
+typedef _PastRow = ({
+  DateTime at,
+  List<ChatEntry> entries,
+  String? task,
+  bool exit,
+});
+
 class AgentChat extends ChangeNotifier {
   AgentChat({
     required this.open,
@@ -1179,8 +1187,116 @@ class AgentChat extends ChangeNotifier {
     if (at == null) return;
     for (var i = from; i < _entries.length; i++) {
       final e = _entries[i];
+      _timeOf[e] ??= at;
       if (e is ChatSaid) e.at ??= at;
     }
+  }
+
+  /// When each entry happened, to put the past rows among them.
+  final Expando<DateTime> _timeOf = Expando();
+
+  /// What the log showed before its end that the transcript does not hold
+  /// (cards answered, the relay's notes), waiting for the conversation around
+  /// it to be loaded.
+  final List<_PastRow> _rows = [];
+
+  /// Makes the entries of one such row of a state banner, as the events did
+  /// when they were read, and keeps them aside.
+  void _pastRow(Map<String, dynamic> row) {
+    final at = parseStamp(row['ts']);
+    final events = row['ev'];
+    if (at == null || events is! List) return;
+    final before = _entries.length;
+    final tasks = BackgroundTasks();
+    String? task;
+    var exit = false;
+    for (final ev in events.whereType<Map<String, dynamic>>()) {
+      final relay = ev['relay'];
+      switch (ev['type']) {
+        case 'control_request':
+          _controlRequest(ev, past: true);
+        case 'control_cancel_request':
+          _controlCancel(ev['request_id']);
+        case 'result':
+          _entries.addAll(_resultRows(ev));
+        case 'system':
+          tasks.apply(ev);
+          final id = ev['task_id'];
+          if (ev['subtype'] == 'task_notification' && id is String) {
+            final known = tasks.byId(id);
+            if (known != null) {
+              _entries.add(_taskRow(known));
+              task = id;
+            }
+          }
+        default:
+          if (relay == 'answered') {
+            _onAnswered(ev);
+          } else if (relay is String) {
+            if (_relayRow(relay, ev) case final note?) _entries.add(note);
+            exit = relay == 'exited';
+          }
+      }
+    }
+    final made = _entries.sublist(before);
+    _entries.removeRange(before, _entries.length);
+    if (made.isEmpty) return;
+    for (var i = 0; i < made.length; i++) {
+      _timeOf[made[i]] = at;
+      _ids[made[i]] = 'r:${at.millisecondsSinceEpoch}:${_rows.length}:$i';
+    }
+    if (exit) _exits.addAll(made);
+    _rows.add((at: at, entries: made, task: task, exit: exit));
+  }
+
+  /// Puts each past row where it happened, once what is around it is loaded.
+  void _placeRows() {
+    if (_rows.isEmpty) return;
+    // A task's end the transcript told of has its row already.
+    final noted = {for (final e in _entries) ?_noteTasks[e]?.taskId};
+    _rows.removeWhere((row) {
+      if (noted.contains(row.task)) return true;
+      var i = _entries.indexWhere((e) => _timeOf[e]?.isAfter(row.at) ?? false);
+      if (i < 0) i = _entries.length;
+      if (i == 0 ? moreBefore : _entries[i - 1] is ChatHole) return false;
+      _entries.insertAll(i, row.entries);
+      return true;
+    });
+  }
+
+  /// The row a relay event leaves, read as it comes or long after.
+  ChatNotice? _relayRow(String kind, Map<String, dynamic> ev) {
+    switch (kind) {
+      case 'interrupt_failed':
+        return ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true);
+      case 'rejected':
+        return ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true);
+      case 'wake_failed':
+        return ChatNotice(
+          'The agent could not wake up: ${ev['error']}',
+          failed: true,
+        );
+      case 'exited':
+        return ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+      case 'restart_deferred':
+        return ChatNotice(
+          'The restart to ${_modeWord(ev['permission_mode'])} '
+          '${_deferred(ev)}.',
+        );
+      case 'claude_reloaded':
+        final number = BackgroundTask.text(ev['version'], 60).split(' ').first;
+        return number.isEmpty
+            ? null
+            : ChatNotice('Reloaded for Claude Code $number');
+    }
+    return null;
+  }
+
+  static String _deferred(Map<String, dynamic> ev) {
+    final n =
+        (ev['tasks'] is int ? ev['tasks'] as int : 0) +
+        (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
+    return 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
   }
 
   void _relay(String kind, Map<String, dynamic> ev) {
@@ -1246,6 +1362,7 @@ class AgentChat extends ChangeNotifier {
         if (_replaying) {
           _entries.removeWhere(_exits.contains);
           _exits.clear();
+          _rows.removeWhere((r) => r.exit);
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
@@ -1282,9 +1399,7 @@ class AgentChat extends ChangeNotifier {
         _entries.add(ChatNotice(_interrupted));
       case 'interrupt_failed':
         _stopAsk = null;
-        _entries.add(
-          ChatNotice('${ev['reason'] ?? 'Not stopped.'}', failed: true),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'interrupt_idle':
         _working = false;
         _stopAsk = null;
@@ -1299,12 +1414,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = 'waking';
       case 'wake_failed':
         _sleep = null;
-        _entries.add(
-          ChatNotice(
-            'The agent could not wake up: ${ev['error']}',
-            failed: true,
-          ),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
@@ -1318,7 +1428,7 @@ class AgentChat extends ChangeNotifier {
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
-        final exit = ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+        final exit = _relayRow(kind, ev)!;
         _entries.add(exit);
         _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
@@ -1329,9 +1439,7 @@ class AgentChat extends ChangeNotifier {
           _stopUnsupported++;
           break;
         }
-        _entries.add(
-          ChatNotice('${ev['reason'] ?? 'Rejected.'}', failed: true),
-        );
+        _entries.add(_relayRow(kind, ev)!);
       case 'dropped':
         // Too slow a reader: the channel closes and reattaches by itself.
         break;
@@ -1350,28 +1458,17 @@ class AgentChat extends ChangeNotifier {
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.
-        final n =
-            (ev['tasks'] is int ? ev['tasks'] as int : 0) +
-            (ev['scheduled'] is int ? ev['scheduled'] as int : 0);
-        final text = 'applies after ${n == 1 ? '1 task' : '$n tasks'} finish';
-        if (_restartWaiting != text) {
-          _entries.add(
-            ChatNotice(
-              'The restart to ${_modeWord(ev['permission_mode'])} '
-              '$text.',
-            ),
-          );
-        }
+        final text = _deferred(ev);
+        if (_restartWaiting != text) _entries.add(_relayRow(kind, ev)!);
         _restartWaiting = text;
       case 'restarted':
         _restartWaiting = null;
       case 'claude_reloaded':
         // Started again as the version now installed on the host.
-        final version = BackgroundTask.text(ev['version'], 60);
-        final number = version.split(' ').first;
-        if (number.isEmpty) break;
-        _claudeVersion = version;
-        _entries.add(ChatNotice('Reloaded for Claude Code $number'));
+        final note = _relayRow(kind, ev);
+        if (note == null) break;
+        _claudeVersion = BackgroundTask.text(ev['version'], 60);
+        _entries.add(note);
     }
   }
 
@@ -1619,6 +1716,7 @@ class AgentChat extends ChangeNotifier {
     _pageGeneration = page.generation;
     _historyUuids.addAll([for (final l in page.lines) _lineUuid(l)]);
     _historyUuids.remove('');
+    _placeRows();
     if (moreBefore) unawaited(_loadEarlier());
   }
 
@@ -1700,6 +1798,7 @@ class AgentChat extends ChangeNotifier {
       // A page with nothing new would be asked for over and over.
       _firstAt = lines.isEmpty ? 0 : page.at;
       if (lines.isNotEmpty) _firstId = _lineUuid(lines.first);
+      _placeRows();
       _olderFailed = null;
     } catch (e) {
       _olderFailed = DateTime.now();
@@ -1743,6 +1842,7 @@ class AgentChat extends ChangeNotifier {
         }
         if (hole.from >= hole.to) _entries.remove(hole);
       }
+      _placeRows();
       notifyListeners();
     } catch (e) {
       appLog.add('agent chat $tab: missing turns not read (${e.runtimeType})');
@@ -1802,6 +1902,7 @@ class AgentChat extends ChangeNotifier {
       }
     }
     _indexRuns();
+    _placeRows();
     notifyListeners();
     return entryOfUuid(uuid) != null;
   }
@@ -1850,6 +1951,7 @@ class AgentChat extends ChangeNotifier {
     _exits.clear();
     _noticed.clear();
     _noteTasks.clear();
+    _rows.clear();
     _subRuns.clear();
     _stateEntries.clear();
     _historyUuids.clear();
@@ -1880,6 +1982,7 @@ class AgentChat extends ChangeNotifier {
 
   /// What the relay says is still true of the part of its log it left out.
   void _applyState(Map<String, dynamic> ev) {
+    _rows.clear();
     Map<String, dynamic>? map(Object? v) =>
         v is Map<String, dynamic> ? v : null;
     List<Map<String, dynamic>> list(Object? v) => [
@@ -1950,12 +2053,19 @@ class AgentChat extends ChangeNotifier {
         }
       }
     }
+    // Its note is among the rows; the relay says it again once live.
+    final restart = map(ev['restart']);
+    if (restart != null) _restartWaiting = _deferred(restart);
+    final rows = ev['rows'];
+    if (rows is List) rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
     // The asks that wait, and the messages said while a turn ran that are not
     // read yet, as they came.
     for (final item in list(ev['open'])) {
       final message = map(item['message']);
       if (message == null) {
+        final at = _entries.length;
         _controlRequest(item);
+        _stamp(at, parseStamp(item['_at']));
         continue;
       }
       final id = message['uuid'];
@@ -2315,25 +2425,7 @@ class AgentChat extends ChangeNotifier {
       case 'result':
         _working = false;
         _stopAsk = null;
-        // A turn another Claude session started by messaging this agent.
-        final origin = ev['origin'];
-        if (origin is Map && origin['kind'] == 'peer') {
-          final from = origin['name'];
-          _entries.add(
-            ChatNotice(
-              from is String && from.trim().isNotEmpty
-                  ? 'Answered a message from ${from.trim()}, another Claude '
-                        'session.'
-                  : 'Answered a message from another Claude session.',
-            ),
-          );
-        }
-        if (ev['is_error'] == true && ev['subtype'] != 'success') {
-          final r = ev['result'];
-          if (r is String && r.isNotEmpty) {
-            _entries.add(ChatNotice(_clean(r), failed: true));
-          }
-        }
+        _entries.addAll(_resultRows(ev));
       case 'control_request':
         _controlRequest(ev);
       case 'control_cancel_request':
@@ -2393,6 +2485,11 @@ class AgentChat extends ChangeNotifier {
   void _note(BackgroundTask? task) {
     if (task == null || task.running || task.ownedBySubagent) return;
     if (!_noticed.add(task.taskId)) return;
+    _entries.add(_taskRow(task));
+  }
+
+  /// The row a background task's end leaves.
+  ChatNotice _taskRow(BackgroundTask task) {
     final said = task.summary;
     final what = task.description.isEmpty
         ? 'A background task'
@@ -2405,7 +2502,7 @@ class AgentChat extends ChangeNotifier {
     };
     final entry = ChatNotice(text, failed: task.status == BgStatus.failed);
     _noteTasks[entry] = task;
-    _entries.add(entry);
+    return entry;
   }
 
   static String _cut(String s) {
@@ -2424,6 +2521,28 @@ class AgentChat extends ChangeNotifier {
         : _bg.apply(n.asEvent());
     _note(task);
     return true;
+  }
+
+  /// The notes a turn's end leaves: who it answered, or how it failed.
+  List<ChatNotice> _resultRows(Map<String, dynamic> ev) {
+    final origin = ev['origin'];
+    final result = ev['result'];
+    final from = origin is Map ? origin['name'] : null;
+    return [
+      // A turn another Claude session started by messaging this agent.
+      if (origin is Map && origin['kind'] == 'peer')
+        ChatNotice(
+          from is String && from.trim().isNotEmpty
+              ? 'Answered a message from ${from.trim()}, another Claude '
+                    'session.'
+              : 'Answered a message from another Claude session.',
+        ),
+      if (ev['is_error'] == true &&
+          ev['subtype'] != 'success' &&
+          result is String &&
+          result.isNotEmpty)
+        ChatNotice(_clean(result), failed: true),
+    ];
   }
 
   void _user(
@@ -2579,7 +2698,7 @@ class AgentChat extends ChangeNotifier {
 
   static String _resultText(Object? content) => toolResultText(content);
 
-  void _controlRequest(Map<String, dynamic> ev) {
+  void _controlRequest(Map<String, dynamic> ev, {bool past = false}) {
     final id = ev['request_id'];
     final request = ev['request'];
     if (id is! String || request is! Map<String, dynamic>) return;
@@ -2617,6 +2736,7 @@ class AgentChat extends ChangeNotifier {
     );
     _permissions[id] = card;
     _entries.add(card);
+    if (past) return;
     // The retry of a call the user allowed after it was refused: answered at
     // once, as they chose, and only the one time.
     _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);

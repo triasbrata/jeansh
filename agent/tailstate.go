@@ -14,13 +14,18 @@ import (
 	"strings"
 )
 
-const bgEventsMax = 500 // background task events a state banner carries
+const (
+	bgEventsMax  = 500       // background task events a state banner carries
+	rowsMax      = 512 << 10 // bytes of past rows a state banner carries
+	rowStringMax = 16 << 10  // the longest string kept in a past card's input
+)
 
 type tailState struct {
 	working, notSignedIn, bgRefused bool
 	sleep                           string
 
 	started, init, status, rate, context json.RawMessage
+	restart                              json.RawMessage // one still waiting
 	settings                             map[string]string
 
 	cost          *float64
@@ -34,6 +39,89 @@ type tailState struct {
 	order   []string                   // both, as the log has them: a:<id>, m:<uuid>
 	bg      []bgEvent
 	calls   map[string]json.RawMessage // Agent calls, by tool_use id
+
+	askAt map[string]string // when each ask was made
+	// What the left out part showed that the transcript does not hold: cards
+	// answered, tasks that ended, the relay's own notes.
+	rows     []tailRow
+	rowBytes int
+}
+
+// tailRow is one such row: the events that make it, and when.
+type tailRow struct {
+	At   string            `json:"ts"`
+	Ev   []json.RawMessage `json:"ev"`
+	exit bool              // gone once another claude starts
+}
+
+func (r tailRow) size() (n int) {
+	for _, e := range r.Ev {
+		n += len(e)
+	}
+	return n
+}
+
+// row keeps one, the oldest given up past [rowsMax].
+func (t *tailState) row(at string, exit bool, ev ...json.RawMessage) {
+	r := tailRow{at, ev, exit}
+	t.rows = append(t.rows, r)
+	t.rowBytes += r.size()
+	for len(t.rows) > 1 && t.rowBytes > rowsMax {
+		t.rowBytes -= t.rows[0].size()
+		t.rows = t.rows[1:]
+	}
+}
+
+// resolve takes an ask off those that wait and keeps its card as a row, with
+// [answer] that ended it. A question is not one: the transcript holds it.
+func (t *tailState) resolve(id string, answer json.RawMessage) {
+	ask, ok := t.asks[id]
+	if !ok {
+		return
+	}
+	delete(t.asks, id)
+	if !bytes.Contains(ask, []byte(`"AskUserQuestion"`)) {
+		t.row(t.askAt[id], false, shortened(ask), answer)
+	}
+}
+
+// withdrawn ends every ask that waits: its process is gone.
+func (t *tailState) withdrawn() {
+	for _, key := range t.order {
+		if kind, id, _ := strings.Cut(key, ":"); kind == "a" {
+			b, _ := json.Marshal(map[string]any{"type": "control_cancel_request", "request_id": id})
+			t.resolve(id, b)
+		}
+	}
+	clear(t.asks)
+}
+
+// shortened is [ev] with no string so long that one card fills the rows.
+func shortened(ev json.RawMessage) json.RawMessage {
+	var v any
+	if len(ev) <= rowStringMax || json.Unmarshal(ev, &v) != nil {
+		return ev
+	}
+	var cut func(any) any
+	cut = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			if len(x) > rowStringMax {
+				return strings.ToValidUTF8(x[:rowStringMax], "") + "…"
+			}
+		case map[string]any:
+			for k, e := range x {
+				x[k] = cut(e)
+			}
+		case []any:
+			for i, e := range x {
+				x[i] = cut(e)
+			}
+		}
+		return v
+	}
+	b, _ := json.Marshal(cut(v))
+	return b
 }
 
 type heldMessage struct {
@@ -48,7 +136,7 @@ type bgEvent struct {
 
 func newTailState() *tailState {
 	return &tailState{settings: map[string]string{}, asks: map[string]json.RawMessage{},
-		midTurn: map[string]*heldMessage{}, calls: map[string]json.RawMessage{}}
+		midTurn: map[string]*heldMessage{}, calls: map[string]json.RawMessage{}, askAt: map[string]string{}}
 }
 
 var stateMarks = [][]byte{
@@ -113,7 +201,7 @@ func (t *tailState) read(line []byte) {
 	case ev.Parent != "" && (ev.Type == "assistant" || ev.Type == "user"):
 		// A sub-agent's own talk, read from its transcript when looked at.
 	default:
-		t.claude(ev.Type, env.Ev)
+		t.claude(ev.Type, env.At, env.Ev)
 	}
 }
 
@@ -143,9 +231,23 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.working = true
 	case "started":
 		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
-		clear(t.asks)
+		t.withdrawn()
+		t.rows = slices.DeleteFunc(t.rows, func(r tailRow) bool {
+			if r.exit {
+				t.rowBytes -= r.size()
+			}
+			return r.exit
+		})
 		t.endTasks()
+	case "restart_deferred":
+		t.restart = ev
+		t.row(at, false, ev)
+	case "restarted":
+		t.restart = nil
+	case "interrupt_failed", "rejected":
+		t.row(at, false, ev)
 	case "claude_reloaded":
+		t.row(at, false, ev)
 		// The version installed now, which the start before it did not name.
 		var started map[string]any
 		if e.Version != "" && json.Unmarshal(t.started, &started) == nil {
@@ -155,7 +257,9 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 	case "exited":
 		t.working, t.sleep, t.bgRefused = false, "", t.bgRefused || e.Reason == "running_in_background"
 		clear(t.midTurn)
-		clear(t.asks)
+		t.withdrawn()
+		t.row(at, true, ev)
+		t.restart = nil
 		t.endTasks()
 	case "sleeping":
 		t.sleep, t.working = "sleeping", false
@@ -163,10 +267,11 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.sleep = "waking"
 	case "wake_failed":
 		t.sleep = ""
+		t.row(at, false, ev)
 	case "interrupted", "interrupt_idle":
 		t.working = false
 	case "answered":
-		delete(t.asks, e.RequestID)
+		t.resolve(e.RequestID, ev)
 	case "settings_changed":
 		for k, v := range map[string]*string{"permission_mode": e.Mode, "model": e.Model, "effort": e.Effort} {
 			if v != nil {
@@ -194,7 +299,7 @@ func notLoggedIn(kind string, ev json.RawMessage) bool {
 	return false
 }
 
-func (t *tailState) claude(kind string, ev json.RawMessage) {
+func (t *tailState) claude(kind, at string, ev json.RawMessage) {
 	switch kind {
 	case "system":
 		var e struct {
@@ -215,6 +320,16 @@ func (t *tailState) claude(kind string, ev json.RawMessage) {
 			delete(t.settings, "permission_mode")
 		case "task_started", "task_updated", "task_notification":
 			t.task(e.Subtype, e.TaskID, ev, false)
+			if e.Subtype == "task_notification" {
+				// The row it left is made of all that was said of its task.
+				var of []json.RawMessage
+				for _, b := range t.bg {
+					if b.task == e.TaskID {
+						of = append(of, b.ev)
+					}
+				}
+				t.row(at, false, of...)
+			}
 		case "task_progress", "background_tasks_changed":
 			t.task(e.Subtype, e.TaskID, ev, true)
 		}
@@ -228,7 +343,7 @@ func (t *tailState) claude(kind string, ev json.RawMessage) {
 			t.assistant(ev)
 			return
 		}
-		t.result(ev)
+		t.result(at, ev)
 	case "control_request":
 		var e struct {
 			ID      string `json:"request_id"`
@@ -238,7 +353,7 @@ func (t *tailState) claude(kind string, ev json.RawMessage) {
 		}
 		json.Unmarshal(ev, &e)
 		if e.ID != "" && e.Request.Subtype == "can_use_tool" {
-			t.asks[e.ID] = ev
+			t.asks[e.ID], t.askAt[e.ID] = ev, at
 			t.order = append(t.order, "a:"+e.ID)
 		}
 	case "control_cancel_request":
@@ -246,7 +361,7 @@ func (t *tailState) claude(kind string, ev json.RawMessage) {
 			ID string `json:"request_id"`
 		}
 		json.Unmarshal(ev, &e)
-		delete(t.asks, e.ID)
+		t.resolve(e.ID, ev)
 	case "command_lifecycle":
 		var e struct {
 			ID    string `json:"command_uuid"`
@@ -263,8 +378,14 @@ func (t *tailState) claude(kind string, ev json.RawMessage) {
 	}
 }
 
-func (t *tailState) result(ev json.RawMessage) {
+func (t *tailState) result(at string, ev json.RawMessage) {
 	var e struct {
+		Subtype string `json:"subtype"`
+		Origin  struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"origin"`
+		Text    any      `json:"result"`
 		IsError bool     `json:"is_error"`
 		Cost    *float64 `json:"total_cost_usd"`
 		Usage   struct {
@@ -279,6 +400,12 @@ func (t *tailState) result(ev json.RawMessage) {
 	}
 	json.Unmarshal(ev, &e)
 	t.working = false
+	// The notes a turn's end leaves: who it answered, or how it failed.
+	if peer, failed := e.Origin.Kind == "peer", e.IsError && e.Subtype != "success"; peer || failed {
+		b, _ := json.Marshal(map[string]any{"type": "result", "subtype": e.Subtype, "is_error": e.IsError,
+			"origin": e.Origin, "result": e.Text})
+		t.row(at, false, shortened(b))
+	}
 	// A message said mid-turn and not left waiting was read in that turn.
 	for id, m := range t.midTurn {
 		if !m.Queued {
@@ -365,7 +492,9 @@ func (t *tailState) banner() map[string]any {
 	for _, key := range t.order {
 		kind, id, _ := strings.Cut(key, ":")
 		if a, is := t.asks[id]; kind == "a" && is {
-			open = append(open, a)
+			// With when it was asked, its input's keys left in their order.
+			at, _ := json.Marshal(t.askAt[id])
+			open = append(open, json.RawMessage(`{"_at":`+string(at)+","+string(a[1:])))
 			delete(t.asks, id)
 		}
 		if m := t.midTurn[id]; kind == "m" && m != nil {
@@ -395,6 +524,7 @@ func (t *tailState) banner() map[string]any {
 	}
 	out := map[string]any{"relay": "state", "working": t.working, "not_signed_in": t.notSignedIn,
 		"bg_refused": t.bgRefused, "settings": t.settings, "open": open, "bg": bg, "calls": calls,
+		"rows":  append([]tailRow{}, t.rows...),
 		"usage": map[string]any{"cost": cost, "input": t.input, "output": t.output, "window": t.window}}
 	if t.sleep != "" {
 		out["sleep"] = t.sleep
@@ -403,7 +533,7 @@ func (t *tailState) banner() map[string]any {
 		out["model"] = t.model
 	}
 	for k, v := range map[string]json.RawMessage{"started": t.started, "init": t.init, "status": t.status,
-		"rate": t.rate, "context": t.context} {
+		"rate": t.rate, "context": t.context, "restart": t.restart} {
 		if v != nil {
 			out[k] = v
 		}

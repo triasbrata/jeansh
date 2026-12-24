@@ -99,7 +99,8 @@ brings it up to date after each turn.
 Output is JSON lines: a header `{"at","n","total","more_before","more_after",
 "generation","first","last"}` (`at` = the first line's number among all the
 messages, from 0; line i is `at`+i; `first`/`last` are uuids), then the
-transcript lines, oldest first. A page holds at most 512 KiB: results in the
+transcript lines, oldest first. What was said while a turn ran, which Claude
+Code keeps as an attachment, is a `user` line too. A page holds at most 512 KiB: results in the
 lines are cut down as `transcript` does, and a page stops short rather than
 grow past that. A tool result's call is kept in the same page with it, up to
 500 messages back. An unknown ID prints `{"error":"not found"}` and exits 1. A
@@ -126,7 +127,12 @@ BYTES, after one `state` banner saying what still holds of the part left out:
 since Claude last said), `open` (asks waiting and messages said mid-turn not
 yet read, in the log's order), `bg` and `calls` (background tasks and the
 Agent calls behind them), `usage`, and the `started`, `init`, `status`,
-`rate` and `context` events last seen. The conversation of that part is read
+`rate` and `context` events last seen. It also has `rows`: what that part
+showed that the transcript does not hold (permission cards with how each
+ended, the ends of background tasks, the relay's notes), each `{"ts","ev"}`
+with the events that make it, at most 512 KiB with the oldest left out and a
+card's strings cut at 16 KiB; the app puts each where it happened once the
+conversation around it is loaded. The conversation of that part is read
 with `history`. Without an index the whole log is replayed, and the index is
 built beside it for next time.
 
