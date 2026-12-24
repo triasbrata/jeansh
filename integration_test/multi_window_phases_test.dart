@@ -3064,6 +3064,9 @@ Future<void> _mButtons(WidgetTester tester) async {
   await tabPosition.choose(TabPosition.left);
   await tester.pump(const Duration(seconds: 1));
   final ids = await _windowsAre(tester, 1);
+  // The side list is for a window without the sidebar, under 720 wide.
+  await _xdo(['windowsize', ids[0], '700', '700']);
+  await tester.pump(const Duration(seconds: 1));
   final a = _views().single;
   // A shell tab, so the list has something in it to drag.
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));

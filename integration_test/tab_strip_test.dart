@@ -548,6 +548,19 @@ Future<void> _choose(WidgetTester tester, String position) async {
   await _backHome(tester);
 }
 
+/// Beside the sidebar (720 wide and over) there is no side list: [_choose]
+/// first checks that nothing moved, then the window is narrowed to where there
+/// is no sidebar, for the list.
+Future<void> _noSidebar(WidgetTester tester) async {
+  expect(
+    find.byKey(const ValueKey('tab-strip-handle')),
+    findsNothing,
+    reason: 'a side list beside the sidebar at ${_logical(tester)}',
+  );
+  _ok('a wide window: no side list beside the sidebar');
+  await _resizeTo(tester, 700, width: 700);
+}
+
 Rect _handle(WidgetTester tester) =>
     tester.getRect(find.byKey(const ValueKey('tab-strip-handle')));
 
@@ -564,6 +577,7 @@ Future<void> _s1(WidgetTester tester) async {
   await _threeShells(tester);
   expect(_isVertical(tester), isFalse);
   await _choose(tester, 'Left');
+  await _noSidebar(tester);
   await _until(
     tester,
     () => _isVertical(tester),
@@ -680,6 +694,7 @@ Future<void> _s1(WidgetTester tester) async {
 Future<void> _s2(WidgetTester tester) async {
   await _launch(tester);
   await _until(tester, () => _chips(tester).length == 3, 'the three tabs back');
+  await _resizeTo(tester, 700, width: 700);
   await _until(
     tester,
     () => _isVertical(tester),
@@ -702,6 +717,7 @@ Future<void> _s3(WidgetTester tester) async {
   expect(_isVertical(tester), isFalse);
   _trace('s3: Top by default: chips in a row at y=${_chips(tester).first.top}');
   await _choose(tester, 'Left');
+  await _noSidebar(tester);
   await _until(tester, () => _isVertical(tester), 'Left');
 
   // A window under 600 wide.
@@ -718,10 +734,15 @@ Future<void> _s3(WidgetTester tester) async {
     's3: with Left chosen, a ${tester.view.physicalSize.width}-wide window keeps Top',
   );
 
-  // Back to wide: Left again.
+  // Back over 600: Left again.
+  await _xdo(['windowsize', id, '700', '700']);
+  await _until(tester, () => _isVertical(tester), 'Left again at 700 wide');
+  _trace('s3: and Left again at 700 wide');
+
+  // Wide enough for the sidebar: one list again, the top strip.
   await _xdo(['windowsize', id, '1200', '700']);
-  await _until(tester, () => _isVertical(tester), 'Left again when wide');
-  _trace('s3: and Left again in a wide window');
+  await _until(tester, () => !_isVertical(tester), 'the top strip when wide');
+  _ok('s3: beside the sidebar the tabs are on top whatever is chosen');
 }
 
 // ---- Tab tags (#449).
@@ -1073,20 +1094,26 @@ Finder get _plusButton =>
     find.descendant(of: find.byTooltip('New tab'), matching: find.text('+'));
 Finder get _bugIcon => find.byIcon(Icons.bug_report_outlined);
 
-Future<void> _resizeTo(WidgetTester tester, double height) async {
+Future<void> _resizeTo(
+  WidgetTester tester,
+  double height, {
+  double width = 1280,
+}) async {
   final id = await _window();
   final ratio = tester.view.devicePixelRatio;
   await _xdo([
     'windowsize',
     id,
-    '${(1280 * ratio).round()}',
+    '${(width * ratio).round()}',
     '${(height * ratio).round()}',
   ]);
   await tester.pump(const Duration(seconds: 1));
   await _until(
     tester,
-    () => (_logical(tester).height - height).abs() < 8,
-    'the window to be $height tall',
+    () =>
+        (_logical(tester).height - height).abs() < 8 &&
+        (_logical(tester).width - width).abs() < 8,
+    'the window to be ${width}x$height',
   );
 }
 
@@ -1232,6 +1259,7 @@ Future<void> _n1(WidgetTester tester) async {
   );
   _ok('n top: the top strip keeps its + and has no New tab row');
   await _choose(tester, 'Left');
+  await _noSidebar(tester);
   await _until(
     tester,
     () => _isVertical(tester),
@@ -1264,7 +1292,7 @@ Future<void> _n1(WidgetTester tester) async {
   // is longer than the column holds. The first chip is always on screen, so
   // its menu is the one that duplicates.
   try {
-    await _resizeTo(tester, 420);
+    await _resizeTo(tester, 420, width: 700);
   } catch (error) {
     _trace('n1: the window would not go 420 tall: ${_logical(tester)}');
   }
@@ -1341,7 +1369,7 @@ Future<void> _n1(WidgetTester tester) async {
   );
   _ok('n left: while the row and Report a bug stay where they were');
   try {
-    await _resizeTo(tester, 900);
+    await _resizeTo(tester, 900, width: 700);
   } catch (_) {}
 }
 
@@ -1349,6 +1377,7 @@ Future<void> _n1(WidgetTester tester) async {
 Future<void> _n2(WidgetTester tester) async {
   await _threeShells(tester, 3);
   await _choose(tester, 'Right');
+  await _noSidebar(tester);
   await _until(
     tester,
     () => _isVertical(tester),

@@ -2693,10 +2693,13 @@ class _TabsSection extends StatelessWidget {
                 ),
               ),
               const _Note(
-                'Left and right list the tabs down the side, where a drag on '
-                'the divider sets the width. A narrow window, such as a '
-                'phone, keeps them on top. Drag a tab to put it where you '
-                'want it. An Agent mode window follows it too: Left or Right '
+                'With the sidebar showing, in a window 720 wide or more, the '
+                'tabs stay along the top and the sidebar lists the open ones, '
+                'whatever is picked here. In a narrower window, Left and '
+                'Right list the tabs down the side, where a drag on the '
+                'divider sets the width; under 600 wide they stay on top, or '
+                'in a phone’s bar. Drag a tab to put it where you want it. '
+                'An Agent mode window follows it at any width: Left or Right '
                 'puts its agents in the left column under the workspaces.',
               ),
             ],
