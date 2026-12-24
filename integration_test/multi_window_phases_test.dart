@@ -355,6 +355,15 @@ Future<Element> _first(
   return _in(f, view).first;
 }
 
+/// Home's Local shell card in [view], scrolled to: it is down the page, under
+/// Shortcuts, and is clicked by where it is.
+Future<Element> _cardIn(WidgetTester tester, int view, String what) async {
+  final card = await _first(tester, _card, view, what);
+  await Scrollable.ensureVisible(card, alignment: 0.5);
+  await tester.pump();
+  return card;
+}
+
 final _tabClose = find.byWidgetPredicate(
   (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
 );
@@ -700,7 +709,7 @@ Future<void> _save(WidgetTester tester) async {
   _trace('save step 4');
   var a = _views().single;
   _trace('save step 5');
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   _trace('save step 6');
   await _until(tester, () => _in(_tabClose, a).length == 1, 'A\'s shell tab');
   _trace('save step 7');
@@ -883,7 +892,7 @@ Future<void> _last(WidgetTester tester) async {
   );
   var a = _views().single;
   // A live shell in A, so closing it is asked.
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   await _until(tester, () => _in(_tabClose, a).length == 1, 'A\'s shell tab');
   await tester.pump(const Duration(seconds: 3));
   await _newWindow(tester, ids[0], 2);
@@ -896,7 +905,7 @@ Future<void> _last(WidgetTester tester) async {
   _trace('A and B open');
 
   // A shell in B, and its process id kept.
-  await _click(tester, xb, b, await _first(tester, _card, b, 'B\'s card'));
+  await _click(tester, xb, b, await _cardIn(tester, b, 'B\'s card'));
   await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
   TerminalView shellIn(int view) =>
       _in(find.byType(TerminalView), view).first.widget as TerminalView;
@@ -1214,7 +1223,7 @@ Future<void> _bisect(WidgetTester tester) async {
       tester,
       ids[0],
       a0,
-      await _first(tester, _card, a0, 'A\'s card'),
+      await _cardIn(tester, a0, 'A\'s card'),
     );
     await _until(
       tester,
@@ -1233,7 +1242,7 @@ Future<void> _bisect(WidgetTester tester) async {
       tester,
       ids[1],
       b,
-      await _first(tester, _card, b, 'B\'s card'),
+      await _cardIn(tester, b, 'B\'s card'),
     );
     await _until(tester, () => _in(_tabClose, b).length == 1, 'B\'s shell tab');
     await tester.pump(const Duration(seconds: 3));
@@ -1322,7 +1331,7 @@ Future<void> _t1(WidgetTester tester) async {
     return;
   }
   final a0 = _views().single;
-  await _click(tester, ids[0], a0, await _first(tester, _card, a0, 'the card'));
+  await _click(tester, ids[0], a0, await _cardIn(tester, a0, 'the card'));
   await _until(tester, () => _in(_tabClose, a0).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), a0).first.widget as TerminalView;
@@ -1384,7 +1393,7 @@ int _cyCount(int view, String line) {
 }
 
 Future<void> _cyShell(WidgetTester tester, String xid, int view) async {
-  await _click(tester, xid, view, await _first(tester, _card, view, 'the card'));
+  await _click(tester, xid, view, await _cardIn(tester, view, 'the card'));
   await _until(tester, () => _in(_tabClose, view).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), view).first.widget as TerminalView;
@@ -1554,10 +1563,10 @@ Future<void> _t3(WidgetTester tester) async {
   final views = _views();
   final a = views[0];
   final b = views[1];
-  await _first(tester, _card, b, 'B\'s card');
+  await _cardIn(tester, b, 'B\'s card');
   expect(_in(_tabClose, a), isEmpty);
   expect(_in(_tabClose, b), isEmpty);
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'A\'s card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'A\'s card'));
   await _until(
     tester,
     () => _in(_tabClose, a).length == 1,
@@ -1587,7 +1596,7 @@ Future<void> _t4(WidgetTester tester) async {
   final views = _views();
   final a = views[0];
   final b = views[1];
-  await _click(tester, ids[1], b, await _first(tester, _card, b, 'B\'s card'));
+  await _click(tester, ids[1], b, await _cardIn(tester, b, 'B\'s card'));
   await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
   await _until(
     tester,
@@ -1651,7 +1660,7 @@ Future<void> _t4(WidgetTester tester) async {
       tester,
       ids[1],
       b,
-      await _first(tester, _card, b, 'B\'s card'),
+      await _cardIn(tester, b, 'B\'s card'),
     );
     await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
     await _until(
@@ -1720,7 +1729,7 @@ Future<void> _drop(WidgetTester tester) async {
     tester,
     ids[0],
     a0,
-    await _first(tester, _card, a0, 'A\'s card'),
+    await _cardIn(tester, a0, 'A\'s card'),
   );
   await _until(tester, () => _in(_tabClose, a0).length == 1, 'A\'s shell tab');
   TerminalView shellIn(int view) =>
@@ -1800,7 +1809,7 @@ Future<void> _drop(WidgetTester tester) async {
   final views = _views();
   final a = views[0];
   final b = views[1];
-  await _click(tester, ids[1], b, await _first(tester, _card, b, 'B\'s card'));
+  await _click(tester, ids[1], b, await _cardIn(tester, b, 'B\'s card'));
   await _until(tester, () => _in(_tabClose, b).length == 1, 'B\'s shell tab');
   await _until(
     tester,
@@ -1875,7 +1884,7 @@ Future<(String, int)> _mcSetup(
 }) async {
   final ids = await _windowsAre(tester, 1);
   final a = _views().single;
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), a).first.widget as TerminalView;
@@ -2011,7 +2020,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
   final views = _views();
   final b = views[1];
   final xid = ids[1];
-  await _click(tester, xid, b, await _first(tester, _card, b, 'B\'s card'));
+  await _click(tester, xid, b, await _cardIn(tester, b, 'B\'s card'));
   await _until(tester, () => _mcTabs(b).length == 1, 'a tab in B');
   await _until(
     tester,
@@ -2160,7 +2169,7 @@ Future<void> _wfChat(
     tester,
     xid,
     view,
-    await _first(tester, _card, view, 'the card'),
+    await _cardIn(tester, view, 'the card'),
   );
   await _until(tester, () => _in(_tabClose, view).length == 1, '$name shell');
   await _click(
@@ -3013,7 +3022,7 @@ Future<(int, int)> _winClientOrigin(String id) async {
 Future<void> _wAlt(WidgetTester tester) async {
   final ids = await _windowsAre(tester, 1);
   final a = _views().single;
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), a).first.widget as TerminalView;
@@ -3069,7 +3078,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
   final a = _views().single;
   // A shell tab, so the list has something in it to drag.
-  await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
+  await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
   await tester.pump(const Duration(seconds: 2));
   final rect = await _rect(ids[0]);
@@ -3212,7 +3221,7 @@ Future<void> _wDrop(WidgetTester tester) async {
       tester,
       id,
       view,
-      await _first(tester, _card, view, 'the card'),
+      await _cardIn(tester, view, 'the card'),
     );
     await _until(
       tester,
@@ -3287,7 +3296,7 @@ Future<void> _fcProgram(
   int view,
   File log,
 ) async {
-  await _click(tester, xid, view, await _first(tester, _card, view, 'the card'));
+  await _click(tester, xid, view, await _cardIn(tester, view, 'the card'));
   await _until(tester, () => _in(_tabClose, view).length == 1, 'a shell tab');
   TerminalView term() =>
       _in(find.byType(TerminalView), view).first.widget as TerminalView;
