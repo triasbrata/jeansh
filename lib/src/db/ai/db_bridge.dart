@@ -799,15 +799,23 @@ class DbBridge extends ChangeNotifier {
   /// "Set up now" saved a connection. False when it is not the one asked for.
   Future<bool> setUp(String id) async {
     final request = _requests[id];
-    if (request is! DbSetup || request.state != DbAskState.asking) return false;
-    await refresh();
+    // The helper may see the connection, and close the card, before this is
+    // through: the user's own "Set up now" still stands.
+    if (request is! DbSetup ||
+        request.state != DbAskState.asking &&
+            request.state != DbAskState.elsewhere) {
+      return false;
+    }
+    _locals = await connections();
     final fp = request.descriptor.fp;
     final local = _local(fp);
     if (local == null || local.never) return false;
-    // The grant's own scope, as the host has it.
+    // The grant's own scope, as the host has it. It is kept before the helper
+    // hears of the connection, or its check would find no grant here.
     final whole = await _workspaceHas(request.ws, {fp});
     await own.add(host, request.ws, whole ? '' : request.tab, [fp]);
     request.state = DbAskState.done;
+    await refresh();
     _send({'t': 'ready', 'id': id});
     notifyListeners();
     return true;

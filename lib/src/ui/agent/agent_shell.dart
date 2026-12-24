@@ -15,7 +15,6 @@ import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
-import '../../db/ai/db_bridge.dart' show DbSetup;
 import 'ade_db_card.dart' show OpenInDatabase;
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
@@ -98,7 +97,6 @@ class AgentWorkspaceView extends StatefulWidget {
     this.focus,
     this.databases,
     this.onOpenDatabase,
-    this.onSetUpDatabase,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -121,7 +119,6 @@ class AgentWorkspaceView extends StatefulWidget {
   /// The window's database bridge (#548), and where its cards lead.
   final AdeDatabases? databases;
   final OpenInDatabase? onOpenDatabase;
-  final void Function(DbSetup setup)? onSetUpDatabase;
 
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
@@ -3025,7 +3022,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               AgentTabContext(
                 databases: widget.databases,
                 onOpenDatabase: widget.onOpenDatabase,
-                onSetUpDatabase: widget.onSetUpDatabase,
                 session: widget.session,
                 workspace: ws,
                 project: sel.project,

@@ -102,7 +102,23 @@ class AdeDatabases extends ChangeNotifier {
     await _connect();
   }
 
-  void _saved() => unawaited(_bridge?.refresh());
+  var _settingUp = 0;
+
+  void _saved() {
+    if (_settingUp == 0) unawaited(_bridge?.refresh());
+  }
+
+  /// "Set up now": [edit] saves the connection, and the helper hears of it
+  /// only once this device's grant for it is kept. True once [id] is answered.
+  Future<bool> setUp(String id, Future<bool> Function() edit) async {
+    _settingUp++;
+    try {
+      return await edit() && await (_bridge?.setUp(id) ?? Future.value(false));
+    } finally {
+      _settingUp--;
+      _saved();
+    }
+  }
 
   /// This profile's saved connections with their fingerprints.
   Future<List<DbLocal>> locals() async {

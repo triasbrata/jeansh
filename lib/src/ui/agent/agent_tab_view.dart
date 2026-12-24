@@ -35,7 +35,6 @@ import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../../db/ai/ade_databases.dart';
-import '../../db/ai/db_bridge.dart' show DbSetup;
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
 import '../slash_command_menu.dart';
@@ -93,13 +92,11 @@ class AgentTabContext {
     this.clipboardPicture,
     this.databases,
     this.onOpenDatabase,
-    this.onSetUpDatabase,
   });
 
   /// The window's database bridge (#548); null where there is none.
   final AdeDatabases? databases;
   final OpenInDatabase? onOpenDatabase;
-  final void Function(DbSetup setup)? onSetUpDatabase;
 
   /// How a command is run on the host, for what the tab writes there (a
   /// token); the session's own where null.
@@ -2166,7 +2163,6 @@ class _AgentTabViewState extends State<AgentTabView> {
                                         workspace: t.workspace.name,
                                         tab: t.tab.id,
                                         onOpen: t.onOpenDatabase,
-                                        onSetUp: t.onSetUpDatabase,
                                       ),
                                       ended: (run) =>
                                           adeDbResult(
