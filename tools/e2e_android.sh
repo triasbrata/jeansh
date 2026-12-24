@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_db v2_phone_git
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_db v2_phone_git v2_no_workspace
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -5106,6 +5106,35 @@ v2_phone_files() {
   return "$status"
 }
 
+# The v2 phone with a host that has no workspace (#686, board S12), and
+# making one from Git mode. The same jeansh-agent as v2_phone_shell; its
+# folder is removed, so no earlier workspace is there.
+v2_no_workspace() {
+  local status=0 home=/home/$SSH_USER bin
+  local dir=$home/.local/share/jeansh
+  echo "::group::v2_no_workspace: the empty modes and the first workspace"
+  bin=$(mktemp -d)/jeansh-agent
+  if (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$bin" .); then
+    sudo rm -rf "$dir"
+    sudo -u "$SSH_USER" mkdir -p "$dir"
+    sudo install -o "$SSH_USER" -m 0700 "$bin" "$dir/jeansh-agent"
+    flow v2_no_workspace || status=1
+    if sudo grep -rqs e2enw "$dir"; then
+      echo "ok: the host keeps the new workspace"
+    else
+      echo "::error::v2_no_workspace: no workspace e2enw on the host"
+      status=1
+    fi
+    sudo rm -rf "$dir"
+  else
+    echo "::error::jeansh-agent did not build"
+    status=1
+  fi
+  echo "::endgroup::"
+  return "$status"
+}
+
 # The v2 phone's Git mode (#674, #681, boards S9): a repository in the host's
 # home with a changed long line, a new file and a branch only on its remote.
 v2_phone_git() {
@@ -5362,6 +5391,7 @@ u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
 u_v2_phone_db() { report_bare v2_phone_db v2_phone_db; }
 u_v2_phone_db_editor() { report_bare v2_phone_db_editor v2_phone_db_editor; }
 u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
+u_v2_no_workspace() { report_bare v2_no_workspace v2_no_workspace; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }
 u_md_rich_caret() { report_bare md_rich_caret md_rich_caret; }
 u_md_rich_speed() { report_bare md_rich_speed md_rich_speed; }
