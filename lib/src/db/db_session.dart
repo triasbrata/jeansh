@@ -719,17 +719,28 @@ abstract class DbSession {
   /// `sqlite3` is: its output, whole, once it ends. More than 32 MB of it
   /// ends the command and is refused.
   static SqliteExec _channelExec(ChannelCapable ssh) => (command) async {
-    final channel = await ssh.open(command);
+    // The transport's failures are the database's here: every caller catches
+    // a [DbException], and many nothing else.
+    final CommandChannel channel;
+    try {
+      channel = await ssh.open(command);
+    } on SshSessionException catch (error) {
+      throw DbException(error.message);
+    }
     final bytes = BytesBuilder(copy: false);
     final output = () async {
-      await for (final chunk in channel.output) {
-        bytes.add(chunk);
-        if (bytes.length > 32 * 1024 * 1024) {
-          channel.close();
-          throw const DbException(
-            'The result is over 32 MB. Narrow the query, or add a LIMIT.',
-          );
+      try {
+        await for (final chunk in channel.output) {
+          bytes.add(chunk);
+          if (bytes.length > 32 * 1024 * 1024) {
+            channel.close();
+            throw const DbException(
+              'The result is over 32 MB. Narrow the query, or add a LIMIT.',
+            );
+          }
         }
+      } on SshSessionException catch (error) {
+        throw DbException(error.message);
       }
       return utf8.decode(bytes.takeBytes(), allowMalformed: true);
     }();
