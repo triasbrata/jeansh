@@ -1,0 +1,188 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// reloadRig is a rig whose claude's version is what the test writes into the
+// returned func, looked at often, and restarted for after a short quiet.
+func reloadRig(t *testing.T, extra ...string) (*rig, func(string)) {
+	t.Helper()
+	v := filepath.Join(t.TempDir(), "version")
+	install := func(version string) { writeFileAtomic(v, []byte(version)) }
+	install("1.0.0 (fake)")
+	r := newRig(t, append([]string{"FAKE_CLAUDE_VERSION_FILE=" + v,
+		"JEANSH_AGENT_VERSION_CHECK=200ms", "JEANSH_AGENT_CLAUDE_SETTLE=400ms"}, extra...)...)
+	return r, install
+}
+
+const reloadHeld = 1500 * time.Millisecond // well past the check and the quiet
+
+func reloadedFor(v string) func(env) bool {
+	return func(e env) bool { return e.typ() == "relay:claude_reloaded" && e.Ev["version"] == v }
+}
+
+// held fails when the agent restarts while something is in the way.
+func (r *rig) held(why string, pid int) {
+	r.t.Helper()
+	time.Sleep(reloadHeld)
+	if now := r.claudePid("w", "t"); now != pid {
+		r.t.Fatalf("restarted %s", why)
+	}
+}
+
+// An idle agent takes a newly installed claude: restarted on the same
+// conversation, said once, and not again.
+func TestIdleAgentTakesANewClaude(t *testing.T) {
+	r, install := reloadRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("answer", resultText("echo: hello"))
+	cpid := r.claudePid("w", "t")
+	r.held("with no new version", cpid)
+
+	install("2.0.0 (fake)")
+	e := a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+	if e.Ev["from"] != "1.0.0 (fake)" {
+		t.Errorf("from %v", e.Ev["from"])
+	}
+	next := r.claudePid("w", "t")
+	if next == 0 || next == cpid {
+		t.Fatalf("claude %d, was %d", next, cpid)
+	}
+	a.user("again")
+	a.mustWait("answer after", resultText("echo: again"))
+	time.Sleep(reloadHeld)
+	if a.count(relayIs("claude_reloaded")) != 1 || r.claudePid("w", "t") != next {
+		t.Error("restarted twice")
+	}
+	if !strings.Contains(r.memory(sid), "hello") {
+		t.Error("not the same conversation")
+	}
+	if out, _ := r.run(nil, "list"); strings.Contains(out, "claude_installed") {
+		t.Errorf("still says a newer one waits: %s", out)
+	}
+}
+
+// A turn that runs, or an ask that waits, is not interrupted.
+func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
+	r, install := reloadRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+
+	a.user("RUN ls")
+	ask := a.mustWait("ask", isType("control_request"))
+	cpid := r.claudePid("w", "t")
+	install("2.0.0 (fake)")
+	r.held("with an ask pending", cpid)
+	a.send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success",
+		"request_id": ask.Ev["request_id"], "response": map[string]any{"behavior": "allow", "updatedInput": map[string]any{}}}})
+	a.mustWait("reloaded after the turn", reloadedFor("2.0.0 (fake)"))
+
+	a.user("HANG x")
+	a.mustWait("hanging", func(e env) bool {
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "sleep 600 x")
+	})
+	cpid = r.claudePid("w", "t")
+	install("3.0.0 (fake)")
+	time.Sleep(reloadHeld)
+	if r.claudePid("w", "t") != cpid {
+		t.Fatal("restarted in the middle of a turn")
+	}
+	a.send(map[string]any{"type": "control_request", "request_id": "stop-1", "request": map[string]any{"subtype": "interrupt"}})
+	a.mustWait("reloaded after the stop", reloadedFor("3.0.0 (fake)"))
+}
+
+// What would die with claude holds the restart: a scheduled job until it is
+// deleted, a sub-agent until it is done. A wakeup does not: the relay holds it.
+func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
+	r, install := reloadRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+
+	a.user("CRON tick")
+	a.mustWait("scheduled", resultText("scheduled tick"))
+	cpid := r.claudePid("w", "t")
+	install("2.0.0 (fake)")
+	r.held("with a cron job", cpid)
+	a.user("CRONDEL c001")
+	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+
+	a.user("SUB 3 look")
+	a.mustWait("sub-agent", resultText("launched look"))
+	cpid = r.claudePid("w", "t")
+	install("3.0.0 (fake)")
+	r.held("with a sub-agent running", cpid)
+	a.mustWait("reloaded once it is done", reloadedFor("3.0.0 (fake)"))
+
+	a.user("WAKE 60")
+	a.mustWait("wakeup", resultText("wakeup in 60"))
+	cpid = r.claudePid("w", "t")
+	install("4.0.0 (fake)")
+	a.mustWait("reloaded with a wakeup", reloadedFor("4.0.0 (fake)"))
+	if _, err := os.Stat(filepath.Join(r.agentDir("w", "t"), wakeupFile)); err != nil {
+		t.Error("the wakeup was lost:", err)
+	}
+}
+
+// A sleeping agent is not woken for a new claude: the next message starts it,
+// and says so.
+func TestSleepingAgentTakesANewClaudeWhenItWakes(t *testing.T) {
+	r, install := reloadRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("answer", resultText("echo: hello"))
+	if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatal(out)
+	}
+	a.mustWait("sleeping", relayIs("sleeping"))
+	install("2.0.0 (fake)")
+	time.Sleep(reloadHeld)
+	if a.count(relayIs("waking")) != 0 || r.agentState("w", "t") != "sleeping" {
+		t.Fatal("woken for a new version")
+	}
+	a.user("back")
+	a.mustWait("said", reloadedFor("2.0.0 (fake)"))
+	a.mustWait("answer", resultText("echo: back"))
+}
+
+// The restart leaves the sleep setting as it was: the idle time goes on from
+// the last thing said, not from the restart.
+func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
+	r, install := reloadRig(t, "JEANSH_AGENT_CLAUDE_SETTLE=3s")
+	r.start("w", "t", "--idle", "6s")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("answer", resultText("echo: hello"))
+	said := time.Now()
+	install("2.0.0 (fake)")
+	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+	a.mustWait("sleeping", func(e env) bool {
+		return e.typ() == "relay:sleeping" && a.count(func(x env) bool { return x.typ() == "relay:sleeping" }) >= 2
+	})
+	if d := time.Since(said); d > 8*time.Second {
+		t.Errorf("slept %v after the answer: the restart set the idle clock back", d)
+	}
+}
+
+// One try for each version: one that does not take cannot restart claude for
+// ever.
+func TestNewClaudeIsTriedOnce(t *testing.T) {
+	s := &server{state: "running", childAlive: true,
+		meta: &meta{ClaudeInstalled: "2.0.0 (fake)", ClaudeReloadFor: "1.0.0 (fake)"}}
+	if !s.claudeReloadDueLocked() {
+		t.Fatal("not due for a version not tried")
+	}
+	s.meta.ClaudeReloadFor = s.meta.ClaudeInstalled
+	if s.claudeReloadDueLocked() {
+		t.Fatal("tried again")
+	}
+}
