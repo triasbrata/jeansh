@@ -5802,7 +5802,11 @@ touch '${done.path}'
         'the countdown',
         timeout: const Duration(seconds: 40),
       );
-      expect(_textHas('Reloaded for Claude Code 10.0.0'), findsOneWidget);
+      // Selectable text, which _textHas does not read.
+      expect(
+        find.textContaining('Reloaded for Claude Code 10.0.0'),
+        findsOneWidget,
+      );
       expect(_label('Shell'), findsOneWidget);
       expect(_label('Cron'), findsOneWidget);
       // The scheduled job's row, the second.
@@ -5823,7 +5827,7 @@ touch '${done.path}'
       expect(_label('you skipped it'), findsOneWidget);
       await tester.tap(_textHas('Asked Claude to restart 1 item').last);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(_textHas('"command":"sleep; echo build"'), findsWidgets);
+      expect(find.textContaining('"command":"sleep; echo build"'), findsWidgets);
       // What claude was told, as the fake one keeps it.
       expect(
         await adeSh(
