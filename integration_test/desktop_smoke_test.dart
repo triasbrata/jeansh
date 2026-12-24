@@ -5440,7 +5440,11 @@ touch '${done.path}'
       );
       expect(_label('Shell'), findsOneWidget);
       expect(_label('Cron'), findsOneWidget);
-      // The scheduled job's row, the second.
+      // The scheduled job's row, the second. The card is built before the
+      // view has scrolled down to it.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.ensureVisible(_label("Don't restart").last);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(_label("Don't restart").last);
       await _until(
         tester,
@@ -5456,6 +5460,10 @@ touch '${done.path}'
       expect(_label('Restarted'), findsOneWidget);
       expect(_label('Not restarted'), findsOneWidget);
       expect(_label('you skipped it'), findsOneWidget);
+      await tester.ensureVisible(
+        _textHas('Asked Claude to restart 1 item').last,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(_textHas('Asked Claude to restart 1 item').last);
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('"command":"sleep; echo build"'), findsWidgets);
