@@ -417,7 +417,11 @@ func (c *dbCall) pick(wanted []string, differs []map[string]any, here string) (*
 	}
 	l.send(map[string]any{"t": "go", "id": id})
 	l.done(id)
-	notifyBridges(map[string]any{"t": "grants", "ws": c.ws})
+	// Over the links the call already holds, not a new one: a device then
+	// hears of the grants before anything this call asks it next.
+	for _, o := range c.live() {
+		o.send(map[string]any{"t": "grants", "ws": c.ws})
+	}
 	return l, conns, nil
 }
 
