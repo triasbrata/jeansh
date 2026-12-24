@@ -17,6 +17,7 @@ func cmdAttach(args []string) int {
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")
 	from := fs.Uint64("from", 0, "")
+	tail := fs.Int64("tail", 0, "")
 	label := fs.String("label", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "attach: %v", err)
@@ -42,7 +43,7 @@ func cmdAttach(args []string) int {
 	if *label == "" {
 		*label = "client-" + strconv.Itoa(os.Getpid())
 	}
-	h, _ := json.Marshal(hello{Hello: 1, From: *from, Label: *label})
+	h, _ := json.Marshal(hello{Hello: 1, From: *from, Tail: max(0, *tail), Label: *label})
 	if _, err := fmt.Fprintf(conn, "%s\n", h); err != nil {
 		return fail(1, "attach: %v", err)
 	}

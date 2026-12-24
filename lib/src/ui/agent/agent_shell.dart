@@ -433,7 +433,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       browser: browser,
       root: sel.project.path,
       changed: changedFiles(
-        _chats[key]?.entries ?? const [],
+        _chats[key]?.fileHistory ?? const [],
         root: sel.project.path,
       ),
       recent: _recentOf(ws.id, sel.tab.id),
@@ -464,6 +464,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((t) => t.id == tabId)
         .firstOrNull;
     if (tab == null || !tab.autoName) return;
+    // The first message loaded is not the first one sent.
+    if (chat.moreBefore) return;
     final first = chat.entries
         .whereType<ChatSaid>()
         .where((e) => e.mine)
@@ -738,6 +740,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             history: _ws.cli.transcript,
+            pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
             pictures: _ws.cli.picture,
             taskTail: _ws.cli.taskTail,
@@ -808,6 +811,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
+      pages: _ws.cli.pages,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,
