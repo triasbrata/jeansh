@@ -437,6 +437,24 @@ func versionEvery() time.Duration {
 	return 15 * time.Minute
 }
 
+// noteStarted records the version of the claude just started, which may not be
+// the one the relay began with.
+func (s *server) noteStarted(pid int) {
+	v := claudeVersion(s.claude)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v == "" || !s.childAlive || s.meta.ClaudePid != pid {
+		return
+	}
+	prev := s.lastClaude
+	s.lastClaude = v
+	s.meta.ClaudeVersion, s.meta.ClaudeInstalled = v, ""
+	writeMeta(s.dir, s.meta)
+	if prev != "" && prev != v {
+		s.emitRelayLocked(map[string]any{"relay": "claude_reloaded", "version": v, "from": prev})
+	}
+}
+
 // checkVersion notes when the installed claude is no longer the running one,
 // and says so; claude_reload.go takes it up once the agent is idle.
 func (s *server) checkVersion() {

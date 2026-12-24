@@ -102,10 +102,9 @@ type server struct {
 	asOld      bool // behave as a relay from before reloads (tests)
 	restartBy  string
 	// The version of the claude last started for this agent, so a newer one is
-	// said once (startChild); and the idle clock kept over a restart that
+	// said once (noteStarted); and the idle clock kept over a restart that
 	// takes a newer one up (claude_reload.go).
 	lastClaude string
-	probed     string // the version serve read, for the first start
 	keptClock  time.Time
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
@@ -285,11 +284,10 @@ func cmdServe(args []string) int {
 	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
 		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: effectiveIdle(override).String()}
-	s.probed = s.meta.ClaudeVersion
 	if kept != nil {
 		// Everything set on the agent since its start is in meta, not in the
 		// arguments it was started with.
-		// ClaudeVersion stays that of the claude last started (startChild).
+		// ClaudeVersion stays that of the claude last started (noteStarted).
 		kept.ClaudePath, kept.ClaudeSource = claude, claudeSource
 		if chosenForMe {
 			kept.IdleOverride = waiting
@@ -548,13 +546,6 @@ func (s *server) startChild(resume bool) error {
 	if err != nil {
 		return err
 	}
-	// Read before the start, so that it is the version being started: one
-	// installed a moment later is checkVersion's to notice. A failed read
-	// leaves what was known.
-	version := s.probed
-	if s.probed = ""; version == "" {
-		version = claudeVersion(s.claude)
-	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -576,10 +567,6 @@ func (s *server) startChild(resume bool) error {
 	s.idleFrom = time.Time{}
 	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
-	prev := s.lastClaude
-	if version != "" {
-		s.lastClaude, m.ClaudeVersion, m.ClaudeInstalled = version, version, ""
-	}
 	writeMeta(s.dir, m)
 	// Which claude was started, and what parts of the environment it had:
 	// names and counts only, for a sign-in that works in a terminal and not here.
@@ -594,10 +581,8 @@ func (s *server) startChild(resume bool) error {
 	writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(cmd.Process.Pid)+"\n"))
 	s.emitRelayLocked(map[string]any{"relay": "started", "pid": cmd.Process.Pid, "session_id": m.SessionID,
 		"resumed": resume, "claude_version": m.ClaudeVersion, "claude_path": m.ClaudePath, "diag": diag, "cwd": m.Cwd})
-	if version != "" && prev != "" && prev != version {
-		s.emitRelayLocked(map[string]any{"relay": "claude_reloaded", "version": version, "from": prev})
-	}
 	s.mu.Unlock()
+	go s.noteStarted(cmd.Process.Pid)
 
 	go func() {
 		s.pump(stdout)
