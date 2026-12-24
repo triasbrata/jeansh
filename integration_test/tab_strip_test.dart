@@ -564,7 +564,28 @@ Future<void> _noSidebar(WidgetTester tester) async {
     reason: 'a side list beside the sidebar at ${_logical(tester)}',
   );
   _ok('a wide window: no side list beside the sidebar');
-  await _resizeTo(tester, 700, width: 700);
+  await _narrow(tester);
+}
+
+/// A window narrower than the sidebar needs and wide enough for a side list.
+/// What is asked of the window manager is not quite what the app gets (GTK
+/// keeps a margin of its own), so any width in that range will do.
+Future<void> _narrow(WidgetTester tester) async {
+  final id = await _window();
+  final ratio = tester.view.devicePixelRatio;
+  await _xdo([
+    'windowsize',
+    id,
+    '${(700 * ratio).round()}',
+    '${(700 * ratio).round()}',
+  ]);
+  await _until(
+    tester,
+    () => _logical(tester).width < 720 && _logical(tester).width >= 600,
+    'a window between 600 and 720 wide',
+  );
+  await tester.pump(const Duration(seconds: 1));
+  _trace('narrowed to ${_logical(tester)}');
 }
 
 Rect _handle(WidgetTester tester) =>
@@ -700,7 +721,7 @@ Future<void> _s1(WidgetTester tester) async {
 Future<void> _s2(WidgetTester tester) async {
   await _launch(tester);
   await _until(tester, () => _chips(tester).length == 3, 'the three tabs back');
-  await _resizeTo(tester, 700, width: 700);
+  await _narrow(tester);
   await _until(
     tester,
     () => _isVertical(tester),
@@ -1116,10 +1137,8 @@ Future<void> _resizeTo(
   await tester.pump(const Duration(seconds: 1));
   await _until(
     tester,
-    () =>
-        (_logical(tester).height - height).abs() < 8 &&
-        (_logical(tester).width - width).abs() < 8,
-    'the window to be ${width}x$height',
+    () => (_logical(tester).height - height).abs() < 8,
+    'the window to be $height tall',
   );
 }
 
