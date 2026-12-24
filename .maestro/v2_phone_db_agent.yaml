@@ -50,11 +50,13 @@ env:
       visible: "(?s)main\n.*"
     commands:
       - tapOn: "(?s)main\n.*"
+# A project with no agent offers one; the launcher's first row starts it empty.
 - runFlow:
     when:
       notVisible: "(?s)Message .*"
     commands:
       - tapOn: "New agent"
+      - tapOn: "(?s).*An empty agent in .*"
 - extendedWaitUntil:
     visible: "(?s)Message .*"
     timeout: 40000
