@@ -596,4 +596,36 @@ void main() {
       greaterThan(yes.bottom),
     );
   });
+
+  testWidgets('a missing SQLite file is told by its path, having no address', (
+    tester,
+  ) async {
+    for (final (phone, text) in [
+      (false, 'shop · sqlite: ~/shop.db. No connected device has it either.'),
+      (
+        true,
+        "This database's settings aren't on this device. shop · sqlite: "
+            '~/shop.db.',
+      ),
+    ]) {
+      await _pump(
+        tester,
+        DbNoticeCard.notHere(
+          granted: const DbGrant(
+            fp: 'f',
+            name: 'shop',
+            engine: 'sqlite',
+            env: DbEnvironment.development,
+            host: '',
+            database: '~/shop.db',
+            user: '',
+          ),
+          onSetUp: () {},
+          onNotNow: () {},
+          phone: phone,
+        ),
+      );
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+  });
 }

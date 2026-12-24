@@ -561,10 +561,13 @@ class DbNoticeCard extends StatelessWidget {
          title: phone
              ? 'Not available'
              : "Not available: this database's settings aren't on this device.",
+         // A SQLite file has no address to say, only its path.
          text: phone
              ? "This database's settings aren't on this device. "
-                   '${granted.label} on ${_address(granted)}.'
-             : '${granted.label}: ${granted.database} on ${_address(granted)}. '
+                   '${granted.label}'
+                   '${granted.host.isEmpty ? ': ${granted.database}' : ' on ${_address(granted)}'}.'
+             : '${granted.label}: ${granted.database}'
+                   '${granted.host.isEmpty ? '' : ' on ${_address(granted)}'}. '
                    'No connected device has it either.',
          icon: Icons.storage_outlined,
          action: 'Set up now',

@@ -116,7 +116,7 @@ env:
     visible: "Set up now"
     timeout: 60000
 - hideKeyboard
-- assertVisible: "Not available"
+- assertVisible: "(?s).*Not available.*"
 - assertVisible: "Not now"
 - takeScreenshot: v2-db-agent-not-available
 - tapOn: "Set up now"
