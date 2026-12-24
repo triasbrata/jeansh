@@ -138,9 +138,9 @@ dev_dependencies:
 
 # The launcher icon, Android (legacy and adaptive) and iOS, from the tile in
 # assets/branding/app_icon.png: a 500 px squircle centred in a 512 px image,
-# with a 6 px transparent margin. iOS takes assets/branding/app_icon_ios.png,
-# cut from the same tile with
-#   ffmpeg -i assets/branding/app_icon.png -vf "crop=432:432:40:40,format=gbrp,scale=1024:1024:flags=lanczos+accurate_rnd,format=rgb24" assets/branding/app_icon_ios.png
+# with a 6 px transparent margin. iOS and macOS already carry the Wren
+# monogram (dark, "Midnight Prussian Slate"), drawn outside this repo:
+# assets/branding/app_icon_ios.png and app_icon_macos.png are its exports.
 # After changing the tile or these values, run
 #   dart run flutter_launcher_icons
 # and commit what it writes under android/app/src/main/res and
@@ -163,17 +163,13 @@ flutter_launcher_icons:
   # margin shows under every mask.
   adaptive_icon_foreground_inset: 14
   # iOS wants a full-bleed square with no alpha (the App Store rejects alpha on
-  # the 1024 icon) and draws its own continuous corners over it. So the iOS
-  # source is the tile cropped 40 px in from each side, inside its rounded
-  # corners, so denim fills the whole square and the pocket stays whole, then
-  # upscaled from 432 to 1024 px with Lanczos. It is RGB, so remove_alpha_ios
-  # is only a guard.
+  # the 1024 icon) and draws its own continuous corners over it, so the Wren
+  # export is a full-bleed RGB square. remove_alpha_ios is only a guard.
   image_path_ios: assets/branding/app_icon_ios.png
   remove_alpha_ios: true
-  # macOS draws no mask over an icon and its grid puts the tile at 824 of
-  # 1024 px, so assets/branding/app_icon_macos.png is the tile scaled until its
-  # 500 px squircle spans 824 px, on a transparent 1024 px canvas:
-  #   ffmpeg -i assets/branding/app_icon.png -vf "scale=844:844:flags=lanczos,pad=1024:1024:90:90:color=0x00000000,format=rgba" assets/branding/app_icon_macos.png
+  # macOS draws no mask over an icon and its grid puts the body at 824 of
+  # 1024 px, so assets/branding/app_icon_macos.png is the Wren tile at 824 px
+  # with its own drop shadow, on a transparent 1024 px canvas.
   macos:
     generate: true
     image_path: assets/branding/app_icon_macos.png

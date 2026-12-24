@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/db/wire.dart' show DbException;
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -68,10 +71,23 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    expect(
-      tester.widget<AgentWorkspaceView>(find.byType(AgentWorkspaceView)).focus,
-      same(focus),
+    final view = tester.widget<AgentWorkspaceView>(
+      find.byType(AgentWorkspaceView),
     );
+    expect(view.focus, same(focus));
+    // The databases of the window: a statement runs on a session of their
+    // own, and a tap goes through safe mode.
+    const db = DbConnection(
+      id: 'd',
+      kind: DbKind.postgres,
+      hostId: 'no such host',
+      port: 5432,
+    );
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(() async {
+      await expectLater(view.databases!.dial(db), throwsA(isA<DbException>()));
+      expect(await view.databases!.confirm(db, 'SELECT 1'), true);
+    });
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   });

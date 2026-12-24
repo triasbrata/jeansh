@@ -385,6 +385,56 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     expect(find.byType(AgentWindowPage), findsNothing);
     expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+
+    // "Open in Database tab" on an agent's card: a query tab holding the
+    // statement; Redis has no box to hold one, so it is copied.
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    page.onOpenDatabase!(
+      const DbConnection(
+        id: 'shop',
+        kind: DbKind.postgres,
+        hostId: 'theirs',
+        port: 5432,
+      ),
+      'DELETE FROM carts',
+      run: false,
+    );
+    await _settle(tester);
+    final tab = _sessions(tester).activeDb!;
+    expect(tab.view, isA<QueryTabView>());
+    expect(tab.draft, 'DELETE FROM carts');
+    expect((tab.view! as QueryTabView).runOnce, false);
+    expect(tab.title, startsWith('PostgreSQL on '));
+    page.onOpenDatabase!(
+      const DbConnection(
+        id: 'cache',
+        kind: DbKind.redis,
+        hostId: 'gone',
+        port: 6379,
+        name: 'sessions',
+      ),
+      'DEL a',
+      run: false,
+    );
+    await _settle(tester);
+    expect(_sessions(tester).activeDb!.title, 'sessions');
+    expect(_sessions(tester).activeDb!.view, isNull);
+    expect(copied, ['DEL a']);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 6));
   });

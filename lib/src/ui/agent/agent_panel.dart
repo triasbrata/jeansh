@@ -791,11 +791,16 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         name: f.name,
         dir: _dir(f.path),
         onTap: () => _clickFile(f.path),
-        trailing: TuiText(
-          f.edited ? 'edited' : 'read',
-          size: 10,
-          tone: f.edited ? TuiTextTone.green : TuiTextTone.muted,
-        ),
+        // What the agent changed shows its lines added and removed, from the
+        // same tool calls as v1.
+        trailing: switch (_changedFor(f.path)) {
+          final c? => _counts(c.added, c.removed),
+          null => TuiText(
+            f.edited ? 'edited' : 'read',
+            size: 10,
+            tone: f.edited ? TuiTextTone.green : TuiTextTone.muted,
+          ),
+        },
       ),
     if (widget.recent.isNotEmpty) _label('Recently opened'),
     for (final r in widget.recent)

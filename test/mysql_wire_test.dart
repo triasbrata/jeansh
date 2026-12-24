@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/mysql.dart';
+import 'package:sshbox/src/db/mysql_engine.dart';
 import 'package:sshbox/src/db/wire.dart';
 
 /// A scripted server: packets as the protocol frames them, so the client's
@@ -20,13 +21,14 @@ List<int> _packet(int seq, List<int> body) => [
 
 List<int> _lenenc(String s) => [utf8.encode(s).length, ...utf8.encode(s)];
 
-List<int> _def(String name, int type, {int charset = 45}) => [
+List<int> _def(String name, int type, {int charset = 45, String? org}) => [
   ..._lenenc('def'),
   ..._lenenc('db'),
   ..._lenenc('t'),
   ..._lenenc('t'),
   ..._lenenc(name),
-  ..._lenenc(name),
+  // The column's own name, under an alias.
+  ..._lenenc(org ?? name),
   0x0c,
   charset,
   0,
@@ -133,6 +135,14 @@ void main() {
           ]),
         );
         await read();
+        socket.add([
+          ..._packet(1, [1]),
+          ..._packet(2, _def('p', 253, org: 'password')),
+          ..._packet(3, [0xfe, 0, 0, 0x02, 0]),
+          ..._packet(4, [..._lenenc('x')]),
+          ..._packet(5, [0xfe, 0, 0, 0x02, 0]),
+        ]);
+        await read();
       }();
     });
 
@@ -174,5 +184,15 @@ void main() {
         ),
       ),
     );
+
+    // An alias keeps the column's own name beside it.
+    final engine = MysqlEngine(
+      client,
+      redial: () async => throw StateError('not dialled'),
+      credentials: (user: 'root', password: 'secret', database: ''),
+    );
+    final aliased = (await engine.run('SELECT password AS p FROM u')).single;
+    expect(aliased.columns, ['p']);
+    expect(aliased.columnOrigins, ['password']);
   });
 }

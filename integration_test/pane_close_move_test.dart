@@ -36,6 +36,7 @@ import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:xterm2/xterm.dart';
 
 import 'mac_desk.dart';
+import 'shell_finders.dart';
 
 const _phase = String.fromEnvironment('JEANSH_E2E_PANE');
 
@@ -178,7 +179,7 @@ final _closeKey = find.byKey(const ValueKey('pane close'));
 final _marker = find.byKey(const ValueKey('pane drop marker'));
 
 /// The tabs' own ✕, not a pane's.
-final _tabCloses = find.byWidgetPredicate(
+final _tabCloses = byWidgetOutsideSidebar(
   (w) =>
       w is Tooltip &&
       (w.message ?? '').startsWith('Close ') &&

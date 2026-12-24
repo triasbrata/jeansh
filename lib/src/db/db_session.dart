@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, listEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/host_repository.dart';
@@ -58,6 +59,15 @@ enum DbKind {
   final String database;
 }
 
+/// Whether an agent in ADE may be given this connection (#548). Ask: it can
+/// be picked when an agent needs a database. Never: hidden from agents, and
+/// it beats any grant.
+enum DbAiAccess { ask, never }
+
+/// The columns whose values a connection keeps from an agent until told
+/// otherwise.
+const defaultMaskedColumns = ['password', 'token', 'secret', 'email'];
+
 /// A database the browser opens, through a saved host's SSH connection as
 /// `ssh -L` would reach it. Its password is kept in the [SecretStore], under
 /// [passwordKey].
@@ -74,6 +84,8 @@ class DbConnection {
     this.safety = const DbSafety(),
     this.createIfMissing = false,
     this.profileId,
+    this.aiAccess = DbAiAccess.ask,
+    this.maskedColumns = defaultMaskedColumns,
   });
 
   /// The profile this belongs to; null for Personal's.
@@ -103,6 +115,12 @@ class DbConnection {
   /// where otherwise opening it is refused.
   final bool createIfMissing;
 
+  /// This device's answer to agents asking for this connection.
+  final DbAiAccess aiAccess;
+
+  /// Columns, fields and keys whose values are hidden from an agent.
+  final List<String> maskedColumns;
+
   static String passwordKey(String id) => 'sshbox.db.password.$id';
 
   /// [name], or `PostgreSQL on db box`.
@@ -128,6 +146,9 @@ class DbConnection {
     'safety': safety.toJson(),
     if (createIfMissing) 'createIfMissing': true,
     'profileId': ?profileId,
+    // Both only when not the default, which an older build also assumes.
+    if (aiAccess == DbAiAccess.never) 'ai': 'never',
+    if (!listEquals(maskedColumns, defaultMaskedColumns)) 'mask': maskedColumns,
   };
 
   factory DbConnection.fromJson(Map<String, dynamic> json) {
@@ -147,6 +168,10 @@ class DbConnection {
       safety: DbSafety.fromJson(json['safety']),
       createIfMissing: json['createIfMissing'] as bool? ?? false,
       profileId: json['profileId'] as String?,
+      aiAccess: json['ai'] == 'never' ? DbAiAccess.never : DbAiAccess.ask,
+      maskedColumns:
+          (json['mask'] as List?)?.whereType<String>().toList() ??
+          defaultMaskedColumns,
     );
   }
 }
@@ -694,17 +719,28 @@ abstract class DbSession {
   /// `sqlite3` is: its output, whole, once it ends. More than 32 MB of it
   /// ends the command and is refused.
   static SqliteExec _channelExec(ChannelCapable ssh) => (command) async {
-    final channel = await ssh.open(command);
+    // The transport's failures are the database's here: every caller catches
+    // a [DbException], and many nothing else.
+    final CommandChannel channel;
+    try {
+      channel = await ssh.open(command);
+    } on SshSessionException catch (error) {
+      throw DbException(error.message);
+    }
     final bytes = BytesBuilder(copy: false);
     final output = () async {
-      await for (final chunk in channel.output) {
-        bytes.add(chunk);
-        if (bytes.length > 32 * 1024 * 1024) {
-          channel.close();
-          throw const DbException(
-            'The result is over 32 MB. Narrow the query, or add a LIMIT.',
-          );
+      try {
+        await for (final chunk in channel.output) {
+          bytes.add(chunk);
+          if (bytes.length > 32 * 1024 * 1024) {
+            channel.close();
+            throw const DbException(
+              'The result is over 32 MB. Narrow the query, or add a LIMIT.',
+            );
+          }
         }
+      } on SshSessionException catch (error) {
+        throw DbException(error.message);
       }
       return utf8.decode(bytes.takeBytes(), allowMalformed: true);
     }();

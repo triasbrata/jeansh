@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+
+import '../db/ai/db_identity.dart';
+
 import 'dart:typed_data';
 
 import 'agent_import.dart' show ImportGroup, parseImportList;
@@ -11,11 +14,14 @@ import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
 class AgentCliException implements Exception {
-  const AgentCliException(this.message, {this.code});
+  const AgentCliException(this.message, {this.code, this.saved = false});
   final String message;
 
   /// What went wrong, for the app to act on: [helperTooOld], or null.
   final String? code;
+
+  /// The helper kept what was asked for, to apply once the agent is reloaded.
+  final bool saved;
 
   /// The agent's relay is older than the command: a reload brings it up.
   static const helperTooOld = 'helper_too_old';
@@ -119,6 +125,21 @@ class AgentCommands {
   static const program = agentProgramToken;
 
   static String wsList() => '$program ws list';
+
+  /// The database questions' channel (#548); an old agent has no such verb.
+  static String dbBridge(String label) =>
+      '$program db-bridge --label ${agentQuote(label)}';
+  static String dbGrants(String ws) =>
+      '$program db grants --ws ${agentQuote(ws)}';
+
+  /// The grant goes in on stdin, as [wsPut]'s body does.
+  static String dbGrant(String ws, String? tab, String grant) =>
+      'printf %s ${agentQuote(grant)} | $program db grant --ws '
+      '${agentQuote(ws)}${tab == null ? '' : ' --tab ${agentQuote(tab)}'}';
+  static String dbRevoke(String ws, String? tab, String fp) =>
+      '$program db revoke --ws ${agentQuote(ws)}'
+      '${tab == null ? '' : ' --tab ${agentQuote(tab)}'}'
+      ' --fp ${agentQuote(fp)}';
 
   /// The body goes through printf into stdin: an exec channel has no way to
   /// say end-of-input, which `ws put` reads to.
@@ -318,6 +339,7 @@ class AgentCli {
           throw AgentCliException(
             v['error'] as String,
             code: v['code'] is String ? v['code'] as String : null,
+            saved: v['saved'] == true,
           );
         }
         return v;
@@ -328,6 +350,23 @@ class AgentCli {
     throw AgentCliException(
       'jeansh-agent answered something unexpected: ${out.trim()}',
     );
+  }
+
+  /// What [ws]'s agents may use, as the host keeps it.
+  Future<DbGrants> dbGrants(String ws) async =>
+      DbGrants.parse(jsonEncode(_json(await _run(AgentCommands.dbGrants(ws)))));
+
+  /// Throws where the host would not.
+  Future<void> dbGrant(String ws, String? tab, DbGrant grant) async {
+    final out = await _run(
+      AgentCommands.dbGrant(ws, tab, jsonEncode(grant.toJson())),
+    );
+    if (out.trim().isNotEmpty) _json(out);
+  }
+
+  Future<void> dbRevoke(String ws, String? tab, String fp) async {
+    final out = await _run(AgentCommands.dbRevoke(ws, tab, fp));
+    if (out.trim().isNotEmpty) _json(out);
   }
 
   /// The host's workspaces and what every device shows alike of them; an

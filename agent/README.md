@@ -53,6 +53,43 @@ not in it, so the workspace schema is unchanged and an older agent never reads i
 `{default_workspace, default:{ws:project}, archived:{ws:[project]}}`. `ws delete` drops the
 workspace's entries.
 
+## Databases (`jeansh-db`)
+
+Claude uses the databases the user saved in the Jeansh app (#548): credentials and
+statements stay with the app, which runs them on its own connection.
+
+- Every agent's claude gets the MCP server `jeansh-db` (`--mcp-config <agent>/mcp.json`,
+  `--allowedTools mcp__jeansh-db`, so claude shows no card of its own), run as
+  `mcp-db --ws W --tab T`. Tools: `list_connections`, `schema(connection, [table])`,
+  `query(connection, statement)`. `JEANSH_AGENT_DB=off` leaves it out.
+- The app keeps one `db-bridge --label L` exec channel per window: JSON lines both
+  ways. Its first line is `{"t":"hello","v":1,"device":ID,"connections":[{fp,name,engine,env,read_only}],"never":[fp]}`;
+  the answer is `{"t":"welcome","v":1,"host_grants_path":DIR}`. It listens on a private
+  socket in `~/.local/share/jeansh/db/bridges` that `mcp-db` processes dial; with none,
+  the tools answer `Jeansh is not connected`. Then: `connections`, `active`, and replies by
+  `id` to `check`, `run`, `ask`, `pick` and `setup`.
+- **A write runs only after a tap, once.** Anything the device does not call a read is a
+  write and is asked on every device; the first answer wins, that one alone gets `go`,
+  the others `answered`, and when it has ended `{"t":"outcome","id":I,"allowed":bool}`,
+  with `ms` (from the Allow to the result), `affected` (rows changed, when the result
+  says) and `error` (why it failed, or that the device went before its result). A denial's
+  follows `answered` at once. A read runs on the device used last that has the fingerprint,
+  unless the device asks for a tap (`checked.ask`, `needs_ask`).
+- **What may be used** is in `~/.local/share/jeansh/db/<ws>.json`, by fingerprint, with no
+  secret: the workspace's and each agent's (`db grants|grant|revoke --ws W [--tab T]`).
+  A device that does not remember its own user allowing one says `confirm` and is asked
+  again, on that device only: the file alone grants nothing. Grants go with their agent
+  (`ws put`) and workspace (`ws delete`).
+- Results are cut to 200 rows, 2000 characters a value and 40 000 in all (past about
+  50 000, Claude Code saves a tool result to a file instead of reading it). Masking is the
+  app's, before it sends.
+- The cards are also in the agent's log, so every device that attaches sees them and
+  `list` counts them in `asking`: `{"relay":"db_ask","request_id":"db-ID","kind":"write"|"read"|"pick"|"setup",…}`
+  and `{"relay":"answered","request_id":"db-ID","by":DEVICE}` (or `"cancelled":true`).
+
+Measured on Claude Code 2.1.357: a tool call that took 11 minutes was still answered, so a
+card may wait for the user; `mcp-db` sends progress meanwhile.
+
 ## Search
 
 `search [--ws W] [--limit N=50] [--] QUERY...` searches the conversations of every
@@ -307,6 +344,12 @@ relay re-reads them within a second and says `{"relay":"settings_changed","idle_
 "idle_secs":…}` when an agent's changes: no restart. (`start --idle` still sets an
 agent's own, for tests.) The `sleep` command and the relay's `sleep` hello are refused
 unless the relay and the command run with `JEANSH_AGENT_TEST_SLEEP=1`.
+
+A running agent whose relay is older than the setting cannot take `--set`. The
+choice is kept beside its meta (an older relay rewrites meta without it) and the
+answer is `{"code":"helper_too_old","saved":true}`, exit 1: it holds from the
+agent's next relay on, after any stop and start. `list` shows it as `idle_set`
+already; until then the old relay sleeps by the idle time it was started with.
 
 `list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
 a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it

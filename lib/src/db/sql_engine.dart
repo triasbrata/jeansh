@@ -277,7 +277,17 @@ class SqlResultSet {
     this.note = '',
     this.truncated = false,
     this.insertId,
+    this.columnOrigins = const [],
+    this.originRefs = const [],
   });
+
+  /// The table's own name for each column, where the server says it with the
+  /// result (MySQL, MariaDB); blank for an expression.
+  final List<String> columnOrigins;
+
+  /// Each column's table and number in it, where PostgreSQL says it; 0 for an
+  /// expression. [SqlOrigins.originNames] turns them into names.
+  final List<(int, int)> originRefs;
 
   final List<String> columns;
   final List<String> columnTypes;
@@ -340,6 +350,14 @@ abstract class SqlEngine {
   Future<void> cancel();
 
   Future<void> close();
+}
+
+/// An engine that has to ask to learn what a result's columns are called in
+/// their own tables, so that an alias does not hide which column it is.
+abstract interface class SqlOrigins {
+  /// A name for each of [result]'s columns, blank for an expression; nothing
+  /// at all where none is a table's.
+  Future<List<String>> originNames(SqlResultSet result);
 }
 
 /// [sql] cut into its statements at each `;` that ends one: not one inside

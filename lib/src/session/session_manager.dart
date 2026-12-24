@@ -2206,6 +2206,10 @@ class QueryTabView extends DbTabView {
   /// The saved query it holds; null until a new one is saved.
   String? favorite;
 
+  /// Run what the box holds as soon as it is up, once: a read an agent's
+  /// card was asked to show.
+  bool runOnce = false;
+
   @override
   String get key => 'query:$uid';
 }

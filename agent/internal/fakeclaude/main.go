@@ -419,6 +419,14 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 	case strings.HasPrefix(text, "The user now allows `Bash(") && strings.Contains(text, ")`"):
 		runCmd(text[len("The user now allows `Bash("):strings.Index(text, ")`")])
 		return
+	case len(f) >= 4 && f[0] == "MCP":
+		args := strings.Join(f[3:], " ")
+		out, failed := callMCP(f[1], f[2], args)
+		var input map[string]any
+		json.Unmarshal([]byte(args), &input)
+		tool("mcp__"+f[1]+"__"+f[2], input, failed, out)
+		result("mcp done")
+		return
 	case len(f) >= 2 && f[0] == "RUN":
 		runCmd(strings.TrimSpace(strings.TrimPrefix(text, "RUN")))
 		return

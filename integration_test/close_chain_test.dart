@@ -29,6 +29,8 @@ import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
 
+import 'shell_finders.dart';
+
 const _phase = String.fromEnvironment('JEANSH_E2E_CLOSE');
 
 final _dir = Directory(
@@ -145,24 +147,19 @@ void _run(TerminalView view, String command) {
 }
 
 /// The tabs' ✕ buttons, one a tab (Home has none).
-List<Element> _closes() => find
-    .byWidgetPredicate(
-      (w) =>
-          w is Tooltip &&
-          (w.message ?? '').startsWith('Close ') &&
-          !(w.message ?? '').toLowerCase().contains('pane'),
-    )
-    .evaluate()
-    .toList();
+List<Element> _closes() => byWidgetOutsideSidebar(
+  (w) =>
+      w is Tooltip &&
+      (w.message ?? '').startsWith('Close ') &&
+      !(w.message ?? '').toLowerCase().contains('pane'),
+).evaluate().toList();
 
-Finder get _firstClose => find
-    .byWidgetPredicate(
-      (w) =>
-          w is Tooltip &&
-          (w.message ?? '').startsWith('Close ') &&
-          !(w.message ?? '').toLowerCase().contains('pane'),
-    )
-    .first;
+Finder get _firstClose => byWidgetOutsideSidebar(
+  (w) =>
+      w is Tooltip &&
+      (w.message ?? '').startsWith('Close ') &&
+      !(w.message ?? '').toLowerCase().contains('pane'),
+).first;
 
 /// The Hosts page is showing. Not "a Settings button is on screen": v2's
 /// sidebar has one on every page. The page of a tab shown instead is offstage

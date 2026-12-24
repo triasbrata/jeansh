@@ -217,6 +217,8 @@ class _DbEditorState extends State<_DbEditor> {
   var _showPassword = false;
   late var _safety = widget.existing?.safety ?? const DbSafety();
   late var _createIfMissing = widget.existing?.createIfMissing ?? false;
+  late var _ai = widget.existing?.aiAccess ?? DbAiAccess.ask;
+  late var _masked = widget.existing?.maskedColumns ?? defaultMaskedColumns;
   var _browsing = false;
 
   /// Opens the picked host's files to choose the SQLite file in: one
@@ -326,6 +328,8 @@ class _DbEditorState extends State<_DbEditor> {
       database: _database.text.trim(),
       safety: _safety,
       createIfMissing: _kind == DbKind.sqlite && _createIfMissing,
+      aiAccess: _ai,
+      maskedColumns: _masked,
     );
     await widget.secrets.write(DbConnection.passwordKey(db.id), _password.text);
     if (mounted) Navigator.of(context).pop<_Edit>((db: db, deleted: false));
@@ -626,6 +630,73 @@ class _DbEditorState extends State<_DbEditor> {
     onTap: () => _pickKind(kind),
   );
 
+  Widget _aiPart() => DbAiAccessForm(
+    access: _ai,
+    masked: _masked,
+    production: _safety.env.isProduction,
+    phone: widget.style == DbEditorStyle.phone,
+    onAccess: (a) => setState(() => _ai = a),
+    onMasked: (m) => setState(() => _masked = m),
+    addColumn: _askColumn,
+  );
+
+  /// The name of a column to mask: a sheet on a phone, a dialog elsewhere.
+  Future<String?> _askColumn() {
+    final name = TextEditingController();
+    Widget field(BuildContext context) => TuiField(
+      label: 'Column name',
+      controller: name,
+      autofocus: true,
+      autocorrect: false,
+      enableSuggestions: false,
+      onSubmitted: (v) => Navigator.of(context).pop(v),
+    );
+    if (widget.style == DbEditorStyle.phone) {
+      return showTuiSheet<String>(
+        Navigator.of(context, rootNavigator: true).context,
+        builder: (sheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              field(sheet),
+              const SizedBox(height: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: TuiButton(
+                  label: 'Add',
+                  logName: 'Add column',
+                  onPressed: () => Navigator.of(sheet).pop(name.text),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return showDialog<String>(
+      context: context,
+      builder: (context) => TuiDialog(
+        title: 'Mask a column',
+        actions: [
+          TuiButton(
+            label: 'Cancel',
+            logName: 'Cancel',
+            variant: TuiButtonVariant.ghost,
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          TuiButton(
+            label: 'Add',
+            logName: 'Add column',
+            onPressed: () => Navigator.of(context).pop(name.text),
+          ),
+        ],
+        child: field(context),
+      ),
+    );
+  }
+
   Widget _safetyPart(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     return Column(
@@ -642,6 +713,8 @@ class _DbEditorState extends State<_DbEditor> {
           safety: _safety,
           onChanged: (s) => setState(() => _safety = s),
         ),
+        const SizedBox(height: 20),
+        _aiPart(),
       ],
     );
   }
@@ -986,6 +1059,8 @@ class _DbEditorState extends State<_DbEditor> {
                         safety: _safety,
                         onChanged: (s) => setState(() => _safety = s),
                       ),
+                      const SizedBox(height: 20),
+                      _aiPart(),
                     ],
                   ),
                 ),

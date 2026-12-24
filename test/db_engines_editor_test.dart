@@ -6,6 +6,7 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/termul/tui_checkbox.dart';
+import 'package:sshbox/src/ui/termul/tui_field.dart';
 
 import 'fake_file_browser.dart';
 import 'tui_finders.dart';
@@ -53,7 +54,7 @@ void main() {
 
     // A server kind has address, port, user and password.
     expect(_label('Address'), findsOneWidget);
-    expect(_label('Password'), findsOneWidget);
+    expect(find.text('PASSWORD'), findsOneWidget);
     expect(_label('File on the host'), findsNothing);
 
     // The picker offers the three new engines.
@@ -70,7 +71,8 @@ void main() {
     expect(_label('Address'), findsNothing);
     expect(_label('Port'), findsNothing);
     expect(_label('User'), findsNothing);
-    expect(_label('Password'), findsNothing);
+    // (`password` is also a masked column of the AI part.)
+    expect(find.text('PASSWORD'), findsNothing);
 
     // No file named: refused. Then named, it saves with no port.
     await tester.tap(find.text('SAVE'));
@@ -159,6 +161,34 @@ void main() {
         reason: label,
       );
     }
+  });
+
+  testWidgets('the full page editor saves AI access and the masked columns', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(tester, InMemorySecretStore());
+    await tester.enterText(
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is TuiField && w.label == 'Name'),
+        matching: find.byType(TextFormField),
+      ),
+      'orders',
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('mask-email')));
+    await tester.tap(find.byKey(const ValueKey('mask-email')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NEVER'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('SAVE'));
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+
+    final saved = (await loadDatabases()).single;
+    expect(saved.aiAccess, DbAiAccess.never);
+    expect(saved.maskedColumns, ['password', 'token', 'secret']);
   });
 
   testWidgets('MySQL keeps the server fields and its 3306', (tester) async {

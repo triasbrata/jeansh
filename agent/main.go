@@ -90,6 +90,12 @@ func run(args []string) int {
 		return cmdGitList(rest)
 	case "hook":
 		return cmdHook(rest)
+	case "db":
+		return cmdDB(rest)
+	case "db-bridge":
+		return cmdDBBridge(rest)
+	case "mcp-db":
+		return cmdMCPDB(rest)
 	case "jobs":
 		return cmdJobs(rest)
 	case "_sh":
@@ -122,6 +128,7 @@ func usage() int {
   files --cwd DIR [--max N] | exclude --cwd DIR --pattern P
   ws list | get ID | put ID [--if-updated TS] | delete ID
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
+  db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]`)
 	return 2
 }

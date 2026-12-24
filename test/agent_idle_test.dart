@@ -11,10 +11,12 @@ AgentInfo _a({
   int cron = 0,
   int sleepAt = 0,
   String pending = '',
+  bool old = false,
 }) => AgentInfo(
   ws: 'w',
   tab: 't',
   state: state,
+  needsReload: old,
   idleSecs: idle,
   bg: bg,
   cron: cron,
@@ -78,6 +80,17 @@ void main() {
       expect(nextInWords(const Duration(minutes: 120)), 'next in 2 h');
       expect(nextInWords(const Duration(minutes: 125)), 'next in 2 h 5 min');
       expect(nextInWords(const Duration(hours: 50)), 'next in 2 d');
+    });
+
+    test('says why an old helper sleeps whatever was set, asleep too', () {
+      for (final state in ['running', 'sleeping']) {
+        expect(
+          agentIdleNote(_a(state: state, idle: 0, old: true), now: now),
+          oldHelperNote,
+        );
+      }
+      expect(agentIdleNote(_a(state: 'exited', old: true), now: now), isNull);
+      expect(agentIdleNote(_a(state: 'sleeping'), now: now), isNull);
     });
 
     test('says "Never sleeps" for an agent set to Never', () {

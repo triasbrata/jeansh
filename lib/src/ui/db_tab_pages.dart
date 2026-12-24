@@ -271,6 +271,35 @@ class _Head extends StatelessWidget {
   }
 }
 
+/// An agent card's "Open in Database tab": a read runs there, a write is only
+/// filled in. MongoDB and Redis have no SQL box to fill in: their browser
+/// opens, and this answers false.
+bool openStatement(
+  SessionManager sessions,
+  DbConnection db,
+  String statement, {
+  required String hostName,
+  required bool run,
+}) {
+  final title = db.name.trim().isNotEmpty
+      ? db.name.trim()
+      : '${db.kind.label} on $hostName';
+  if (db.kind.dialect == null) {
+    sessions.openDb(db, title, hostName: hostName);
+    return false;
+  }
+  sessions
+          .openDb(
+            db,
+            title,
+            view: QueryTabView()..runOnce = run,
+            hostName: hostName,
+          )
+          .draft =
+      statement;
+  return true;
+}
+
 /// The safety gate of one tab, asking over its own page.
 SafetyGate _gateFor(DbTab tab, BuildContext Function() context) => SafetyGate(
   connection: tab.db,
@@ -672,6 +701,12 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                       if (!identical(session, _session)) {
                         _session = session;
                         _tellReadOnly();
+                      }
+                      if (_view.runOnce) {
+                        _view.runOnce = false;
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => _editor.currentState?.run(all: true),
+                        );
                       }
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

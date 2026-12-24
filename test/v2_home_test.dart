@@ -1051,14 +1051,38 @@ void main() {
       await rig.end(tester);
     });
 
-    testWidgets('with no workspace, offers to make one', (tester) async {
+    testWidgets('connects a host never read, to say it has no workspace', (
+      tester,
+    ) async {
       final rig = await _open(tester);
+      expect(rig.connects, isEmpty);
       await _tap(tester, _named('Files'));
-      expect(_row('my box'), findsOneWidget);
+      expect(rig.connects, ['mine']);
+      expect(_row('No workspace · my box'), findsOneWidget);
+      expect(find.text('No workspace yet'), findsOneWidget);
       await _tap(tester, find.text('CREATE A WORKSPACE'));
       expect(rig.connects, ['mine']);
       await rig.end(tester);
     });
+
+    testWidgets(
+      'says it is connecting, and not yet that there is no workspace',
+      (tester) async {
+        final gate = Completer<void>();
+        final rig = await _open(tester, before: (rig) => rig.gate = gate);
+        await tester.tap(_named('Files'));
+        // The frame before the connection is asked for, and the ones after.
+        await tester.pump();
+        expect(find.text('CREATE A WORKSPACE'), findsNothing);
+        await _settle(tester);
+        expect(find.textContaining('Connecting to my box'), findsOneWidget);
+        expect(find.text('CREATE A WORKSPACE'), findsNothing);
+        gate.complete();
+        await _settle(tester);
+        expect(find.text('CREATE A WORKSPACE'), findsOneWidget);
+        await rig.end(tester);
+      },
+    );
 
     testWidgets('its empty states have buttons for a thumb on a phone alone', (
       tester,
@@ -1308,7 +1332,7 @@ void main() {
       await rig.end(tester);
     });
 
-    testWidgets('a host never reached says so, and Retry connects', (
+    testWidgets('connects a host read before when it is first shown', (
       tester,
     ) async {
       final rig = await _open(
@@ -1320,8 +1344,29 @@ void main() {
         },
       );
       await _tap(tester, _named('Files'));
+      expect(rig.connects, ['mine']);
+      expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host that could not be reached says so, is not asked again '
+        'by showing Files, and Retry connects', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Tree();
+          rig.reachable = false;
+        },
+      );
+      await _tap(tester, _named('Files'));
+      expect(rig.connects, ['mine']);
       expect(find.textContaining('Could not read'), findsOneWidget);
-      expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
+      await _tap(tester, _named('Home').first);
+      await _tap(tester, _named('Files'));
+      expect(rig.connects, ['mine']);
+      rig.reachable = true;
       await _tap(tester, _named('Retry'));
       expect(inFiles('main.go'), findsOneWidget);
       await rig.end(tester);

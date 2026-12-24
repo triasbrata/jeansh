@@ -42,6 +42,9 @@ class FakeAgentHost {
 
   /// Agents whose relay runs a helper from before relays reload themselves:
   /// `list` says they need one and `idle --set` refuses, until they are
+  /// Whether `idle --set` on an old relay says it kept the choice.
+  bool idleSaved = false;
+
   /// stopped and started.
   final Set<String> oldRelays = {};
 
@@ -222,6 +225,7 @@ class FakeAgentHost {
         return jsonEncode({
           'error': 'this agent runs an older helper; reload it',
           'code': 'helper_too_old',
+          if (idleSaved) 'saved': true,
         });
       }
       if (idleOne.group(3) == 'default') {
