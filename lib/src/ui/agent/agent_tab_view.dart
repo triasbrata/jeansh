@@ -2293,13 +2293,36 @@ class _AgentTabViewState extends State<AgentTabView> {
                                 24,
                                 split == 0 ? _foot : 0,
                                 24,
-                                _foot,
+                                0,
                               ),
                               sliver: _rowSliver(
                                 entries,
                                 count: entries.length - split,
                                 at: (k) => split + k,
                                 row: row,
+                              ),
+                            ),
+                            // The end of the conversation: what waits for
+                            // the running turn, then what the agent is doing.
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(
+                                24,
+                                0,
+                                24,
+                                _foot,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: chat.hold == null
+                                    ? Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (chat.queued.isNotEmpty)
+                                            _queued(chat),
+                                          _StatusLine(chat: chat),
+                                        ],
+                                      )
+                                    : null,
                               ),
                             ),
                           ],
@@ -2368,33 +2391,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             onStop: t.onHoldStop,
           )
         else ...[
-          if (chat.queued.isNotEmpty)
-            _column(
-              ConstrainedBox(
-                key: const ValueKey('queued-messages'),
-                constraints: const BoxConstraints(maxHeight: 180),
-                child: SingleChildScrollView(
-                  reverse: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final e in chat.queued)
-                        _withSent(
-                          e,
-                          drawAgentEntry(
-                            _withoutPictures(e),
-                            header: _sentTiles(e),
-                            onTapLink: _link,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          _column(_StatusLine(chat: chat)),
-          // Right over the strip, above what is queued.
+          // Right over the strip.
           if (_mentionOpen)
             _column(
               MentionList(
@@ -2422,6 +2419,23 @@ class _AgentTabViewState extends State<AgentTabView> {
       // Full width up to it: a column is otherwise as narrow as its words.
       child: SizedBox(width: double.infinity, child: child),
     ),
+  );
+
+  /// The messages sent while a turn runs, as they will join the conversation.
+  Widget _queued(AgentChat chat) => Column(
+    key: const ValueKey('queued-messages'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final e in chat.queued)
+        _withSent(
+          e,
+          drawAgentEntry(
+            _withoutPictures(e),
+            header: _sentTiles(e),
+            onTapLink: _link,
+          ),
+        ),
+    ],
   );
 
   Widget _composer(BuildContext context, AgentChat chat) {
@@ -3007,7 +3021,8 @@ class _StatusLine extends StatelessWidget {
     }
     if (text == null) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 6),
+      key: const ValueKey('agent-status'),
+      padding: const EdgeInsets.only(top: 4),
       child: Align(
         alignment: Alignment.centerLeft,
         child: TuiText(text, tone: tone, size: 12),
