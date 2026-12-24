@@ -41,6 +41,8 @@ type tailState struct {
 	calls   map[string]json.RawMessage // Agent calls, by tool_use id
 
 	askAt map[string]string // when each ask was made
+	// The reload being restored from, and when its card first showed.
+	restoreID, restoreAt string
 	// What the left out part showed that the transcript does not hold: cards
 	// answered, tasks that ended, the relay's own notes.
 	rows     []tailRow
@@ -215,6 +217,8 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		Model     *string         `json:"model"`
 		Effort    *string         `json:"effort"`
 		Version   string          `json:"version"`
+		ID        string          `json:"id"`
+		Phase     string          `json:"phase"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -239,6 +243,15 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 			return r.exit
 		})
 		t.endTasks()
+	case "restore":
+		// One row a reload, where it began, once it is over: until then the
+		// banner after `live` carries the whole card.
+		if e.ID != t.restoreID {
+			t.restoreID, t.restoreAt = e.ID, at
+		}
+		if e.Phase == "done" {
+			t.row(t.restoreAt, false, ev)
+		}
 	case "restart_deferred":
 		t.restart = ev
 		t.row(at, false, ev)

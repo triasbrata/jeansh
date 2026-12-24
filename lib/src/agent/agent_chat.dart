@@ -347,6 +347,11 @@ class AgentChat extends ChangeNotifier {
   String? get claudeDiag => _claudeDiag;
   String? _claudePath, _claudeVersion, _claudeDiag;
 
+  /// Says not to start [item] again after a reload, or none of them. The
+  /// first word from any device counts.
+  bool cancelRestore([String? item]) =>
+      _write({'type': 'jeansh_restore_cancel', 'item': ?item});
+
   /// Starts Claude again on the host with --resume, with the mode it had.
   bool restart() => _write({'type': 'jeansh_restart'});
 
@@ -1232,6 +1237,8 @@ class AgentChat extends ChangeNotifier {
         default:
           if (relay == 'answered') {
             _onAnswered(ev);
+          } else if (relay == 'restore') {
+            _restore(ev, past: true);
           } else if (relay is String) {
             if (_relayRow(relay, ev) case final note?) _entries.add(note);
             exit = relay == 'exited';
@@ -1285,9 +1292,15 @@ class AgentChat extends ChangeNotifier {
         );
       case 'claude_reloaded':
         final number = BackgroundTask.text(ev['version'], 60).split(' ').first;
-        return number.isEmpty
-            ? null
-            : ChatNotice('Reloaded for Claude Code $number');
+        if (number.isEmpty) return null;
+        // The same version: a reload somebody asked for.
+        final from = ev['from'];
+        return ChatNotice(
+          from == ev['version'] || from == ''
+              ? 'Reloaded'
+              : 'Reloaded for Claude Code $number',
+          reload: true,
+        );
     }
     return null;
   }
@@ -1469,6 +1482,8 @@ class AgentChat extends ChangeNotifier {
         if (note == null) break;
         _claudeVersion = BackgroundTask.text(ev['version'], 60);
         _entries.add(note);
+      case 'restore':
+        _restore(ev);
     }
   }
 
@@ -1652,7 +1667,16 @@ class AgentChat extends ChangeNotifier {
   /// The log's end and the newest page of history, as one conversation: the
   /// page's messages from before the log's end go above it.
   void _mergePage(AgentHistoryPage page) {
-    final base = _historyEntries ?? const <ChatEntry>[];
+    // What claude was asked after a reload is in both, and has no id in the
+    // log: the log's copy stands.
+    final asked = [
+      for (final e in _entries)
+        if (e is ChatAsked) e.text,
+    ];
+    final base = [
+      for (final e in (_historyEntries ?? const <ChatEntry>[]).reversed)
+        if (e is! ChatAsked || !asked.remove(e.text)) e,
+    ].reversed.toList();
     _historyEntries = null;
     _historyPage = null;
     _gapped = false;
@@ -2523,6 +2547,41 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  /// The card for what a reload stopped, updated in place. A [past] one, read
+  /// long after, leaves what claude was asked to the transcript.
+  void _restore(Map<String, dynamic> ev, {bool past = false}) {
+    final id = ev['id'], items = ev['items'];
+    if (id is! String || items is! List) return;
+    var card = _entries.whereType<ChatRestore>().where((c) => c.id == id);
+    final r = card.isEmpty ? ChatRestore(id) : card.first;
+    if (card.isEmpty) _entries.add(r);
+    final phase = ev['phase'];
+    r.phase = phase is String ? phase : 'done';
+    final left = ev['left_ms'];
+    r.due = r.phase == 'counting' && left is num
+        ? chatNow().add(Duration(milliseconds: left.toInt()))
+        : null;
+    r.items = [
+      for (final i in items)
+        if (i is Map)
+          RestoreItem(
+            id: BackgroundTask.text(i['id'], 20),
+            kind: BackgroundTask.text(i['kind'], 20),
+            label: BackgroundTask.text(i['label'], 220),
+            state: BackgroundTask.text(i['state'], 20),
+            reason: BackgroundTask.text(i['reason'], 140),
+          ),
+    ];
+    if (past) return;
+    final asked = ev['asked'];
+    if (asked is String && !r.asked) {
+      r.asked = true;
+      _entries.add(ChatAsked(asked));
+    }
+    // Claude's turn for it is under way, and Stop can end it.
+    if (!_replaying && r.phase == 'asking') _working = true;
+  }
+
   /// The notes a turn's end leaves: who it answered, or how it failed.
   List<ChatNotice> _resultRows(Map<String, dynamic> ev) {
     final origin = ev['origin'];
@@ -2559,7 +2618,9 @@ class AgentChat extends ChangeNotifier {
         if (transcript && _transcriptNotice(content)) return;
         if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
-        if (content.trim().isNotEmpty) {
+        if (content.startsWith(restoreAskPrefix)) {
+          _entries.add(ChatAsked(content));
+        } else if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
         }
       }
@@ -2601,6 +2662,10 @@ class AgentChat extends ChangeNotifier {
           if (t is String && transcript && _transcriptNotice(t)) continue;
           if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
+          if (t is String && mine && t.startsWith(restoreAskPrefix)) {
+            _entries.add(ChatAsked(t));
+            continue;
+          }
           if (t is String && t.trim().isNotEmpty && mine) {
             _entries.add(ChatSaid(t, mine: true, pictures: pictures));
             pictures = const [];

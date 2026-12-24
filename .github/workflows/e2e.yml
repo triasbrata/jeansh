@@ -2795,13 +2795,15 @@ jobs:
             echo "ADE_FAKE_CLAUDE=/usr/local/bin/claude"
           } >>"$GITHUB_ENV"
 
+      # The last four: a test writes a new version for the fake claude, and the
+      # agent reloads for it and starts again what that stopped.
       - name: Give the host's agents a 3 s idle time and the fake claude a state folder
         run: |
           sudo install -d -o e2e -g e2e /home/e2e/fakestate
           # tmux reads $XDG_CONFIG_HOME/tmux/tmux.conf, which on the runner is under
           # the runner's own home: a refusal opens tmux's error view and takes keys.
           chmod a+x /home/runner /home/runner/.config 2>/dev/null || true
-          printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt FAKE_CLAUDE_AGENTS=/home/e2e/fakestate/agents.json\n' |
+          printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt FAKE_CLAUDE_AGENTS=/home/e2e/fakestate/agents.json FAKE_CLAUDE_VERSION_FILE=/home/e2e/fakestate/version JEANSH_AGENT_VERSION_CHECK=1s JEANSH_AGENT_CLAUDE_SETTLE=1s JEANSH_AGENT_RESTORE_WAIT=8s\n' |
             sudo tee /etc/ssh/sshd_config.d/01-e2e-agent.conf >/dev/null
           sudo systemctl restart ssh
           for _ in $(seq 20); do
