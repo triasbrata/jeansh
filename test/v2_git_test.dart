@@ -139,6 +139,36 @@ class _Host extends ChangeNotifier {
     git(dir, ['commit', '--quiet', '-m', 'edit $file']);
   }
 
+  /// [count] more commits on [dir]'s main, each a line in `n.txt`, made by
+  /// one fast-import: a commit at a time is two git processes each, which a
+  /// busy machine does not finish within a test's time.
+  void history(String dir, int count) {
+    final stream = StringBuffer();
+    for (var i = 1; i <= count; i++) {
+      final message = 'edit n.txt $i\n';
+      final text = '$i\n';
+      stream
+        ..write('commit refs/heads/main\n')
+        ..write('committer Ada <ada@example.com> ${1700000000 + i} +0000\n')
+        ..write('data ${message.length}\n$message')
+        ..write(i == 1 ? 'from refs/heads/main^0\n' : '')
+        ..write('M 100644 inline n.txt\n')
+        ..write('data ${text.length}\n$text\n');
+    }
+    write('history', stream.toString());
+    final result = Process.runSync(
+      'sh',
+      ['-c', 'git fast-import --quiet < ../history'],
+      workingDirectory: path(dir),
+      environment: env,
+    );
+    if (result.exitCode != 0) {
+      fail('git fast-import: exit ${result.exitCode} ${result.stderr}');
+    }
+    // fast-import moves the branch alone.
+    git(dir, ['reset', '--quiet', '--hard']);
+  }
+
   void repository(String name) {
     Directory(path(name)).createSync(recursive: true);
     git(name, ['init', '--quiet', '--initial-branch=main']);
@@ -1833,9 +1863,7 @@ void main() {
     });
 
     test('lists the last 50 commits, as v1 does', () async {
-      for (var i = 1; i <= 52; i++) {
-        host.commit('api', 'n.txt', '$i\n');
-      }
+      host.history('api', 52);
       final git = controller();
 
       await git.refresh();
