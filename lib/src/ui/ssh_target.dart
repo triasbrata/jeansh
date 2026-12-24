@@ -11,7 +11,8 @@ SshTarget? parseSshTarget(String text) {
   String? user;
   int? port;
   String? target;
-  if (words.first == 'ssh') {
+  final command = words.first == 'ssh';
+  if (command) {
     words = words.sublist(1);
     for (var i = 0; i < words.length; i++) {
       final word = words[i];
@@ -57,10 +58,8 @@ SshTarget? parseSshTarget(String text) {
   }
   if (target.isEmpty || (user != null && user.isEmpty)) return null;
   if (port != null && (port < 1 || port > 65535)) return null;
-  if (user == null &&
-      port == null &&
-      words.length == 1 &&
-      words.first == target) {
+  // Typed or pasted on its own, a name is just the host.
+  if (!command && user == null && port == null && words.first == target) {
     return null;
   }
   return (user: user, host: target, port: port);

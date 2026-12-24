@@ -243,6 +243,7 @@ void main() {
     await tester.tap(find.text('Edit session…'));
     await tester.pumpAndSettle();
 
+    await openHostTab(tester, 'Sign-in');
     await tester.ensureVisible(findTuiButton('Set up a key instead'));
     await tester.tap(findTuiButton('Set up a key instead'));
     await tester.pumpAndSettle();
@@ -318,7 +319,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit session…'));
     await tester.pumpAndSettle();
-    expect(find.text('Edit\nhost'), findsOneWidget);
+    expect(find.textContaining('Edit host · '), findsOneWidget);
+    await openHostTab(tester, 'Sign-in');
+    expect(findTuiField('Password'), findsOneWidget);
     expect(findTuiButton('Set up a key instead'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

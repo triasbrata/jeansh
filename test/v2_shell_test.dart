@@ -925,8 +925,7 @@ void main() {
     await _tap(tester, find.bySemanticsLabel('Cancel'));
     await pick('Add host');
     expect(find.byType(HostEditPage), findsOneWidget);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('CANCEL'));
     await pick('Settings');
     expect(find.byType(SettingsPage), findsOneWidget);
   });
