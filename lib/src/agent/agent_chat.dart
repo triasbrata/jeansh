@@ -152,45 +152,73 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
-  /// oldest dropped; those on their way; and those that could not be had,
-  /// true where the helper is too old to hand one out.
+  /// oldest dropped; those on their way; those the host does not hand out,
+  /// true where the helper is too old to; and those whose read did not go
+  /// through, which may yet.
   static const _pictureCacheLimit = 48 * 1024 * 1024;
   final Map<String, Uint8List> _pictureCache = {};
-  final Set<String> _pictureFetches = {};
+  final Map<String, Future<void>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
+  final Set<String> _picturesUnread = {};
 
   /// What there is of the picture [ref], asking the host for it on first
-  /// use: its bytes, or gone, or neither while it is on the way.
-  ({Uint8List? bytes, bool gone, bool tooOld}) pictureOf(String ref) {
+  /// use: its bytes, or gone (the host does not keep it), or unread (it was
+  /// not got from there), or neither while it is on the way.
+  ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
+    String ref,
+  ) {
     final bytes = _pictureCache[ref];
     final tooOld = _picturesGone[ref];
+    final unread = _picturesUnread.contains(ref);
     final read = pictures;
-    if (bytes == null && tooOld == null && read != null) {
-      if (_pictureFetches.add(ref)) unawaited(_fetchPicture(ref, read));
+    if (bytes == null && tooOld == null && !unread && read != null) {
+      _pictureFetches[ref] ??= _fetchPicture(ref, read);
     }
     return (
       bytes: bytes,
       gone: bytes == null && (tooOld != null || read == null),
       tooOld: tooOld ?? false,
+      unread: bytes == null && unread,
     );
   }
 
-  /// Asks again for one that could not be had.
-  void retryPicture(String ref) {
-    if (_picturesGone.remove(ref) != null) notifyListeners();
+  /// Asks again for one that could not be had, and waits: its bytes, else
+  /// null.
+  Future<Uint8List?> retryPicture(String ref) async {
+    final again =
+        _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
+    pictureOf(ref);
+    if (again && !_disposed) notifyListeners();
+    await _pictureFetches[ref];
+    return _pictureCache[ref];
   }
 
   Future<void> _fetchPicture(String ref, AgentPictures read) async {
-    try {
-      final bytes = await read(ref);
-      _pictureCache[ref] = bytes;
-      var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
-      while (held > _pictureCacheLimit && _pictureCache.length > 1) {
-        held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
+    // A connection with many channels open refuses one more for a moment.
+    for (var i = 0; i < 3; i++) {
+      if (i > 0) await Future<void>.delayed(reconnectDelay);
+      if (_disposed) break;
+      try {
+        final bytes = await read(ref);
+        _pictureCache[ref] = bytes;
+        var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
+        while (held > _pictureCacheLimit && _pictureCache.length > 1) {
+          held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
+        }
+        break;
+      } catch (e) {
+        final tooOld =
+            e is AgentCliException && e.code == AgentCliException.helperTooOld;
+        // Only the host's own word says it is not kept.
+        if (tooOld || '$e'.contains('no longer kept')) {
+          _picturesGone[ref] = tooOld;
+          break;
+        }
+        appLog.error(
+          'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
+        );
+        if (i == 2) _picturesUnread.add(ref);
       }
-    } catch (e) {
-      _picturesGone[ref] =
-          e is AgentCliException && e.code == AgentCliException.helperTooOld;
     }
     _pictureFetches.remove(ref);
     if (!_disposed) notifyListeners();
@@ -219,9 +247,8 @@ class AgentChat extends ChangeNotifier {
   int _quietFrom = 0;
 
   /// The entries a view draws: while the log replays, those there before it.
-  List<ChatEntry> get drawn => _quiet
-      ? List.unmodifiable(_entries.take(_quietFrom))
-      : entries;
+  List<ChatEntry> get drawn =>
+      _quiet ? List.unmodifiable(_entries.take(_quietFrom)) : entries;
 
   /// The first replay is under way, with nothing to show yet.
   bool get loading => _quiet && _quietFrom == 0;
