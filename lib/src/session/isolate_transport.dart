@@ -625,8 +625,15 @@ class _WireKnownHosts extends KnownHostStore {
     String keyType = KnownHostStore.legacyType,
   }) async =>
       // The far side runs the whole of it, dialog and pinning together: the
-      // question and the answer are one round trip rather than three.
-      await _wire.call('trust', [host, address, fingerprint, keyType]) as bool;
+      // question and the answer are one round trip rather than three. With no
+      // [confirm] nothing is to be asked there either.
+      await _wire.call('trust', [
+        host,
+        address,
+        fingerprint,
+        keyType,
+        confirm != null,
+      ]) as bool;
 
   @override
   Future<String?> pinnedKey(String host, int port, {String? keyType}) async =>
@@ -784,7 +791,7 @@ class _ProxySession
           args[0]! as HostProfile,
           args[1]! as String,
           args[2]! as String,
-          _confirmHostKey,
+          args[4] == false ? null : _confirmHostKey,
           keyType: args[3] as String? ?? KnownHostStore.legacyType,
         );
       case 'prompt':

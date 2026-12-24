@@ -1866,10 +1866,27 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (yes != true || !mounted) return;
     await _guard(() async {
-      await _ws.cli.stop(wsId, tabId);
-      if (!mounted) return null;
-      _chats.remove('$wsId/$tabId')?.dispose();
-      await _ws.ensureStarted(wsId, tabId);
+      // The same view goes on over the reload: what was said stays on show.
+      final key = '$wsId/$tabId';
+      final chat = _chats[key];
+      chat?.pause();
+      var started = false;
+      try {
+        await _ws.cli.stop(wsId, tabId);
+        if (!mounted) return null;
+        final session = await _ws.ensureStarted(wsId, tabId);
+        if (session != null) chat?.sessionId = session;
+        started = session != null;
+      } finally {
+        if (_chats[key] == chat && chat != null) {
+          if (started) {
+            unawaited(chat.reopen());
+          } else {
+            // Opened anew below, which says why the agent did not start.
+            _chats.remove(key)?.dispose();
+          }
+        }
+      }
       if (idle != null) await _ws.setIdle(wsId, tabId, idle);
       await _ws.refreshStates();
       return null;
@@ -3824,9 +3841,17 @@ class _TabChip extends StatelessWidget {
                   ],
                   if (status == AgentTabStatus.working ||
                       status == AgentTabStatus.waking ||
-                      status == AgentTabStatus.sleeping && note == null) ...[
+                      status == AgentTabStatus.sleeping &&
+                          (note == null || note == oldHelperNote)) ...[
                     const SizedBox(width: 6),
                     TuiText(_word(status), tone: _tone(status), size: 10),
+                  ],
+                  if (note == oldHelperNote) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: oldHelperNote,
+                      child: Icon(Icons.info_outline, size: 12, color: p.dim),
+                    ),
                   ] else if (note != null) ...[
                     const SizedBox(width: 6),
                     TuiText(note!, tone: TuiTextTone.muted, size: 10),
@@ -4379,6 +4404,9 @@ class _AgentsSection extends StatelessWidget {
                                             note,
                                             tone: TuiTextTone.muted,
                                             size: 10,
+                                            maxLines: note == oldHelperNote
+                                                ? 2
+                                                : 1,
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                       ],

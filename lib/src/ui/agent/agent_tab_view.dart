@@ -177,7 +177,9 @@ class AgentTabView extends StatefulWidget {
 }
 
 class _AgentTabViewState extends State<AgentTabView> {
-  final _scroll = ScrollController();
+  late final _scroll = _EndController(
+    reading: () => !_pinned && _anchorId != null,
+  );
   final _text = TextEditingController();
   final _focus = FocusNode();
 
@@ -312,10 +314,19 @@ class _AgentTabViewState extends State<AgentTabView> {
         return;
       }
       last = max;
-      WidgetsBinding.instance.addPostFrameCallback((_) => step());
+      again(step);
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) => step());
+    again(step);
+  }
+
+  /// [step] after the next frame, which is asked for: a jump to where the
+  /// list already is draws nothing, and a step left waiting would take the
+  /// reader back when they next scroll.
+  static void again(VoidCallback step) {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => step())
+      ..scheduleFrame();
   }
 
   void _release() {
@@ -323,6 +334,77 @@ class _AgentTabViewState extends State<AgentTabView> {
     _held = false;
     if (_pinned) _stick();
   }
+
+  /// The message the list is anchored after: what is up to it grows upwards
+  /// from the foot of the view, what comes later downwards. So the end is where
+  /// the list starts, and nothing is walked to get there. Named, not numbered,
+  /// so that history put above it moves nothing. Null for a short
+  /// conversation, which is a plain list from the top.
+  String? _anchorId;
+
+  /// How many entries the last build had: more than [_bulk] new ones at once
+  /// is a conversation loaded, not one going on.
+  int _count = 0;
+  static const _bulk = 30;
+
+  /// How many of [entries] sit above the anchor.
+  int _split(AgentChat chat, List<ChatEntry> entries) {
+    final loaded = _pinned && entries.length - _count > _bulk;
+    if (_count == 0 && entries.isNotEmpty) _showEnd();
+    _count = entries.length;
+    final id = _anchorId;
+    if (!loaded) {
+      if (id == null) return 0;
+      for (var k = entries.length - 1; k >= 0; k--) {
+        if (chat.idOf(entries[k]) == id) return k + 1;
+      }
+    }
+    // Anchored anew, at the newest message.
+    _showEnd();
+    for (var k = entries.length - 1; k >= 0; k--) {
+      final last = chat.idOf(entries[k]);
+      if (last == null) continue;
+      _anchorId = last;
+      return k + 1;
+    }
+    _anchorId = null;
+    return 0;
+  }
+
+  /// A reader following the end is there in the very frame that draws a
+  /// conversation shown for the first time, or anchored anew.
+  void _showEnd() {
+    if (!_pinned) return;
+    _scroll.toEnd = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.toEnd = false);
+  }
+
+  static const _newer = ValueKey('after-anchor');
+
+  /// The list's padding above its first message and below its last.
+  static const _foot = 14.0;
+
+  /// One half of the list: the entry [at] gives for each of its [count] places,
+  /// keeping its widget, and what it holds, as others come and go around it.
+  static Widget _rowSliver(
+    List<ChatEntry> entries, {
+    required int count,
+    required int Function(int) at,
+    required Widget Function(BuildContext, int) row,
+  }) => SliverList(
+    delegate: SliverChildBuilderDelegate(
+      (context, k) => row(context, at(k)),
+      childCount: count,
+      findChildIndexCallback: (key) {
+        if (key is! ObjectKey) return null;
+        final i = entries.indexOf(key.value! as ChatEntry);
+        if (i < 0) return null;
+        // The place [i] has in this half, the inverse of [at].
+        final k = at(0) <= at(1) ? i - at(0) : at(0) - i;
+        return k < 0 || k >= count ? null : k;
+      },
+    ),
+  );
 
   /// The boxes of the messages built now, by message.
   final Map<ChatEntry, RenderBox> _boxes = {};
@@ -332,13 +414,15 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// last laid out at (not the view's own, which may already be a step on).
   ({ChatEntry entry, double top, double pixels})? _anchor;
 
-  /// The scroll offset [box]'s list was last laid out at.
-  static double? _laidOutAt(RenderBox box) {
-    RenderObject? r = box.parent;
-    while (r != null && r is! RenderSliver) {
-      r = r.parent;
-    }
-    return r is RenderSliver ? r.constraints.scrollOffset : null;
+  /// The scroll offset [box] was last laid out at, told from where it is and
+  /// where in the list it sits.
+  double? _laidOutAt(RenderBox box) {
+    final top = _listTop();
+    if (top == null) return null;
+    final reveal = RenderAbstractViewport.maybeOf(box)
+        ?.getOffsetToReveal(box, 0);
+    if (reveal == null) return null;
+    return reveal.offset - (box.localToGlobal(Offset.zero).dy - top);
   }
 
   double? _listTop() {
@@ -577,6 +661,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
       _seen = 0;
+      _anchorId = null;
+      _count = 0;
       _jump = null;
       _pin.value = null;
     }
@@ -620,6 +706,12 @@ class _AgentTabViewState extends State<AgentTabView> {
     }());
   }
 
+  /// Where the row [at] of [count] is likely to be.
+  static double _guess(ScrollPosition p, int at, int count) => count <= 1
+      ? p.minScrollExtent
+      : p.minScrollExtent +
+            (p.maxScrollExtent - p.minScrollExtent) * at / (count - 1);
+
   /// Brings [entry] on screen: a list built as it is scrolled does not know
   /// where a row is, so it jumps to where the row should be and walks the way
   /// it was missed until the row is built, then scrolls it into view.
@@ -643,14 +735,12 @@ class _AgentTabViewState extends State<AgentTabView> {
         return;
       }
       if (tries > 60) return;
-      final entries = _chat?.entries ?? const <ChatEntry>[];
+      final entries = _shown;
       final at = entries.indexOf(entry);
       final p = _scroll.position;
       double to;
       if (tries == 0 || _maxBuilt < 0) {
-        to = entries.length <= 1
-            ? 0
-            : p.maxScrollExtent * at / (entries.length - 1);
+        to = _guess(p, at, entries.length);
       } else if (at < _minBuilt) {
         to = p.pixels - p.viewportDimension * 0.8;
       } else {
@@ -658,7 +748,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       }
       _minBuilt = 1 << 30;
       _maxBuilt = -1;
-      _scroll.jumpTo(to.clamp(0.0, p.maxScrollExtent));
+      _scroll.jumpTo(to.clamp(p.minScrollExtent, p.maxScrollExtent));
       setState(() {});
       _seek(entry, tries + 1);
     });
@@ -881,7 +971,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   void _applySaved() {
     if (!_savedReady || _restoreDone || !mounted) return;
     final chat = _chat;
-    if (chat == null || chat.entries.isEmpty) return;
+    if (chat == null || chat.drawn.isEmpty) return;
     _restoreDone = true;
     // What was kept of another conversation under the same names is not this
     // one's place.
@@ -933,7 +1023,10 @@ class _AgentTabViewState extends State<AgentTabView> {
       final top = _listTop();
       if (box != null && box.attached && box.hasSize && top != null) {
         final y = box.localToGlobal(Offset.zero).dy - top;
-        final to = (p.pixels + y - offset).clamp(0.0, p.maxScrollExtent);
+        final to = (p.pixels + y - offset).clamp(
+          p.minScrollExtent,
+          p.maxScrollExtent,
+        );
         // As near as the list goes: at an end, nothing moves and no frame
         // would come to look again.
         if ((y - offset).abs() < 1 ||
@@ -959,13 +1052,11 @@ class _AgentTabViewState extends State<AgentTabView> {
         _restoring = false;
         return;
       }
-      final entries = _chat?.entries ?? const <ChatEntry>[];
+      final entries = _shown;
       final at = entries.indexOf(entry);
       double to;
       if (tries == 0 || _maxBuilt < 0) {
-        to = entries.length <= 1
-            ? 0
-            : p.maxScrollExtent * at / (entries.length - 1);
+        to = _guess(p, at, entries.length);
       } else if (at < _minBuilt) {
         to = p.pixels - p.viewportDimension * 0.8;
       } else {
@@ -973,7 +1064,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       }
       _minBuilt = 1 << 30;
       _maxBuilt = -1;
-      p.jumpTo(to.clamp(0.0, p.maxScrollExtent));
+      p.jumpTo(to.clamp(p.minScrollExtent, p.maxScrollExtent));
       // Rebuilt, so that which rows are built is known again.
       setState(() {});
       _restoreTo(
@@ -1858,29 +1949,25 @@ class _AgentTabViewState extends State<AgentTabView> {
         : null;
     final bytes = pic.bytes ?? kept?.bytes;
     final gone = bytes == null && (kept == null || kept.gone);
+    final unread = bytes == null && (kept?.unread ?? false);
     return AttachItem(
       name: name,
       subtitle: bytes != null
           ? humanSize(bytes.length)
           : gone
-          ? 'picture no longer available'
+          ? 'no longer kept'
+          : unread
+          ? 'tap to load again'
           : 'loading…',
       thumb: bytes,
-      loading: bytes == null && !gone,
+      loading: bytes == null && !gone && !unread,
       onOpen: () {
         if (bytes != null && all.length > 1) {
           _openGallery(all, i);
         } else if (bytes != null) {
-          unawaited(
-            showAttachmentPreview(
-              context,
-              AttachmentSource(
-                name: name,
-                size: bytes.length,
-                imageBytes: bytes,
-              ),
-            ),
-          );
+          _openPicture(name, bytes);
+        } else if (unread) {
+          unawaited(_loadAndOpen(name, ref!));
         } else if (gone) {
           final update = widget.tabContext.onUpdateNeeded;
           final old =
@@ -1890,15 +1977,39 @@ class _AgentTabViewState extends State<AgentTabView> {
             update();
             return;
           }
-          if (ref != null) widget.tabContext.chat?.retryPicture(ref);
+          if (ref != null) unawaited(widget.tabContext.chat?.retryPicture(ref));
           showToast(
             context,
-            'Picture no longer available.',
+            'The host no longer keeps this picture.',
             type: TuiToastType.warning,
           );
         }
       },
     );
+  }
+
+  void _openPicture(String name, Uint8List bytes) => unawaited(
+    showAttachmentPreview(
+      context,
+      AttachmentSource(name: name, size: bytes.length, imageBytes: bytes),
+    ),
+  );
+
+  /// A tap on a picture that was not got: asked for again, and opened when it
+  /// comes.
+  Future<void> _loadAndOpen(String name, String ref) async {
+    final bytes = await widget.tabContext.chat?.retryPicture(ref);
+    if (!mounted) return;
+    if (bytes != null) {
+      _openPicture(name, bytes);
+    } else {
+      showToast(
+        context,
+        'Picture not loaded from the host. Tap it to try again.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    }
   }
 
   /// One message's pictures, opened at its [first]; the ones still on the
@@ -2051,7 +2162,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
     }
     final p = TermulThemeData.of(context).palette;
-    final entries = _shown = chat.entries;
+    final entries = _shown = chat.drawn;
+    final split = _split(chat, entries);
     // How each background command ended, said under the call that started it.
     final outcomes = {
       for (final proc in processesOf(chat))
@@ -2072,6 +2184,86 @@ class _AgentTabViewState extends State<AgentTabView> {
     _composerShown =
         chat.hold == null &&
         !((chat.notSignedIn && !t.signInRetrying) || _loginCard);
+    Widget row(BuildContext context, int i) {
+      if (i < _minBuilt) _minBuilt = i;
+      if (i > _maxBuilt) _maxBuilt = i;
+      return _ItemProbe(
+        key: ObjectKey(entries[i]),
+        entry: entries[i],
+        boxes: _boxes,
+        child: Container(
+          key: identical(entries[i], _target) ? _targetKey : null,
+          color: identical(entries[i], _flash) ? p.selection : null,
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _timed(
+            entries[i],
+            days[i],
+            SizedBox(
+              width: double.infinity,
+              child: _withSent(
+                entries[i],
+                drawAgentEntry(
+                  _linked(_withoutPictures(entries[i])),
+                  header: _sentTiles(entries[i]),
+                  onTapLink: _link,
+                  question: (q) => ChatAskCard(
+                    key: ObjectKey(q.ask),
+                    ask: q.ask,
+                    hint: chat.askHint(q.ask),
+                    onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
+                    onDecline: chat.declineAsk,
+                  ),
+                  permission: (r) => PermissionCard(
+                    key: ObjectKey(r),
+                    request: r,
+                    rules: chat.rulesForRequest(r),
+                    onAllow: () => chat.allow(r),
+                    onAllowScope: (scope) => chat.allow(r, scope: scope),
+                    onDeny: () => chat.deny(r),
+                  ),
+                  database: (d) => AdeDbCard(
+                    key: ObjectKey(d),
+                    entry: d,
+                    databases: t.databases,
+                    agent: t.tab.name,
+                    workspace: t.workspace.name,
+                    tab: t.tab.id,
+                    onOpen: t.onOpenDatabase,
+                  ),
+                  ended: (run) =>
+                      adeDbResult(
+                        context,
+                        run,
+                        databases: t.databases,
+                        onOpen: t.onOpenDatabase,
+                      ) ??
+                      switch (outcomes[run.id]) {
+                        null => null,
+                        final proc => Padding(
+                          key: ValueKey('outcome-${run.id}'),
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                          child: TuiText(
+                            proc.outcome(DateTime.now(), shortSpan),
+                            size: 11,
+                            tone: proc.status == BgStatus.failed
+                                ? TuiTextTone.red
+                                : TuiTextTone.muted,
+                          ),
+                        ),
+                      },
+                  refused: (run) => AllowRetryButton(
+                    key: ValueKey('allow-retry-${run.id}'),
+                    rules: chat.rulesForRun(run),
+                    onPick: (scope) => chat.retryDenied(run, scope),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final body = Column(
       children: [
         Expanded(
@@ -2098,119 +2290,46 @@ class _AgentTabViewState extends State<AgentTabView> {
                         }
                         return false;
                       },
-                      child: ListView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 14,
-                        ),
-                        itemCount: entries.length,
-                        // Each message keeps its widget, and what it holds, as others
-                        // come and go around it.
-                        findChildIndexCallback: (key) {
-                          if (key is! ObjectKey) return null;
-                          final at = entries.indexOf(key.value! as ChatEntry);
-                          return at < 0 ? null : at;
-                        },
-                        itemBuilder: (context, i) {
-                          if (i < _minBuilt) _minBuilt = i;
-                          if (i > _maxBuilt) _maxBuilt = i;
-                          return _ItemProbe(
-                            key: ObjectKey(entries[i]),
-                            entry: entries[i],
-                            boxes: _boxes,
-                            child: Container(
-                              key: identical(entries[i], _target)
-                                  ? _targetKey
-                                  : null,
-                              color: identical(entries[i], _flash)
-                                  ? p.selection
-                                  : null,
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: _timed(
-                                entries[i],
-                                days[i],
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: _withSent(
-                                    entries[i],
-                                    drawAgentEntry(
-                                      _linked(_withoutPictures(entries[i])),
-                                      header: _sentTiles(entries[i]),
-                                      onTapLink: _link,
-                                      question: (q) => ChatAskCard(
-                                        key: ObjectKey(q.ask),
-                                        ask: q.ask,
-                                        hint: chat.askHint(q.ask),
-                                        onAnswer: (ask, answers) =>
-                                            chat.answerAsk(ask, answers),
-                                        onDecline: chat.declineAsk,
-                                      ),
-                                      permission: (r) => PermissionCard(
-                                        key: ObjectKey(r),
-                                        request: r,
-                                        rules: chat.rulesForRequest(r),
-                                        onAllow: () => chat.allow(r),
-                                        onAllowScope: (scope) =>
-                                            chat.allow(r, scope: scope),
-                                        onDeny: () => chat.deny(r),
-                                      ),
-                                      database: (d) => AdeDbCard(
-                                        key: ObjectKey(d),
-                                        entry: d,
-                                        databases: t.databases,
-                                        agent: t.tab.name,
-                                        workspace: t.workspace.name,
-                                        tab: t.tab.id,
-                                        onOpen: t.onOpenDatabase,
-                                      ),
-                                      ended: (run) =>
-                                          adeDbResult(
-                                            context,
-                                            run,
-                                            databases: t.databases,
-                                            onOpen: t.onOpenDatabase,
-                                          ) ??
-                                          switch (outcomes[run.id]) {
-                                            null => null,
-                                            final proc => Padding(
-                                              key: ValueKey(
-                                                'outcome-${run.id}',
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                    10,
-                                                    0,
-                                                    10,
-                                                    8,
-                                                  ),
-                                              child: TuiText(
-                                                proc.outcome(
-                                                  DateTime.now(),
-                                                  shortSpan,
-                                                ),
-                                                size: 11,
-                                                tone:
-                                                    proc.status ==
-                                                        BgStatus.failed
-                                                    ? TuiTextTone.red
-                                                    : TuiTextTone.muted,
-                                              ),
-                                            ),
-                                          },
-                                      refused: (run) => AllowRetryButton(
-                                        key: ValueKey('allow-retry-${run.id}'),
-                                        rules: chat.rulesForRun(run),
-                                        onPick: (scope) =>
-                                            chat.retryDenied(run, scope),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                      child: LayoutBuilder(
+                        builder: (context, box) => CustomScrollView(
+                          key: const ValueKey('conversation'),
+                          controller: _scroll,
+                          center: _newer,
+                          // Anchored, the foot of the list is its padding
+                          // above the foot of the view, whatever is after
+                          // the anchor.
+                          anchor: split > 0
+                              ? math.max(0, 1 - _foot / box.maxHeight)
+                              : 0,
+                          slivers: [
+                            SliverPadding(
+                              padding: split == 0
+                                  ? EdgeInsets.zero
+                                  : const EdgeInsets.fromLTRB(24, _foot, 24, 0),
+                              sliver: _rowSliver(
+                                entries,
+                                count: split,
+                                at: (k) => split - 1 - k,
+                                row: row,
                               ),
                             ),
-                          );
-                        },
+                            SliverPadding(
+                              key: _newer,
+                              padding: EdgeInsets.fromLTRB(
+                                24,
+                                split == 0 ? _foot : 0,
+                                24,
+                                _foot,
+                              ),
+                              sliver: _rowSliver(
+                                entries,
+                                count: entries.length - split,
+                                at: (k) => split + k,
+                                row: row,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2849,7 +2968,7 @@ class _StatusLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final String? text;
     var tone = TuiTextTone.muted;
-    switch (chat.link) {
+    switch (chat.loading ? AgentLink.connecting : chat.link) {
       case AgentLink.connecting:
         text = 'Attaching to the agent…';
       case AgentLink.reconnecting:
@@ -3148,5 +3267,57 @@ class _RenderItemProbe extends RenderProxyBox {
   void detach() {
     if (identical(boxes[entry], this)) boxes.remove(entry);
     super.detach();
+  }
+}
+
+/// While [toEnd] is set, the list is put at its end as it is laid out, before
+/// anything is painted, where a jump after the frame would be seen.
+///
+/// Anchored, the list hangs from the foot of the view, so a view made shorter
+/// or taller would take what a reader scrolled up is reading with it: while
+/// [reading], the offset moves with it, also before anything is painted.
+class _EndController extends ScrollController {
+  _EndController({required this.reading});
+
+  final bool Function() reading;
+  bool toEnd = false;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _EndPosition(
+    this,
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+  );
+}
+
+class _EndPosition extends ScrollPositionWithSingleContext {
+  _EndPosition(
+    this._controller, {
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+  });
+
+  final _EndController _controller;
+
+  @override
+  bool applyViewportDimension(double viewportDimension) {
+    if (hasViewportDimension && hasPixels && _controller.reading()) {
+      correctBy(viewportDimension - this.viewportDimension);
+    }
+    return super.applyViewportDimension(viewportDimension);
+  }
+
+  @override
+  bool applyContentDimensions(double min, double max) {
+    final settled = super.applyContentDimensions(min, max);
+    if (!_controller.toEnd || (max - pixels).abs() < 0.5) return settled;
+    correctPixels(max);
+    return false; // Laid out again, there.
   }
 }

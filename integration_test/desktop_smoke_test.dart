@@ -108,7 +108,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
-    show AgentTabView, agentPickFilesOverride;
+    show agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -1803,11 +1803,7 @@ $r = New-Object W+RECT
 ''';
 
 /// The conversation's own list in an agent tab: the window has other lists.
-Finder _adeListFinder() => find.byWidgetPredicate(
-  (w) =>
-      w is ListView &&
-      w.padding == const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-);
+Finder _adeListFinder() => find.byKey(const ValueKey('conversation'));
 
 /// Its scroll position.
 ScrollPosition _adeList(WidgetTester tester) => tester
@@ -5182,12 +5178,7 @@ touch '${done.path}'
       await adeSend(tester, 'LONG 32');
       await adeAnswer(tester, 'msg 31');
       await tester.pump(const Duration(seconds: 1));
-      final list = find
-          .descendant(
-            of: find.byType(AgentTabView),
-            matching: find.byType(ListView),
-          )
-          .first;
+      final list = _adeListFinder();
       final pin = find.byKey(const ValueKey('prompt-pin'));
       String? pinned() => pin.evaluate().isEmpty
           ? null
@@ -10250,13 +10241,13 @@ touch '${done.path}'
       p.jumpTo(p.pixels - 9000);
       await tester.pump(const Duration(milliseconds: 600));
       final before = _adeFirst(tester);
-      final offset = _adeList(tester).pixels;
       await adeWait(
         tester,
         find.textContaining(RegExp(r"^↓ \d+ new messages$")),
         'the pill counting what arrived',
       );
-      expect(_adeList(tester).pixels, offset);
+      // By where it is on screen, not by the offset: the list hangs from the
+      // foot of the view, which the status line under it moves.
       final after = _adeFirst(tester);
       expect(after.text, before.text);
       expect((after.dy - before.dy).abs(), lessThan(2.5));

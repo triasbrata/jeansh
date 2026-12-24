@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_idle.dart';
@@ -86,6 +88,9 @@ class _Harness {
     ws = AgentWorkspaces(AgentCli(host.run));
     session = SessionManager().create(profile);
   }
+
+  /// How a tab's chat reaches its relay: never, unless a test says.
+  Future<CommandChannel> Function(String)? open;
 
   /// What a test draws for a tab instead of the plain text, to reach the
   /// tab's context.
@@ -166,7 +171,7 @@ class _Harness {
       pickFolder: pick ?? (start) async => '/picked/folder',
       pollEvery: const Duration(days: 1),
       chatFor: (wsId, tab, sid) => chats['$wsId/${tab.id}'] = AgentChat(
-        open: (_) => Completer<Never>().future,
+        open: open ?? (_) => Completer<Never>().future,
         ws: wsId,
         tab: tab.id,
         device: 'test',
@@ -240,6 +245,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Database access · blurface'), findsOneWidget);
     expect(commands.single, endsWith(" db grants --ws 'blur'"));
+    await _end(tester);
+  });
+
+  testWidgets('in the side list an old helper is explained under the name, '
+      'which stays, and nothing runs out of the row', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    agentLayout.reset();
+    addTearDown(agentLayout.reset);
+    unawaited(agentLayout.choose(AgentTabsPlace.side));
+    final h = _Harness();
+    h.host.states['blur/media-tests'] = 'sleeping';
+    h.host.states['blur/media-ui'] = 'running';
+    h.host.oldRelays.add('blur/media-tests');
+    h.host.holds['blur/media-ui'] = {'bg': 2, 'restart_pending': 'idle'};
+    await _pump(tester, h);
+    // An overflow would have failed the test by now.
+    final row = tester.getRect(_tab('media-tests'));
+    Rect inRow(String tab, Finder what) =>
+        tester.getRect(find.descendant(of: _tab(tab), matching: what));
+    final name = inRow('media-tests', find.textContaining('tests'));
+    final note = inRow('media-tests', find.text(oldHelperNote));
+    final word = inRow('media-tests', find.text('sleeping'));
+    expect(name.width, greaterThan(20));
+    expect(note.top, greaterThanOrEqualTo(name.bottom));
+    expect(word.left - name.left, greaterThan(20));
+    expect(note.right, lessThanOrEqualTo(word.left));
+    expect(word.right, lessThanOrEqualTo(row.right));
+    // A long note beside a name is cut before the name is gone.
+    final busy = inRow('media-ui', find.textContaining('Idle · 2 running'));
+    expect(
+      inRow('media-ui', find.textContaining('· ui')).width,
+      greaterThan(10),
+    );
+    expect(
+      busy.right,
+      lessThanOrEqualTo(tester.getRect(_tab('media-ui')).right),
+    );
     await _end(tester);
   });
 
@@ -434,7 +476,7 @@ void main() {
       h.host.oldRelays.add('blur/media-tests');
       h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1, 'jobs': 1};
       await _pump(tester, h);
-      expect(find.text(oldHelperNote), findsWidgets);
+      expect(find.byTooltip(oldHelperNote), findsWidgets);
       final before = stopsAndStarts(h).length;
       await pickNever(tester);
       expect(
@@ -457,7 +499,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
-      expect(find.text(oldHelperNote), findsNothing);
+      expect(find.byTooltip(oldHelperNote), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);
       await _end(tester);
     });
@@ -468,10 +510,67 @@ void main() {
       h.host.states['blur/media-tests'] = 'sleeping';
       h.host.oldRelays.add('blur/media-tests');
       await _pump(tester, h);
-      expect(find.text(oldHelperNote), findsOneWidget);
+      // The strip has a mark that says it, the side list the words.
+      expect(find.byTooltip(oldHelperNote), findsOneWidget);
+      expect(find.text('sleeping'), findsWidgets);
       unawaited(agentLayout.choose(AgentTabsPlace.side));
       await tester.pumpAndSettle();
       expect(find.text(oldHelperNote), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('Reload agent keeps the conversation on show and follows it '
+        'on from the last event seen', (tester) async {
+      final h = _Harness();
+      final attaches = <String>[];
+      final relay = <StreamController<Uint8List>>[];
+      h.open = (command) async {
+        attaches.add(command);
+        relay.add(StreamController<Uint8List>());
+        return (output: relay.last.stream, write: (_) {}, close: () {});
+      };
+      void say(int seq, String text) => relay.last.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': seq,
+            'ev': {
+              'type': 'assistant',
+              'message': {
+                'role': 'assistant',
+                'content': [
+                  {'type': 'text', 'text': text},
+                ],
+              },
+            },
+          })}\n',
+        ),
+      );
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.oldRelays.add('blur/media-tests');
+      await _pump(tester, h);
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      final chat = h.chats['blur/media-tests']!;
+      say(41, 'said before the reload');
+      await tester.pumpAndSettle();
+
+      await pickNever(tester);
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      // Says what stops with it, and asks.
+      await tester.tap(find.text('RELOAD'));
+      await tester.pumpAndSettle();
+      expect(identical(h.chats['blur/media-tests'], chat), isTrue);
+      expect(attaches.last, contains(' --from 42 '));
+      say(42, 'said after it');
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final e in chat.entries)
+            if (e is ChatSaid) e.text,
+        ],
+        ['said before the reload', 'said after it'],
+      );
       await _end(tester);
     });
 
@@ -483,7 +582,7 @@ void main() {
       h.host.idleSaved = true;
       await _pump(tester, h);
       // Said while it sleeps too: that is when it is looked for.
-      expect(find.text(oldHelperNote), findsWidgets);
+      expect(find.byTooltip(oldHelperNote), findsWidgets);
       expect(find.text('sleeping'), findsWidgets);
       await pickNever(tester);
       expect(find.text('TAKES EFFECT AFTER A RELOAD'), findsOneWidget);
