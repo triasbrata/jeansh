@@ -320,6 +320,11 @@ class AgentChat extends ChangeNotifier {
   String? get claudeDiag => _claudeDiag;
   String? _claudePath, _claudeVersion, _claudeDiag;
 
+  /// Says not to start [item] again after a reload, or none of them. The
+  /// first word from any device counts.
+  bool cancelRestore([String? item]) =>
+      _write({'type': 'jeansh_restore_cancel', 'item': ?item});
+
   /// Starts Claude again on the host with --resume, with the mode it had.
   bool restart() => _write({'type': 'jeansh_restart'});
 
@@ -1328,7 +1333,18 @@ class AgentChat extends ChangeNotifier {
         final number = version.split(' ').first;
         if (number.isEmpty) break;
         _claudeVersion = version;
-        _entries.add(ChatNotice('Reloaded for Claude Code $number'));
+        // The same version: a reload somebody asked for.
+        final from = ev['from'];
+        _entries.add(
+          ChatNotice(
+            from == ev['version'] || from == ''
+                ? 'Reloaded'
+                : 'Reloaded for Claude Code $number',
+            reload: true,
+          ),
+        );
+      case 'restore':
+        _restore(ev);
     }
   }
 
@@ -1857,6 +1873,38 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  void _restore(Map<String, dynamic> ev) {
+    final id = ev['id'], items = ev['items'];
+    if (id is! String || items is! List) return;
+    var card = _entries.whereType<ChatRestore>().where((c) => c.id == id);
+    final r = card.isEmpty ? ChatRestore(id) : card.first;
+    if (card.isEmpty) _entries.add(r);
+    final phase = ev['phase'];
+    r.phase = phase is String ? phase : 'done';
+    final left = ev['left_ms'];
+    r.due = r.phase == 'counting' && left is num
+        ? chatNow().add(Duration(milliseconds: left.toInt()))
+        : null;
+    r.items = [
+      for (final i in items)
+        if (i is Map)
+          RestoreItem(
+            id: BackgroundTask.text(i['id'], 20),
+            kind: BackgroundTask.text(i['kind'], 20),
+            label: BackgroundTask.text(i['label'], 220),
+            state: BackgroundTask.text(i['state'], 20),
+            reason: BackgroundTask.text(i['reason'], 140),
+          ),
+    ];
+    final asked = ev['asked'];
+    if (asked is String && !r.asked) {
+      r.asked = true;
+      _entries.add(ChatAsked(asked));
+    }
+    // Claude's turn for it is under way, and Stop can end it.
+    if (!_replaying && r.phase == 'asking') _working = true;
+  }
+
   void _user(
     Map<String, dynamic> ev, {
     required bool fromRelay,
@@ -1871,7 +1919,9 @@ class AgentChat extends ChangeNotifier {
         if (transcript && _transcriptNotice(content)) return;
         if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
-        if (content.trim().isNotEmpty) {
+        if (content.startsWith(restoreAskPrefix)) {
+          _entries.add(ChatAsked(content));
+        } else if (content.trim().isNotEmpty) {
           _entries.add(ChatSaid(content, mine: true));
         }
       }
@@ -1913,6 +1963,10 @@ class AgentChat extends ChangeNotifier {
           if (t is String && transcript && _transcriptNotice(t)) continue;
           if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
+          if (t is String && mine && t.startsWith(restoreAskPrefix)) {
+            _entries.add(ChatAsked(t));
+            continue;
+          }
           if (t is String && t.trim().isNotEmpty && mine) {
             _entries.add(ChatSaid(t, mine: true, pictures: pictures));
             pictures = const [];

@@ -1443,7 +1443,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final cron = info?.cron ?? 0;
     final jobs = info?.jobs ?? 0;
     final stops = [
-      if (jobs > 0) jobs == 1 ? '1 running job' : '$jobs running jobs',
       if (bg > 0) bg == 1 ? '1 background task' : '$bg background tasks',
       if (cron > 0) cron == 1 ? '1 scheduled job' : '$cron scheduled jobs',
     ];
@@ -1466,7 +1465,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               size: 11,
             ),
             const SizedBox(height: 10),
-            const TuiText('What will stop:', size: 12),
+            if (jobs > 0)
+              TuiText(
+                jobs == 1
+                    ? '1 running job keeps running.'
+                    : '$jobs running jobs keep running.',
+                tone: TuiTextTone.muted,
+                size: 11,
+              ),
+            const TuiText('What will stop, then be started again:', size: 12),
             if (stops.isEmpty)
               const TuiText(
                 'Nothing listed. An older helper may not report everything.',
@@ -1475,6 +1482,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               )
             else
               for (final s in stops) TuiText('• $s', size: 11),
+            const TuiText(
+              'You can call that off once it is back. A sub-agent is not '
+              'started again.',
+              tone: TuiTextTone.muted,
+              size: 11,
+            ),
           ],
         ),
         actions: [
@@ -1500,7 +1513,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       chat?.pause();
       var started = false;
       try {
-        await _ws.cli.stop(wsId, tabId);
+        await _ws.cli.stop(wsId, tabId, reload: true);
         if (!mounted) return null;
         final session = await _ws.ensureStarted(wsId, tabId);
         if (session != null) chat?.sessionId = session;

@@ -1237,7 +1237,7 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	// What a reload stopped, while it is being started again: the time left.
 	s.mu.Lock()
 	var card map[string]any
-	if s.restore.pending() {
+	if s.restore.pending() && s.restore.Shown {
 		card = s.restore.event(time.Now())
 	}
 	s.mu.Unlock()

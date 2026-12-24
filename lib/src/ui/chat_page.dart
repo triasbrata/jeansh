@@ -33,6 +33,7 @@ import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
+import 'agent/restore_card.dart';
 import 'chat_ask_card.dart';
 import 'composer_chips.dart';
 export 'composer_chips.dart' show ContextGauge;
@@ -2549,6 +2550,9 @@ Widget _drawEntry(
         : null,
   ),
   final ChatNotice notice => _Notice(notice: notice),
+  // A card only an Agent mode tab draws.
+  ChatRestore() => const SizedBox.shrink(),
+  final ChatAsked asked => AskedRow(asked: asked),
   final ChatCommand command => _CommandRow(command: command),
   final ChatCompacted compacted => _CompactMarker(
     compacted: compacted,
@@ -2571,6 +2575,7 @@ Widget drawAgentEntry(
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
   Widget? Function(ChatToolRun run)? refused,
+  Widget Function(ChatRestore restore)? restore,
   Widget? header,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
@@ -2586,6 +2591,8 @@ Widget drawAgentEntry(
     action: run.denied ? refused?.call(run) : null,
   ),
   final ChatNotice notice => _Notice(notice: notice),
+  final ChatRestore r => restore == null ? const SizedBox.shrink() : restore(r),
+  final ChatAsked asked => AskedRow(asked: asked),
   final ChatCommand command => _CommandRow(command: command),
   final ChatCompacted compacted => _CompactMarker(
     compacted: compacted,
@@ -3935,14 +3942,29 @@ class _Notice extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
       child: Column(
         children: [
-          SelectableText(
-            notice.text,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: notice.failed
-                  ? theme.colorScheme.error
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (notice.reload) ...[
+                Icon(
+                  Icons.refresh,
+                  size: 14,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: SelectableText(
+                  notice.text,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: notice.failed
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
           if (notice.retry != null)
             TuiButton(

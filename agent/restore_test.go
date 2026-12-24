@@ -249,6 +249,24 @@ func TestAReloadByHandRestores(t *testing.T) {
 	}
 }
 
+// A claude that goes away while it is being asked leaves nothing "starting"
+// for ever.
+func TestAnAskCutShortIsSaid(t *testing.T) {
+	sideBySide(t)
+	r, install := restoreRig(t, "FAKE_CLAUDE_RESTORE=slow")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("BG 3600 build")
+	a.mustWait("shell", resultText("started build"))
+	install("2.0.0 (fake)")
+	a.mustWait("asking", card("asking"))
+	killPid(r.claudePid("w", "t"))
+	done := a.mustWait("done", card("done"))
+	if states(done) != "shell=not_restarted" || item(done, 0)["reason"] != "Claude exited" {
+		t.Error(states(done), item(done, 0)["reason"])
+	}
+}
+
 // What the log and the schedules say a restart would stop.
 func TestWhatARestartStops(t *testing.T) {
 	dir := t.TempDir()

@@ -23,6 +23,7 @@ func TestPrompts(t *testing.T) {
 		{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "content": "out"}}}},
 		{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}}}},
 		{"type": "user", "message": map[string]any{"content": "<task-notification>x</task-notification>"}},
+		{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": restoreMarker + " Claude Code was restarted, which stopped these."}}}},
 		{"type": "user", "message": map[string]any{"content": "<command-message>model</command-message>\n<command-name>/model</command-name>\n<command-args>haiku</command-args>"}},
 		{"type": "user", "message": map[string]any{"content": strings.Repeat("y", promptMaxBytes+1)}},
 		{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "second"}}}},

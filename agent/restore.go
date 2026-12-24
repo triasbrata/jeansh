@@ -52,6 +52,7 @@ type restoreRun struct {
 	Manual  bool           `json:"manual,omitempty"`
 	Items   []*restoreItem `json:"items"`
 	Asked   string         `json:"asked,omitempty"`
+	Shown   bool           `json:"shown,omitempty"` // a device has been told
 	due     time.Time
 }
 
@@ -451,6 +452,7 @@ func loadRestore(dir, session string) *restoreRun {
 }
 
 func (s *server) restoreChangedLocked() {
+	s.restore.Shown = true
 	saveRestore(s.dir, s.restore)
 	s.emitRelayLocked(s.restore.event(time.Now()))
 }

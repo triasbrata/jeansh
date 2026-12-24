@@ -41,6 +41,7 @@ import 'agent_dialogs.dart' show confirmStop;
 import 'composer_row.dart';
 import 'prompt_pin.dart';
 import 'allow_scope_menu.dart';
+import 'restore_card.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -2170,6 +2171,11 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onAllow: () => chat.allow(r),
                     onAllowScope: (scope) => chat.allow(r, scope: scope),
                     onDeny: () => chat.deny(r),
+                  ),
+                  restore: (r) => RestoreCard(
+                    key: ObjectKey(r),
+                    restore: r,
+                    onCancel: chat.cancelRestore,
                   ),
                   refused: (run) => AllowRetryButton(
                     key: ValueKey('allow-retry-${run.id}'),
