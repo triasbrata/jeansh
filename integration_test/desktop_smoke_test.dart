@@ -5268,7 +5268,8 @@ touch '${done.path}'
   // own side of it; only Claude is the stand-in, which calls the tool.
   _test(
     'agent mode: an agent queries a database of this device through '
-    'jeansh-agent: picked once, read masked, a write denied and then allowed',
+    'jeansh-agent: picked once, read masked, a write denied and then allowed, '
+    'and asked again here once this device forgets',
     skip: adeSkip,
     (tester) async {
       const file = '$adeHome/e2e-ai/shop.sqlite';
@@ -5361,6 +5362,29 @@ touch '${done.path}'
       );
       expect(await rows(), '1');
       expect(picker, findsNothing);
+
+      // This device forgets its own grant, as a second one would never have
+      // had it: the host's file alone grants nothing.
+      await prefs.remove(DbOwnGrants.key);
+      await adeSend(tester, query('SELECT id AS here_too FROM orders'));
+      await adeWait(
+        tester,
+        find.text('Allow it here too?'),
+        'the question for a grant only the host remembers',
+        seconds: 60,
+      );
+      await press(picker, 'Allow');
+      await adeWait(
+        tester,
+        find.descendant(
+          of: find.byType(DbResultPanel),
+          matching: find.textContaining(
+            RegExp('here_too', caseSensitive: false),
+          ),
+        ),
+        'the read after it was allowed here',
+        seconds: 60,
+      );
     },
   );
 
