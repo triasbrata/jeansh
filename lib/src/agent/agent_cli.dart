@@ -153,8 +153,12 @@ class AgentCommands {
       '${agentQuote(project)}';
   static String list([String? ws]) =>
       '$program list${ws == null ? '' : ' --ws ${agentQuote(ws)}'}';
-  static String stop(String ws, String tab) =>
-      '$program stop --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
+  /// With [reload], jobs run on and what else stops is written down for the
+  /// agent started next to start again.
+  static String stop(String ws, String tab, {bool reload = false}) =>
+      '$program stop --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      '${reload ? ' --reload' : ''}';
 
   static String _job(String op, String ws, String tab) =>
       '$program jobs $op --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
@@ -608,8 +612,8 @@ class AgentCli {
     return id;
   }
 
-  Future<void> stop(String ws, String tab) async {
-    _json(await _run(AgentCommands.stop(ws, tab)));
+  Future<void> stop(String ws, String tab, {bool reload = false}) async {
+    _json(await _run(AgentCommands.stop(ws, tab, reload: reload)));
   }
 
   /// Whether the hooks that wake a sleeping agent for another Claude

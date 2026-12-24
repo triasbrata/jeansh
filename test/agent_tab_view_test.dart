@@ -5411,6 +5411,114 @@ void main() {
       await end(tester, chat);
     }, variant: mac);
   });
+
+  testWidgets('a reload shows what it stopped, counts down, takes a no for '
+      'one or all, says how each went and folds what Claude was asked', (
+    tester,
+  ) async {
+    _big(tester);
+    var now = DateTime(2026, 12, 24, 10);
+    chatNow = () => now;
+    addTearDown(() => chatNow = DateTime.now);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    Map<String, Object?> item(String id, String kind, String state) => {
+      'id': id,
+      'kind': kind,
+      'label': '$kind of $id',
+      'state': state,
+      if (state == 'failed') 'reason': 'port in use',
+      if (state == 'skipped') 'reason': 'you skipped it',
+    };
+    void card(String phase, List<String> states, [String? asked]) {
+      const kinds = ['monitor', 'cron', 'loop', 'shell', 'agent'];
+      wire.logged('restore', {
+        'id': 'a',
+        'phase': phase,
+        if (phase == 'counting') 'left_ms': 10000,
+        'asked': ?asked,
+        'items': [
+          for (var i = 0; i < kinds.length; i++)
+            item('r${i + 1}', kinds[i], states[i]),
+        ],
+      });
+    }
+
+    wire.logged('claude_reloaded', {'version': '2.1.400', 'from': '2.1.300'});
+    card('counting', ['pending', 'pending', 'skipped', 'pending', 'cant']);
+    await _settle(tester);
+    expect(find.text('Reloaded for Claude Code 2.1.400'), findsOneWidget);
+    expect(find.text('Restarting after reload in 10 s'), findsOneWidget);
+    for (final kind in ['Monitor', 'Cron', 'Loop', 'Shell', 'Sub-agent']) {
+      expect(find.text(kind), findsOneWidget);
+    }
+    expect(find.text("DON'T RESTART"), findsNWidgets(3));
+    expect(find.text("Won't restart"), findsOneWidget);
+    expect(find.text("Can't be restarted"), findsOneWidget);
+    now = now.add(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Restarting after reload in 6 s'), findsOneWidget);
+    now = now.add(const Duration(seconds: 20));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Restarting after reload in 0 s'), findsOneWidget);
+
+    final before = wire.written.length;
+    await tester.tap(find.text("DON'T RESTART").at(1));
+    await tester.tap(find.text("DON'T RESTART ANY"));
+    await tester.pump();
+    expect(wire.written.skip(before).toList(), [
+      {'type': 'jeansh_restore_cancel', 'item': 'r2'},
+      {'type': 'jeansh_restore_cancel'},
+    ]);
+
+    card('waiting', ['pending', 'pending', 'skipped', 'pending', 'cant']);
+    await _settle(tester);
+    expect(find.text('Restarts after this turn'), findsOneWidget);
+    expect(find.text("DON'T RESTART ANY"), findsOneWidget);
+
+    const message =
+        '$restoreAskPrefix.\n1. Monitor {}\n2. CronCreate {}\n3. Bash {}';
+    card('asking', [
+      'starting',
+      'starting',
+      'skipped',
+      'starting',
+      'cant',
+    ], message);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Restarting after reload…'), findsOneWidget);
+    expect(find.text('Starting'), findsNWidgets(3));
+    expect(find.text("DON'T RESTART"), findsNothing);
+    expect(find.text("DON'T RESTART ANY"), findsNothing);
+    expect(find.text('↑ Asked Claude to restart 3 items ›'), findsOneWidget);
+    expect(find.textContaining('CronCreate'), findsNothing);
+    await tester.tap(find.text('↑ Asked Claude to restart 3 items ›'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('↑ Asked Claude to restart 3 items ⌄'), findsOneWidget);
+    expect(find.text(message), findsOneWidget);
+
+    card('done', [
+      'restarted',
+      'not_restarted',
+      'skipped',
+      'failed',
+      'cant',
+    ], message);
+    await _settle(tester);
+    expect(find.text('Restarted after reload'), findsOneWidget);
+    expect(find.text('Restarted'), findsOneWidget);
+    expect(find.text('Not restarted'), findsNWidgets(3));
+    expect(find.text('you skipped it'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
+    expect(find.text('port in use'), findsOneWidget);
+    expect(find.text("can't restart"), findsOneWidget);
+
+    card('done', ['skipped', 'skipped', 'skipped', 'skipped', 'cant']);
+    await _settle(tester);
+    expect(find.text('Nothing restarted'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    chat.dispose();
+  });
 }
 
 /// A host's files: what an upload does is recorded.

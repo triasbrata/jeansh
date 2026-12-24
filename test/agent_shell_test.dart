@@ -487,8 +487,8 @@ void main() {
       await tester.pumpAndSettle();
       // What the reload stops is listed before anything is stopped.
       expect(find.text('RELOAD TESTS?'), findsOneWidget);
-      expect(find.text('These stop and do not start again:'), findsOneWidget);
-      expect(find.text('• 1 running job'), findsOneWidget);
+      expect(find.textContaining('These stop.'), findsOneWidget);
+      expect(find.text('1 running job keeps running.'), findsOneWidget);
       expect(find.text('• 2 background tasks'), findsOneWidget);
       expect(find.text('• 1 scheduled job'), findsOneWidget);
       expect(stopsAndStarts(h), hasLength(before));
@@ -498,6 +498,17 @@ void main() {
       await tester.tap(find.text('RELOAD'));
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
+      // The helper is told it is a reload, to keep the jobs and write down
+      // what else stops.
+      expect(
+        h.host.commands,
+        contains(
+          allOf(
+            contains(" stop --ws "),
+            contains("--tab 'media-tests' --reload"),
+          ),
+        ),
+      );
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
       expect(find.byTooltip(oldHelperNote), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);

@@ -1759,7 +1759,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _reloadDialog(wsId, tabId, idle: idle);
   }
 
-  /// What a reload of this agent stops: each shell, Monitor, sub-agent and
+  /// What a reload of this agent stops: each shell that is no job, Monitor, sub-agent and
   /// schedule its conversation knows of, and a count of those only the host's
   /// listing does, as an older helper's may be.
   List<String> _stoppedByReload(String wsId, String tabId) {
@@ -1789,16 +1789,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     return [
-      for (final p in processes) line(p.command),
+      for (final p in processes)
+        if (!p.job) line(p.command),
       for (final t in helpers)
         'Sub-agent: ${line(t.name.isEmpty ? t.description : t.name)}',
       for (final j in schedules) 'Schedule: ${line(j.prompt)}',
-      ?rest(
-        info?.jobs ?? 0,
-        processes.where((p) => p.job).length,
-        'running job',
-        'running jobs',
-      ),
       ?rest(
         info?.bg ?? 0,
         processes.where((p) => !p.job).length + helpers.length,
@@ -1823,11 +1818,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           if (t.id == tabId) t.name,
     ].firstOrNull;
     final stops = _stoppedByReload(wsId, tabId);
+    final jobs = _ws.infoOf(wsId, tabId)?.jobs ?? 0;
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => TuiDialog(
         title: 'Reload ${name ?? 'agent'}?',
-        message: 'These stop and do not start again:',
+        message:
+            'These stop. Claude is asked to start them again, which you can '
+            'call off; a sub-agent is not started again.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1855,6 +1853,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     ],
                   ),
                 ),
+              ),
+            if (jobs > 0)
+              TuiText(
+                jobs == 1
+                    ? '1 running job keeps running.'
+                    : '$jobs running jobs keep running.',
+                tone: TuiTextTone.muted,
+                size: 11,
               ),
             const SizedBox(height: 10),
             const TuiText(
@@ -1888,7 +1894,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       chat?.pause();
       var started = false;
       try {
-        await _ws.cli.stop(wsId, tabId);
+        await _ws.cli.stop(wsId, tabId, reload: true);
         if (!mounted) return null;
         final session = await _ws.ensureStarted(wsId, tabId);
         if (session != null) chat?.sessionId = session;
