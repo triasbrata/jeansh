@@ -7879,6 +7879,22 @@ touch '${done.path}'
       await adeWait(tester, stop, 'Stop while the turn runs');
       expect(send, findsNothing);
       await adeWait(tester, _textHas('sleep 600 composer'), 'the command');
+      // The last row: a spinner that cycles, and the time, which counts.
+      final glyph = find.byKey(const ValueKey('working-glyph'));
+      final seen = <String>{};
+      for (var i = 0; i < 8; i++) {
+        seen.add(tester.widget<Text>(glyph).data!);
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(seen.length, greaterThan(2), reason: 'the glyph cycles');
+      await adeWait(
+        tester,
+        find.descendant(
+          of: find.byKey(const ValueKey('agent-status')),
+          matching: find.textContaining(RegExp(r'^\d+s$|^↑')),
+        ),
+        'the time or the tokens of the turn',
+      );
       // A draft brings Send back, and clearing it brings Stop.
       final input = find.descendant(
         of: composerBox,
