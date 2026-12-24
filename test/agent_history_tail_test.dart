@@ -21,22 +21,23 @@ final _cut = int.parse(
 final _state = File('test/fixtures/agent_tail/state.json').readAsStringSync();
 const _sid = '0a1b2c3d-1111-4222-8333-944455566677';
 
-/// What Claude Code's transcript holds of the log: its messages, without the
-/// sub-agents' and those still waiting to be read.
+/// What Claude Code's transcript holds of the log: its messages, each when it
+/// was said, without the sub-agents' and those still waiting to be read.
 List<String> _transcript() {
-  final events = [for (final l in _log) (jsonDecode(l) as Map)['ev'] as Map];
+  final logged = [for (final l in _log) jsonDecode(l) as Map];
   final waiting = {
-    for (final e in events)
-      if (e['type'] == 'command_lifecycle' && e['state'] == 'queued')
-        e['command_uuid'],
+    for (final l in logged)
+      if (l['ev']['type'] == 'command_lifecycle' &&
+          l['ev']['state'] == 'queued')
+        l['ev']['command_uuid'],
   };
   return [
-    for (final e in events)
+    for (final {'ev': Map e, 'ts': at} in logged)
       if (e['relay'] == 'user' && !waiting.contains(e['message']['uuid']))
-        jsonEncode(e['message'])
+        jsonEncode({...e['message'] as Map, 'timestamp': at})
       else if ((e['type'] == 'user' || e['type'] == 'assistant') &&
           e['parent_tool_use_id'] == null)
-        jsonEncode(e),
+        jsonEncode({...e, 'timestamp': at}),
   ];
 }
 
@@ -106,10 +107,19 @@ AgentChat _make(_Relay relay, {_Pages? pages, List<String>? whole}) =>
       history: whole == null ? null : (_) async => whole,
     );
 
+/// What the relay says again after `live` while a restart waits.
+const _waiting = {
+  'relay': 'restart_deferred',
+  'permission_mode': 'plan',
+  'tasks': 1,
+  'scheduled': 0,
+};
+
 void _replayWhole(_Relay relay) {
   relay.relay({'relay': 'attached', 'session_id': _sid});
   _log.forEach(relay.send);
   relay.relay({'relay': 'live'});
+  relay.relay(_waiting);
 }
 
 void _replayTail(_Relay relay) {
@@ -117,6 +127,7 @@ void _replayTail(_Relay relay) {
   relay.send(jsonEncode({'ev': jsonDecode(_state)}));
   _log.skip(_cut).forEach(relay.send);
   relay.relay({'relay': 'live'});
+  relay.relay(_waiting);
 }
 
 Future<void> _settle() =>
@@ -133,11 +144,11 @@ String _entry(ChatEntry e) => switch (e) {
   ChatToolRun() => 'run ${e.id} ${e.name} ${jsonEncode(e.input)} ${e.result}',
   ChatQuestion() => 'question ${e.ask.toolUseId} open=${e.ask.open}',
   ChatPermissionRequest() =>
-    'permission ${e.requestId} ${e.tool} pending=${e.pending}',
+    'permission ${e.requestId} ${e.tool} ${jsonEncode(e.input)} '
+        '${e.state.name} ${e.answeredBy}',
+  ChatNotice() => 'note ${e.text} ${e.failed}',
   _ => '${e.runtimeType}',
 };
-
-bool _answered(ChatEntry e) => e is ChatPermissionRequest && !e.pending;
 
 /// Everything the replay sets, to be said the same by both.
 Map<String, Object?> _stands(AgentChat c) => {
@@ -170,13 +181,7 @@ Map<String, Object?> _stands(AgentChat c) => {
   'counts': [c.backgroundRunning, c.subAgentsRunning, c.activityLabel],
   'subAgent': c.subAgentRun('toolu_agent') != null,
   'queued': [for (final e in c.queued) _entry(e)],
-  // Rows about a task that ended and cards already answered are the log's
-  // alone: the transcript holds neither, so those before the tail are not
-  // shown (the test says which).
-  'entries': [
-    for (final e in c.entries)
-      if (e is! ChatNotice && !_answered(e)) _entry(e),
-  ],
+  'entries': [for (final e in c.entries) _entry(e)],
 };
 
 void main() {
@@ -202,14 +207,21 @@ void main() {
     // What was recorded really is in there.
     expect(full.queued, isNotEmpty);
     expect(full.working, isTrue);
-    expect(full.entries.whereType<ChatPermissionRequest>(), isNotEmpty);
+    // Among them what only the log holds: cards answered and cancelled, and
+    // the notes, all from before the tail.
+    final shown = tail.entries.map(_entry).join('\n');
+    for (final row in [
+      'permission p0 Write',
+      'permission c1 Edit',
+      'note The restart to',
+      'note Reloaded for Claude Code',
+      'note Answered a message from',
+      'note The agent has exited',
+      'note Finished: serve',
+    ]) {
+      expect(shown, contains(row));
+    }
     expect(full.backgroundTasks, hasLength(greaterThan(2)));
-    // All that a tail leaves out.
-    expect(full.entries.where(_answered).map((e) => _entry(e).split(' ')[1]), [
-      'p0',
-      'c1',
-    ]);
-    expect(tail.entries.where(_answered), isEmpty);
     full.dispose();
     tail.dispose();
   });

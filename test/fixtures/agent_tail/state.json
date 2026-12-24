@@ -48,6 +48,21 @@
      "description": "Look around"
     }
    ]
+  },
+  {
+   "type": "system",
+   "subtype": "task_notification",
+   "task_id": "t2",
+   "status": "completed"
+  },
+  {
+   "type": "end_all"
+  },
+  {
+   "type": "end_all"
+  },
+  {
+   "type": "end_all"
   }
  ],
  "bg_refused": false,
@@ -104,7 +119,7 @@
  "open": [
   {
    "message": {
-    "_at": "2026-12-24T08:00:00Z",
+    "_at": "2026-12-24T08:00:38.000Z",
     "_by": "laptop",
     "message": {
      "content": "said mid turn",
@@ -117,7 +132,7 @@
   },
   {
    "message": {
-    "_at": "2026-12-24T08:00:00Z",
+    "_at": "2026-12-24T08:00:40.000Z",
     "_by": "laptop",
     "message": {
      "content": "just taken mid turn",
@@ -129,6 +144,7 @@
    "queued": false
   },
   {
+   "_at": "2026-12-24T08:00:42.000Z",
    "type": "control_request",
    "request_id": "q1",
    "request": {
@@ -157,6 +173,7 @@
    }
   },
   {
+   "_at": "2026-12-24T08:00:43.000Z",
    "type": "control_request",
    "request_id": "p1",
    "request": {
@@ -183,6 +200,197 @@
   }
  },
  "relay": "state",
+ "rows": [
+  {
+   "ts": "2026-12-24T08:00:14.000Z",
+   "ev": [
+    {
+     "type": "control_request",
+     "request_id": "p0",
+     "request": {
+      "subtype": "can_use_tool",
+      "tool_name": "Write",
+      "tool_use_id": "toolu_w0",
+      "input": {
+       "file_path": "/a",
+       "content": "x"
+      }
+     }
+    },
+    {
+     "relay": "answered",
+     "request_id": "p0",
+     "by": "laptop",
+     "ts": "2026-12-24T08:00:15.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:16.000Z",
+   "ev": [
+    {
+     "type": "control_request",
+     "request_id": "c1",
+     "request": {
+      "subtype": "can_use_tool",
+      "tool_name": "Edit",
+      "tool_use_id": "toolu_c1",
+      "input": {
+       "file_path": "/a",
+       "old_string": "x",
+       "new_string": "y"
+      }
+     }
+    },
+    {
+     "type": "control_cancel_request",
+     "request_id": "c1"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:18.000Z",
+   "ev": [
+    {
+     "type": "system",
+     "subtype": "task_started",
+     "task_id": "t2",
+     "tool_use_id": "toolu_shell",
+     "task_type": "local_bash",
+     "description": "serve"
+    },
+    {
+     "type": "system",
+     "subtype": "task_updated",
+     "task_id": "t2",
+     "patch": {
+      "status": "completed"
+     }
+    },
+    {
+     "type": "system",
+     "subtype": "task_notification",
+     "task_id": "t2",
+     "status": "completed"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:19.000Z",
+   "ev": [
+    {
+     "relay": "restart_deferred",
+     "permission_mode": "plan",
+     "tasks": 1,
+     "scheduled": 0,
+     "ts": "2026-12-24T08:00:19.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:20.000Z",
+   "ev": [
+    {
+     "relay": "claude_reloaded",
+     "version": "2.1.359 (Claude Code)",
+     "from": "2.1.358",
+     "ts": "2026-12-24T08:00:20.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:21.000Z",
+   "ev": [
+    {
+     "relay": "interrupt_failed",
+     "reason": "Nothing to stop.",
+     "ts": "2026-12-24T08:00:21.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:22.000Z",
+   "ev": [
+    {
+     "relay": "wake_failed",
+     "error": "no claude",
+     "ts": "2026-12-24T08:00:22.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:23.000Z",
+   "ev": [
+    {
+     "relay": "rejected",
+     "reason": "Not understood.",
+     "ts": "2026-12-24T08:00:23.000Z"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:24.000Z",
+   "ev": [
+    {
+     "is_error": false,
+     "origin": {
+      "kind": "peer",
+      "name": "helper"
+     },
+     "result": "ok",
+     "subtype": "success",
+     "type": "result"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:25.000Z",
+   "ev": [
+    {
+     "is_error": true,
+     "origin": {
+      "kind": "",
+      "name": ""
+     },
+     "result": "It broke.",
+     "subtype": "error_during_execution",
+     "type": "result"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:27.000Z",
+   "ev": [
+    {
+     "type": "control_request",
+     "request_id": "x0",
+     "request": {
+      "subtype": "can_use_tool",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_x0",
+      "input": {
+       "command": "w"
+      }
+     }
+    },
+    {
+     "request_id": "x0",
+     "type": "control_cancel_request"
+    }
+   ]
+  },
+  {
+   "ts": "2026-12-24T08:00:29.000Z",
+   "ev": [
+    {
+     "relay": "exited",
+     "code": 2,
+     "stderr": "again",
+     "ts": "2026-12-24T08:00:29.000Z"
+    }
+   ]
+  }
+ ],
  "settings": {
   "effort": "high",
   "model": "sonnet"
@@ -190,11 +398,11 @@
  "started": {
   "relay": "started",
   "claude_path": "/opt/claude/bin/claude",
-  "claude_version": "2.1.358",
+  "claude_version": "2.1.359",
   "diag": "env: 12",
   "session_id": "0a1b2c3d-1111-4222-8333-944455566677",
-  "resumed": false,
-  "ts": "2026-12-24T08:00:00Z"
+  "resumed": true,
+  "ts": "2026-12-24T08:00:28.000Z"
  },
  "usage": {
   "cost": 0.5,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -188,5 +189,101 @@ func TestTailStateRunOfWords(t *testing.T) {
 	m = state(t, `{"type":"assistant","error":"authentication_failed","message":{"model":"<synthetic>"}}`, words("claude-a", 1))
 	if m["not_signed_in"] != false {
 		t.Errorf("signed in again: %v", m)
+	}
+}
+
+// A finished restore is one row, where it began; one still going is the
+// banner's, after `live`.
+func TestTailStateKeepsAFinishedRestore(t *testing.T) {
+	st := newTailState()
+	card := func(id, phase, at string) {
+		st.see([]byte(`{"seq":1,"ev":{"relay":"restore","id":"` + id + `","phase":"` + phase + `"},"ts":"` + at + `"}` + "\n"))
+	}
+	card("a", "waiting", "1")
+	card("a", "asking", "2")
+	if len(st.rows) != 0 {
+		t.Fatalf("a running one is a row: %v", st.rows)
+	}
+	card("a", "done", "3")
+	card("b", "counting", "4")
+	card("b", "done", "5")
+	got := []string{}
+	for _, r := range st.rows {
+		got = append(got, r.At+" "+string(r.Ev[0]))
+	}
+	want := []string{`1 {"relay":"restore","id":"a","phase":"done"}`, `4 {"relay":"restore","id":"b","phase":"done"}`}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestTailStateRows(t *testing.T) {
+	ask := func(id, tool, input string) string {
+		return `{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"` + tool + `","input":` + input + `}}`
+	}
+	rows := func(m map[string]any) []string {
+		out := []string{}
+		for _, r := range m["rows"].([]any) {
+			kinds := []string{}
+			for _, e := range r.(map[string]any)["ev"].([]any) {
+				ev := e.(map[string]any)
+				k, _ := ev["relay"].(string)
+				if k == "" {
+					k, _ = ev["type"].(string)
+				}
+				kinds = append(kinds, k)
+			}
+			out = append(out, strings.Join(kinds, "+"))
+		}
+		return out
+	}
+	// A question is the transcript's; an answer for nothing asked is no row.
+	got := rows(state(t, ask("q", "AskUserQuestion", `{}`), `{"relay":"answered","request_id":"q"}`,
+		`{"relay":"answered","request_id":"none"}`, `{"type":"result","subtype":"success"}`))
+	if len(got) != 0 {
+		t.Errorf("no rows: %v", got)
+	}
+	// A card still waiting when its process goes is withdrawn; an exit's note
+	// goes when another claude starts.
+	got = rows(state(t, ask("a", "Bash", `{}`), `{"relay":"exited","code":1}`))
+	if !slices.Equal(got, []string{"control_request+control_cancel_request", "exited"}) {
+		t.Errorf("exit: %v", got)
+	}
+	got = rows(state(t, `{"relay":"exited","code":1}`, ask("a", "Bash", `{}`), `{"relay":"started"}`))
+	if !slices.Equal(got, []string{"control_request+control_cancel_request"}) {
+		t.Errorf("started: %v", got)
+	}
+	// A restart is waited for until it happens or the process goes.
+	wait := `{"relay":"restart_deferred","tasks":1}`
+	if state(t, wait)["restart"] == nil {
+		t.Error("the wait is not said")
+	}
+	for _, over := range []string{`{"relay":"restarted"}`, `{"relay":"exited"}`} {
+		if got := state(t, wait, over)["restart"]; got != nil {
+			t.Errorf("after %s: %v", over, got)
+		}
+	}
+	// A long input is cut, and the oldest rows go past the cap.
+	long := strings.Repeat("é", rowStringMax)
+	var lines []string
+	for i := range 40 {
+		id := "c" + strconv.Itoa(i)
+		lines = append(lines, ask(id, "Write", `{"content":"`+long+`","more":["`+long+`",1]}`),
+			`{"relay":"answered","request_id":"`+id+`"}`)
+	}
+	m := state(t, lines...)
+	all := m["rows"].([]any)
+	b, _ := json.Marshal(all)
+	if len(all) == 0 || len(all) >= 40 || len(b) > rowsMax+rowsMax/8 {
+		t.Fatalf("capped: %d rows, %d bytes", len(all), len(b))
+	}
+	evs := all[len(all)-1].(map[string]any)["ev"].([]any)
+	if evs[1].(map[string]any)["request_id"] != "c39" {
+		t.Errorf("the newest is not kept: %v", evs[1])
+	}
+	input := evs[0].(map[string]any)["request"].(map[string]any)["input"].(map[string]any)
+	content := input["content"].(string)
+	if len(content) > rowStringMax+len("…") || !strings.HasSuffix(content, "é…") {
+		t.Errorf("cut: %d bytes", len(content))
 	}
 }

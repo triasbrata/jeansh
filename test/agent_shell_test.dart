@@ -92,6 +92,9 @@ class _Harness {
   /// tab's context.
   Widget Function(BuildContext, AgentTabContext)? view;
 
+  /// The shell makes its tabs' chats itself, not the test.
+  bool ownChats = false;
+
   /// Counts the Reconnect presses when given.
   Future<bool> Function()? reconnect;
 
@@ -156,14 +159,16 @@ class _Harness {
       workspaces: ws,
       pickFolder: pick ?? (start) async => '/picked/folder',
       pollEvery: const Duration(days: 1),
-      chatFor: (wsId, tab, sid) => chats['$wsId/${tab.id}'] = AgentChat(
-        open: open ?? (_) => Completer<Never>().future,
-        ws: wsId,
-        tab: tab.id,
-        device: 'test',
-        sessionId: sid,
-        reconnectDelay: const Duration(days: 1),
-      ),
+      chatFor: ownChats
+          ? null
+          : (wsId, tab, sid) => chats['$wsId/${tab.id}'] = AgentChat(
+              open: open ?? (_) => Completer<Never>().future,
+              ws: wsId,
+              tab: tab.id,
+              device: 'test',
+              sessionId: sid,
+              reconnectDelay: const Duration(days: 1),
+            ),
       tabView: (context, t) {
         final custom = view;
         if (custom != null) return custom(context, t);
@@ -196,6 +201,14 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  testWidgets("the shell's own chats ask the helper whether it pages the "
+      'conversation', (tester) async {
+    final h = _Harness()..ownChats = true;
+    await _pump(tester, h);
+    expect(h.host.commands.where((c) => c.endsWith(' version')), isNotEmpty);
+    await _end(tester);
+  });
+
   testWidgets('in the side list an old helper is explained under the name, '
       'which stays, and nothing runs out of the row', (tester) async {
     SharedPreferences.setMockInitialValues({});

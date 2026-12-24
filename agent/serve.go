@@ -317,6 +317,11 @@ func cmdServe(args []string) int {
 	s.loadJobs()
 	if !s.asOld {
 		s.restore = loadRestore(s.dir, s.meta.SessionID)
+		if s.restore != nil && s.restore.cut { // said, or its card asks for ever
+			s.mu.Lock()
+			s.restoreChangedLocked()
+			s.mu.Unlock()
+		}
 	}
 	if mode == "asleep" {
 		done := make(chan struct{})

@@ -176,11 +176,16 @@ func (x *histIndex) extend(f *os.File) error {
 // does not draw.
 func indexLine(line []byte) (histRec, bool) {
 	var l tline
-	if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) ||
-		json.Unmarshal(line, &l) != nil || l.IsSidechain || l.IsMeta {
+	n := len(line)
+	queued := bytes.Contains(line, []byte(`"queued_command"`))
+	if !queued && !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) {
 		return histRec{}, false
 	}
-	r := histRec{n: uint32(len(line))}
+	line = asSaid(line)
+	if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.IsMeta {
+		return histRec{}, false
+	}
+	r := histRec{n: uint32(n)}
 	switch l.Type {
 	case "user":
 		r.role = histUser
@@ -206,6 +211,45 @@ func indexLine(line []byte) (histRec, bool) {
 	}
 	r.uuid = parseUUID(l.UUID)
 	return r, true
+}
+
+// asSaid is [line] as a conversation has it. What was said while a turn ran
+// (a message, or a task's end) Claude Code keeps as an attachment where it was
+// read, not as a user line; that one is made such a line. Another session's
+// message is not the user's, and stays what it is.
+func asSaid(line []byte) []byte {
+	if !bytes.Contains(line, []byte(`"queued_command"`)) {
+		return line
+	}
+	var l struct {
+		Type       string `json:"type"`
+		UUID       string `json:"uuid"`
+		Timestamp  string `json:"timestamp"`
+		Sidechain  bool   `json:"isSidechain"`
+		Attachment struct {
+			Type   string          `json:"type"`
+			Mode   string          `json:"commandMode"`
+			Meta   bool            `json:"isMeta"`
+			Prompt json.RawMessage `json:"prompt"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &l) != nil || l.Type != "attachment" || l.Attachment.Type != "queued_command" {
+		return line
+	}
+	a := l.Attachment
+	said := a.Mode == "prompt" && !a.Meta && (a.Origin.Kind == "" || a.Origin.Kind == "human")
+	if !said && a.Mode != "task-notification" || len(a.Prompt) == 0 {
+		return line
+	}
+	out, err := json.Marshal(map[string]any{"type": "user", "uuid": l.UUID, "timestamp": l.Timestamp,
+		"isSidechain": l.Sidechain, "message": map[string]any{"role": "user", "content": a.Prompt}})
+	if err != nil {
+		return line
+	}
+	return out
 }
 
 // toolIDs names the tool calls a message makes and those it answers.
@@ -369,6 +413,7 @@ func (s *histSource) entry(i int) (*histEntry, error) {
 		return nil, errStale
 	}
 	var l tline
+	line = asSaid(line)
 	if json.Unmarshal(line, &l) != nil || parseUUID(l.UUID) != r.uuid {
 		return nil, errStale
 	}
@@ -644,7 +689,7 @@ func (s *histSource) prompts(w io.Writer, limit int) error {
 		}
 		line := make([]byte, r.n)
 		var l tline
-		if _, err := s.f.ReadAt(line, r.off); err != nil || json.Unmarshal(line, &l) != nil || parseUUID(l.UUID) != r.uuid {
+		if _, err := s.f.ReadAt(line, r.off); err != nil || json.Unmarshal(asSaid(line), &l) != nil || parseUUID(l.UUID) != r.uuid {
 			return errStale
 		}
 		if p := typedPrompt(&l); p != "" && len(p) <= promptMaxBytes {

@@ -54,6 +54,7 @@ type restoreRun struct {
 	Asked   string         `json:"asked,omitempty"`
 	Shown   bool           `json:"shown,omitempty"` // a device has been told
 	due     time.Time
+	cut     bool // loaded done mid-ask, which no device has been told
 }
 
 func clip(s string, n int) string {
@@ -445,7 +446,7 @@ func loadRestore(dir, session string) *restoreRun {
 	switch r.Phase {
 	case "asking":
 		r.move("starting", "not_restarted", "the agent was restarted")
-		r.Phase = "done"
+		r.Phase, r.cut = "done", true
 	case "counting":
 		r.Phase = "waiting"
 	}
