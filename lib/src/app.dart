@@ -45,6 +45,7 @@ import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/agent_window.dart';
+import 'ui/db_tab_pages.dart' show openStatement;
 import 'ui/tabs_shell.dart';
 import 'git/git_diff.dart';
 import 'ui/v2/followed_shell.dart';
@@ -1161,6 +1162,50 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await openHost(host.id, terminal: true, window: from);
   }
 
+  /// "Open in Database tab" on an agent's card, in the tabs window.
+  Future<void> _openDatabaseOf(
+    AppWindow from,
+    DbConnection db,
+    String statement, {
+    required bool run,
+  }) async {
+    final host = (await HostRepository(
+      _secrets,
+    ).load()).where((h) => h.id == db.hostId).firstOrNull;
+    final target = await _tabsWindowOf(from);
+    if (target == null) return;
+    final filled = openStatement(
+      target.sessions,
+      db,
+      statement,
+      hostName: host?.displayName ?? 'a deleted host',
+      run: run,
+    );
+    if (filled) return;
+    await Clipboard.setData(ClipboardData(text: statement));
+    final context = target.navigator.currentContext;
+    if (context != null && context.mounted) {
+      showToast(context, 'Statement copied: paste it into the query box');
+    }
+  }
+
+  /// The tabs window, brought forward where there are windows, else what the
+  /// agent page covers.
+  Future<AppWindow?> _tabsWindowOf(AppWindow from) async {
+    final target = from.agentHost == null
+        ? from
+        : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
+    if (target == null) return null;
+    if (target == from) {
+      final context = from.navigator.currentContext;
+      if (context == null || !context.mounted) return null;
+      await Navigator.of(context).maybePop();
+    } else {
+      await _windowSet.backend.activate(target.id);
+    }
+    return target;
+  }
+
   /// "Open in Git" in an agent's panel: the tabs window, brought forward where
   /// there are windows, else what the agent page covers, on Git mode.
   Future<void> _openGitOf(
@@ -1170,17 +1215,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     String projectId,
     String? file,
   ) async {
-    final target = from.agentHost == null
-        ? from
-        : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
+    final target = await _tabsWindowOf(from);
     if (target == null) return;
-    if (target == from) {
-      final context = from.navigator.currentContext;
-      if (context == null || !context.mounted) return;
-      await Navigator.of(context).maybePop();
-    } else {
-      await _windowSet.backend.activate(target.id);
-    }
     final shown = await _sidebarOf(
       target,
     ).shell.openGit(host.id, workspaceId, projectId, file);
@@ -1208,6 +1244,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
         onOpenGit: (workspace, project, file) =>
             unawaited(_openGitOf(from, host, workspace, project, file)),
+        onOpenDatabase: (db, statement, {required run}) =>
+            unawaited(_openDatabaseOf(from, db, statement, run: run)),
         focus: _focusOf(host.id),
         onClose: onClose,
         phoneBar: phoneBar,

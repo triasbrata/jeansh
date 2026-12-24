@@ -379,6 +379,7 @@ class AgentChat extends ChangeNotifier {
       _jobs[j.id] = j;
     }
   }
+
   List<BackgroundTask> get runningBackground => _bg.running;
 
   /// How many of its own tasks run: what "Idle · N running" counts.
@@ -557,6 +558,9 @@ class AgentChat extends ChangeNotifier {
 
   final Map<String, ChatPermissionRequest> _permissions = {};
   final Map<String, ChatAsk> _asks = {};
+
+  /// The database questions shown, by the log's `db-<id>`.
+  final Map<String, ChatDbRequest> _dbAsks = {};
   final Map<ChatAsk, String> _askHints = {};
 
   static final _random = Random.secure();
@@ -1200,6 +1204,15 @@ class AgentChat extends ChangeNotifier {
       case 'interrupt_idle':
         _working = false;
         _stopAsk = null;
+      case 'db_ask':
+        final request = ev['request_id'];
+        if (request is String &&
+            request.startsWith('db-') &&
+            !_dbAsks.containsKey(request)) {
+          _entries.add(
+            _dbAsks[request] = ChatDbRequest(request.substring(3), ev),
+          );
+        }
       case 'answered':
         _onAnswered(ev);
       case 'dropped_answer':
@@ -1300,6 +1313,9 @@ class AgentChat extends ChangeNotifier {
     if (id is! String) return;
     final by = ev['by'] is String ? ev['by'] as String : null;
     final cancelled = ev['cancelled'] == true;
+    _dbAsks[id]
+      ?..answered = true
+      ..cancelled = cancelled;
     final p = _permissions[id];
     if (p != null && p.pending) {
       p.state = cancelled
@@ -1374,6 +1390,7 @@ class AgentChat extends ChangeNotifier {
     final saved = List<ChatEntry>.of(_entries);
     final savedTools = Map.of(_tools);
     _entries.clear();
+    _dbAsks.clear();
     _tools.clear();
     _noticed.clear();
     String? model;

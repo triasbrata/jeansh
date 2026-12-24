@@ -33,6 +33,8 @@ import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/db/ai/ade_databases.dart';
+import 'package:sshbox/src/ui/agent/db_result_cards.dart' show DbResultPanel;
 
 const _host = HostProfile(
   id: 'box',
@@ -117,6 +119,7 @@ Widget _view(
   Widget Function(BuildContext, AgentTabContext)? terminal,
   void Function(String, int?)? onPeek,
   VoidCallback? onUpdateNeeded,
+  AdeDatabases? databases,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
@@ -145,6 +148,7 @@ Widget _view(
           clipboardPicture: clipboardPicture,
           onPeek: onPeek,
           onUpdateNeeded: onUpdateNeeded,
+          databases: databases,
         ),
         terminal: terminal,
       ),
@@ -228,6 +232,66 @@ Finder get _stopButton => find.bySemanticsLabel('Stop');
 Finder get _sendButton => find.bySemanticsLabel('Send');
 
 void main() {
+  testWidgets('a database question keeps its place in the conversation, and '
+      "a query's result is drawn under its row", (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    final card = {'kind': 'write', 'name': 'orders'};
+    wire.relay('db_ask', {'request_id': 'db-a', ...card});
+    // The same one again, and one that is no database question's.
+    wire.relay('db_ask', {'request_id': 'db-a', ...card});
+    wire.relay('db_ask', {'request_id': 'a', ...card});
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'q1',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'SELECT 1'},
+          },
+        ],
+      },
+    });
+    wire.ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q1',
+            'content': jsonEncode({
+              'name': 'orders',
+              'engine': 'postgres',
+              'statement': 'SELECT 1',
+              'class': 'read',
+              'columns': [
+                {'name': 'id', 'type': ''},
+              ],
+              'rows': [
+                [1],
+              ],
+              'row_count': 1,
+            }),
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(chat.entries.whereType<ChatDbRequest>().single.id, 'a');
+    expect(
+      find.text('Database: orders · waiting for an answer on another device'),
+      findsOneWidget,
+    );
+    expect(find.byType(DbResultPanel), findsOneWidget);
+    wire.relay('answered', {'request_id': 'db-a', 'by': 'x'});
+    await tester.pumpAndSettle();
+    expect(find.text('Database: orders · answered'), findsOneWidget);
+    chat.dispose();
+  });
+
   group('stopping a turn', () {
     testWidgets('while a turn runs an empty box has Stop, a written one Send, '
         'which queues; the note says Interrupted and the text stays', (

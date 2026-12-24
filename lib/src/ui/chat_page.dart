@@ -2558,6 +2558,8 @@ Widget _drawEntry(
     question == null ? const SizedBox.shrink() : question(q),
   final ChatPermissionRequest p =>
     permission == null ? const SizedBox.shrink() : permission(p),
+  // Agent mode's alone.
+  ChatDbRequest() => const SizedBox.shrink(),
 };
 
 /// One entry of an Agent mode tab's conversation, drawn with the very widgets
@@ -2573,6 +2575,7 @@ Widget drawAgentEntry(
   Widget? Function(ChatToolRun run)? refused,
   Widget? header,
   Widget? Function(ChatToolRun run)? ended,
+  Widget Function(ChatDbRequest request)? database,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2596,6 +2599,8 @@ Widget drawAgentEntry(
     question == null ? const SizedBox.shrink() : question(q),
   final ChatPermissionRequest p =>
     permission == null ? const SizedBox.shrink() : permission(p),
+  final ChatDbRequest d =>
+    database == null ? const SizedBox.shrink() : database(d),
 };
 
 /// One level of sub-agent views over a chat: the view's own chat, and what the

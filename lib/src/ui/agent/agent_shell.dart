@@ -14,6 +14,9 @@ import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
+import '../../db/ai/ade_databases.dart';
+import '../../db/ai/db_bridge.dart' show DbSetup;
+import 'ade_db_card.dart' show OpenInDatabase;
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
 import '../../agent/agent_idle.dart';
@@ -93,6 +96,9 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onOpenGit,
     this.phoneBar,
     this.focus,
+    this.databases,
+    this.onOpenDatabase,
+    this.onSetUpDatabase,
     @visibleForTesting this.workspaces,
     @visibleForTesting this.pickFolder,
     @visibleForTesting this.tabView,
@@ -111,6 +117,11 @@ class AgentWorkspaceView extends StatefulWidget {
 
   final LiveSession session;
   final VoidCallback onClose;
+
+  /// The window's database bridge (#548), and where its cards lead.
+  final AdeDatabases? databases;
+  final OpenInDatabase? onOpenDatabase;
+  final void Function(DbSetup setup)? onSetUpDatabase;
 
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
@@ -606,15 +617,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (ws == null || sel == null || browser == null) return null;
     final key = '${ws.id}/${sel.tab.id}';
     final details = closeDetails != null;
-    if (!fullPage &&
-        !details &&
-        agentLayout.panel == AgentPanelState.closed) {
+    if (!fullPage && !details && agentLayout.panel == AgentPanelState.closed) {
       return null;
     }
     // What takes the user back to the conversation from a page of its own.
-    final leave = fullPage
-        ? () => Navigator.of(context).pop()
-        : closeDetails;
+    final leave = fullPage ? () => Navigator.of(context).pop() : closeDetails;
     final git = _gitFor(sel.project);
     final chat = _chats[key];
     return AgentRightPanel(
@@ -2309,7 +2316,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   /// `Working · svc-auth`.
-  String _phoneStatus(Workspace ws, ({AgentProject project, AgentTab tab}) sel) {
+  String _phoneStatus(
+    Workspace ws,
+    ({AgentProject project, AgentTab tab}) sel,
+  ) {
     final word = _asking(ws.id, sel.tab.id)
         ? 'Needs you'
         : noteOf(ws.id, sel.tab.id) ??
@@ -2975,6 +2985,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             child: (widget.tabView ?? _defaultTabView)(
               context,
               AgentTabContext(
+                databases: widget.databases,
+                onOpenDatabase: widget.onOpenDatabase,
+                onSetUpDatabase: widget.onSetUpDatabase,
                 session: widget.session,
                 workspace: ws,
                 project: sel.project,

@@ -1899,4 +1899,31 @@ void main() {
       });
     });
   });
+
+  testWidgets("an agent's read opens in a query tab and runs once; a write is "
+      'only filled in', (tester) async {
+    final rig = await _open(tester);
+    openStatement(
+      rig.sessions,
+      orders,
+      'SELECT id FROM orders',
+      hostName: 'my box',
+      run: true,
+    );
+    await _settle(tester);
+    expect(rig.server.engine.runs, ['SELECT id FROM orders']);
+    final read = rig.sessions.activeDb!.view! as QueryTabView;
+    expect(read.runOnce, false);
+
+    openStatement(
+      rig.sessions,
+      orders,
+      'DELETE FROM orders',
+      hostName: 'my box',
+      run: false,
+    );
+    await _settle(tester);
+    expect(rig.sessions.activeDb!.draft, 'DELETE FROM orders');
+    expect(rig.server.engine.runs, hasLength(1));
+  });
 }

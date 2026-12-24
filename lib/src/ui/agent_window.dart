@@ -3,16 +3,24 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../agent/agent_cli.dart';
 import '../agent/agent_ensure.dart';
 import '../agent/agent_focus.dart';
 import '../agent/agent_install.dart';
 import '../data/secret_store.dart';
+import '../db/ai/ade_databases.dart';
+import '../db/ai/db_bridge.dart' show dbTapGate;
+import '../db/db_session.dart';
+import '../db/history/query_history.dart';
 import '../models/host_profile.dart';
 import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
+import 'agent/ade_db_card.dart' show OpenInDatabase;
 import 'agent/agent_shell.dart';
 import 'v2/phone_tabs.dart';
 import 'connect_sheet.dart';
+import 'db_safety_dialogs.dart';
+import 'terminal_page.dart' show openUrl;
 import 'tui.dart';
 
 /// Opens the session an Agent mode window runs on: one connection, made in
@@ -43,6 +51,7 @@ class AgentWindowPage extends StatefulWidget {
     this.transport,
     this.onOpenTerminal,
     this.onOpenGit,
+    this.onOpenDatabase,
     this.phoneBar,
     this.focus,
     @visibleForTesting this.connect,
@@ -68,6 +77,9 @@ class AgentWindowPage extends StatefulWidget {
   final void Function(String workspaceId, String projectId, String? file)?
   onOpenGit;
 
+  /// A database card's "Open in Database tab".
+  final OpenInDatabase? onOpenDatabase;
+
   /// The shell's tab bar under the screen on a phone, [pill] on it.
   final Widget? Function(PhoneTab pill)? phoneBar;
 
@@ -90,6 +102,38 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
   LiveSession? _session;
   String? _message;
   bool _closing = false;
+
+  /// The databases the agents here may ask for, while the window is open.
+  AdeDatabases? _databases;
+
+  AdeDatabases _databasesOf(LiveSession session) {
+    final databases = AdeDatabases(
+      host: widget.host,
+      open: session.openChannel,
+      cli: AgentCli(LiveAgentRemote(session).exec, device: agentDeviceName()),
+      secrets: widget.secrets,
+      label: agentDeviceName(),
+      connected: () => session.isConnected,
+      dial: (db) => DbSession.open(
+        db,
+        secrets: widget.secrets,
+        confirmHostKey: (check) async =>
+            mounted && await confirmHostKey(context, check),
+        onSignIn: (url) {
+          if (mounted) unawaited(openUrl(context, url));
+        },
+      ),
+      confirm: (db, statement) => dbTapGate(
+        db,
+        label: '${db.kind.label} database',
+        statement: statement,
+        prompter: DialogGatePrompter(() => context),
+        audit: PrefsQueryHistory(),
+      ),
+    );
+    unawaited(databases.start());
+    return databases;
+  }
 
   @override
   void initState() {
@@ -177,6 +221,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
 
   @override
   void dispose() {
+    _databases?.dispose();
     _session?.dispose();
     super.dispose();
   }
@@ -189,6 +234,8 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
           widget.body?.call(context, session) ??
           AgentWorkspaceView(
             session: session,
+            databases: _databases ??= _databasesOf(session),
+            onOpenDatabase: widget.onOpenDatabase,
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
             onOpenGit: widget.onOpenGit,
@@ -201,7 +248,11 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
               inTab: (_) {},
             ),
           );
-      return view;
+      // What tells the helper which device is being used.
+      return Listener(
+        onPointerDown: (_) => _databases?.bridge?.active(),
+        child: view,
+      );
     }
     final notice = switch (_phase) {
       _Phase.declined => _Notice(
