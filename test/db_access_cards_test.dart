@@ -601,11 +601,15 @@ void main() {
     tester,
   ) async {
     for (final (phone, text) in [
-      (false, 'shop · sqlite: ~/shop.db. No connected device has it either.'),
+      (
+        false,
+        'shop · sqlite: the file ~/shop.db on the host. No connected device '
+            'has it either.',
+      ),
       (
         true,
-        "This database's settings aren't on this device. shop · sqlite: "
-            '~/shop.db.',
+        "This database's settings aren't on this device. shop · sqlite: the "
+            'file ~/shop.db on the host.',
       ),
     ]) {
       await _pump(
