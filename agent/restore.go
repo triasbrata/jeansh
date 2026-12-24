@@ -458,6 +458,15 @@ func (s *server) restoreChangedLocked() {
 	s.emitRelayLocked(s.restore.event(time.Now()))
 }
 
+// restoreHoldLocked stops the count: something else has the turn, and the ten
+// seconds start over once it is done.
+func (s *server) restoreHoldLocked() {
+	if r := s.restore; r != nil && r.Phase == "counting" {
+		r.Phase = "waiting"
+		s.restoreChangedLocked()
+	}
+}
+
 // restoreTickLocked moves the count along, and returns the message to write to
 // claude when it has run out.
 func (s *server) restoreTickLocked() (write []byte) {
@@ -476,10 +485,7 @@ func (s *server) restoreTickLocked() (write []byte) {
 	idle := s.state == "running" && s.childAlive && !s.turnActive && len(s.pending) == 0 && len(s.queue) == 0 && s.intr == nil
 	switch {
 	case !idle:
-		if r.Phase == "counting" { // a message came first: it has its turn, then ten seconds again
-			r.Phase = "waiting"
-			s.restoreChangedLocked()
-		}
+		s.restoreHoldLocked()
 	case r.Phase == "waiting":
 		if time.Since(s.lastActive) >= restoreSettled {
 			r.Phase, r.due = "counting", time.Now().Add(restoreWait())

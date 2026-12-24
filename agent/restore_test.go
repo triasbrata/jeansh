@@ -122,9 +122,11 @@ func TestARestoreCanBeCalledOff(t *testing.T) {
 		t.Fatal("slept with a restore to finish: ", out)
 	}
 	cancel(a, "r2")
-	b.mustWait("one skipped", func(e env) bool {
+	skipped := func(e env) bool {
 		return card("counting")(e) && states(e) == "monitor=pending shell=skipped cron=pending"
-	})
+	}
+	a.mustWait("one skipped", skipped)
+	b.mustWait("one skipped, on the other device", skipped)
 	n := a.count(relayIs("restore"))
 	cancel(b, "r2") // again: nothing changes
 	time.Sleep(500 * time.Millisecond)
@@ -162,6 +164,22 @@ func TestAMessageGoesBeforeTheRestore(t *testing.T) {
 	}
 	if n := a.count(card("counting")); n != 2 {
 		t.Errorf("counted %d times", n)
+	}
+}
+
+// The count stops as the message arrives, not at the next tick: a short turn
+// can start and end between two, and the count would go on over it.
+func TestAMessageStopsTheCountAtOnce(t *testing.T) {
+	s := &server{dir: t.TempDir(), state: "waking", maxLog: defaultLogMax,
+		clients: map[*client]struct{}{}, pending: map[string]struct{}{}}
+	if err := s.openLog(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.logF.Close()
+	s.restore = &restoreRun{ID: "r", Phase: "counting"}
+	s.userInput(&client{label: "A"}, []byte(`{"type":"user"}`))
+	if s.restore.Phase != "waiting" {
+		t.Error(s.restore.Phase)
 	}
 }
 

@@ -1586,6 +1586,7 @@ func (s *server) userInput(c *client, line []byte) {
 	s.spoken = true
 	s.emitRelayLocked(ev)
 	s.lastActive = time.Now()
+	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {
 	case "running":
 		s.turnActive = true
