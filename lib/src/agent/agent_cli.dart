@@ -11,11 +11,14 @@ import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
 class AgentCliException implements Exception {
-  const AgentCliException(this.message, {this.code});
+  const AgentCliException(this.message, {this.code, this.saved = false});
   final String message;
 
   /// What went wrong, for the app to act on: [helperTooOld], or null.
   final String? code;
+
+  /// The helper kept what was asked for, to apply once the agent is reloaded.
+  final bool saved;
 
   /// The agent's relay is older than the command: a reload brings it up.
   static const helperTooOld = 'helper_too_old';
@@ -288,6 +291,7 @@ class AgentCli {
           throw AgentCliException(
             v['error'] as String,
             code: v['code'] is String ? v['code'] as String : null,
+            saved: v['saved'] == true,
           );
         }
         return v;

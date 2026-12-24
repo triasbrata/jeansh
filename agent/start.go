@@ -270,7 +270,8 @@ func cmdList(args []string) int {
 					r.Jobs++
 				}
 			}
-			r.IdleSecs, r.IdleSet = idleSecs(effectiveIdle(m.IdleOverride)), m.IdleOverride
+			own := ownIdle(dir, m)
+			r.IdleSecs, r.IdleSet = idleSecs(effectiveIdle(own)), own
 			if alive {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
 				r.NeedsReload = m.HelperVersion == ""
