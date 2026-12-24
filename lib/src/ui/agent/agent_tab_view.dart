@@ -37,6 +37,7 @@ import '../chat_page.dart' show drawAgentEntry;
 import '../copy_on_select.dart';
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
+import '../attach_gate.dart';
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer_extras.dart';
 import 'agent_dialogs.dart' show confirmStop;
@@ -217,6 +218,11 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// What is attached to the message being written.
   final List<ComposerAttachment> _attached = [];
+
+  /// The pastes and attachments a send waits for.
+  late final _gate = AttachGate(() {
+    if (mounted) setState(() {});
+  });
   bool _dropping = false;
   bool _excluded = false;
   final _attachTick = _Tick();
@@ -1443,8 +1449,9 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
     final composing = _text.value.composing;
     if (composing.isValid && !composing.isCollapsed) return null;
-    // An upload writes its path into the box when it is done: the box stays.
-    if (_attached.any((a) => a.uploading)) return null;
+    // An upload writes its path into the box when it is done, and a waiting
+    // send takes what is there: the box stays.
+    if (_gate.waiting || _attached.any((a) => a.uploading)) return null;
     final at = _recall;
     if (key == LogicalKeyboardKey.escape && at != null) {
       // Over an edit Esc is not history: what was typed stays.
@@ -1480,7 +1487,9 @@ class _AgentTabViewState extends State<AgentTabView> {
     final anchor = _composerKey.currentContext;
     if (anchor == null) return;
     final all = _prompts;
-    if (all.isEmpty || _attached.any((a) => a.uploading)) return;
+    if (all.isEmpty || _gate.waiting || _attached.any((a) => a.uploading)) {
+      return;
+    }
     // A phone has no ↓ to come back by: what was being written is listed too,
     // from the box itself before anything was recalled.
     final draft = _recall == null
@@ -1573,8 +1582,18 @@ class _AgentTabViewState extends State<AgentTabView> {
     return KeyEventResult.handled;
   }
 
-  void _refuse(String why) {
+  /// Says why [name] was not attached; under a waiting send it stays as a
+  /// chip saying so, and the send does not go.
+  void _refuse(String why, {String name = 'Attachment'}) {
     if (!mounted) return;
+    if (_gate.fail()) {
+      var label = name;
+      for (var i = 2; _attached.any((a) => a.name == label); i++) {
+        label = '$name ($i)';
+      }
+      setState(() => _attached.add(ComposerAttachment.failed(label, why)));
+      _attachTick.poke();
+    }
     showToast(
       context,
       why,
@@ -1603,7 +1622,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     await _attach(picked);
   }
 
-  Future<void> _dropped(DropDoneDetails details) async {
+  Future<void> _dropped(DropDoneDetails details) =>
+      _gate.hold(() => _takeDropped(details));
+
+  Future<void> _takeDropped(DropDoneDetails details) async {
     setState(() => _dropping = false);
     final files = <({String path, String name})>[];
     for (final item in details.files) {
@@ -1619,7 +1641,9 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// A paste of a picture from the clipboard; anything else is the field's.
-  Future<bool> _pasteImage() async {
+  Future<bool> _pasteImage() => _gate.hold(_takeClipboardPicture);
+
+  Future<bool> _takeClipboardPicture() async {
     try {
       final image =
           await (widget.tabContext.clipboardPicture ?? clipboardImage)();
@@ -1628,12 +1652,16 @@ class _AgentTabViewState extends State<AgentTabView> {
     } on PlatformException catch (error) {
       _refuse(
         error.message ?? 'The picture on the clipboard could not be taken.',
+        name: 'Pasted picture',
       );
     }
     return true;
   }
 
-  Future<void> _attach(List<({String path, String name})> files) async {
+  Future<void> _attach(List<({String path, String name})> files) =>
+      _gate.hold(() => _takeFiles(files));
+
+  Future<void> _takeFiles(List<({String path, String name})> files) async {
     if (!_attachable) {
       return _refuse('Not attached to the agent yet.');
     }
@@ -1658,9 +1686,12 @@ class _AgentTabViewState extends State<AgentTabView> {
           await _attachFile(f, file.name, size);
         }
       } on AttachException catch (error) {
-        _refuse(error.message);
+        _refuse(error.message, name: file.name);
       } on FileSystemException catch (error) {
-        _refuse('${file.name} could not be read: ${error.message}');
+        _refuse(
+          '${file.name} could not be read: ${error.message}',
+          name: file.name,
+        );
       }
     }
   }
@@ -1669,7 +1700,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     final t = widget.tabContext;
     final files = t.files;
     if (files == null) {
-      return _refuse('Files cannot be attached to this host.');
+      return _refuse('Files cannot be attached to this host.', name: name);
     }
     if (size > confirmUploadBytes) {
       final ok = await showTuiConfirmDialog(
@@ -1679,6 +1710,8 @@ class _AgentTabViewState extends State<AgentTabView> {
         detail: 'It goes to ${uploadFolder(t.project.path)} on the host.',
         confirmLabel: 'Upload',
       );
+      // Said no to: a send waiting for it does not go without it.
+      if (!ok) _gate.fail();
       if (!ok || !mounted) return;
     }
     final safe = uploadFileName(name);
@@ -1709,7 +1742,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       }
       await files.upload(file.path, remote);
       await _excludeUploads();
-      if (!mounted) return;
+      // Taken out while it went up: not named in the text.
+      if (!mounted || !_attached.contains(item)) return;
       setState(() {
         item.uploading = false;
         item.mention = '@$relative';
@@ -1721,7 +1755,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       if (mounted) {
         setState(() => _attached.remove(item));
         _attachTick.poke();
-        _refuse('$name was not uploaded: ${error.message}');
+        _refuse('$name was not uploaded: ${error.message}', name: name);
       }
     }
   }
@@ -1794,15 +1828,24 @@ class _AgentTabViewState extends State<AgentTabView> {
   void _send() {
     final chat = _chat;
     if (chat == null) return;
+    // What is still being pasted or attached goes in this message too.
+    if (_gate.busy) {
+      unawaited(
+        _gate.sendAfter(() {
+          if (mounted) _send();
+        }),
+      );
+      return;
+    }
+    if (_attached.any((a) => a.error != null)) {
+      return _refuse('Not sent: remove the attachment that failed first.');
+    }
     final text = _text.text;
     // In the order of their tokens in the text, which is how they are named.
     final images = [
       for (final a in [..._attached]..sort((x, y) => x.number - y.number))
         if (a.image != null) a.image!,
     ];
-    if (_attached.any((a) => a.uploading)) {
-      return _refuse('Wait for the upload to finish.');
-    }
     if (text.trim().isEmpty && images.isEmpty) return;
     if (images.isEmpty && text.trim() == '/login') {
       _text.clear();
@@ -1854,9 +1897,12 @@ class _AgentTabViewState extends State<AgentTabView> {
     for (final a in _attached)
       AttachItem(
         name: a.isPicture ? 'image${a.number}' : a.name,
-        subtitle: a.isPicture
-            ? '${a.name} · ${humanSize(a.size)}'
-            : '${humanSize(a.size)} · ${fileTypeOf(a.name)}',
+        subtitle:
+            a.error ??
+            (a.isPicture
+                ? '${a.name} · ${humanSize(a.size)}'
+                : '${humanSize(a.size)} · ${fileTypeOf(a.name)}'),
+        failed: a.error != null,
         thumb: a.image?.bytes,
         uploading: a.uploading,
         onOpen: () => _previewAttachment(a),
@@ -1866,7 +1912,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// A chip's preview: the picture, the file's text, or what it is.
   void _previewAttachment(ComposerAttachment item) {
-    if (item.uploading) return;
+    if (item.uploading || item.error != null) return;
     final image = item.image;
     unawaited(
       showAttachmentPreview(
@@ -2527,7 +2573,10 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onKeyEvent: _onMentionKey,
                     child: Actions(
                       actions: {
-                        PasteTextIntent: _PasteImageOrText(_pasteImage),
+                        PasteTextIntent: _PasteImageOrText(
+                          _pasteImage,
+                          _gate.hold,
+                        ),
                       },
                       child: TuiInput(
                         controller: _text,
@@ -2621,14 +2670,16 @@ class _AgentTabViewState extends State<AgentTabView> {
                   // written it sends, queued behind the turn.
                   send: ListenableBuilder(
                     listenable: _text,
-                    builder: (context, _) => chat.working && _composerEmpty
+                    builder: (context, _) =>
+                        chat.working && _composerEmpty && !_gate.busy
                         ? TuiButton(
                             label: 'Stop',
                             logName: 'Agent stop',
                             onPressed: () => unawaited(_stop()),
                           )
                         : TuiButton(
-                            label: 'Send',
+                            // Lit while it waits; a second press adds nothing.
+                            label: _gate.waiting ? 'Attaching…' : 'Send',
                             logName: 'Agent send',
                             onPressed: _send,
                           ),
@@ -3221,16 +3272,21 @@ class PermissionCard extends StatelessWidget {
 /// Paste in the box: a picture on the clipboard is attached, and the field's
 /// own text paste happens only when there was none.
 class _PasteImageOrText extends Action<PasteTextIntent> {
-  _PasteImageOrText(this.take);
+  _PasteImageOrText(this.take, this.hold);
 
   final Future<bool> Function() take;
+
+  /// A send waits for a paste, a text one too.
+  final Future<void> Function(Future<void> Function() work) hold;
 
   @override
   Object? invoke(PasteTextIntent intent) {
     final text = callingAction;
     unawaited(
-      take().then((took) {
-        if (!took) text?.invoke(intent);
+      hold(() async {
+        if (await take()) return;
+        final pasted = text?.invoke(intent);
+        if (pasted is Future) await pasted;
       }),
     );
     return null;

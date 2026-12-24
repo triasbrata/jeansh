@@ -36,6 +36,8 @@ import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/tui.dart';
 
+import 'fake_drop.dart';
+
 const _host = HostProfile(
   id: 'box',
   label: 'dev box',
@@ -4006,6 +4008,253 @@ void main() {
         '[image1] pasted words',
       );
       expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    EditableText box(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText));
+
+    Future<void> pressPaste(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    Future<void> enter(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    testWidgets('Enter while a paste is still being read sends one message, '
+        'with the picture, once it is there', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'slow.png');
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look ');
+      await pressPaste(tester);
+      await enter(tester);
+      await enter(tester);
+      expect(wire.written, isEmpty, reason: 'the picture is not in yet');
+      expect(box(tester).controller.text, 'look ');
+      expect(find.text('ATTACHING…'), findsOneWidget);
+      // Lit, and another press adds nothing.
+      await tester.tap(find.text('ATTACHING…'));
+      await tester.pump();
+
+      clipboard.complete((path: shot.path, name: 'slow.png'));
+      await realIo(tester);
+      final content =
+          (wire.written.single['message'] as Map)['content'] as List;
+      expect((content[0] as Map)['type'], 'image');
+      expect((content[1] as Map)['text'], 'look [image1]');
+      expect(box(tester).controller.text, isEmpty);
+      expect(find.text('ATTACHING…'), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a paste that fails under a waiting send sends nothing: the '
+        'words stay, and a chip says why until removed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      var clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look');
+      await pressPaste(tester);
+      await enter(tester);
+      clipboard.completeError(PlatformException(code: 'x', message: 'gone'));
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      expect(box(tester).controller.text, 'look');
+      expect(
+        find.byKey(const ValueKey('attach-Pasted picture')),
+        findsOneWidget,
+      );
+      expect(find.text('gone'), findsWidgets);
+      expect(find.text('SEND'), findsOneWidget);
+
+      // Not without it either, while the chip is there.
+      await enter(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(wire.written, isEmpty);
+      expect(
+        find.textContaining('remove the attachment that failed'),
+        findsOneWidget,
+      );
+      // A chip that failed has nothing to open.
+      await tester.tap(find.byKey(const ValueKey('attach-Pasted picture')));
+
+      // A second failure has a chip of its own.
+      clipboard = Completer();
+      await pressPaste(tester);
+      await enter(tester);
+      clipboard.completeError(PlatformException(code: 'x', message: 'again'));
+      await realIo(tester);
+      expect(
+        find.byKey(const ValueKey('attach-Pasted picture (2)')),
+        findsOneWidget,
+      );
+
+      for (final name in ['Pasted picture', 'Pasted picture (2)']) {
+        await tester.tap(find.byTooltip('Remove $name'));
+        await tester.pump();
+      }
+      await tester.pump(const Duration(seconds: 6));
+      await enter(tester);
+      expect(wire.written, hasLength(1));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Enter while a text paste is still being read sends the pasted '
+        'words with what was typed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': 'pasted words'}
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'see ');
+      await pressPaste(tester);
+      await enter(tester);
+      expect(wire.written, isEmpty);
+      clipboard.complete(null);
+      await realIo(tester);
+      expect(
+        (wire.written.single['message'] as Map)['content'],
+        'see pasted words',
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Enter while a file goes up waits for its @path; one that '
+        'fails holds the message', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final notes = await blob(tester, 'notes.txt', 10);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: notes.path, name: 'notes.txt')],
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'read ');
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byType(EditableText));
+      await enter(tester);
+      expect(wire.written, isEmpty);
+      expect(find.text('ATTACHING…'), findsOneWidget);
+      browser
+        ..failWith = 'Permission denied'
+        ..holdUpload!.complete();
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      expect(box(tester).controller.text, 'read ');
+      expect(find.textContaining('notes.txt was not uploaded'), findsWidgets);
+      expect(find.byKey(const ValueKey('attach-notes.txt')), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove notes.txt'));
+      browser
+        ..failWith = null
+        ..holdUpload = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byType(EditableText));
+      await enter(tester);
+      browser.holdUpload!.complete();
+      await realIo(tester);
+      expect(
+        (wire.written.single['message'] as Map)['content'],
+        matches(r'^read @\.jeansh/uploads/[0-9a-z]+-notes\.txt$'),
+      );
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a dropped file that cannot be read, is no picture it claims '
+        'to be, or has nowhere to go, holds the waiting send', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('bad'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      // A PNG's first bytes and nothing after them, and a plain file.
+      final broken = File('${dir.path}/broken.png')
+        ..writeAsBytesSync([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look');
+      await pressPaste(tester);
+      await enter(tester);
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [
+          broken.path,
+          '${dir.path}/gone.png',
+          notes.path,
+        ], on: find.byType(EditableText)),
+      );
+      clipboard.complete(null);
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      for (final name in ['broken.png', 'gone.png', 'notes.txt']) {
+        expect(find.byTooltip('Remove $name'), findsOneWidget, reason: name);
+      }
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a file taken out while it goes up is not named after all', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final notes = await blob(tester, 'notes.txt', 10);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: notes.path, name: 'notes.txt')],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byTooltip('Remove notes.txt'));
+      browser.holdUpload!.complete();
+      await realIo(tester);
+      expect(box(tester).controller.text, isEmpty);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
