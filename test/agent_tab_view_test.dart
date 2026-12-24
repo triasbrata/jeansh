@@ -333,7 +333,7 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('a message sent mid-turn waits above the box as Queued, and '
+    testWidgets('a message sent mid-turn waits at the end of the conversation as Queued, and '
         'turns into the next turn when Claude takes it up', (tester) async {
       final (chat, wire) = await _working(tester);
       Map<String, dynamic> echo(String text) {
@@ -391,6 +391,52 @@ void main() {
       final lost = chat.entries.whereType<ChatSaid>().last;
       expect(lost.text, 'lost words');
       expect(lost.delivery, Delivery.failed);
+      await _close(tester, chat);
+    });
+
+    testWidgets('what the agent is doing is the last row of the conversation, '
+        'under what waits, and scrolls with it', (tester) async {
+      final (chat, wire) = await _working(tester);
+      final list = find.byKey(const ValueKey('conversation'));
+      final status = find.byKey(const ValueKey('agent-status'));
+      final queued = find.byKey(const ValueKey('queued-messages'));
+      chat.send('and this too');
+      final line = wire.written.last;
+      wire.logged('user', {'by': 'mac', 'message': line});
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': line['uuid'],
+      });
+      await _settle(tester);
+      for (final row in [status, queued]) {
+        expect(find.descendant(of: list, matching: row), findsOneWidget);
+      }
+      expect(
+        tester.getTopLeft(status).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(queued).dy),
+      );
+
+      // A long answer: the reader at the end still sees it, one who scrolled
+      // up has it below, out of the way.
+      for (var i = 0; i < 60; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': 'line number $i'},
+            ],
+          },
+        });
+      }
+      await _settle(tester);
+      expect(
+        tester.getBottomLeft(status).dy,
+        lessThanOrEqualTo(tester.getBottomLeft(list).dy),
+      );
+      await tester.drag(list, const Offset(0, 600));
+      await _settle(tester);
+      expect(status.hitTestable(), findsNothing);
       await _close(tester, chat);
     });
 
