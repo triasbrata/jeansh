@@ -895,7 +895,6 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
-    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await _end(tester);
@@ -1042,11 +1041,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('agent-new')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
     await tester.enterText(
       find.byKey(const ValueKey('launcher-field')),
       'docs',
     );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('launcher-chip-project')), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     // The first project of the list is the preselected one.
@@ -1654,8 +1655,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
       // No sessions, but the way to the several-at-once import stays.
-      expect(find.text('Import several sessions…'), findsOneWidget);
-      await tester.tap(find.text('Import several sessions…'));
+      expect(find.text('Import several…'), findsOneWidget);
+      await tester.tap(find.text('Import several…'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('import-next')), findsOneWidget);
       await _end(tester);
@@ -1931,6 +1932,9 @@ void main() {
         find.byKey(const ValueKey('launcher-field')),
         name,
       );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      // The composer, and Enter sends.
+      await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     }
 

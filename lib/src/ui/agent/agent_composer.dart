@@ -16,10 +16,11 @@ const composerPlaceNote =
 class AgentComposer extends StatelessWidget {
   const AgentComposer({
     super.key,
-    required this.folder,
-    required this.folderPath,
-    required this.machine,
-    required this.ring,
+    this.folder = '',
+    this.folderPath = '',
+    this.machine = '',
+    this.places,
+    this.ring,
     required this.attachments,
     required this.field,
     required this.focus,
@@ -34,8 +35,12 @@ class AgentComposer extends StatelessWidget {
   final String folderPath;
   final String machine;
 
-  /// The context ring, at the strip's right end.
-  final Widget ring;
+  /// The strip's left, where the place can still be chosen: a new agent's.
+  /// Null says [folder] and [machine] as they are.
+  final Widget? places;
+
+  /// The context ring, at the strip's right end. A new agent has none.
+  final Widget? ring;
 
   /// What is attached to the draft, inside the box above the words.
   final Widget attachments;
@@ -75,30 +80,32 @@ class AgentComposer extends StatelessWidget {
             children: [
               // Said, not chosen: no chevron, no frame, nothing to press.
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: _Place(
-                        key: const ValueKey('composer-folder'),
-                        icon: Icons.folder_outlined,
-                        name: folder,
-                        tip: '$folderPath\n$composerPlaceNote',
-                      ),
+                child:
+                    places ??
+                    Row(
+                      children: [
+                        Flexible(
+                          child: _Place(
+                            key: const ValueKey('composer-folder'),
+                            icon: Icons.folder_outlined,
+                            name: folder,
+                            tip: '$folderPath\n$composerPlaceNote',
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Flexible(
+                          child: _Place(
+                            key: const ValueKey('composer-machine'),
+                            icon: Icons.dns_outlined,
+                            name: machine,
+                            tip: composerPlaceNote,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 16),
-                    Flexible(
-                      child: _Place(
-                        key: const ValueKey('composer-machine'),
-                        icon: Icons.dns_outlined,
-                        name: machine,
-                        tip: composerPlaceNote,
-                      ),
-                    ),
-                  ],
-                ),
               ),
               const SizedBox(width: gap),
-              ring,
+              ?ring,
             ],
           ),
         ),

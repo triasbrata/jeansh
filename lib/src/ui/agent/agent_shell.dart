@@ -1421,6 +1421,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         agents: agents,
         search: search,
         sessionsOnly: sessionsOnly,
+        machine: widget.session.host.displayName,
+        current: switch (_ws.selectedTabId) {
+          final id? => (ws.id, id),
+          null => null,
+        },
         loadSessions: () async => [
           for (final g in await _ws.cli.importList())
             for (final s in g.sessions)
