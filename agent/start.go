@@ -56,6 +56,7 @@ func cmdStart(args []string) int {
 		return fail(1, "start: %v", err)
 	}
 	agent := *ws + "/" + *tab
+	replaceOldRelay(*ws, *tab)
 	if agentRunning(dir) {
 		m, err := readMeta(dir)
 		if err != nil || !m.Exited {
@@ -106,34 +107,9 @@ func cmdStart(args []string) int {
 		sargs = append(sargs, "--")
 		sargs = append(sargs, extra...)
 	}
-	errf, err := os.OpenFile(filepath.Join(dir, "agent.err"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	exited, cmd, err := spawnRelay(dir, *ws, *tab, self, sargs, *via)
 	if err != nil {
 		return fail(1, "start: %v", err)
-	}
-	defer errf.Close()
-	var cmd *exec.Cmd
-	var exited <-chan struct{}
-	if tmux := findTmux(); launchVia(hostOS(), viaMode(*via), tmuxServerUp(tmux)) == viaTmux {
-		if gone, terr := startInTmux(tmux, dir, *ws, *tab, self, sargs); terr == nil {
-			exited = gone
-		}
-	}
-	if exited == nil {
-		for _, attr := range daemonAttrs() {
-			cmd = exec.Command(self, sargs...)
-			cmd.Dir = dir
-			cmd.Stdout, cmd.Stderr = errf, errf
-			cmd.SysProcAttr = attr
-			if err = cmd.Start(); err == nil {
-				break
-			}
-		}
-		if err != nil {
-			return fail(1, "start: %v", err)
-		}
-		done := make(chan struct{})
-		go func() { cmd.Wait(); close(done) }()
-		exited = done
 	}
 
 	deadline := time.After(20 * time.Second)
@@ -160,6 +136,36 @@ func cmdStart(args []string) int {
 			return fail(1, "start: the agent did not become ready in 20 s")
 		}
 	}
+}
+
+// spawnRelay launches `self sargs` as the agent's relay, detached. exited is
+// closed when it ends; cmd is nil for one launched inside tmux.
+func spawnRelay(dir, ws, tab, self string, sargs []string, via string) (exited <-chan struct{}, cmd *exec.Cmd, err error) {
+	errf, err := os.OpenFile(filepath.Join(dir, "agent.err"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer errf.Close()
+	if tmux := findTmux(); launchVia(hostOS(), viaMode(via), tmuxServerUp(tmux)) == viaTmux {
+		if gone, terr := startInTmux(tmux, dir, ws, tab, self, sargs); terr == nil {
+			return gone, nil, nil
+		}
+	}
+	for _, attr := range daemonAttrs() {
+		cmd = exec.Command(self, sargs...)
+		cmd.Dir = dir
+		cmd.Stdout, cmd.Stderr = errf, errf
+		cmd.SysProcAttr = attr
+		if err = cmd.Start(); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	go func(c *exec.Cmd) { c.Wait(); close(done) }(cmd)
+	return done, cmd, nil
 }
 
 // metaWait is how long a start waits for the meta of an agent that holds its
@@ -257,6 +263,7 @@ func cmdList(args []string) int {
 				continue
 			}
 			dir := agentDir(w.Name(), t.Name())
+			replaceOldRelay(w.Name(), t.Name())
 			m, err := readMeta(dir)
 			if err != nil {
 				continue
