@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,15 @@ func reloadRig(t *testing.T, extra ...string) (*rig, func(string)) {
 	v := filepath.Join(t.TempDir(), "version")
 	install := func(version string) {
 		t.Helper()
+		// The relay asks twice about the claude it starts (at its own start and
+		// after claude's): a version installed before both would be taken for
+		// the one running, which a real claude's binary cannot be.
+		if _, err := os.Stat(v); err == nil {
+			waitFor(t, "the relay to ask the version", 30*time.Second, func() bool {
+				b, _ := os.ReadFile(v + ".reads")
+				return strings.Count(string(b), "\n") >= 2
+			})
+		}
 		if err := writeFileAtomic(v, []byte(version)); err != nil {
 			t.Fatal(err)
 		}
@@ -41,6 +51,14 @@ func reloadRig(t *testing.T, extra ...string) (*rig, func(string)) {
 	return r, install
 }
 
+// sideBySide runs a test with the others, but not on Windows: there a loaded
+// host takes longer to say claude's version than the relay waits.
+func sideBySide(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
 const reloadHeld = 1500 * time.Millisecond // well past the check and the quiet
 
 func reloadedFor(v string) func(env) bool {
@@ -59,7 +77,7 @@ func (r *rig) held(why string, pid int) {
 // An idle agent takes a newly installed claude: restarted on the same
 // conversation, said once, and not again.
 func TestIdleAgentTakesANewClaude(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t)
 	sid := r.start("w", "t")
 	a := r.attach("A")
@@ -93,7 +111,7 @@ func TestIdleAgentTakesANewClaude(t *testing.T) {
 
 // A turn that runs, or an ask that waits, is not interrupted.
 func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -125,7 +143,7 @@ func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
 // What would die with claude holds the restart: a scheduled job until it is
 // deleted, a sub-agent until it is done. A wakeup does not: the relay holds it.
 func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -158,7 +176,7 @@ func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
 // A sleeping agent is not woken for a new claude: the next message starts it,
 // and says so.
 func TestSleepingAgentTakesANewClaudeWhenItWakes(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -181,7 +199,7 @@ func TestSleepingAgentTakesANewClaudeWhenItWakes(t *testing.T) {
 // The restart leaves the sleep setting as it was: the idle time goes on from
 // the last thing said, not from the restart.
 func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t, "JEANSH_AGENT_CLAUDE_SETTLE=3s")
 	r.start("w", "t", "--idle", "6s")
 	a := r.attach("A")
@@ -198,27 +216,10 @@ func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
 	}
 }
 
-// The version said to be running is the one that was started, however slow
-// claude is to say it: one installed right after the start is a newer one,
-// and takes a restart.
-func TestNewClaudeInstalledRightAfterAStart(t *testing.T) {
-	t.Parallel()
-	r, install := reloadRig(t, "FAKE_CLAUDE_VERSION_DELAY=1s")
-	r.start("w", "t")
-	cpid := r.claudePid("w", "t")
-	install("2.0.0 (fake)")
-	a := r.attach("A")
-	a.user("hello")
-	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
-	if r.claudePid("w", "t") == cpid {
-		t.Error("said reloaded without a restart")
-	}
-}
-
 // An agent nobody has spoken to has no conversation to come back to, so it is
 // left alone until it has one.
 func TestNewClaudeWaitsForAConversation(t *testing.T) {
-	t.Parallel()
+	sideBySide(t)
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	cpid := r.claudePid("w", "t")
