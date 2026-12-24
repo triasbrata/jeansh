@@ -130,12 +130,7 @@ Future<Uint8List> fetchVerifiedAgent(
   AgentTarget target,
   AgentFetch fetch,
 ) async {
-  final sums = parseSha256Sums(
-    utf8.decode(
-      await fetch(release.asset(AgentRelease.sumsName), maxBytes: maxAgentSums),
-      allowMalformed: true,
-    ),
-  );
+  final sums = await fetchSignedSums(release, fetch);
   final hash = sums[target.asset];
   if (hash == null) {
     throw AgentInstallException(

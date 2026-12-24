@@ -169,8 +169,23 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/play.json" android/key.properties
 
+  # The desktop builds check the update feed, and every app checks the
+  # jeansh-agent it downloads, against the two public keys in
+  # lib/src/update/release_keys.dart; both are signed with the secret
+  # UPDATE_FEED_SIGNING_KEY. While that file still holds a placeholder, no
+  # desktop build, feed or agent is made: the owner runs tools/feed_key.sh.
+  # Mobile does not wait on it.
+  release_keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - run: tools/check_release_keys.sh
+
   desktop:
-    needs: version
+    needs: [version, release_keys]
     strategy:
       fail-fast: false
       matrix:
@@ -299,7 +314,7 @@ jobs:
   # decided when it is built, never by whoever writes this feed; see
   # lib/src/update/updater.dart, which refuses a path that could leave it.
   feed:
-    needs: [version, desktop]
+    needs: [version, desktop, release_keys]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
     runs-on: ubuntu-latest
@@ -308,6 +323,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # tools/sign_release.sh is read from the tagged commit, with the feed it
+      # signs, not from anything the feed's own contents name.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
       - name: Write latest.json from what is in R2
         env:
           NAME: ${{ needs.version.outputs.name }}
@@ -368,6 +389,15 @@ jobs:
             > "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
 
+      # The app accepts a feed only with a signature that matches the key
+      # compiled into it: ed25519 over latest.json's exact bytes, published
+      # beside it as latest.json.sig. The key is the release environment's
+      # secret, held to the committed public key before it signs.
+      - name: Sign it
+        env:
+          UPDATE_FEED_SIGNING_KEY: ${{ secrets.UPDATE_FEED_SIGNING_KEY }}
+        run: tools/sign_release.sh "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/latest.json.sig"
+
       # An older tag released again by hand becomes the latest release, and so
       # the feed every build reads. It offers a real build and the app updates
       # to nothing older than it is already running, so it is a release that
@@ -380,19 +410,22 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jeansh $NAME" \
-              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json, which the app reads to find them." \
+              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json and its signature, which the app reads to find them." \
               --latest
-          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/latest.json.sig" \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   # jeansh-agent (agent/), the program the app puts on a host, attached to the
   # tag's GitHub release: one static binary per host it runs on, named
-  # jeansh-agent-<os>-<arch>, and jeansh-agent.SHA256SUMS. The app reads the
-  # sums itself, over HTTPS, and passes the one hash to the host.
+  # jeansh-agent-<os>-<arch>, with jeansh-agent.SHA256SUMS and its signature.
+  # The app reads the sums itself, takes them only when they are signed and
+  # name this version (their first line), and passes the one hash to the host.
   agent:
     needs: [version, feed]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 15
     permissions:
       contents: write
@@ -418,9 +451,12 @@ jobs:
               *) cp "$d/jeansh-agent" "$RUNNER_TEMP/agent/jeansh-agent-$(basename "$d")" ;;
             esac
           done
-          (cd "$RUNNER_TEMP/agent" && sha256sum -- jeansh-agent-* > jeansh-agent.SHA256SUMS)
-          [ "$(wc -l < "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS")" = 6 ] ||
+          (cd "$RUNNER_TEMP/agent" &&
+            { echo "# jeansh-agent $JEANSH_AGENT_VERSION"; sha256sum -- jeansh-agent-*; } > jeansh-agent.SHA256SUMS)
+          [ "$(grep -c '  jeansh-agent-' "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS")" = 6 ] ||
             { echo "::error::expected six jeansh-agent binaries"; exit 1; }
+          tools/sign_release.sh "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS" \
+            "$RUNNER_TEMP/agent/jeansh-agent.SHA256SUMS.sig"
           gh release upload "$TAG" "$RUNNER_TEMP"/agent/* --repo "$GITHUB_REPOSITORY" --clobber
 
   notes:

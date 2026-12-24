@@ -70,6 +70,12 @@ jobs:
               { sudo apt-get update -q && sudo apt-get install -yq python3-yaml; }; } > /dev/null
           tool/test_release_flow.sh
 
+      # Release signing, dry-run with throwaway keys: a signature verifies, a
+      # changed file or a wrong key does not, and the guard refuses the
+      # placeholders. Needs OpenSSL 3, which the runner has.
+      - name: Release signing
+        run: tool/test_release_signing.sh
+
       # tools/build_apple.sh's Developer ID signing, against stand-ins for
       # Apple's tools: off runs the ad-hoc build's very commands, and on with
       # a secret missing or wrong fails before anything is built.
@@ -96,6 +102,12 @@ jobs:
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
       - run: flutter analyze
+
+      # Last, so everything above reports first. Red until the project owner
+      # has made the two keys release signatures are checked against
+      # (tools/feed_key.sh): placeholders must not be merged.
+      - name: Release keys are real
+        run: tools/check_release_keys.sh
 
   agent:
     runs-on: ubuntu-latest

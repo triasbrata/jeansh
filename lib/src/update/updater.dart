@@ -7,8 +7,11 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../files/file_browser.dart' show formatBytes;
+import 'feed_signature.dart';
 import 'install.dart';
+import 'release_keys.dart';
 
+export 'feed_signature.dart' show FeedSignatureException;
 export 'install.dart' show UpdateException;
 
 /// Where the desktop builds are served from, baked in at build time with
@@ -102,6 +105,8 @@ class Updater {
     this.host = updateHost,
     this.version = buildVersion,
     this.feed = updateFeed,
+    this.keys,
+    this.release = kReleaseMode,
     this.downloads,
     Install? install,
     void Function()? quit,
@@ -114,6 +119,30 @@ class Updater {
   final String host;
   final String version;
   final String feed;
+
+  /// The public keys the feed's signature must match one of; null is the
+  /// build's own.
+  final List<String>? keys;
+
+  /// The ed25519 public keys (base64) in force: [keys], or what
+  /// [trustedReleaseKeys] says when it is asked.
+  List<String> get trustedKeys => keys ?? trustedReleaseKeys;
+
+  /// Whether this is a release build, which refuses to work without a key.
+  final bool release;
+
+  /// Where the feed's detached signature is: the feed's own address with
+  /// `.sig` on it, both assets of the same release.
+  String get signatureUrl => '$feed.sig';
+
+  /// Why this build cannot trust any feed, or null if it can: a release build
+  /// whose keys are still the placeholders. Checked before the network is
+  /// asked.
+  String? get keyRefusal =>
+      release && trustedKeys.every((k) => publicKeyBytes(k) == null)
+      ? 'This build carries no key to check updates with, so it takes none. '
+            'Download the newest Jeansh from jeansh.brata.cloud.'
+      : null;
 
   /// Where a download lands, for a test that must not write to the user's own
   /// Downloads. Null is [downloadsFolder].
@@ -177,7 +206,27 @@ class Updater {
   /// Throws [UpdateException] for a feed that cannot be read.
   Future<Update?> check() async {
     if (!enabled) return null;
-    final update = parseFeed(await _read(Uri.parse(feed)), updatePlatform);
+    final refusal = keyRefusal;
+    if (refusal != null) throw FeedSignatureException(refusal);
+    final body = await _read(Uri.parse(feed));
+    String? signature;
+    try {
+      signature = utf8.decode(
+        await _read(Uri.parse(signatureUrl)),
+        allowMalformed: true,
+      );
+    } on UpdateException {
+      // No signature to be had is the same as none: said below.
+    }
+    try {
+      verifyFeedSignature(body, signature, trustedKeys);
+    } on FeedSignatureException catch (error) {
+      throw _unverified(error, body);
+    }
+    final update = parseFeed(
+      utf8.decode(body, allowMalformed: true),
+      updatePlatform,
+    );
     final newer = isNewer(update.label, version) ? update : null;
     updateAvailable.value = newer;
     return newer;
@@ -282,12 +331,39 @@ class Updater {
     }
   }
 
-  /// The feed, as text; a body far too big to be one is refused part-read.
+  /// [error], said so that a user is not stranded: when the feed — unverified,
+  /// and used for nothing but this sentence — names a newer version, the line
+  /// says one is out and to download it by hand.
+  FeedSignatureException _unverified(
+    FeedSignatureException error,
+    Uint8List body,
+  ) {
+    String? newer;
+    try {
+      final feed = jsonDecode(utf8.decode(body, allowMalformed: true));
+      final version = feed is Map ? feed['version'] : null;
+      final build = feed is Map ? feed['build'] : null;
+      if (version is String && build is int) {
+        final label = '$version+$build';
+        if (isNewer(label, this.version)) newer = version;
+      }
+    } catch (_) {
+      // An unreadable feed names nothing.
+    }
+    final message = newer == null
+        ? '${error.message} It was not trusted.'
+        : 'A newer Jeansh, $newer, is out, but ${error.message.toLowerCase()} '
+              'This copy will not install it. Download it from '
+              'jeansh.brata.cloud.';
+    return FeedSignatureException(message, newerVersion: newer);
+  }
+
+  /// The feed's bytes; a body far too big to be one is refused part-read.
   ///
   /// Everything that can go wrong on the way comes out as an
   /// [UpdateException], so what is shown is a line rather than a raw error,
   /// and so no caller is left waiting on something it did not expect.
-  Future<String> _read(Uri url) async {
+  Future<Uint8List> _read(Uri url) async {
     final bytes = <int>[];
     try {
       await for (final chunk in await _fetch(url)) {
@@ -301,7 +377,7 @@ class Updater {
     } catch (error) {
       throw UpdateException('Could not read the update feed: $error');
     }
-    return utf8.decode(bytes, allowMalformed: true);
+    return Uint8List.fromList(bytes);
   }
 
   /// One GET, with no token: the feed is a public release's asset, and the

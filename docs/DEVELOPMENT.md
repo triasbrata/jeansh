@@ -1493,11 +1493,32 @@ allows anyone to build Jeansh themselves for free; if the official builds
 should stay behind something, the Worker in front of the bucket is where that
 belongs, not the feed.
 
-Signing the feed is the next step and is not done: an ed25519 key in CI, its
-public key baked in beside the host, and the signature checked before the feed
-is believed. Today the feed is trusted because GitHub serves it over TLS and
-only an admin can publish a release, and the SHA-256 in it is what guards the
-download.
+### Signed releases
+
+The feed and jeansh-agent's checksums are signed with ed25519, so a swapped
+release asset is refused: GitHub's TLS and who may publish a release are no
+longer all that stands behind them.
+
+| Asset | Signature | What the app does with a bad or missing one |
+| --- | --- | --- |
+| `latest.json` | `latest.json.sig` | offers and downloads nothing; if the feed names a newer version, says so and where to get it by hand |
+| `jeansh-agent.SHA256SUMS` | `jeansh-agent.SHA256SUMS.sig` | installs and updates nothing; an agent already on a host stays as it is |
+
+The sums' first line, `# jeansh-agent X.Y.Z`, is inside what is signed, and
+the app takes them only for its own version, so an older release's signed
+files cannot stand in for this one's.
+
+The app trusts two public keys (`lib/src/update/release_keys.dart`), either of
+which is enough. CI signs with the first, the secret `UPDATE_FEED_SIGNING_KEY`
+of the `release` environment. The second is a spare the project owner keeps
+offline: if the first is lost or leaks, the secret is set to the spare and
+every installed app still accepts the next release. A leaked key stays trusted
+by apps already installed until they update to a build without it.
+
+The owner makes both once, with `tools/feed_key.sh main` and
+`tools/feed_key.sh spare`; the script says where the private halves go. Until
+they are committed, `tools/check_release_keys.sh` fails CI and the release.
+`tool/test_release_signing.sh` runs the signing end to end with throwaway keys.
 
 ### The first upload, by hand
 

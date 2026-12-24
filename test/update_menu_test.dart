@@ -11,7 +11,10 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/update/updater.dart';
 
+import 'support/feed_signing.dart';
 import 'tui_finders.dart';
+
+import 'package:sshbox/src/update/release_keys.dart';
 
 /// A shell nobody opens: the app wants a transport, and these tests never
 /// leave Home.
@@ -43,24 +46,27 @@ class _Feed {
   var reads = 0;
 
   Updater updater() => Updater(
-    fetch: (_) async {
-      reads++;
+    fetch: (url) async {
       final [version, build] = label.split('+');
-      return Stream.value(
-        utf8.encode(
-          jsonEncode({
-            'version': version,
-            'build': int.parse(build),
-            'platforms': {
-              'linux': {
-                'path': 'desktop/linux/Jeansh-$label-linux-x64.tar.gz',
-                'size': 100,
-                'sha256': '0' * 64,
-              },
+      final body = utf8.encode(
+        jsonEncode({
+          'version': version,
+          'build': int.parse(build),
+          'platforms': {
+            'linux': {
+              'path': 'desktop/linux/Jeansh-$label-linux-x64.tar.gz',
+              'size': 100,
+              'sha256': '0' * 64,
             },
-          }),
-        ),
+          },
+        }),
       );
+      // The feed's signature, made with the test key over the same body.
+      if (url.path.endsWith('.sig')) {
+        return Stream.value(utf8.encode(signRelease(body)));
+      }
+      reads++;
+      return Stream.value(body);
     },
     host: 'https://builds.example.test',
     version: '1.0.62+66',
@@ -114,6 +120,8 @@ final _dialog = find.text('Jeansh 1.0.63 is out');
 final _marker = findTuiButton('Update 1.0.63');
 
 void main() {
+  setUp(() => debugReleaseKeys = [testReleaseKey]);
+  tearDown(() => debugReleaseKeys = null);
   final original = updater;
   setUp(() {
     updateAvailable.value = null;

@@ -12,6 +12,10 @@ import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:pinenacl/ed25519.dart' show SigningKey;
+import 'package:sshbox/src/update/release_keys.dart';
+
+import 'support/feed_signing.dart';
 
 /// jeansh-agent's install (#483): the pure parts, then the real install
 /// script and removal run by a real `sh` over a private home, against a
@@ -116,6 +120,8 @@ class ShellRemote implements AgentRemote {
 }
 
 void main() {
+  setUp(() => debugReleaseKeys = [testReleaseKey]);
+  tearDown(() => debugReleaseKeys = null);
   setUpAll(() => HttpOverrides.global = null);
   group('pure parts', () {
     test('uname maps to the four builds and nothing else', () {
@@ -270,7 +276,8 @@ void main() {
       target = t ?? AgentTarget.linuxAmd64;
       files = {
         target.asset: bytes(_fakeAgent),
-        AgentRelease.sumsName: bytes(
+        ...signedSums(
+          '1.2.3',
           '${sha256.convert(bytes(_fakeAgent))}  ${target.asset}\n',
         ),
       };
@@ -415,10 +422,55 @@ void main() {
       expect(File(binary()).existsSync(), isFalse);
     });
 
+    test('checksums that are unsigned, signed by another or of another '
+        'version install nothing', () async {
+      final lines = '${sha256.convert(bytes(_fakeAgent))}  ${target.asset}\n';
+      final good = signedSums('1.2.3', lines);
+      final cases = <String, (Map<String, Uint8List>, String)>{
+        'no signature': (
+          {AgentRelease.sumsName: good[AgentRelease.sumsName]!},
+          'not signed',
+        ),
+        'another key': (
+          signedSums('1.2.3', lines, by: SigningKey.generate()),
+          "do not carry Jeansh's signature",
+        ),
+        'changed after signing': (
+          {
+            ...good,
+            AgentRelease.sumsName: bytes('# jeansh-agent 1.2.3\n$lines#\n'),
+          },
+          "do not carry Jeansh's signature",
+        ),
+        'an older release, signed as it was': (
+          signedSums('1.2.2', lines),
+          'another version',
+        ),
+      };
+      for (final MapEntry(:key, value: (served, says)) in cases.entries) {
+        files.remove(AgentRelease.signatureName);
+        files.addAll(served);
+        final remote = ShellRemote(home);
+        await expectLater(
+          installer(remote).install(target),
+          throwsA(
+            isA<AgentInstallException>().having(
+              (e) => e.message,
+              'message',
+              contains(says),
+            ),
+          ),
+          reason: key,
+        );
+        expect(Directory('$home/.local').existsSync(), isFalse, reason: key);
+        expect(remote.uploads, 0, reason: key);
+      }
+    });
+
     test(
       'a release with no checksum for this build installs nothing',
       () async {
-        files[AgentRelease.sumsName] = bytes('${'a' * 64}  other-file\n');
+        files.addAll(signedSums('1.2.3', '${'a' * 64}  other-file\n'));
         final remote = ShellRemote(home);
         await expectLater(
           installer(remote).install(target),
@@ -520,9 +572,10 @@ void main() {
 
     Future<Uint8List> fetch(Uri uri, {required int maxBytes}) async {
       fetched.add(uri);
-      return Uint8List.fromList(
-        utf8.encode('${'a' * 64}  jeansh-agent-linux-amd64\n'),
-      );
+      return signedSums(
+        '1.2.3',
+        '${'a' * 64}  jeansh-agent-linux-amd64\n',
+      )[uri.pathSegments.last]!;
     }
 
     setUp(() async {
