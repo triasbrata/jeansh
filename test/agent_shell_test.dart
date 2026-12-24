@@ -14,6 +14,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_idle.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
@@ -114,9 +115,11 @@ class _Harness {
     PickFolder? pick,
     Widget? Function(PhoneTab pill)? phoneBar,
     VoidCallback? onOpenTerminal,
+    ValueNotifier<AgentFocus?>? focus,
   }) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
+      focus: focus,
       session: session,
       databases: databases,
       phoneBar: phoneBar,
@@ -2123,6 +2126,313 @@ void main() {
         find.byKey(const ValueKey('project-missing-svc-auth')),
         findsNothing,
       );
+      await _end(tester);
+    });
+  });
+
+  group("what the sidebar's menus ask", () {
+    /// Asks the window for [action] and returns how often it said it was
+    /// done.
+    Future<List<int>> ask(
+      WidgetTester tester,
+      _Harness h,
+      AgentMenuAction action, {
+      String workspace = 'blur',
+      String? project,
+      String? tab,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final focus = ValueNotifier<AgentFocus?>(null);
+      addTearDown(focus.dispose);
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(h.app(focus: focus));
+      await tester.pumpAndSettle();
+      final done = <int>[];
+      focus.value = AgentFocus(
+        workspace: workspace,
+        project: project,
+        tab: tab,
+        action: action,
+        done: () => done.add(1),
+      );
+      await tester.pumpAndSettle();
+      return done;
+    }
+
+    /// The starts of the agent the question is about. The window starts the
+    /// one it opens on by itself, another.
+    List<String> starts(_Harness h) => [
+      for (final c in h.host.commands)
+        if (c.contains(' start ') && c.contains('media-tests')) c,
+    ];
+
+    Future<void> confirm(
+      WidgetTester tester,
+      List<int> done,
+      String button,
+    ) async {
+      expect(done, isEmpty, reason: 'still asking');
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      expect(done, [1]);
+      await _end(tester);
+    }
+
+    testWidgets('rename, then done', (tester) async {
+      final h = _Harness();
+      final done = await ask(tester, h, AgentMenuAction.renameWorkspace);
+      await tester.enterText(find.byType(TextField).last, 'Store');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(h.host.files['blur']!['name'], 'Store');
+      expect(done, [1]);
+      await _end(tester);
+    });
+
+    testWidgets('delete asks first', (tester) async {
+      final h = _Harness();
+      final done = await ask(tester, h, AgentMenuAction.deleteWorkspace);
+      expect(find.text('Delete blurface?'), findsOneWidget);
+      await confirm(tester, done, 'KEEP IT');
+      expect(h.host.files, contains('blur'));
+    });
+
+    testWidgets('database access, and nothing without databases', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.databases = AdeDatabases(
+        host: _host,
+        open: (_) async => throw StateError('no bridge here'),
+        cli: AgentCli((_) async => '{"path":"p","workspace":[],"agents":{}}'),
+        secrets: InMemorySecretStore(),
+        label: 'test',
+        connected: () => false,
+        dial: (_) async => throw StateError('no database here'),
+        confirm: (_, _) async => false,
+      );
+      await ask(tester, h, AgentMenuAction.databaseAccess);
+      expect(find.text('Database access · blurface'), findsOneWidget);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      final none = _Harness();
+      final done = await ask(tester, none, AgentMenuAction.databaseAccess);
+      expect(find.textContaining('Database access'), findsNothing);
+      expect(done, [1]);
+      await _end(tester);
+    });
+
+    testWidgets('import opens the sessions, the alarm the wake hooks', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await ask(tester, h, AgentMenuAction.importSessions);
+      expect(
+        h.host.commands.where((c) => c.endsWith(' import list')),
+        isNotEmpty,
+      );
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      final hooks = _Harness()..host.hooksInstalled = true;
+      await AgentWakeHooks.remember(_host.id, 'installed');
+      final done = await ask(tester, hooks, AgentMenuAction.wakeHooks);
+      expect(find.textContaining('Remove it?'), findsOneWidget);
+      await confirm(tester, done, 'KEEP IT');
+      expect(hooks.host.hooksInstalled, isTrue);
+    });
+
+    testWidgets('change folder and remove project are of the project named', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final done = await ask(
+        tester,
+        h,
+        AgentMenuAction.changeFolder,
+        project: 'svc-auth',
+      );
+      expect(done, [1]);
+      final projects = h.host.files['blur']!['projects'] as List;
+      expect((projects[0] as Map)['path'], '/picked/folder');
+      expect((projects[1] as Map)['path'], '/home/me/dev/media');
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      final other = _Harness();
+      final asked = await ask(
+        tester,
+        other,
+        AgentMenuAction.removeProject,
+        project: 'media',
+      );
+      expect(find.text('Remove media?'), findsOneWidget);
+      await confirm(tester, asked, 'REMOVE');
+      expect(
+        [
+          for (final p in other.host.files['blur']!['projects'] as List)
+            (p as Map)['id'],
+        ],
+        ['svc-auth'],
+      );
+    });
+
+    testWidgets("an agent's rename, reset, idle time, reload and removal, "
+        'none of which starts a stopped agent', (tester) async {
+      String name(_Harness h) =>
+          ((((h.host.files['blur']!['projects'] as List)[1] as Map)['tabs']
+                      as List)[1]
+                  as Map)['name']
+              as String;
+
+      var h = _Harness();
+      var done = await ask(
+        tester,
+        h,
+        AgentMenuAction.renameAgent,
+        project: 'media',
+        tab: 'media-tests',
+      );
+      await tester.enterText(find.byType(TextField).last, 'checks');
+      await tester.tap(find.text('SAVE'));
+      await tester.pumpAndSettle();
+      expect(name(h), 'checks');
+      expect(done, [1]);
+      expect(starts(h), isEmpty);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      h = _Harness();
+      done = await ask(
+        tester,
+        h,
+        AgentMenuAction.resetAgentName,
+        project: 'media',
+        tab: 'media-tests',
+      );
+      expect(done, [1]);
+      expect(name(h), isNot('tests'));
+      expect(starts(h), isEmpty);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      h = _Harness();
+      done = await ask(
+        tester,
+        h,
+        AgentMenuAction.sleepWhenIdle,
+        project: 'media',
+        tab: 'media-tests',
+      );
+      expect(find.text('SAME AS THE HOST'), findsOneWidget);
+      await confirm(tester, done, 'CANCEL');
+      expect(starts(h), isEmpty);
+      await tester.pumpAndSettle();
+
+      h = _Harness()..host.states['blur/media-tests'] = 'sleeping';
+      h.host.oldRelays.add('blur/media-tests');
+      done = await ask(
+        tester,
+        h,
+        AgentMenuAction.reloadAgent,
+        project: 'media',
+        tab: 'media-tests',
+      );
+      expect(find.textContaining('These stop.'), findsOneWidget);
+      expect(starts(h), isEmpty);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      h = _Harness();
+      done = await ask(
+        tester,
+        h,
+        AgentMenuAction.removeAgent,
+        project: 'media',
+        tab: 'media-tests',
+      );
+      expect(find.text('Remove tests?'), findsOneWidget);
+      await confirm(tester, done, 'REMOVE');
+      expect(h.host.files['blur']!.toString(), isNot(contains('media-tests')));
+      expect(starts(h), isEmpty);
+    });
+
+    testWidgets("asked about another workspace's first agent, the window "
+        'goes there and does not start it', (tester) async {
+      final h = _Harness();
+      h.host.files['zeta'] = {
+        ..._ws(),
+        'id': 'zeta',
+        'name': 'zeta',
+        'projects': [
+          {
+            'id': 'z',
+            'name': 'z',
+            'path': '/srv/z',
+            'tabs': [
+              {'id': 'z-one', 'name': 'one', 'session': 'sz'},
+            ],
+          },
+        ],
+      };
+      final done = await ask(
+        tester,
+        h,
+        AgentMenuAction.removeAgent,
+        workspace: 'zeta',
+        project: 'z',
+        tab: 'z-one',
+      );
+      expect(h.ws.selectedId, 'zeta');
+      await confirm(tester, done, 'KEEP IT');
+      expect(
+        h.host.commands.where((c) => c.contains(' start ')),
+        everyElement(isNot(contains('z-one'))),
+      );
+    });
+
+    testWidgets('one that is gone is said, and nothing is done', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final focus = ValueNotifier<AgentFocus?>(null);
+      addTearDown(focus.dispose);
+      SharedPreferences.setMockInitialValues({});
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(h.app(focus: focus));
+      await tester.pumpAndSettle();
+      final done = <int>[];
+      focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        tab: 'nobody',
+        action: AgentMenuAction.removeAgent,
+        done: () => done.add(1),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('That is gone.'), findsOneWidget);
+      expect(find.textContaining('Remove '), findsNothing);
+      expect(done, isEmpty);
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      await _end(tester);
+    });
+
+    testWidgets('a workspace with no project is shown whole', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final h = _Harness();
+      final focus = ValueNotifier<AgentFocus?>(null);
+      addTearDown(focus.dispose);
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(h.app(focus: focus));
+      await tester.pumpAndSettle();
+      h.ws.selectProject('blur', 'svc-auth');
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedProjectId, 'svc-auth');
+      focus.value = AgentFocus(workspace: 'blur');
+      await tester.pumpAndSettle();
+      expect(h.ws.selectedProjectId, isNull);
       await _end(tester);
     });
   });

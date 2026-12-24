@@ -578,6 +578,48 @@ class HomeStore extends ChangeNotifier {
     });
   }
 
+  /// Whether [tab]'s helper on the host is older than the one installed.
+  bool needsReload(AgentTab tab) {
+    final ws = workspace?.id;
+    return ws != null &&
+        (_here?.model.infoOf(ws, tab.id)?.needsReload ?? false);
+  }
+
+  /// Whether [project]'s folder is not on the host: false until it is read.
+  bool missing(AgentProject project) =>
+      _folderOk['${_here?.host.id}\n${project.path}'] == false;
+
+  /// What was found of each project's folder, by host and path.
+  final _folderOk = <String, bool>{};
+  final _probing = <String>{};
+
+  /// Looks once for each project's folder, as the agent window does. A host
+  /// that cannot be asked is not warned about.
+  void _probeFolders(_Live live) {
+    final browser = live.link.browser;
+    if (browser == null) return;
+    for (final w in live.model.workspaces) {
+      for (final p in w.projects) {
+        final key = '${live.host.id}\n${p.path}';
+        if (_folderOk.containsKey(key) || !_probing.add(key)) continue;
+        unawaited(() async {
+          try {
+            var at = p.path;
+            if (at == '~' || at.startsWith('~/')) {
+              at = (await browser.resolveHome()) + at.substring(1);
+            }
+            final kind = await browser.stat(at);
+            _folderOk[key] = kind == RemoteEntryKind.directory;
+            _tell();
+          } catch (_) {
+          } finally {
+            _probing.remove(key);
+          }
+        }());
+      }
+    }
+  }
+
   HomeAgentStatus statusOf(AgentTab tab) {
     final ws = workspace?.id;
     final info = ws == null ? null : _here?.model.infoOf(ws, tab.id);
@@ -743,6 +785,7 @@ class HomeStore extends ChangeNotifier {
         ..cache = model.workspaces
         ..prefs = model.prefs;
       unawaited(_save());
+      _probeFolders(live);
     }
     _tell();
   }

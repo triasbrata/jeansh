@@ -503,6 +503,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     home: _home,
     onOpenAgent: (host, focus) =>
         unawaited(_openAgentWindow(window, host, focus)),
+    onOpenTerminal: (hostId) =>
+        unawaited(openHost(hostId, terminal: true, window: window)),
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
