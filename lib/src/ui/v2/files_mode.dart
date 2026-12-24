@@ -888,7 +888,7 @@ class _FilesModeState extends State<FilesMode> {
     touch: widget.phone,
     onRetry: () => unawaited(
       job.upload
-          ? _files.upload(job)
+          ? retryUpload(context, _files, job)
           : runDownload(context, _files, job, sheet: widget.phone),
     ),
   );
@@ -898,7 +898,7 @@ class _FilesModeState extends State<FilesMode> {
     // Taken now: the view may be gone when the host answers.
     final open = widget.onOpenFile;
     final renamed = widget.onRenamed;
-    final path = await _files.commitEdit();
+    final path = await commitName(context, _files);
     if (path == null || edit == null) return;
     switch (edit.kind) {
       case FilesEditKind.newFile:
