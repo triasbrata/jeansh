@@ -17,6 +17,7 @@ class SettingRow extends StatelessWidget {
     this.subtitle,
     this.control,
     this.below,
+    this.controlShare = 0.6,
   });
 
   final String title;
@@ -27,6 +28,9 @@ class SettingRow extends StatelessWidget {
 
   /// Drawn under the name across the whole row: swatches, a list of buttons.
   final Widget? below;
+
+  /// The most of the row [control] may take.
+  final double controlShare;
 
   @override
   Widget build(BuildContext context) {
@@ -54,11 +58,11 @@ class SettingRow extends StatelessWidget {
               ),
               if (control case final control?) ...[
                 const SizedBox(width: 12),
-                // Never more than three fifths of the row, so the name keeps
-                // room on a narrow page.
+                // Never the whole row, so the name keeps room on a narrow
+                // page.
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.6,
+                    maxWidth: constraints.maxWidth * controlShare,
                   ),
                   child: control,
                 ),

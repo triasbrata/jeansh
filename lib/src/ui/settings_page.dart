@@ -13,7 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
-import '../models/host_profile.dart' show installOpenCommandDefault;
+import '../models/host_profile.dart'
+    show HostProfile, installOpenCommandDefault;
 import '../notifications/notify_key.dart';
 import '../platform.dart';
 import '../session/open_command.dart';
@@ -24,10 +25,14 @@ import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
 import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
+import '../data/host_repository.dart';
+import '../data/secret_store.dart';
+import '../db/ai/db_ai_policy.dart';
+import '../db/db_session.dart' show DbAiAccess;
 import '../agent/agent_idle.dart' show idleChoices;
 import 'agent/agent_defaults.dart';
 import 'bug_report.dart';
-import 'composer_chips.dart' show composerModes, confirmBypass;
+import 'composer_chips.dart' show composerModes, confirmBypass, modeIcon;
 import 'key_bar.dart';
 import 'settings_index.dart';
 import 'settings_rows.dart';
@@ -3399,36 +3404,135 @@ class _DatabaseSectionState extends State<_DatabaseSection> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      const SettingAnchor(id: 'database.ai_access', child: _AiAccess()),
+      const SizedBox(height: 16),
       SettingAnchor(
         id: 'database.biometrics',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TuiSwitch(
-              label: 'Biometrics for safe mode',
-              logName: 'Biometrics for safe mode',
-              value: _on,
-              onChanged: (v) {
-                setState(() {
-                  _on = v;
-                  _touched = true;
-                });
-                DbSafetyPrefs.setBiometricsEnabled(v);
-              },
-            ),
-            _Note(
-              _available
-                  ? 'Safe-mode levels 4 and 5, destructive commands at those '
-                        'levels, and allowing writes on a read-only connection '
-                        'ask for your fingerprint or face. Off, they ask for '
-                        'the connection name typed instead.'
-                  : 'This device has no fingerprint or face set up, so safe '
-                        'mode asks for the connection name typed instead.',
-            ),
-          ],
+        child: SettingRow(
+          title: 'Biometrics for safe mode',
+          subtitle: _available
+              ? 'Safe-mode levels 4 and 5, destructive commands at those '
+                    'levels, and allowing writes on a read-only connection '
+                    'ask for your fingerprint or face. Off, they ask for '
+                    'the connection name typed instead.'
+              : 'This device has no fingerprint or face set up, so safe '
+                    'mode asks for the connection name typed instead.',
+          control: TuiSwitch(
+            semanticLabel: 'Biometrics for safe mode',
+            logName: 'Biometrics for safe mode',
+            value: _on,
+            onChanged: (v) {
+              setState(() {
+                _on = v;
+                _touched = true;
+              });
+              DbSafetyPrefs.setBiometricsEnabled(v);
+            },
+          ),
         ),
       ),
     ],
+  );
+}
+
+/// Ask or Never for every host, and for each saved host on this device one of
+/// its own.
+class _AiAccess extends StatefulWidget {
+  const _AiAccess();
+
+  @override
+  State<_AiAccess> createState() => _AiAccessState();
+}
+
+class _AiAccessState extends State<_AiAccess> {
+  List<HostProfile>? _hosts;
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      await dbAiPolicy.load();
+      // Only the names are read, which the secret store has no part in.
+      final hosts = await HostRepository(InMemorySecretStore()).load();
+      if (mounted) setState(() => _hosts = hosts);
+    }();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: dbAiPolicy,
+    builder: (context, _) {
+      final p = TermulThemeData.of(context).palette;
+      final hosts = _hosts;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingRow(
+            title: 'AI database access',
+            subtitle: 'Default for every host that has no setting of its own',
+            control: _AskNever(
+              value: dbAiPolicy.general,
+              onChanged: dbAiPolicy.setGeneral,
+            ),
+          ),
+          const SizedBox(height: 16),
+          const _Label('Per host · saved on this device'),
+          if (hosts != null && hosts.isEmpty)
+            const _Note('No hosts are saved on this device yet.'),
+          for (final host in hosts ?? const <HostProfile>[])
+            Container(
+              key: ValueKey('ai-host:${host.id}'),
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              decoration: BoxDecoration(
+                color: p.panel,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.dns_outlined, size: 14, color: p.dim),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      host.label.isEmpty ? host.host : host.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: TermulFonts.mono,
+                      ),
+                    ),
+                  ),
+                  _AskNever(
+                    value: dbAiPolicy.of(host.id),
+                    onChanged: (v) => dbAiPolicy.setHost(host.id, v),
+                  ),
+                ],
+              ),
+            ),
+          const _Note('A database set to Never in its editor stays Never.'),
+        ],
+      );
+    },
+  );
+}
+
+class _AskNever extends StatelessWidget {
+  const _AskNever({required this.value, required this.onChanged});
+
+  final DbAiAccess value;
+  final ValueChanged<DbAiAccess> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SegmentedChoice<DbAiAccess>(
+    options: const [
+      (value: DbAiAccess.ask, label: 'Ask', icon: null, color: null),
+      (value: DbAiAccess.never, label: 'Never', icon: null, color: null),
+    ],
+    value: value,
+    onChanged: onChanged,
   );
 }
 
@@ -3522,81 +3626,106 @@ class _DictationSectionState extends State<_DictationSection> {
 class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 
+  /// A box that opens [options] and hands the pick to [onPick].
+  static Widget _box(
+    String label,
+    List<({String value, String label})> options,
+    String value,
+    Future<void> Function(String value) onPick,
+  ) => SelectBox(
+    label: label,
+    value: options.firstWhere((o) => o.value == value).label,
+    onTap: (box) async {
+      final picked = await showTuiDropdownMenu(
+        box,
+        anchor: box,
+        options: [
+          for (final o in options)
+            TuiDropdownOption(value: o.value, label: o.label),
+        ],
+        value: value,
+      );
+      if (picked is String) await onPick(picked);
+    },
+  );
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: agentDefaults,
-    builder: (context, d, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SettingAnchor(
-          id: 'agents.model',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Label('Default model'),
-              TuiSelect<String>(
-                options: [
-                  for (final m in ChatModel.choices) (m.alias, m.label),
+    builder: (context, d, _) {
+      final p = TermulThemeData.of(context).palette;
+      final wide = SettingsScope.of(context)?.wide ?? true;
+      final modes = SegmentedChoice<String>(
+        options: [
+          for (final m in composerModes)
+            (
+              value: m.flag,
+              label: m.label,
+              icon: modeIcon(m),
+              color: m == ChatPermission.bypass ? p.red : null,
+            ),
+        ],
+        value: d.permission,
+        onChanged: (v) async {
+          if (v == ChatPermission.bypass.flag &&
+              !await confirmBypass(context, restarts: false)) {
+            return;
+          }
+          await agentDefaults.setPermission(v);
+        },
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingAnchor(
+            id: 'agents.model',
+            child: SettingRow(
+              title: 'Default model',
+              subtitle: 'Used when an agent starts',
+              control: _box(
+                'Default model',
+                [
+                  for (final m in ChatModel.choices)
+                    (value: m.alias, label: m.label),
                 ],
-                value: d.model,
-                onChanged: agentDefaults.setModel,
+                d.model,
+                agentDefaults.setModel,
               ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
-        SettingAnchor(
-          id: 'agents.permission',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Label('Default permission mode'),
-              TuiSelect<String>(
-                options: [for (final m in composerModes) (m.flag, m.label)],
-                value: d.permission,
-                onChanged: (v) async {
-                  if (v == ChatPermission.bypass.flag &&
-                      !await confirmBypass(context, restarts: false)) {
-                    return;
-                  }
-                  await agentDefaults.setPermission(v);
-                },
-              ),
-              const _Note(
-                'The launcher starts a new agent with these. Its chips change '
-                'them for one agent only.',
-              ),
-            ],
+          SettingAnchor(
+            id: 'agents.permission',
+            child: SettingRow(
+              title: 'Default permission mode',
+              subtitle: 'What an agent may do without asking',
+              // Beside the name on a wide page; five choices need the whole
+              // width of a phone.
+              control: wide ? modes : null,
+              controlShare: 0.72,
+              below: wide
+                  ? null
+                  : Align(alignment: Alignment.centerLeft, child: modes),
+            ),
           ),
-        ),
-        const SizedBox(height: 16),
-        SettingAnchor(
-          id: 'agents.idle',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Label('Sleep when idle for'),
-              ValueListenableBuilder<String>(
-                valueListenable: agentDefaults.idle,
-                builder: (context, idle, _) => TuiSelect<String>(
-                  options: [for (final c in idleChoices) (c.value, c.label)],
-                  value: idle,
-                  onChanged: agentDefaults.setIdle,
+          SettingAnchor(
+            id: 'agents.idle',
+            child: ValueListenableBuilder<String>(
+              valueListenable: agentDefaults.idle,
+              builder: (context, idle, _) => SettingRow(
+                title: 'Sleep when idle for',
+                subtitle: 'Frees memory on the host; a message wakes the agent',
+                control: _box(
+                  'Sleep when idle for',
+                  idleChoices,
+                  idle,
+                  agentDefaults.setIdle,
                 ),
               ),
-              const _Note(
-                'An agent that has done nothing for this long is put away to '
-                'free the host, and wakes on the next message. Never keeps it '
-                'running. It never sleeps in the middle of a turn, with a '
-                'permission question waiting, with background tasks running '
-                'or with a scheduled job. Each agent can have its own, from '
-                'its menu.',
-              ),
-            ],
+            ),
           ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
 }
 

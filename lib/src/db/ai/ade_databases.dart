@@ -20,6 +20,7 @@ import '../../session/terminal_session.dart';
 import '../../telemetry/app_log.dart';
 import '../db_session.dart';
 import '../wire.dart' show DbException;
+import 'db_ai_policy.dart';
 import 'db_bridge.dart';
 import 'db_identity.dart';
 import 'db_runner.dart';
@@ -99,6 +100,8 @@ class AdeDatabases extends ChangeNotifier {
       confirm: (local, statement) => confirm(local.db, statement),
     )..addListener(notifyListeners);
     databasesChanged.addListener(_saved);
+    // A Never picked in Settings reaches the helper at once.
+    dbAiPolicy.addListener(_saved);
     await _connect();
   }
 
@@ -123,6 +126,7 @@ class AdeDatabases extends ChangeNotifier {
   /// This profile's saved connections with their fingerprints.
   Future<List<DbLocal>> locals() async {
     _hosts = {for (final h in await HostRepository(secrets).load()) h.id: h};
+    await dbAiPolicy.load();
     final out = <DbLocal>[];
     for (final db in await loadDatabases()) {
       final via = _hosts[db.hostId];
@@ -283,6 +287,7 @@ class AdeDatabases extends ChangeNotifier {
     _disposed = true;
     _retry?.cancel();
     databasesChanged.removeListener(_saved);
+    dbAiPolicy.removeListener(_saved);
     _lines?.cancel();
     _channel?.close();
     _channel = null;
