@@ -14,9 +14,9 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 
 | command | |
 |---|---|
-| `version` | `{"version","protocol"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs |
+| `version` | `{"version","protocol","features"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs. `features` names what an app may use: `history` (the verbs below) and `tail` (`attach --tail`) |
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
-| `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
+| `attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
 | `stop --ws W --tab T [--reload]` | closes claude's stdin, then TERM after 5 s, KILL after 8 s; `--reload` keeps the jobs running and writes down what else it stops, for the next `start --resume` to start again |
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
@@ -24,6 +24,11 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
 | `import status --session S` | `{"found","live","busy","id","state","status","cwd"}`: whether the session is still alive (`claude` refuses to resume one that runs in the background, "running in the background (id)", unless `--fork-session`; pass it to `start` after `--`). `found:false` for a session `claude agents` does not know |
 | `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped, except that pictures are first taken out of it as for an echo, see Pictures); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
+| `history open --session S [--tail N=50]` | the last N messages of a conversation, from an index of the transcript (see History index) |
+| `history page --session S --before ID\|--after ID [--limit N=50]` | the N messages before or after the message ID |
+| `history jump --session S --id ID [--around N=25]` | the message ID and N on either side |
+| `history prompts --session S [--limit N=100]` | `{"prompts":[{"uuid","text"}]}`: what was typed, oldest first, the newest N |
+| `history changes --session S` | `{"truncated"}`, then the transcript lines holding only the successful Write, Edit, MultiEdit and NotebookEdit calls (at most 1 MiB, the newest kept) |
 | `picture --ref R` | a picture a message carried, as `{"data": base64}`. Pictures: where a message is too big to echo (over 256 KiB) or to print from a transcript (over 512 KiB), each image block's `data` is left empty with `omitted: true` and a `ref`, the SHA-256 of its bytes. They are kept in `<state>/pictures` (0600, on this host only, never logged), at most 200 MiB with the oldest removed first |
 | `ws list` / `ws get ID` / `ws put ID [--if-updated TS\|new]` / `ws delete ID` | workspaces; exit 3 = conflict, 4 = not found, 2 = bad input |
 
@@ -79,6 +84,28 @@ before JSON decoding, and files are read in parallel. On a 200 MB transcript
 share of all messages about 1.1 s. `JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v`
 measures it.
 
+## History index
+
+`history` reads a session's transcript a page at a time through an index in
+`~/.local/state/jeansh/index/<session>.idx` (0600, on this host only): for
+each `user` and `assistant` message (no sidechain or meta line) its place and
+length in the transcript, role, time and uuid, after a header naming the file
+it was made of, how much of it is covered, a hash of the last 4 KiB covered
+and a `generation`. It is brought up to date from where it stopped each time
+it is asked, and built again, with a new generation, when it does not match
+the file (shorter, rewritten, another file) or cannot be read. The relay
+brings it up to date after each turn.
+
+Output is JSON lines: a header `{"at","n","total","more_before","more_after",
+"generation","first","last"}` (`at` = the first line's number among all the
+messages, from 0; line i is `at`+i; `first`/`last` are uuids), then the
+transcript lines, oldest first. A page holds at most 512 KiB: results in the
+lines are cut down as `transcript` does, and a page stops short rather than
+grow past that. A tool result's call is kept in the same page with it, up to
+500 messages back. An unknown ID prints `{"error":"not found"}` and exits 1. A
+`generation` other than the one the client has means its numbers say nothing
+now.
+
 ## Attach protocol
 
 Output lines are envelopes `{"seq":n,"ev":…}`. `ev` is either an event Claude
@@ -90,6 +117,18 @@ gap, live, rejected, dropped_answer, dropped) carry `seq` 0.
 2. `gap` (requested, first_seq) if history from `--from` no longer exists, then
 3. the replay (seq ≥ `--from`, default 0 = everything kept), then
 4. `live` (upto), then live events.
+
+With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
+longer than BYTES and the session's history index is there, `attached` has
+`"tail": true`, no `gap` is sent, and the replay holds only the log's last
+BYTES, after one `state` banner saying what still holds of the part left out:
+`working`, `not_signed_in`, `bg_refused`, `sleep`, `model`, `settings` (changed
+since Claude last said), `open` (asks waiting and messages said mid-turn not
+yet read, in the log's order), `bg` and `calls` (background tasks and the
+Agent calls behind them), `usage`, and the `started`, `init`, `status`,
+`rate` and `context` events last seen. The conversation of that part is read
+with `history`. Without an index the whole log is replayed, and the index is
+built beside it for next time.
 
 Relay events in the log: `started` (pid, session_id, resumed — clients clear
 pending asks), `user` (by, message: what a device sent, so the others see it),

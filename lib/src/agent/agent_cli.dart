@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'agent_history.dart';
 import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_jobs.dart';
 import 'agent_peers.dart';
@@ -157,6 +158,13 @@ class AgentCommands {
       // A copy of a session that runs elsewhere, under an id of its own.
       '${fork ? ' -- --fork-session' : ''}';
 
+  /// The helper's version and what it can do (`features`).
+  static String get version => '$program version';
+
+  /// A verb of the history index; [args] are its flags, already quoted.
+  static String history(String verb, String session, [String args = '']) =>
+      '$program history $verb --session ${agentQuote(session)}$args';
+
   /// The conversation of a Claude session, as the lines of its transcript.
   static String transcript(String session) =>
       '$program transcript --session ${agentQuote(session)}';
@@ -265,9 +273,17 @@ class AgentCommands {
       '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}'
       '${stop ? ' --stop' : ''}${force ? ' --force' : ''}';
 
-  static String attach(String ws, String tab, {int from = 0, String? label}) =>
+  static String attach(
+    String ws,
+    String tab, {
+    int from = 0,
+    String? label,
+    int tail = 0,
+  }) =>
       '$program attach --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
-      ' --from $from${label == null ? '' : ' --label ${agentQuote(label)}'}';
+      ' --from $from${label == null ? '' : ' --label ${agentQuote(label)}'}'
+      // Only for a helper that names `tail` among its features.
+      '${tail > 0 ? ' --tail $tail' : ''}';
 }
 
 /// Runs [command] on the host and gives its stdout.
@@ -281,6 +297,9 @@ class AgentCli {
 
   /// Who is writing, stored as a workspace's `by`.
   final String device;
+
+  /// The host's conversations a page at a time.
+  late final AgentHistoryPages pages = _CliPages(_run);
 
   Map<String, dynamic> _json(String out) {
     final line = out.trim().split('\n').where((l) => l.trim().isNotEmpty);
@@ -555,4 +574,82 @@ class AgentCli {
   Future<void> hookUninstall() async {
     _json(await _run(AgentCommands.hookUninstall()));
   }
+}
+
+class _CliPages implements AgentHistoryPages {
+  _CliPages(this._run);
+  final AgentRun _run;
+
+  /// A page is small, but the first of a long conversation waits for its
+  /// index to be built; the question of what the helper can do does not, and
+  /// an attach waits on it.
+  static const _patience = Duration(seconds: 60);
+  static const _asking = Duration(seconds: 15);
+
+  Future<String> _exec(String command, [Duration within = _patience]) =>
+      _run(command).timeout(within);
+
+  // Only a yes is kept: a helper is replaced under a running app.
+  bool _supported = false;
+
+  @override
+  Future<bool> supported() async {
+    if (_supported) return true;
+    try {
+      final v = jsonDecode(
+        const LineSplitter()
+            .convert(await _exec(AgentCommands.version, _asking))
+            .lastWhere((l) => l.startsWith('{')),
+      );
+      return _supported =
+          v is Map &&
+          v['features'] is List &&
+          (v['features'] as List).contains('history') &&
+          (v['features'] as List).contains('tail');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<AgentHistoryPage> _page(
+    String verb,
+    String session, [
+    String args = '',
+  ]) async => AgentHistoryPage.parse(
+    await _exec(AgentCommands.history(verb, session, args)),
+  );
+
+  @override
+  Future<AgentHistoryPage> open(String session) => _page('open', session);
+
+  @override
+  Future<AgentHistoryPage> before(String session, String id) =>
+      _page('page', session, ' --before ${agentQuote(id)}');
+
+  @override
+  Future<AgentHistoryPage> after(String session, String id) =>
+      _page('page', session, ' --after ${agentQuote(id)}');
+
+  @override
+  Future<AgentHistoryPage> jump(String session, String id) =>
+      _page('jump', session, ' --id ${agentQuote(id)}');
+
+  @override
+  Future<List<AgentPrompt>> prompts(String session) async {
+    final v = jsonDecode(
+      await _exec(AgentCommands.history('prompts', session, ' --limit 100')),
+    );
+    return [
+      if (v case {'prompts': final List list})
+        for (final p in list)
+          if (p case {'uuid': final String uuid, 'text': final String text})
+            (uuid: uuid, text: text),
+    ];
+  }
+
+  @override
+  Future<List<String>> changes(String session) async => const LineSplitter()
+      .convert(await _exec(AgentCommands.history('changes', session)))
+      .skip(1)
+      .toList();
 }
