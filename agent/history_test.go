@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -86,7 +87,7 @@ func transcriptFile(r *rig, session string) string {
 }
 
 func (r *rig) indexFile(session string) string {
-	return filepath.Join(r.home, ".local", "state", "jeansh", "index", session+".idx")
+	return filepath.Join(filepath.Dir(r.agentsRoot()), "index", session+".idx")
 }
 
 func (r *rig) appendTo(session, s string) {
@@ -166,6 +167,38 @@ func TestHistoryPagesAndAppends(t *testing.T) {
 		if _, code := r.run(nil, append([]string{"history"}, args...)...); code != exitUsage {
 			t.Errorf("%v: %d, want usage", args, code)
 		}
+	}
+}
+
+// Lines that end CRLF are records as any, and a page of them reads.
+func TestHistoryWithCarriageReturns(t *testing.T) {
+	r := newRig(t)
+	r.writeTranscript(sDone, talk(0, 8))
+	b, err := os.ReadFile(transcriptFile(r, sDone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(transcriptFile(r, sDone), bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n")), 0o600)
+	p := r.history("open", "--session", sDone)
+	p.spans(t, 0, 8)
+	r.appendTo(sDone, said(8, "more")+"\r\n")
+	q := r.history("open", "--session", sDone, "--tail", "3")
+	q.spans(t, 6, 9)
+	if q.head.Generation != p.head.Generation {
+		t.Error("an append rebuilt the index")
+	}
+}
+
+// An index cut anywhere, or with any byte of it wrong, is read or refused,
+// never a crash.
+func TestDecodeIndexOfAnything(t *testing.T) {
+	x := &histIndex{covered: 100, recs: []histRec{{off: 0, n: 40}, {off: 41, n: 50}}}
+	good := x.encode()
+	for i := range good {
+		decodeIndex(good[:i])
+		bad := bytes.Clone(good)
+		bad[i] ^= 0xff
+		decodeIndex(bad)
 	}
 }
 
@@ -370,7 +403,7 @@ func TestAttachTail(t *testing.T) {
 	r := newRig(t)
 	r.writeTranscript(sDone, talk(0, 40))
 	// A log an earlier run of the agent left.
-	dir := filepath.Join(r.home, ".local", "state", "jeansh", "agents", "w", "t")
+	dir := r.agentDir("w", "t")
 	os.MkdirAll(dir, 0o700)
 	var log strings.Builder
 	for i := 1; i <= 300; i++ {
