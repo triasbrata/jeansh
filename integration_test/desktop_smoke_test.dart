@@ -56,6 +56,12 @@ import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart' show KnownHostStore;
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/ai/db_bridge.dart' show DbOwnGrants;
+import 'package:sshbox/src/db/ai/db_result.dart' show maskedValue;
+import 'package:sshbox/src/db/db_session.dart'
+    show DbConnection, DbKind, saveDatabases;
+import 'package:sshbox/src/ui/agent/db_result_cards.dart'
+    show DbAskCard, DbResultPanel;
 import 'package:sshbox/src/files/file_browser.dart'
     show FileBrowser, RemoteEntry, RemoteEntryKind;
 import 'package:sshbox/src/files/local_file_browser.dart';
@@ -5255,6 +5261,106 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       await _until(tester, () => atTop('LONG 31'), 'Alt+↓ to LONG 31');
+    },
+  );
+
+  // #548: the real jeansh-agent's jeansh-db server, its bridge and the app's
+  // own side of it; only Claude is the stand-in, which calls the tool.
+  _test(
+    'agent mode: an agent queries a database of this device through '
+    'jeansh-agent: picked once, read masked, a write denied and then allowed',
+    skip: adeSkip,
+    (tester) async {
+      const file = '$adeHome/e2e-ai/shop.sqlite';
+      Future<String> rows() async =>
+          (await adeSh('sqlite3 $file "select count(*) from orders"')).trim();
+      await adeStart(
+        tester,
+        prep:
+            'mkdir -p $adeHome/e2e-ai && rm -f $file && sqlite3 $file '
+            '"create table orders(id integer primary key, email text); '
+            "insert into orders values (1,'ada@example.com'),"
+            "(2,'bo@example.com')\"",
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(DbOwnGrants.key);
+      addTearDown(() async {
+        await saveDatabases(const []);
+        await prefs.remove(DbOwnGrants.key);
+      });
+      await saveDatabases(const [
+        DbConnection(
+          id: 'e2e-shop',
+          kind: DbKind.sqlite,
+          hostId: adeHostId,
+          port: 0,
+          name: 'shop',
+          database: file,
+          maskedColumns: ['email'],
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 1));
+      String query(String statement) =>
+          'MCP jeansh-db query '
+          '${jsonEncode({'connection': 'shop', 'statement': statement})}';
+      Future<void> press(Finder card, String button) async {
+        final target = find.descendant(of: card, matching: _label(button));
+        await _until(
+          tester,
+          () => target.evaluate().isNotEmpty,
+          '$button on the card',
+          timeout: const Duration(seconds: 40),
+        );
+        await tester.ensureVisible(target.last);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(target.last);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      // The first call: nothing is granted, so the agent's user is asked.
+      await adeSend(tester, query('SELECT id, email FROM orders ORDER BY id'));
+      final picker = find.byKey(const ValueKey('db-picker'));
+      await press(picker, 'Allow');
+      await adeWait(
+        tester,
+        find.byType(DbResultPanel),
+        'the read result under its tool row',
+        seconds: 60,
+      );
+      expect(
+        find.textContaining('ada@example.com', findRichText: true),
+        findsNothing,
+        reason: 'a masked column reached the conversation',
+      );
+      expect(find.textContaining(maskedValue), findsWidgets);
+      expect(find.byType(DbAskCard), findsNothing, reason: 'a read asked');
+
+      // A write always asks. Denied: nothing changes.
+      const delete = 'DELETE FROM orders WHERE id = 1';
+      await adeSend(tester, query(delete));
+      final asked = find.byType(DbAskCard);
+      await press(asked, 'Deny');
+      await adeWait(
+        tester,
+        find.text('You denied this. Nothing was changed.'),
+        'the card saying it was denied',
+      );
+      expect(await rows(), '2', reason: 'a denied write ran');
+
+      // Asked again, not picked again, and Allow runs it.
+      await adeSend(tester, query(delete));
+      await press(asked.last, 'Allow');
+      await adeWait(
+        tester,
+        find.descendant(
+          of: asked.last,
+          matching: find.textContaining('1 row'),
+        ),
+        'the card saying what the write did',
+        seconds: 60,
+      );
+      expect(await rows(), '1');
+      expect(picker, findsNothing);
     },
   );
 
