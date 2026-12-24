@@ -8447,9 +8447,17 @@ touch '${done.path}'
       );
       // Reads again until the tree shows [file]: the first read may have run
       // before the cd had.
+      var asked = false;
       Future<void> shows(String file) => _until(
         tester,
         () async {
+          // The sidebar's own connection asks to install its helper: no.
+          final no = _label('Not now').hitTestable();
+          if (no.evaluate().isNotEmpty) {
+            asked = true;
+            await tester.tap(no.first);
+            return false;
+          }
           if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
           final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
           if (refresh.evaluate().isNotEmpty) {
@@ -8463,6 +8471,7 @@ touch '${done.path}'
       );
 
       await shows('followed.txt');
+      expect(asked, isTrue, reason: 'Files did not connect the host');
       await adeWait(tester, drawn('followed'), 'the folder drawn selected');
       expect(inBody(find.text('No workspace yet')), findsNothing);
       expect(inBody(find.text('~')), findsOneWidget);
@@ -8638,10 +8647,14 @@ touch '${done.path}'
         reason: 'the safety part is not beside the fields',
       );
 
+      // The password field by its eye button: a masked column's chip reads
+      // "password" too.
+      final eye = inDialog(find.byTooltip('Show password'));
+      expect(eye, findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pump(const Duration(milliseconds: 400));
       expect(inDialog(_label('File on the host')), findsOneWidget);
-      expect(inDialog(_label('Password')), findsNothing);
+      expect(eye, findsNothing);
       // No file named: refused under the field, the dialog still up.
       await tester.tap(button('Save'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -9423,12 +9436,21 @@ touch '${done.path}'
         () => cardIn(_label('Create your first project')).evaluate().isNotEmpty,
         'the project step',
       );
+      final folders = cardIn(_kind('_FolderRow', '_FolderRow'));
       await _until(
         tester,
-        () => cardIn(find.text('work')).evaluate().isNotEmpty,
+        // More than ".. up" alone.
+        () => folders.evaluate().length > 1,
         'the home folder listed from the host',
         timeout: const Duration(seconds: 30),
       );
+      // The home folder holds what earlier tests left: work may be below.
+      await tester.dragUntilVisible(
+        cardIn(find.text('work')),
+        cardIn(find.byType(ListView)),
+        const Offset(0, -60),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(cardIn(find.text('work')));
       await _until(
         tester,
