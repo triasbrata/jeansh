@@ -7867,10 +7867,10 @@ touch '${done.path}'
       for (final k in ['attach-button', 'mode-chip', 'model-chip']) {
         expect(tester.getRect(find.byKey(ValueKey(k))).top, greaterThan(top));
       }
-      expect(
-        tester.widget<IconButton>(find.byKey(const ValueKey('mic-button'))),
-        isA<IconButton>().having((b) => b.onPressed, 'onPressed', isNull),
-      );
+      // A Linux desktop has no recogniser, and so no mic.
+      if (Platform.isLinux) {
+        expect(find.byKey(const ValueKey('mic-button')), findsNothing);
+      }
       final send = find.byKey(const ValueKey('composer-send'));
       final stop = find.byKey(const ValueKey('composer-stop'));
       expect(send, findsOneWidget);
