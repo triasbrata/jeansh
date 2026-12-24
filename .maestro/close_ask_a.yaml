@@ -12,7 +12,7 @@ env:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
 - tapOn: "Settings"
-- tapOn: "Keyboard, .*"
+- tapOn: "Keyboard"
 - scrollUntilVisible:
     element:
       text: "Ask before closing"

@@ -1129,10 +1129,7 @@ void main() {
       Future<void> agent() async {
         tester
             .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-            .onOpenAgent(
-              theirs,
-              AgentFocus(workspace: 'shop', project: 'api'),
-            );
+            .onOpenAgent(theirs, AgentFocus(workspace: 'shop', project: 'api'));
         await _settle(tester);
         await tester.pump(const Duration(seconds: 6));
         expect(find.byType(AgentWindowPage), findsOneWidget);
@@ -1346,10 +1343,10 @@ void main() {
     );
     await _start(tester, _Shell());
     tester.view.physicalSize = const Size(400, 800);
-    tester.widget<V2Shell>(find.byType(V2Shell)).fileActions!.openTerminal(
-      theirs,
-      '/tmp',
-    );
+    tester
+        .widget<V2Shell>(find.byType(V2Shell))
+        .fileActions!
+        .openTerminal(theirs, '/tmp');
     await _settle(tester);
     _sessions(tester).openChat(_sessions(tester).activeId!);
     await _settle(tester);
@@ -1376,7 +1373,9 @@ void main() {
     final desk = TargetPlatformVariant.only(TargetPlatform.linux);
 
     testWidgets('is one tab of the window however it is asked for, listed with '
-        'the open tabs, and its ✕ and Back take it off', (tester) async {
+        'the open tabs, and its ✕ takes it off, with no Back of its own', (
+      tester,
+    ) async {
       await _start(tester, _Shell());
       await _gear(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
@@ -1386,12 +1385,8 @@ void main() {
       await _gear(tester);
       expect(_listed(tester), ['Settings']);
 
-      await tester.tap(find.bySemanticsLabel('Back'));
-      await _settle(tester);
-      expect(find.byType(SettingsPage), findsNothing);
-      expect(_listed(tester), isEmpty);
-
-      await _gear(tester);
+      // The tab's ✕ closes it: a tab has no Back inside it.
+      expect(find.bySemanticsLabel('Back'), findsNothing);
       await tester.tap(find.bySemanticsLabel('Close Settings').last);
       await _settle(tester);
       expect(find.byType(SettingsPage), findsNothing);

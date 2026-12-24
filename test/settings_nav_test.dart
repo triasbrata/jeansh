@@ -39,6 +39,18 @@ Future<void> _open(
   await tester.pump();
 }
 
+/// The count a search put on the section row [title].
+Finder _count(String title) =>
+    find.bySemanticsLabel(RegExp('^$title, \\d+ match(es)?\$'));
+
+bool _dimmed(WidgetTester tester, String title) =>
+    tester
+        .widget<Opacity>(
+          find.ancestor(of: _row(title), matching: find.byType(Opacity)).first,
+        )
+        .opacity <
+    1;
+
 bool _lit(WidgetTester tester, String id) {
   final box = tester.widget<AnimatedContainer>(
     find.byKey(ValueKey('setting-highlight:$id')),
@@ -171,7 +183,7 @@ void main() {
       expect(_anchors(tester), {'security.app_lock'});
       expect(_row('Security'), findsNothing);
 
-      await tester.tap(find.text('← BACK'));
+      await tester.tap(find.text('‹ Settings'));
       await tester.pump();
       expect(_anchors(tester), isEmpty);
       expect(_row('Security'), findsOneWidget);
@@ -209,51 +221,94 @@ void main() {
       expect(find.byType(SettingsPage), findsNothing);
     });
 
-    testWidgets('a result opens its section as a page', (tester) async {
+    testWidgets('a search shows each section\'s matches; a section opened '
+        'from it lights them, and ‹ Settings comes back to the search', (
+      tester,
+    ) async {
       await _open(tester, size: const Size(400, 800));
       await tester.enterText(_search, 'send');
       await tester.pump();
-      await tester.tap(find.text('Send a message with'));
+      expect(_count('Chat'), findsOneWidget);
+      await tester.tap(_row('Chat'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(_anchors(tester), {'chat.send'});
+      expect(_lit(tester, 'chat.send'), isTrue);
       await tester.pump(const Duration(seconds: 3));
+      // Still lit: the search is still on.
+      expect(_lit(tester, 'chat.send'), isTrue);
+
+      await tester.tap(find.text('‹ Settings'));
+      await tester.pump();
+      expect(tester.widget<TextField>(_search).controller!.text, 'send');
+      expect(_count('Chat'), findsOneWidget);
+    });
+
+    testWidgets('a phone\'s list has a chevron on every row and no picked '
+        'one', (tester) async {
+      await _open(tester, size: const Size(400, 800));
+      expect(find.byIcon(Icons.chevron_right), findsWidgets);
+      expect(
+        tester.widget<TuiSideList>(find.byType(TuiSideList)).selectedId,
+        isNull,
+      );
+      expect(find.text('‹ Back'), findsNothing);
+    });
+
+    testWidgets('nothing matching says so under the list', (tester) async {
+      await _open(tester, size: const Size(400, 800));
+      await tester.enterText(_search, 'zzzz');
+      await tester.pump();
+      expect(find.text("No settings match 'zzzz'"), findsOneWidget);
+      expect(find.text('0 matches'), findsOneWidget);
     });
   });
 
   group('search', () {
-    testWidgets('finds a setting by its label, and picking it opens its '
-        'section, scrolls to it and lights it for a moment', (tester) async {
+    testWidgets('counts what it finds by section, dims the rest, lights the '
+        'rows and keeps the search while a section is picked', (tester) async {
       await _open(tester, size: const Size(1000, 500));
       await tester.enterText(_search, 'font');
       await tester.pump();
-      // The setting's own name first, each result naming its section.
-      final firstTitle = find.descendant(
-        of: find.byType(TuiSideList),
-        matching: find.text('Terminal font'),
+      final found = searchSettings('font');
+      final sections = {for (final e in found) e.sectionId};
+      expect(
+        find.text('${found.length} matches in ${sections.length} sections'),
+        findsOneWidget,
       );
-      expect(firstTitle, findsOneWidget);
-      expect(find.text('Terminal'), findsWidgets);
+      final terminal = found.where((e) => e.sectionId == 'terminal').length;
+      expect(
+        find.descendant(
+          of: find.byType(TuiSideList),
+          matching: find.text('$terminal'),
+        ),
+        findsOneWidget,
+      );
+      // A section with nothing found is drawn faint.
+      expect(_dimmed(tester, 'Git'), isTrue);
+      expect(_dimmed(tester, 'Terminal'), isFalse);
+      // The section on screen stays.
       expect(_anchors(tester), {'theme.mode', 'theme.colours'});
 
-      await tester.tap(firstTitle);
+      await tester.tap(_row('Terminal'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(_anchors(tester).contains('terminal.font'), isTrue);
-      expect(_anchors(tester).contains('theme.mode'), isFalse);
       expect(_lit(tester, 'terminal.font'), isTrue);
-      expect(_lit(tester, 'terminal.ui_size'), isFalse);
-      // Scrolled to: the font is on screen in a window too short for the
-      // sliders above it and the font row both.
+      expect(_lit(tester, 'terminal.clipboard'), isFalse);
+      expect(tester.widget<TextField>(_search).controller!.text, 'font');
+      // Scrolled to the first one found there.
       final box = tester.getRect(
         find.byKey(const ValueKey('setting-highlight:terminal.font')),
       );
       expect(box.top, lessThan(500));
-      expect(box.top, greaterThanOrEqualTo(0));
 
+      await tester.tap(find.byTooltip('Clear search'));
       await tester.pump(const Duration(seconds: 3));
-      expect(_lit(tester, 'terminal.font'), isFalse);
-      // The search is cleared: the section list is back.
       expect(tester.widget<TextField>(_search).controller!.text, isEmpty);
+      expect(_lit(tester, 'terminal.font'), isFalse);
+      expect(_dimmed(tester, 'Git'), isFalse);
+      expect(find.textContaining('matches in'), findsNothing);
     });
 
     testWidgets('finds by a keyword, and by the section\'s name', (
@@ -262,45 +317,30 @@ void main() {
       await _open(tester);
       await tester.enterText(_search, 'biometric');
       await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byType(TuiSideList),
-          matching: find.text('App lock'),
-        ),
-        findsOneWidget,
-      );
-
-      await tester.enterText(_search, 'lock');
-      await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byType(TuiSideList),
-          matching: find.text('App lock'),
-        ),
-        findsOneWidget,
-      );
+      expect(_count('Security'), findsOneWidget);
 
       // A section's name brings its settings.
       await tester.enterText(_search, 'tabs');
       await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byType(TuiSideList),
-          matching: find.text('Tab position'),
-        ),
-        findsOneWidget,
-      );
+      expect(_count('Tabs'), findsOneWidget);
+      await tester.tap(_row('Tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_lit(tester, 'tabs.position'), isTrue);
+      await tester.pump(const Duration(seconds: 3));
     });
 
-    testWidgets('nothing matching says so and changes no section', (
+    testWidgets('nothing matching says so in the section\'s place', (
       tester,
     ) async {
       await _open(tester, section: 'chat');
       await tester.enterText(_search, 'zzzz');
       await tester.pump();
-      expect(find.text('No settings match'), findsOneWidget);
-      expect(find.byType(TuiSideList), findsNothing);
-      expect(_anchors(tester), {'chat.send'});
+      expect(find.text("No settings match 'zzzz'"), findsOneWidget);
+      expect(find.text('Try "font", "theme" or "key"'), findsOneWidget);
+      expect(find.text('0 matches'), findsOneWidget);
+      expect(_anchors(tester), isEmpty);
+      expect(_dimmed(tester, 'Theme'), isTrue);
       expect(settingsSection.value, isNull);
     });
 
@@ -318,11 +358,10 @@ void main() {
 
       await tester.enterText(_search, 'font');
       await tester.pump();
-      expect(find.text('Terminal font'), findsWidgets);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(tester.widget<TextField>(_search).controller!.text, isEmpty);
-      expect(_row('Security'), findsOneWidget);
+      expect(find.textContaining('matches in'), findsNothing);
 
       // ⌘F too.
       await tester.tap(_row('Theme'));
@@ -334,7 +373,7 @@ void main() {
       expect(tester.widget<TextField>(_search).focusNode!.hasFocus, isTrue);
     });
 
-    testWidgets('↓ in the field moves to the results, Enter picks', (
+    testWidgets('↓ in the field moves to the sections, Enter picks', (
       tester,
     ) async {
       await _open(tester);
@@ -342,10 +381,11 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(_anchors(tester).isNotEmpty, isTrue);
-      expect(_anchors(tester).contains('theme.mode'), isFalse);
+      // One row below the first.
+      expect(_anchors(tester).contains('terminal.font'), isTrue);
       await tester.pump(const Duration(seconds: 3));
     });
 
@@ -414,16 +454,11 @@ void main() {
       expect(_anchors(tester), {'theme.mode', 'theme.colours'});
     });
 
-    testWidgets('narrow, the list marks it and stays the first page', (
-      tester,
-    ) async {
+    testWidgets('narrow, the list stays the first page', (tester) async {
       settingsSection.value = 'git';
       await _open(tester, size: const Size(400, 800));
       expect(_anchors(tester), isEmpty);
-      expect(
-        tester.widget<TuiSideList>(find.byType(TuiSideList)).selectedId,
-        'git',
-      );
+      expect(_row('Security'), findsOneWidget);
     });
   });
 
@@ -462,9 +497,7 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('a row without a subtitle, hovered, is its title alone', (
-      tester,
-    ) async {
+    testWidgets('a row, hovered, is its title alone', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

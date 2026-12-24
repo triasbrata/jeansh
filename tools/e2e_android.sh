@@ -3961,7 +3961,7 @@ close_ask_value() {
   fi
 }
 
-# #450: Settings as a list of sections, ← BACK and the system back, a search
+# #450: Settings as a list of sections, ‹ Settings and the system back, a search
 # that finds and one that does not (.maestro/settings_nav). The last section
 # opened is saved (flutter.sshbox.settings.section), read off the app's prefs:
 # the flow ends having picked Terminal through a search for "font".

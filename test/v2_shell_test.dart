@@ -1079,7 +1079,7 @@ void main() {
         tester.getRect(find.byType(TuiToastCard).first);
 
     testWidgets('beside the sidebar it starts right of it, centred in the '
-        'rest, and Settings\' back button is still reachable', (tester) async {
+        'rest, and Settings\' search is still reachable', (tester) async {
       await _open(tester, size: const Size(1280, 720), toasts: true);
       say(tester);
       await _settle(tester);
@@ -1089,10 +1089,11 @@ void main() {
       expect(card(tester).width, closeTo((1280 - V2Shell.width) * 0.8, 1));
 
       await _tap(tester, _named('Settings'));
-      final back = find.byTooltip('Back');
-      expect(back, findsWidgets);
-      expect(card(tester).overlaps(tester.getRect(back.last)), isFalse);
-      expect(back.last.hitTestable(), findsOneWidget);
+      final search = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Search settings',
+      );
+      expect(card(tester).overlaps(tester.getRect(search)), isFalse);
+      expect(search.hitTestable(), findsOneWidget);
     });
 
     testWidgets('over the rail it keeps clear of the rail alone', (

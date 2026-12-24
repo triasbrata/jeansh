@@ -569,9 +569,13 @@ Finder _settingsScroll(String section) => find
 Future<void> _backHome(WidgetTester tester) async {
   // An AppBar's BackButton on main, its tooltip Back; the redesign's ← BACK,
   // which has no tooltip and is named Back for accessibility instead.
+  // A Settings tab has no Back of its own: its ✕ closes it.
+  final close = find.byTooltip('Close Settings');
   final material = find.byTooltip('Back');
   await tester.tap(
-    material.evaluate().isNotEmpty
+    close.evaluate().isNotEmpty
+        ? close.last
+        : material.evaluate().isNotEmpty
         ? material.last
         : find.bySemanticsLabel('Back').last,
   );
@@ -5835,7 +5839,10 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(_textHas('Asked Claude to restart 1 item').last);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.textContaining('"command":"sleep; echo build"'), findsWidgets);
+      expect(
+        find.textContaining('"command":"sleep; echo build"'),
+        findsWidgets,
+      );
       // What claude was told, as the fake one keeps it.
       expect(
         await adeSh(
@@ -25176,9 +25183,9 @@ sequenceDiagram
 
   // #450: Settings is a list of sections with the section chosen on its
   // right, and a search above the list. Every step is read from both sides:
-  // a section shows its settings and not the others', a search that finds
-  // opens the section and lights the setting, one that finds nothing says so
-  // and leaves the section where it was, Escape clears it. The keys go
+  // a section shows its settings and not the others', a search counts what it
+  // finds in each and lights it in the section picked, one that finds nothing
+  // says so in the section's place, Escape clears it. The keys go
   // through xdotool on Linux and as key events elsewhere, Ctrl+F on Linux and
   // Windows and ⌘F on a Mac.
   _test('settings nav: sections, search and keys', (tester) async {
@@ -25258,27 +25265,27 @@ sequenceDiagram
     );
     debugPrint('settings nav 1: $failures');
 
-    // 2: Ctrl+F or ⌘F focuses the search, "font" lists the setting, picking
-    // it opens Terminal, clears the search and lights the Font row.
+    // 2: Ctrl+F or ⌘F focuses the search, "font" counts what it finds in
+    // each section; Terminal picked lights the Font row and keeps the search.
     check('2', !searchFocused(), 'the search has focus before the key');
     await press('find');
     check('2', searchFocused(), 'the key did not focus the search');
     await tester.enterText(field, 'font');
     await settle();
-    check('2', row('Terminal font').evaluate().isNotEmpty, 'font not listed');
-    check('2', row('Security').evaluate().isEmpty, 'the sections still show');
-    await tester.ensureVisible(row('Terminal font'));
+    check(
+      '2',
+      find.textContaining(' matches in ').evaluate().isNotEmpty,
+      'no count of matches',
+    );
+    check('2', row('Terminal').evaluate().isNotEmpty, 'the list went');
+    await tester.ensureVisible(row('Terminal'));
     await tester.pump(const Duration(milliseconds: 300));
-    // Timed: the row stays lit for 1.6 s of the clock, and the frames of the
-    // v2 window, a sidebar and a strip round the page, are slow under a CI
-    // runner's software GL, so a long wait before looking can miss it.
-    final sincePick = Stopwatch()..start();
-    await tester.tap(row('Terminal font'));
+    await tester.tap(row('Terminal'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));
     check('2', section('terminal').evaluate().isNotEmpty, 'no Terminal');
     check('2', section('security').evaluate().isEmpty, 'Security still open');
-    check('2', typed().isEmpty, 'the search was not cleared: "${typed()}"');
+    check('2', typed() == 'font', 'the search went: "${typed()}"');
     final lit = find.byKey(const ValueKey('setting-highlight:terminal.font'));
     final palette = TermulThemeData.of(
       tester.element(find.byType(SettingsPage)),
@@ -25288,13 +25295,9 @@ sequenceDiagram
             .color;
     check('2', lit.evaluate().isNotEmpty, 'no Font anchor');
     if (lit.evaluate().isNotEmpty) {
-      check(
-        '2',
-        colour() == palette.selection,
-        'the Font row is not lit, ${sincePick.elapsedMilliseconds} ms after '
-            'the pick',
-      );
       await tester.pump(const Duration(milliseconds: 2400));
+      check('2', colour() == palette.selection, 'the Font row is not lit');
+      await press('escape');
       check('2', colour() != palette.selection, 'the Font row stays lit');
     }
     debugPrint('settings nav 2: $failures');
@@ -25326,9 +25329,9 @@ sequenceDiagram
     debugPrint(
       'settings nav 2b: field "${typed()}", rows ${find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => (e.widget as Text).data).toList()}',
     );
-    await tester.ensureVisible(row('Programs may copy to the clipboard'));
+    await tester.ensureVisible(row('Terminal'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(row('Programs may copy to the clipboard'));
+    await tester.tap(row('Terminal'));
     await settle(500);
     check('2b', position().pixels > 0, 'the section was not scrolled');
     final shown = tester.getRect(
@@ -25343,23 +25346,25 @@ sequenceDiagram
     tester.view.resetDevicePixelRatio();
     await settle();
 
-    // 3: a search with no match says so and leaves the section alone.
+    // 3: a search with no match says so in the section's place.
     await press('find');
     await tester.tap(field);
     await settle();
     await tester.enterText(field, 'zzzz');
     debugPrint('settings nav 3: field "${typed()}"');
     await settle();
-    check('3', find.text('No settings match').evaluate().isNotEmpty, 'no word');
-    check('3', section('terminal').evaluate().isNotEmpty, 'section changed');
-    check('3', row('Security').evaluate().isEmpty, 'the list is still up');
+    final none = find.text("No settings match 'zzzz'");
+    check('3', none.evaluate().isNotEmpty, 'no word');
+    check('3', section('terminal').evaluate().isEmpty, 'the section stays');
+    check('3', find.text('0 matches').evaluate().isNotEmpty, 'no count');
     debugPrint('settings nav 3: $failures');
 
-    // 4: Escape clears the search, and with it empty does nothing.
+    // 4: Escape clears the search, the section comes back, and with the field
+    // empty Escape does nothing.
     await press('escape');
     check('4', typed().isEmpty, 'Escape left "${typed()}"');
-    check('4', row('Security').evaluate().isNotEmpty, 'the list is not back');
-    check('4', find.text('No settings match').evaluate().isEmpty, 'word stays');
+    check('4', section('terminal').evaluate().isNotEmpty, 'no section back');
+    check('4', none.evaluate().isEmpty, 'word stays');
     await press('escape');
     check('4', find.byType(SettingsPage).evaluate().isNotEmpty, 'Escape left');
 
