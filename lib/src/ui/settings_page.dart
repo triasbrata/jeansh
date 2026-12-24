@@ -24,7 +24,7 @@ import '../data/profile_store.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
-import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
+import '../chat/claude_chat.dart' show ChatEffort, ChatModel, ChatPermission;
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
 import '../db/ai/db_ai_policy.dart';
@@ -3626,6 +3626,50 @@ class _DictationSectionState extends State<_DictationSection> {
 class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 
+  static String _level(String level) =>
+      '${level[0].toUpperCase()}${level.substring(1)} effort';
+
+  /// The model and the effort in one box, as the composer's picker has them:
+  /// its list is the models and then the efforts.
+  static Widget _modelBox(String model, String? effort) {
+    final label = ChatModel.choices.firstWhere((m) => m.alias == model).label;
+    return SelectBox(
+      label: 'Default model',
+      value: effort == null ? label : '$label · ${_level(effort)}',
+      onTap: (box) async {
+        final picked = await showTuiDropdownMenu<String>(
+          box,
+          anchor: box,
+          maxHeight: 420,
+          options: [
+            for (final m in ChatModel.choices)
+              TuiDropdownOption(
+                value: 'model:${m.alias}',
+                label: m.label,
+                subtitle: m.alias == model ? 'Current model' : null,
+              ),
+            TuiDropdownOption(
+              value: 'effort:',
+              label: 'Default effort',
+              subtitle: effort == null ? 'Current effort' : "The model's own",
+            ),
+            for (final level in ChatEffort.levels)
+              TuiDropdownOption(
+                value: 'effort:$level',
+                label: _level(level),
+                subtitle: level == effort ? 'Current effort' : null,
+              ),
+          ],
+        );
+        if (picked is! String) return;
+        final [kind, value] = picked.split(':');
+        await (kind == 'model'
+            ? agentDefaults.setModel(value)
+            : agentDefaults.setEffort(value));
+      },
+    );
+  }
+
   /// A box that opens [options] and hands the pick to [onPick].
   static Widget _box(
     String label,
@@ -3681,15 +3725,10 @@ class _NewAgentsSection extends StatelessWidget {
             id: 'agents.model',
             child: SettingRow(
               title: 'Default model',
-              subtitle: 'Used when an agent starts',
-              control: _box(
-                'Default model',
-                [
-                  for (final m in ChatModel.choices)
-                    (value: m.alias, label: m.label),
-                ],
-                d.model,
-                agentDefaults.setModel,
+              subtitle: 'The model and effort an agent starts with',
+              control: ValueListenableBuilder<String?>(
+                valueListenable: agentDefaults.effort,
+                builder: (context, effort, _) => _modelBox(d.model, effort),
               ),
             ),
           ),

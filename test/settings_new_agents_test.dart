@@ -40,6 +40,37 @@ void main() {
     await agentDefaults.setModel('default');
     await agentDefaults.setPermission('default');
     await agentDefaults.setIdle('15m');
+    await agentDefaults.setEffort(null);
+  });
+
+  testWidgets('the model box picks the effort too, and both are kept', (
+    tester,
+  ) async {
+    await _open(tester);
+    Future<void> pick(String option) async {
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SelectBox && w.label == 'Default model',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option));
+      await tester.pumpAndSettle();
+    }
+
+    await pick('High effort');
+    expect(agentDefaults.effort.value, 'high');
+    expect(agentDefaults.value.model, 'default');
+    expect(_box(tester, 'Default model'), 'Default · High effort');
+    final back = AgentDefaults();
+    await back.load();
+    expect(back.effort.value, 'high');
+
+    await pick('Default effort');
+    expect(agentDefaults.effort.value, isNull);
+    expect(_box(tester, 'Default model'), 'Default');
+    await back.load();
+    expect(back.effort.value, isNull);
   });
 
   testWidgets('Agents is a section with the model and the permission '

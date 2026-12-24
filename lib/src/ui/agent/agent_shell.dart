@@ -1394,6 +1394,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// First messages waiting for their agent's chat to be live, by `ws/tab`.
   final _firstMessages = <String, (String, List<AttachedImage>)>{};
+  final _firstEfforts = <String, String>{};
 
   Future<void> _launcher({bool sessionsOnly = false}) async {
     if (_launcherOpen) return;
@@ -1480,29 +1481,39 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         permissionMode: made.permission == 'default' ? null : made.permission,
       ),
     );
-    if (tab is! AgentTab || (made.text.isEmpty && made.images.isEmpty)) return;
-    _firstMessages['${ws.id}/${tab.id}'] = (made.text, made.images);
-    _sendFirst('${ws.id}/${tab.id}');
+    if (tab is! AgentTab) return;
+    final key = '${ws.id}/${tab.id}';
+    // jeansh-agent's start takes no effort: it is set on the running agent,
+    // ahead of the first message, and the host keeps it from then on.
+    if (agentDefaults.effort.value case final level?) {
+      _firstEfforts[key] = level;
+    }
+    if (made.text.isNotEmpty || made.images.isNotEmpty) {
+      _firstMessages[key] = (made.text, made.images);
+    }
+    _sendFirst(key);
   }
 
-  /// Sends the first message of a new agent once its chat has attached and
-  /// replayed, which may be after this is first called: it looks again at
-  /// every change of the chat until the message has gone.
+  /// Gives a new agent its effort and sends its first message once its chat
+  /// has attached and replayed, which may be after this is first called: it
+  /// looks again at every change of the chat until both have gone.
   void _sendFirst(String key) {
-    final text = _firstMessages[key];
+    bool waiting() =>
+        _firstEfforts.containsKey(key) || _firstMessages.containsKey(key);
     final chat = _chats[key];
-    if (text == null) return;
-    if (chat == null) {
-      // The chat does not exist yet: _attach calls this once it does.
-      return;
-    }
+    // No chat yet: _attach calls this once there is one.
+    if (chat == null || !waiting()) return;
     void tryNow() {
-      final pending = _firstMessages[key];
-      if (pending == null || !chat.caughtUp) return;
-      if (chat.sendWith(pending.$1, pending.$2)) {
-        _firstMessages.remove(key);
-        chat.removeListener(tryNow);
+      if (!waiting() || !chat.caughtUp) return;
+      if (_firstEfforts[key] case final level?) {
+        if (!chat.setEffort(level)) return;
+        _firstEfforts.remove(key);
       }
+      if (_firstMessages[key] case (final text, final images)?) {
+        if (!chat.sendWith(text, images)) return;
+        _firstMessages.remove(key);
+      }
+      chat.removeListener(tryNow);
     }
 
     chat.addListener(tryNow);

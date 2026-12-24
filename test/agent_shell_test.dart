@@ -2033,6 +2033,55 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('takes the default effort from Settings, ahead of its first '
+        'message', (tester) async {
+      await agentDefaults.setEffort('high');
+      addTearDown(() => agentDefaults.setEffort(null));
+      final h = _Harness()..ownChats = false;
+      final written = <Map<String, dynamic>>[];
+      h.open = (command) async {
+        final out = StreamController<Uint8List>();
+        scheduleMicrotask(() {
+          for (final kind in [
+            {'relay': 'attached', 'protocol': 1},
+            {'relay': 'live', 'upto': 0},
+          ]) {
+            out.add(utf8.encode('${jsonEncode({'seq': 0, 'ev': kind})}\n'));
+          }
+        });
+        return (
+          output: out.stream,
+          write: (Uint8List data) {
+            if (!command.contains('media-agent-1')) return;
+            for (final line in utf8.decode(data).split('\n')) {
+              if (line.isNotEmpty) {
+                written.add(jsonDecode(line) as Map<String, dynamic>);
+              }
+            }
+          },
+          close: () {},
+        );
+      };
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      await add(tester, 'second');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+
+      final sent = [
+        for (final line in written)
+          if (line['type'] == 'user')
+            'message'
+          else if (line['request']?['subtype'] == 'apply_flag_settings')
+            'effort ${line['request']['settings']['effortLevel']}',
+      ];
+      expect(sent, ['effort high', 'message']);
+      await _end(tester);
+    });
+
     testWidgets('a start the host refuses is said in a toast, not thrown', (
       tester,
     ) async {
