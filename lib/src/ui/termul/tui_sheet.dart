@@ -237,7 +237,7 @@ class TuiSheetOption extends StatelessWidget {
                     Text(
                       label,
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
                         color: fg,
@@ -249,7 +249,7 @@ class TuiSheetOption extends StatelessWidget {
                       Text(
                         meta!,
                         style: TextStyle(
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                           fontSize: 11,
                           color: p.dim,
                           height: 1.3,
@@ -263,7 +263,7 @@ class TuiSheetOption extends StatelessWidget {
                 Text(
                   mark,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     color: p.accent,
                     fontSize: 14,
                   ),

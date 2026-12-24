@@ -236,6 +236,32 @@ class AppTheme
 /// The app's one; `main` reads the saved choice into it.
 final appTheme = AppTheme();
 
+/// What the app's own words are drawn in; code keeps the terminal's font.
+enum UiFont { inter, mono }
+
+/// Settings' UI font: Inter, or the terminal's monospace as before v2.
+class UiFontSetting extends ValueNotifier<UiFont> {
+  UiFontSetting() : super(UiFont.inter);
+
+  static const _key = 'sshbox.theme.uiFont';
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value =
+        UiFont.values.asNameMap()[prefs.getString(_key)] ?? UiFont.inter;
+  }
+
+  Future<void> choose(UiFont font) async {
+    value = font;
+    appLog.add('setting ui font ${font.name}');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, font.name);
+  }
+}
+
+/// The app's one; `main` reads the saved choice into it.
+final uiFont = UiFontSetting();
+
 /// One of the terminal key bar's items, in the place Settings put it: a key
 /// from [terminalKeys] by its id, or one the user made, under an id of its
 /// own that starts with [customKeyPrefix].
@@ -1491,6 +1517,26 @@ class _ThemeSection extends StatelessWidget {
               ],
             ),
           ),
+          SettingAnchor(
+            id: 'theme.uiFont',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const _Label('UI font'),
+                ValueListenableBuilder(
+                  valueListenable: uiFont,
+                  builder: (context, font, _) => TuiSelect<UiFont>(
+                    options: const [
+                      (UiFont.inter, 'Inter'),
+                      (UiFont.mono, 'Monospace'),
+                    ],
+                    value: font,
+                    onChanged: uiFont.choose,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
           _SchemePreview(look.scheme),
         ],
@@ -1695,7 +1741,7 @@ class _TerminalSectionState extends State<_TerminalSection> {
       children: [
         _FontOption(
           title: chosen ? family : 'Installed on this computer…',
-          family: chosen ? family : TermulFonts.mono,
+          family: chosen ? family : TermulFonts.ui,
           note: chosen ? 'on this computer' : null,
           sample: chosen
               ? _sample

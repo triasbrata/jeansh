@@ -77,7 +77,7 @@ void main() {
     ) async {
       await _open(tester);
       // The first section to begin with.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), {'theme.mode', 'theme.colours', 'theme.uiFont'});
 
       await tester.tap(_row('Security'));
       await tester.pump();
@@ -130,7 +130,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.home);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), {'theme.mode', 'theme.colours', 'theme.uiFont'});
       // A key the list does not know is left alone.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
     });
@@ -144,7 +144,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       // Moved, not picked.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), {'theme.mode', 'theme.colours', 'theme.uiFont'});
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(_anchors(tester).contains('terminal.font'), isTrue);
@@ -288,7 +288,7 @@ void main() {
       expect(_dimmed(tester, 'Git'), isTrue);
       expect(_dimmed(tester, 'Terminal'), isFalse);
       // The section on screen stays.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), {'theme.mode', 'theme.colours', 'theme.uiFont'});
 
       await tester.tap(_row('Terminal'));
       await tester.pump();
@@ -451,7 +451,7 @@ void main() {
     ) async {
       settingsSection.value = 'local';
       await _open(tester);
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), {'theme.mode', 'theme.colours', 'theme.uiFont'});
     });
 
     testWidgets('narrow, the list stays the first page', (tester) async {

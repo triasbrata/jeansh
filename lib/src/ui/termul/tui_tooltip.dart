@@ -144,7 +144,7 @@ class TuiIconButton extends StatelessWidget {
                       : Text(
                           icon,
                           style: TextStyle(
-                            fontFamily: TermulFonts.mono,
+                            fontFamily: TermulFonts.ui,
                             fontSize: iconSize,
                             height: 1,
                             color: enabled ? p.text : p.dim,
@@ -192,7 +192,7 @@ class _TuiTooltipLook {
         border: Border.all(color: p.isLight ? p.deep : p.border),
       ),
       textStyle: TextStyle(
-        fontFamily: TermulFonts.mono,
+        fontFamily: TermulFonts.ui,
         fontSize: 11,
         fontWeight: FontWeight.w500,
         letterSpacing: 0.2,

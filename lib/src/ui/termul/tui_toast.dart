@@ -454,7 +454,7 @@ class _TuiToastCardState extends State<TuiToastCard>
                     child: Text(
                       '×',
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 16,
                         height: 1,
                         color: p.dim,
@@ -563,7 +563,7 @@ class _TypeMark extends StatelessWidget {
         child: Text(
           type.glyph,
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 11,
             fontWeight: FontWeight.w500,
             height: 1,
@@ -592,7 +592,7 @@ class _ToastTextButton extends StatelessWidget {
         child: Text(
           label.toUpperCase(),
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 11,
             fontWeight: FontWeight.w500,
             letterSpacing: 0.4,

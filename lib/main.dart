@@ -40,6 +40,7 @@ Future<void> main() async {
   await uiTextSize.load();
   await keyBarSettings.load();
   await appTheme.load();
+  await uiFont.load();
   await gitInDrawer.load();
   await tabPosition.load();
   await duplicateTab.load();

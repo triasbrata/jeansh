@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
@@ -256,6 +257,26 @@ Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
 void main() {
+  testWidgets('the Spaces look tints the sidebar from the space\'s colour, '
+      'and the green one is left flat', (tester) async {
+    addTearDown(() => appTheme.value = AppTheme.defaults);
+    await _open(tester);
+    final backdrop = find.byKey(const ValueKey('space-backdrop'));
+    expect(backdrop, findsOneWidget);
+    final gradient =
+        (tester.widget<DecoratedBox>(backdrop).decoration as BoxDecoration)
+            .gradient!;
+    expect(gradient.colors.first, isNot(gradient.colors.last));
+
+    appTheme.value = (
+      mode: ThemeMode.dark,
+      scheme: terminalSchemes.firstWhere((s) => s.id == 'clode'),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester);
+    expect(backdrop, findsNothing);
+  });
+
   testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '
       'header over them and the modes under', (tester) async {
     final rig = await _open(tester);

@@ -169,7 +169,7 @@ class TuiTransferRow extends StatelessWidget {
               child: Text(
                 direction.glyph,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 16,
                   height: 1,
                   color: failed ? (p.isLight ? p.deep : p.red) : p.accent,

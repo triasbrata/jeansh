@@ -59,7 +59,7 @@ class TuiPendingBar extends StatelessWidget {
                 Text(
                   message,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 12,
                     color: p.yellow,
                   ),

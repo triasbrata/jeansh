@@ -16,9 +16,10 @@ import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../settings_page.dart'
-    show SettingsTabHost, openSettings, settingsTabHosts;
+    show SettingsTabHost, appTheme, openSettings, settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
@@ -805,7 +806,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 (_tabsShown ? _activeTab().isEmpty : _from == null) ||
                 _drawerOpen(context),
             onPopInvokedWithResult: _back,
-            child: row,
+            child: _backdrop(p, row),
           ),
         );
         // The sidebar and the strip are the title bar's own.
@@ -817,6 +818,27 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               )
             : shell;
       },
+    );
+  }
+
+  /// Behind the sidebar and the card, in the Spaces look: the sidebar's
+  /// colour, tinted from the top by the space's own.
+  Widget _backdrop(TermulPalette p, Widget child) {
+    if (appTheme.value.scheme.id != 'spaces') return child;
+    final space = profileStore.active.colour.color;
+    return DecoratedBox(
+      key: const ValueKey('space-backdrop'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(space.withValues(alpha: .16), p.sidebar),
+            p.sidebar,
+          ],
+        ),
+      ),
+      child: child,
     );
   }
 

@@ -1766,7 +1766,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Widget _windowApp(AppWindow window) {
     // Toasts (see `showToast`), stacked the way `toastConfig` says.
     return ListenableBuilder(
-      listenable: Listenable.merge([appTheme, terminalSettings, uiTextSize]),
+      listenable: Listenable.merge([
+        appTheme,
+        terminalSettings,
+        uiTextSize,
+        uiFont,
+      ]),
       builder: (context, _) {
         final look = appTheme.value;
         // termul's look in the theme's own colours: see `jeanshTheme`.

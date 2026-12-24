@@ -91,6 +91,23 @@ TerminalTheme _colors(String hex) {
 /// Dracula and Nord publish no light variant; theirs are the scheme's own
 /// colours on a light background, darkened the same way.
 final terminalSchemes = [
+  // The v2 design's own (the Penpot tokens of design language A, "Spaces"):
+  // lavender on navy. Its app colours are [spacesDark] and [spacesLight];
+  // these are its terminal's. The design draws one terminal, the dark one,
+  // so the light one is its colours darkened for a white ground.
+  TerminalScheme(
+    'spaces',
+    'Spaces',
+    const Color(0xFF9D90FF),
+    dark:
+        '121118 e6e4ee 9d90ff 409d90ff '
+        '2e2d38 ff7a93 4fd1a0 f2c14e 7ab0ff c4a7ff 6fdde0 d3d1de '
+        '6b6983 ff9aad 7fe0bb f7d486 a3c7ff d7c4ff 9feaec ffffff',
+    light:
+        'ffffff 1b1a22 6c5ce7 336c5ce7 '
+        '1b1a22 c22f4d 157a53 8a5c00 1f63d6 7a3fc4 0b7478 55536a '
+        '76748a b3243f 0f6b47 7a5100 1a55bd 6a32b0 086468 8d8ba0',
+  ),
   // The green Jeansh always had. Background, text, cursor and selection are
   // the Material surface, on-surface and primary it had before there were
   // themes; the ANSI colours are VS Code's: xterm2's default on dark, after

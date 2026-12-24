@@ -234,6 +234,13 @@ final List<SettingEntry> settingsIndex = [
     ],
   ),
   const SettingEntry(
+    'theme.uiFont',
+    'UI font',
+    'theme',
+    help: 'what the app\'s own words are drawn in',
+    keywords: ['inter', 'sans', 'interface'],
+  ),
+  const SettingEntry(
     'terminal.clipboard',
     'Programs may copy to the clipboard',
     'terminal',

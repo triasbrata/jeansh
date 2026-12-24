@@ -16,8 +16,7 @@ double _contrast(Color a, Color b) {
 void main() {
   test('Jeansh keeps the terminal surface, text and cursor it had before '
       'there were themes', () {
-    final clode = terminalSchemes.first;
-    expect(AppTheme.defaults.scheme, same(clode));
+    final clode = terminalSchemes.firstWhere((s) => s.id == 'clode');
     expect(clode.accent, const Color(0xFF4CC38A));
 
     for (final brightness in Brightness.values) {
@@ -194,7 +193,7 @@ void main() {
 
   test('the same theme and brightness give back the same terminal theme', () {
     // A new one would have xterm2 re-shape every glyph on every rebuild.
-    final nord = terminalSchemes[2];
+    final nord = terminalSchemes.firstWhere((s) => s.id == 'nord');
     expect(nord.terminal(Brightness.dark), same(nord.dark));
     expect(nord.terminal(Brightness.light), same(nord.light));
   });

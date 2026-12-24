@@ -163,7 +163,7 @@ class _TuiButtonState extends State<TuiButton> {
                                 Text(
                                   widget.prefix!,
                                   style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
+                                    fontFamily: TermulFonts.ui,
                                     color: fg,
                                     fontSize: 11,
                                     height: 1.2,
@@ -176,7 +176,7 @@ class _TuiButtonState extends State<TuiButton> {
                                 child: Text(
                                   widget.label.toUpperCase(),
                                   style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
+                                    fontFamily: TermulFonts.ui,
                                     color: fg,
                                     fontSize: 11,
                                     fontWeight: FontWeight.w500,

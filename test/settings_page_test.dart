@@ -145,7 +145,7 @@ void main() {
           find.byType(TuiSelect<TerminalScheme>),
         )
         .value;
-    expect(picked().name, 'Jeansh');
+    expect(picked().name, 'Spaces');
 
     await tester.tap(find.bySemanticsLabel('Light'));
     await tester.tap(find.bySemanticsLabel('Dracula'));

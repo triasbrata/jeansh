@@ -266,6 +266,17 @@ flutter:
   # which names them by these families). Static Regular and Bold only; each
   # folder holds its SIL OFL 1.1 license.
   fonts:
+    # The app's own words, as the v2 design draws them; code and the terminal
+    # keep their monospace. Inter 4.1, SIL OFL 1.1 (its OFL.txt is beside it).
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+        - asset: assets/fonts/inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
     - family: Cascadia Mono
       fonts:
         - asset: assets/fonts/cascadia-mono/CascadiaMono-Regular.ttf
