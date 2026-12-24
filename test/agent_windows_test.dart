@@ -12,8 +12,13 @@ import 'package:sshbox/src/agent/agent_program.dart';
 import 'package:sshbox/src/agent/agent_windows.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/update/release_keys.dart';
+
+import 'support/feed_signing.dart';
 
 void main() {
+  setUp(() => debugReleaseKeys = [testReleaseKey]);
+  tearDown(() => debugReleaseKeys = null);
   group('where and what', () {
     test('the arch comes from the processor variables, 64-bit only', () {
       expect(windowsArch({'PROCESSOR_ARCHITECTURE': 'AMD64'}), 'amd64');
@@ -101,11 +106,11 @@ void main() {
 
     Future<Uint8List> fetch(Uri uri, {required int maxBytes}) async {
       fetched.add(uri);
-      if (uri.path.endsWith('SHA256SUMS')) {
-        return Uint8List.fromList(
-          utf8.encode('$sum  jeansh-agent-windows-amd64.exe\n'),
-        );
-      }
+      final sums = signedSums(
+        '1.2.3',
+        '$sum  jeansh-agent-windows-amd64.exe\n',
+      )[uri.pathSegments.last];
+      if (sums != null) return sums;
       return tampered ? Uint8List.fromList([...body]..[3] ^= 0xff) : body;
     }
 
@@ -217,13 +222,12 @@ void main() {
       return WindowsAgentInstaller(
         place: place,
         release: release,
-        fetch: (uri, {required maxBytes}) async => uri.path.endsWith('SUMS')
-            ? Uint8List.fromList(
-                utf8.encode(
-                  '${sha256.convert(body)}  jeansh-agent-windows-amd64.exe\n',
-                ),
-              )
-            : body,
+        fetch: (uri, {required maxBytes}) async =>
+            signedSums(
+              '1.2.3',
+              '${sha256.convert(body)}  jeansh-agent-windows-amd64.exe\n',
+            )[uri.pathSegments.last] ??
+            body,
         size: (_) async => 2 * 1024 * 1024,
         run: (exe, args) async {
           if (!File(exe).existsSync()) return '';

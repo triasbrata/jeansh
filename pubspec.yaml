@@ -63,7 +63,8 @@ dependencies:
   # host's P-256 key.
   pointycastle: ^4.0.0
   # Already here under dartssh2, pure Dart: makes the Ed25519 keys Settings
-  # generates.
+  # generates, and checks the signature of the update feed and of
+  # jeansh-agent's checksums.
   pinenacl: ^0.6.0
   # Already here under uuid, pure Dart: SCRAM and MD5 for the database
   # browser's PostgreSQL and MongoDB sign-ins.

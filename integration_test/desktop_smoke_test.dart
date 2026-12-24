@@ -42,6 +42,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
+import '../test/support/feed_signing.dart';
+
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
@@ -79,6 +82,7 @@ import 'package:sshbox/src/platform.dart';
 import 'package:sshbox/src/telemetry/app_log.dart' show appLog;
 import 'package:sshbox/src/telemetry/input_log.dart' show inputLog;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/update/release_keys.dart';
 import 'package:sshbox/src/update/updater.dart'
     show Updater, downloadsFolder, updateAvailable, updateHost, updatePlatform;
 import 'package:sshbox/src/ui/file_download.dart'
@@ -88,7 +92,12 @@ import 'package:sshbox/src/agent/agent_ensure.dart'
     show ensureAgent, localAgentTrustKey;
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
-    show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
+    show
+        AgentInstall,
+        AgentStatus,
+        agentConsent,
+        agentTrustKey,
+        currentAgentRelease;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabsShell;
 import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
@@ -4314,7 +4323,13 @@ touch '${done.path}'
       'jeansh-agent-windows-amd64.exe',
       'jeansh-agent-windows-arm64.exe',
     ];
-    final sums = [for (final n in names) '$sum  $n\n'].join();
+    // Signed as a release's are, with a key this run made.
+    debugReleaseKeys = [testReleaseKey];
+    addTearDown(() => debugReleaseKeys = null);
+    final signed = signedSums(
+      currentAgentRelease()?.version ?? '',
+      [for (final n in names) '$sum  $n\n'].join(),
+    );
     final server = HttpServer.bind('127.0.0.1', 8483).then((s) {
       s.listen((request) async {
         final name = request.uri.pathSegments.isEmpty
@@ -4322,8 +4337,8 @@ touch '${done.path}'
             : request.uri.pathSegments.last;
         requests.add('${request.method} $name');
         List<int>? body;
-        if (name == 'jeansh-agent.SHA256SUMS') {
-          body = utf8.encode(sums);
+        if (signed.containsKey(name)) {
+          body = signed[name];
         } else if (names.contains(name)) {
           body = [...real];
           // Same length, one byte different: the hash is what refuses it.
@@ -16895,6 +16910,10 @@ touch '${done.path}'
     'an update is kept only when its hash is the release\'s',
     skip: updateHost.isEmpty ? 'this build has no update host baked in' : null,
     (tester) async {
+      // The feed is signed with a key this run made, which a debug build
+      // takes in place of its own.
+      debugReleaseKeys = [testReleaseKey];
+      addTearDown(() => debugReleaseKeys = null);
       final build = utf8.encode('not a real build, only bytes to be checked');
       const name = 'jeansh-e2e-update.tar.gz';
       // Where the app puts it: Downloads, or the home where there is none.
@@ -16914,23 +16933,26 @@ touch '${done.path}'
         Uri.parse(updateHost).port,
       );
       addTearDown(() => server.close(force: true));
+      // The feed, as served, and its signature, as CI's tools/sign_release.sh
+      // makes it with the real key.
+      final feed = jsonEncode({
+        'version': '9.9.9',
+        'build': 999,
+        'platforms': {
+          updatePlatform: {
+            'path': 'desktop/$updatePlatform/$name',
+            'size': build.length,
+            'sha256': digest,
+          },
+        },
+      });
       server.listen((request) async {
         final response = request.response;
         switch (request.uri.path) {
           case '/latest.json':
-            response.write(
-              jsonEncode({
-                'version': '9.9.9',
-                'build': 999,
-                'platforms': {
-                  updatePlatform: {
-                    'path': 'desktop/$updatePlatform/$name',
-                    'size': build.length,
-                    'sha256': digest,
-                  },
-                },
-              }),
-            );
+            response.write(feed);
+          case '/latest.json.sig':
+            response.write(signRelease(utf8.encode(feed)));
           case final path when path.endsWith('/$name'):
             response.contentLength = build.length;
             response.add(build.sublist(0, build.length ~/ 2));
@@ -17042,6 +17064,8 @@ touch '${done.path}'
     'check finds none',
     skip: updateHost.isEmpty ? 'this build has no update host baked in' : null,
     (tester) async {
+      debugReleaseKeys = [testReleaseKey];
+      addTearDown(() => debugReleaseKeys = null);
       // The build's own version, 1.0.0+1 in e2e.yml, is current; 9.9.8 is out.
       var latest = (version: '9.9.8', build: 998);
       final server = await HttpServer.bind(
@@ -17049,22 +17073,24 @@ touch '${done.path}'
         Uri.parse(updateHost).port,
       );
       addTearDown(() => server.close(force: true));
+      String feed() => jsonEncode({
+        'version': latest.version,
+        'build': latest.build,
+        'platforms': {
+          updatePlatform: {
+            'path': 'desktop/$updatePlatform/jeansh.tar.gz',
+            'size': 1,
+            'sha256': '0' * 64,
+          },
+        },
+      });
       server.listen((request) {
         final response = request.response;
         if (request.uri.path == '/latest.json') {
-          response.write(
-            jsonEncode({
-              'version': latest.version,
-              'build': latest.build,
-              'platforms': {
-                updatePlatform: {
-                  'path': 'desktop/$updatePlatform/jeansh.tar.gz',
-                  'size': 1,
-                  'sha256': '0' * 64,
-                },
-              },
-            }),
-          );
+          response.write(feed());
+        } else if (request.uri.path == '/latest.json.sig') {
+          // Over the very bytes /latest.json gives.
+          response.write(signRelease(utf8.encode(feed())));
         } else {
           response.statusCode = HttpStatus.notFound;
         }

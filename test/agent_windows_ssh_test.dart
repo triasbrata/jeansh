@@ -16,10 +16,15 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/update/release_keys.dart';
+
+import 'support/feed_signing.dart';
 
 /// Every command the app builds for the agent, as a Windows OpenSSH login
 /// would be told it: arguments as a JSON line, the body inside it.
 void main() {
+  setUp(() => debugReleaseKeys = [testReleaseKey]);
+  tearDown(() => debugReleaseKeys = null);
   group('the commands, as arguments', () {
     List<String>? args(String c) => windowsAgentCall(c)?.args;
 
@@ -147,13 +152,11 @@ void main() {
     late _Remote remote;
 
     Future<Uint8List> fetch(Uri uri, {required int maxBytes}) async =>
-        uri.path.endsWith('SUMS')
-        ? Uint8List.fromList(
-            utf8.encode(
-              '${sha256.convert(body)}  jeansh-agent-windows-arm64.exe\n',
-            ),
-          )
-        : (tampered ? Uint8List.fromList([...body]..[0] ^= 1) : body);
+        signedSums(
+          '1.2.3',
+          '${sha256.convert(body)}  jeansh-agent-windows-arm64.exe\n',
+        )[uri.pathSegments.last] ??
+        (tampered ? Uint8List.fromList([...body]..[0] ^= 1) : body);
 
     WindowsSshAgentInstaller installer([String arch = 'arm64']) =>
         WindowsSshAgentInstaller(
@@ -250,13 +253,12 @@ void main() {
           files: remote,
           release: release,
           arch: arch,
-          fetch: (uri, {required maxBytes}) async => uri.path.endsWith('SUMS')
-              ? Uint8List.fromList(
-                  utf8.encode(
-                    '${sha256.convert(body)}  jeansh-agent-windows-amd64.exe\n',
-                  ),
-                )
-              : body,
+          fetch: (uri, {required maxBytes}) async =>
+              signedSums(
+                '1.2.3',
+                '${sha256.convert(body)}  jeansh-agent-windows-amd64.exe\n',
+              )[uri.pathSegments.last] ??
+              body,
           size: (_) async => 5 * 1024 * 1024,
         );
 

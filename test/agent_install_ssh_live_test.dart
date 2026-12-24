@@ -12,6 +12,9 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/update/release_keys.dart';
+
+import 'support/feed_signing.dart';
 
 /// jeansh-agent's install (#483) over the REAL transport, as the app does it:
 /// a private sshd, a LiveSession, exec channels and SFTP, and a local HTTP
@@ -27,6 +30,8 @@ esac
 ''';
 
 void main() {
+  setUp(() => debugReleaseKeys = [testReleaseKey]);
+  tearDown(() => debugReleaseKeys = null);
   final sshd = _which('sshd');
   final keygen = _which('ssh-keygen');
   final skip = sshd == null || keygen == null
@@ -117,7 +122,8 @@ Subsystem sftp ${_sftpServer()}
     target = agentTargetFor('${probe.stdout}') ?? AgentTarget.linuxAmd64;
     files = {
       target.asset: bytes(_fakeAgent),
-      AgentRelease.sumsName: bytes(
+      ...signedSums(
+        '1.2.3',
         '${sha256.convert(bytes(_fakeAgent))}  ${target.asset}\n',
       ),
     };

@@ -8,12 +8,14 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../telemetry/app_log.dart';
+import '../update/feed_signature.dart';
+import '../update/release_keys.dart';
 import '../update/updater.dart' show buildVersion, isNewer;
 
 /// Putting jeansh-agent (agent/) on a host and keeping it current: issue
 /// #483. The binary comes from the app's own release on GitHub, pinned to
-/// the app's version, checked against the release's `jeansh-agent.SHA256SUMS`
-/// by the app (over HTTPS) and again by the host, and installed 0700 under
+/// the app's version, checked against the release's `jeansh-agent.SHA256SUMS`,
+/// which the app takes only with Jeansh's signature, and again by the host, and installed 0700 under
 /// `~/.local/share/jeansh/`. Nothing here is called by a screen yet: Chat and
 /// Agent mode will call `ensureAgent` (agent_ensure.dart).
 
@@ -77,7 +79,11 @@ Map<String, String> parseSha256Sums(String text) {
 /// to and the folder its files are downloaded from. Built from the app's own
 /// version; only a test hands another [baseUrl].
 class AgentRelease {
-  const AgentRelease({required this.version, required this.baseUrl});
+  const AgentRelease({required this.version, required this.baseUrl, this.keys});
+
+  /// The public keys the sums' signature must match one of; null is the
+  /// build's own ([trustedReleaseKeys]).
+  final List<String>? keys;
 
   /// `X.Y.Z`, the app's own, which `jeansh-agent version` must report.
   final String version;
@@ -88,6 +94,59 @@ class AgentRelease {
   Uri asset(String name) => Uri.parse('$baseUrl$name');
 
   static const sumsName = 'jeansh-agent.SHA256SUMS';
+  static const signatureName = '$sumsName.sig';
+
+  /// The line of the signed sums that says which release they are of, so an
+  /// older release's signed set cannot stand in for this one's.
+  String get sumsHeader => '# jeansh-agent $version';
+}
+
+/// The release's sums, once shown to be Jeansh's own and of this version:
+/// nothing is listed by one that is not, so nothing is installed from it.
+/// Throws [AgentInstallException] saying why.
+Future<Map<String, String>> fetchSignedSums(
+  AgentRelease release,
+  AgentFetch fetch,
+) async {
+  final sums = await fetch(
+    release.asset(AgentRelease.sumsName),
+    maxBytes: maxAgentSums,
+  );
+  String? signature;
+  try {
+    signature = utf8.decode(
+      await fetch(
+        release.asset(AgentRelease.signatureName),
+        maxBytes: maxAgentSums,
+      ),
+      allowMalformed: true,
+    );
+  } on AgentInstallException {
+    // No signature to be had is the same as none: said below.
+  }
+  final fault = checkSignature(
+    sums,
+    signature,
+    release.keys ?? trustedReleaseKeys,
+  );
+  if (fault != null) {
+    appLog.add('agent install: the sums\' signature is ${fault.name}');
+    throw AgentInstallException(
+      fault == SignatureFault.missing
+          ? "The release's checksums are not signed, so nothing was installed."
+          : "The release's checksums do not carry Jeansh's signature, so "
+                'nothing was installed.',
+    );
+  }
+  final text = utf8.decode(sums, allowMalformed: true);
+  if (!const LineSplitter().convert(text).contains(release.sumsHeader)) {
+    appLog.add('agent install: the signed sums are of another version');
+    throw const AgentInstallException(
+      "The release's signed checksums are for another version, so nothing was "
+      'installed.',
+    );
+  }
+  return parseSha256Sums(text);
 }
 
 const _agentBaseDefine = String.fromEnvironment('JEANSH_AGENT_BASE');
@@ -471,15 +530,7 @@ class AgentInstaller {
   /// Puts the release's agent for [target] on the host. Throws
   /// [AgentInstallException] saying why, with nothing installed.
   Future<void> install(AgentTarget target) async {
-    final sums = parseSha256Sums(
-      utf8.decode(
-        await _fetch(
-          release.asset(AgentRelease.sumsName),
-          maxBytes: maxAgentSums,
-        ),
-        allowMalformed: true,
-      ),
-    );
+    final sums = await fetchSignedSums(release, _fetch);
     final hash = sums[target.asset];
     if (hash == null) {
       throw AgentInstallException(
