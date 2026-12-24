@@ -1823,21 +1823,26 @@ class AgentChat extends ChangeNotifier {
       _sessionPrompts = await read.prompts(sid);
       final lines = await read.changes(sid);
       if (_disposed) return;
+      final shown = [
+        for (final e in _subRuns.entries) (e.key, e.value, e.value.call),
+      ];
       final entries = _parse(lines);
       _earlierRuns = [for (final e in entries.whereType<ChatToolRun>()) e];
       // Only calls that succeeded are given.
       for (final run in _earlierRuns) {
         run.result ??= '';
       }
-      // Sub-agents from before are listed too, ahead of those on show.
-      final shown = Map.of(_subRuns);
+      // Reading them told of their sub-agents: those from before go ahead of
+      // the ones on show, which keep the calls on show.
+      final told = Map.of(_subRuns);
       _subRuns.clear();
-      for (final run in _earlierRuns) {
-        if (run.isSubAgentCall && !shown.containsKey(run.id)) {
-          _registerCall(run);
-        }
+      for (final (id, run, call) in shown) {
+        told.remove(id);
+        run.call = call ?? run.call;
       }
-      _subRuns.addAll(shown);
+      _subRuns
+        ..addAll(told)
+        ..addEntries([for (final (id, run, _) in shown) MapEntry(id, run)]);
       notifyListeners();
     } catch (e) {
       appLog.add(

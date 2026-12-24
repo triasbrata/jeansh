@@ -568,6 +568,8 @@ void main() {
           },
         });
     final (chat, wire, index) = await _open(500);
+    // One sub-agent on the page, which the host lists among the calls too.
+    index.other[490] = call('a2', 'Agent', {'description': 'on show'});
     index
       ..typed = const [(uuid: 'u1', text: 'the first ask')]
       ..wrote = [
@@ -576,13 +578,42 @@ void main() {
           'description': 'look',
           'subagent_type': 'Explore',
         }),
+        index.other[490]!,
       ];
     wire.tail(500);
-    await _until(() => chat.subAgentsOf(null).isNotEmpty);
-    expect(chat.subAgentsOf(null).single.toolUseId, 'a1');
+    await _until(() => chat.subAgentsOf(null).length == 2);
+    expect([for (final r in chat.subAgentsOf(null)) r.toolUseId], ['a1', 'a2']);
+    expect(
+      chat.subAgentsOf(null).last.call,
+      same(chat.entries.whereType<ChatToolRun>().single),
+    );
     expect(sessionFiles(chat.fileHistory).single.path, '/src/old.txt');
     expect(changedFiles(chat.fileHistory), isEmpty);
     expect(chat.firstSaid, 'the first ask');
+    chat.dispose();
+  });
+
+  test('a restart the state says is waiting is not noted twice, and a whole '
+      'conversation names the first thing typed', () async {
+    final (chat, wire, index) = await _open(30);
+    index.other[3] = jsonEncode({
+      'type': 'user',
+      'uuid': 'u3',
+      'message': {'role': 'user', 'content': 'the only ask'},
+    });
+    const waiting = {
+      'relay': 'restart_deferred',
+      'permission_mode': 'plan',
+      'tasks': 1,
+    };
+    wire.send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+    wire.send({'relay': 'state', 'restart': waiting});
+    wire.send({'relay': 'live'});
+    wire.send(waiting);
+    await _until(() => chat.entries.length == 30);
+    expect(chat.restartWaiting, 'applies after 1 task finish');
+    expect(chat.entries.whereType<ChatNotice>(), isEmpty);
+    expect(chat.firstSaid, 'the only ask');
     chat.dispose();
   });
 
