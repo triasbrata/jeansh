@@ -47,13 +47,19 @@ int _secs(String v) => switch (v) {
 
 String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
 
+/// What the list says of an agent whose relay predates the sleep settings.
+const oldHelperNote = 'Old helper: reload to use Sleep settings';
+
 /// The line under a running agent in the agent list: what holds it awake and
 /// when it will sleep. Null when there is nothing to add (it is working,
 /// asleep or stopped, which have their own word).
 String? agentIdleNote(AgentInfo? a, {DateTime? now}) {
-  if (a == null || a.state != 'running') return null;
+  if (a == null) return null;
+  // Why an old one sleeps whatever was set is said while it sleeps too.
+  if (a.needsReload && a.state == 'sleeping') return oldHelperNote;
+  if (a.state != 'running') return null;
   // An older helper says nothing true about sleeping.
-  if (a.needsReload) return 'Update needed';
+  if (a.needsReload) return oldHelperNote;
   final running = a.bg + a.cron;
   if (running > 0) {
     final held = 'Idle · $running running';

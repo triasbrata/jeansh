@@ -14,6 +14,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_idle.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
@@ -377,7 +378,7 @@ void main() {
       h.host.oldRelays.add('blur/media-tests');
       h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1, 'jobs': 1};
       await _pump(tester, h);
-      expect(find.text('Update needed'), findsWidgets);
+      expect(find.text(oldHelperNote), findsWidgets);
       final before = stopsAndStarts(h).length;
       await pickNever(tester);
       expect(
@@ -399,7 +400,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
-      expect(find.text('Update needed'), findsNothing);
+      expect(find.text(oldHelperNote), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);
       await _end(tester);
     });
@@ -453,6 +454,81 @@ void main() {
         ],
         ['said before the reload', 'said after it'],
       );
+      await _end(tester);
+    });
+
+    testWidgets('a time kept for an old helper says it takes effect after a '
+        'reload, and Later stops nothing', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'sleeping';
+      h.host.oldRelays.add('blur/media-tests');
+      h.host.idleSaved = true;
+      await _pump(tester, h);
+      // Said while it sleeps too: that is when it is looked for.
+      expect(find.text(oldHelperNote), findsWidgets);
+      expect(find.text('sleeping'), findsWidgets);
+      await pickNever(tester);
+      expect(find.text('TAKES EFFECT AFTER A RELOAD'), findsOneWidget);
+      expect(
+        find.textContaining('Saved. This agent runs an older helper'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('LATER'));
+      await tester.pumpAndSettle();
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a time picked with no window open reaches a host that has one '
+        'at the next opening, and only once', (tester) async {
+      final h = _Harness();
+      h.host.idleDefault = '15m';
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '15m');
+      await _end(tester);
+
+      await agentDefaults.setIdle('5m');
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '5m');
+      await _end(tester);
+
+      // Picked again with the window shut: owed again.
+      await agentDefaults.setIdle('30m');
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '30m');
+      await _end(tester);
+
+      // Another device's later pick is not written over by this old one.
+      h.host.idleDefault = '1h';
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '1h');
+      await _end(tester);
+    });
+
+    testWidgets('a Never picked before picks were counted reaches a host that '
+        'has a time', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.defaultIdle': 'never',
+      });
+      await agentDefaults.load();
+      final h = _Harness();
+      h.host.idleDefault = '15m';
+      await _pump(tester, h);
+      expect(h.host.idleDefault, 'never');
+      await _end(tester);
+    });
+
+    testWidgets('any other time picked before then leaves the host\'s alone', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.defaultIdle': '30m',
+      });
+      await agentDefaults.load();
+      final h = _Harness();
+      h.host.idleDefault = '15m';
+      await _pump(tester, h);
+      expect(h.host.idleDefault, '15m');
       await _end(tester);
     });
 
