@@ -351,7 +351,8 @@ func TestWakeupOfALiveClaudeIsItsOwn(t *testing.T) {
 	}
 }
 
-// A newer claude on the host is reported, and nothing is restarted for it.
+// A newer claude on the host is reported, and nothing is restarted for it at
+// once (claude_reload_test.go for what follows).
 func TestInstalledClaudeIsReported(t *testing.T) {
 	v := filepath.Join(t.TempDir(), "version")
 	os.WriteFile(v, []byte("1.0.0 (fake)"), 0o600)
@@ -506,4 +507,27 @@ func TestReloadWaitsForAJob(t *testing.T) {
 		t.Fatalf("reloaded with a job running: %s", v)
 	}
 	waitFor(t, "the newer helper", 30*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+}
+
+// A background job does not hold back a restart for a new claude: it runs on
+// through it, and its end is told to the claude that came after.
+func TestNewClaudeKeepsTheJobRunning(t *testing.T) {
+	v := filepath.Join(t.TempDir(), "version")
+	os.WriteFile(v, []byte("1.0.0 (fake)"), 0o600)
+	r := jobRig(t, "FAKE_CLAUDE_VERSION_FILE="+v, "JEANSH_AGENT_VERSION_CHECK=200ms", "JEANSH_AGENT_CLAUDE_SETTLE=400ms")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("JOB 8000 build 0")
+	startedJob(a)
+	j := r.theJob("w", "t")
+	cpid := r.claudePid("w", "t")
+	os.WriteFile(v, []byte("2.0.0 (fake)"), 0o600)
+	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+	if r.claudePid("w", "t") == cpid {
+		t.Fatal("same claude")
+	}
+	if !pidAlive(j.Pid) || r.theJob("w", "t").ID != j.ID {
+		t.Fatal("the restart ended the job")
+	}
+	a.mustWait("told", resultText("echo: [jeansh] job "+j.ID+" finished, exit 0"))
 }
