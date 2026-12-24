@@ -367,7 +367,11 @@ func TestARelayThatDiesMidAskSaysSo(t *testing.T) {
 	a.mustWait("shell", resultText("started build"))
 	install("2.0.0 (fake)")
 	a.mustWait("permission ask", isType("control_request"))
-	killPid(r.meta().Pid)
+	m, err := readMetaFor(r, "w", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	killPid(m.Pid) // the relay, one this test started
 	r.start("w", "t", "--resume", sid)
 	done := r.attach("B").mustWait("done", card("done"))
 	if states(done) != "shell=not_restarted" || item(done, 0)["reason"] != "the agent was restarted" {
