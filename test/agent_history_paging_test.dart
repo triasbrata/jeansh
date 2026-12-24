@@ -1,0 +1,929 @@
+// A long conversation read a page at a time from the host's index: it opens
+// with the last page, older pages come as the reader goes up and move nothing,
+// a jump far back leaves a gap that fills as it is reached, and the app speaks
+// to a helper without the index as it did before.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_files.dart';
+import 'package:sshbox/src/agent/agent_history.dart';
+import 'package:sshbox/src/agent/agent_working.dart';
+import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/tui.dart';
+
+const _sid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+/// When message [i] was written, and half a second after it.
+String _ts(int i, [bool after = false]) =>
+    DateTime.utc(2026, 12, 24, 8, 0, i, after ? 500 : 0).toIso8601String();
+
+String _line(int i) => jsonEncode({
+  'type': 'assistant',
+  'uuid': 'u$i',
+  'timestamp': _ts(i),
+  'message': {
+    'content': [
+      {
+        'type': 'text',
+        'text': [
+          'msg $i',
+          for (var k = 0; k < i % 4; k++) 'line $k of $i',
+        ].join('\n\n'),
+      },
+    ],
+  },
+});
+
+/// The index of a host: [total] messages, read a page at a time.
+class _Index implements AgentHistoryPages {
+  _Index(this.total);
+  int total;
+  final asked = <String>[];
+  String generation = 'g1';
+  bool fails = false;
+  Completer<void>? hold;
+  List<AgentPrompt> typed = const [];
+  List<String> wrote = const [];
+
+  /// A line that is not one, at the head of every page.
+  bool torn = false;
+
+  /// The pages after a message come back empty.
+  bool dry = false;
+  bool noPrompts = false;
+
+  /// Lines other than [_line]'s, by their number.
+  final other = <int, String>{};
+
+  int _at(String id) => int.parse(id.substring(1));
+
+  Future<AgentHistoryPage> _page(String what, int from, int to) async {
+    asked.add(what);
+    await hold?.future;
+    if (fails) throw const FormatException('gone quiet');
+    final a = math.max(0, from), b = math.min(total, to);
+    return AgentHistoryPage(
+      at: a,
+      total: total,
+      generation: generation,
+      lines: [
+        if (torn) '{torn',
+        for (var i = a; i < b; i++) other[i] ?? _line(i),
+      ],
+    );
+  }
+
+  @override
+  Future<bool> supported() async => true;
+  @override
+  Future<AgentHistoryPage> open(String session) =>
+      _page('open', total - 50, total);
+  @override
+  Future<AgentHistoryPage> before(String session, String id) =>
+      _page('before $id', _at(id) - 50, _at(id));
+  @override
+  Future<AgentHistoryPage> after(String session, String id) =>
+      _page('after $id', _at(id) + 1, _at(id) + (dry ? 1 : 51));
+  @override
+  Future<AgentHistoryPage> jump(String session, String id) =>
+      _page('jump $id', _at(id) - 25, _at(id) + 26);
+  @override
+  Future<List<AgentPrompt>> prompts(String session) async =>
+      noPrompts ? throw const FormatException('old') : typed;
+  @override
+  Future<List<String>> changes(String session) async => wrote;
+}
+
+class _Wire {
+  final out = StreamController<Uint8List>();
+  final commands = <String>[];
+  int attaches = 0;
+  int seq = 1000;
+
+  Future<CommandChannel> open(String command) async {
+    commands.add(command);
+    final o = attaches++ == 0 ? out : StreamController<Uint8List>();
+    return (output: o.stream, write: (Uint8List _) {}, close: () {});
+  }
+
+  void send(Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
+
+  /// An attach by the tail: the last few messages alone follow.
+  void tail(
+    int total, {
+    List<Map<String, dynamic>> rows = const [],
+    List<Map<String, dynamic>> then = const [],
+  }) {
+    send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+    send({'relay': 'state', 'working': false, 'rows': rows});
+    for (var i = total - 5; i < total; i++) {
+      send(jsonDecode(_line(i)) as Map<String, dynamic>);
+    }
+    then.forEach(send);
+    send({'relay': 'live'});
+  }
+}
+
+Future<void> _tick() => Future<void>.delayed(const Duration(milliseconds: 10));
+
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 500 && !done(); i++) {
+    await _tick();
+  }
+  expect(done(), isTrue);
+}
+
+Future<(AgentChat, _Wire, _Index)> _open(int total) async {
+  final wire = _Wire();
+  final index = _Index(total);
+  final chat = AgentChat(
+    open: wire.open,
+    ws: 'w',
+    tab: 'p-main',
+    device: 'mac',
+    sessionId: _sid,
+    reconnectDelay: const Duration(days: 1),
+    pages: index,
+    history: (_) async => fail('the whole transcript was read'),
+  );
+  await chat.connect();
+  return (chat, wire, index);
+}
+
+/// What is loaded: the numbers of the messages, gaps as `from-to`.
+List<String> _loaded(AgentChat chat) => [
+  for (final e in chat.entries)
+    if (e is ChatHole)
+      '${e.from}-${e.to}'
+    else if (e is ChatSaid)
+      e.text.split('\n').first.substring(4),
+];
+
+List<String> _range(int a, int b) => [for (var i = a; i < b; i++) '$i'];
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group("a reload's card", () {
+    const asked = '$restoreAskPrefix, which stopped these.\n1. Bash {}';
+    Map<String, dynamic> card(String phase, {String? said}) => {
+      'relay': 'restore',
+      'id': 'a',
+      'phase': phase,
+      'asked': ?said,
+      'items': [
+        {'id': 'r1', 'kind': 'shell', 'label': 'build', 'state': 'restarted'},
+      ],
+    };
+    String askedLine(int i) => jsonEncode({
+      'type': 'user',
+      'uuid': 'u$i',
+      'timestamp': _ts(i),
+      'message': {'role': 'user', 'content': asked},
+    });
+
+    test('comes back where it began after a tail attach, and what was asked '
+        "is the transcript's", () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[91] = askedLine(91);
+      wire.tail(
+        120,
+        rows: [
+          {
+            'ts': _ts(90, true),
+            'ev': [card('done', said: asked)],
+          },
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      final entries = chat.entries;
+      final at = entries.indexWhere((e) => e is ChatRestore);
+      expect(entries.whereType<ChatRestore>().single.phase, 'done');
+      expect((entries[at - 1] as ChatSaid).text, startsWith('msg 90'));
+      expect(entries[at + 1], isA<ChatAsked>());
+      expect(entries.whereType<ChatAsked>(), hasLength(1));
+      expect(chat.working, isFalse);
+      chat.dispose();
+    });
+
+    test('that the log still carries says what was asked once a time it was '
+        'asked', () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[80] = askedLine(80);
+      index.other[112] = askedLine(112);
+      wire.tail(
+        120,
+        then: [
+          card('counting'),
+          card('done', said: asked),
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      expect(chat.entries.whereType<ChatRestore>(), hasLength(1));
+      expect(chat.entries.whereType<ChatAsked>(), hasLength(2));
+      chat.dispose();
+    });
+  });
+
+  group('the conversation', () {
+    Future<(AgentChat, _Wire, _Index)> opened(int total) async {
+      final (chat, wire, index) = await _open(total);
+      wire.tail(total);
+      await _until(() => chat.moreBefore && !chat.loading);
+      return (chat, wire, index);
+    }
+
+    test('opens with the last page and pages back to its start', () async {
+      final (chat, _, index) = await opened(120);
+      index.typed = const [(uuid: 'x', text: 'typed long ago')];
+      expect(_loaded(chat), _range(70, 120));
+      expect(chat.pastPrompts, isEmpty);
+      await chat.loadOlder();
+      expect(_loaded(chat), _range(20, 120));
+      expect(chat.olderSaid, 50);
+      await chat.loadOlder();
+      expect(_loaded(chat), _range(0, 120));
+      expect(chat.moreBefore, isFalse);
+      await chat.loadOlder();
+      expect(index.asked, ['open', 'before u70', 'before u20']);
+      chat.dispose();
+    });
+
+    test('keeps what was typed and written before the page', () async {
+      final wire = _Wire();
+      final index = _Index(120)
+        ..typed = const [
+          (uuid: 'x', text: 'typed long ago'),
+          (uuid: 'u80', text: 'loaded already'),
+        ]
+        ..wrote = [
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'w1',
+            'message': {
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'toolu_w',
+                  'name': 'Write',
+                  'input': {'file_path': '/srv/a', 'content': 'x'},
+                },
+              ],
+            },
+          }),
+        ];
+      final chat = AgentChat(
+        open: wire.open,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        sessionId: _sid,
+        pages: index,
+      );
+      await chat.connect();
+      wire.tail(120);
+      await _until(() => chat.fileHistory.firstOrNull is ChatToolRun);
+      expect((chat.fileHistory.first as ChatToolRun).result, isNotNull);
+      expect(chat.fileHistory, hasLength(51));
+      expect(chat.entries, hasLength(50));
+      expect(chat.pastPrompts, ['typed long ago']);
+      chat.dispose();
+    });
+
+    test('jumps far back, leaving a gap read from either side', () async {
+      final (chat, _, index) = await opened(500);
+      expect(await chat.reveal('u100'), isTrue);
+      expect(_loaded(chat), [
+        ..._range(75, 126),
+        '126-450',
+        ..._range(450, 500),
+      ]);
+      var hole = chat.entries.whereType<ChatHole>().single;
+      await chat.fillHole(hole, down: true);
+      expect(_loaded(chat), [
+        ..._range(75, 176),
+        '176-450',
+        ..._range(450, 500),
+      ]);
+      await chat.fillHole(hole, down: false);
+      expect(_loaded(chat), [
+        ..._range(75, 176),
+        '176-400',
+        ..._range(400, 500),
+      ]);
+      // A jump into the gap splits it; one over its end narrows it.
+      expect(await chat.reveal('u300'), isTrue);
+      expect(_loaded(chat), [
+        ..._range(75, 176),
+        '176-275',
+        ..._range(275, 326),
+        '326-400',
+        ..._range(400, 500),
+      ]);
+      expect(await chat.reveal('u190'), isTrue);
+      expect(await chat.reveal('u390'), isTrue);
+      expect(_loaded(chat), [
+        ..._range(75, 216),
+        '216-275',
+        ..._range(275, 326),
+        '326-365',
+        ..._range(365, 500),
+      ]);
+      // And one before all that is loaded puts its window on top.
+      expect(await chat.reveal('u10'), isTrue);
+      expect(_loaded(chat).take(37), [..._range(0, 36), '36-75']);
+      for (var i = 0; i < 20; i++) {
+        final left = chat.entries.whereType<ChatHole>().firstOrNull;
+        if (left == null) break;
+        await chat.fillHole(left, down: i.isEven);
+      }
+      expect(_loaded(chat), _range(0, 500));
+      // Every message came from a page, the first of them asked for once.
+      expect(index.asked.where((a) => a == 'open'), hasLength(1));
+      chat.dispose();
+    });
+
+    test('a failed page is not asked for again at once', () async {
+      final (chat, _, index) = await opened(120);
+      index.fails = true;
+      await chat.loadOlder();
+      await chat.loadOlder();
+      expect(index.asked, ['open', 'before u70']);
+      expect(_loaded(chat), _range(70, 120));
+      expect(chat.loadingOlder, isFalse);
+      expect(await chat.reveal('u10'), isFalse);
+      chat.dispose();
+    });
+
+    test('an index built again starts the conversation over', () async {
+      final (chat, wire, index) = await opened(120);
+      index.generation = 'g2';
+      await chat.loadOlder();
+      expect(chat.entries, isEmpty);
+      await _until(() => wire.attaches == 2);
+      expect(wire.commands.last, contains('--from 0'));
+      expect(wire.commands.last, contains('--tail'));
+      chat.dispose();
+    });
+  });
+
+  group('the log and the page as one', () {
+    test('a card still waiting and a notice before where they meet stay, '
+        'what the transcript has past the log follows, and the log saying '
+        'a paged message again adds nothing', () async {
+      final (chat, wire, _) = await _open(122);
+      wire.send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+      wire.send({
+        'relay': 'state',
+        'working': false,
+        'status': {
+          'type': 'system',
+          'subtype': 'status',
+          'permissionMode': 'plan',
+        },
+      });
+      wire.send({
+        'relay': 'restart_deferred',
+        'permission_mode': 'plan',
+        'tasks': 1,
+      });
+      wire.send({
+        'type': 'control_request',
+        'request_id': 'p1',
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'Bash',
+          'tool_use_id': 't1',
+          'input': {'command': 'ls'},
+        },
+      });
+      for (var i = 110; i < 120; i++) {
+        wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+      }
+      wire.send({'relay': 'live'});
+      await _until(() => chat.moreBefore && !chat.loading);
+      final kinds = [
+        for (final e in chat.entries)
+          if (e is ChatSaid)
+            e.text.split('\n').first.substring(4)
+          else
+            '${e.runtimeType}',
+      ];
+      expect(kinds, [
+        ..._range(72, 110),
+        'ChatNotice',
+        'ChatPermissionRequest',
+        ..._range(110, 122),
+      ]);
+      expect(chat.permission?.name, 'plan');
+      // The log catching up with what the page brought.
+      wire.send(jsonDecode(_line(121)) as Map<String, dynamic>);
+      await _tick();
+      expect(chat.entries, hasLength(52));
+      chat.dispose();
+    });
+
+    test('a small log, replayed whole, is paged once a jump goes before '
+        'it', () async {
+      final (chat, wire, index) = await _open(500);
+      wire.send({'relay': 'attached', 'session_id': _sid});
+      for (var i = 490; i < 500; i++) {
+        wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+      }
+      wire.send({'relay': 'live'});
+      await _until(() => chat.entries.length == 10);
+      expect(index.asked, isEmpty);
+      expect(await chat.reveal('u10'), isTrue);
+      expect(index.asked, ['open', 'jump u10']);
+      expect(_loaded(chat), [..._range(0, 36), '36-450', ..._range(450, 500)]);
+      chat.dispose();
+    });
+
+    test('a gap that cannot be read stays, and one with nothing in it goes; '
+        'a torn line and no prompts are passed over', () async {
+      final (chat, wire, index) = await _open(500);
+      index
+        ..noPrompts = true
+        ..torn = true;
+      wire.tail(500);
+      await _until(() => chat.moreBefore && !chat.loading);
+      expect(_loaded(chat), _range(450, 500));
+      index.torn = false;
+      expect(await chat.reveal('u100'), isTrue);
+      final hole = chat.entries.whereType<ChatHole>().single;
+      index.fails = true;
+      await chat.fillHole(hole, down: true);
+      expect(chat.entries, contains(hole));
+      index
+        ..fails = false
+        ..dry = true;
+      await chat.fillHole(hole, down: true);
+      expect(chat.entries.whereType<ChatHole>(), isEmpty);
+      chat.dispose();
+    });
+  });
+
+  test('after a gap, a page that cannot be read gives way to the transcript '
+      'as before', () async {
+    final wire = _Wire();
+    final index = _Index(120)..fails = true;
+    final chat = AgentChat(
+      open: wire.open,
+      ws: 'w',
+      tab: 'p-main',
+      device: 'mac',
+      sessionId: _sid,
+      pages: index,
+      history: (_) async => [_line(1), _line(2)],
+    );
+    await chat.connect();
+    wire.send({'relay': 'attached', 'session_id': _sid});
+    wire.send({'relay': 'gap', 'requested': 0, 'first_seq': 500});
+    wire.send(jsonDecode(_line(2)) as Map<String, dynamic>);
+    wire.send({'relay': 'live'});
+    await _until(() => _loaded(chat).length == 2);
+    expect(index.asked, ['open']);
+    expect(_loaded(chat), ['1', '2']);
+    expect(chat.moreBefore, isFalse);
+    chat.dispose();
+  });
+
+  test('what only the log held is put where it happened, once what is '
+      'around it is read', () async {
+    Map<String, dynamic> row(int after, List<Map<String, dynamic>> events) => {
+      'ts': _ts(after, true),
+      'ev': events,
+    };
+    Map<String, dynamic> card(int after, String id) => row(after, [
+      {
+        'type': 'control_request',
+        'request_id': id,
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'Bash',
+          'input': {'command': id},
+        },
+      },
+      {'relay': 'answered', 'request_id': id, 'by': 'phone'},
+    ]);
+    Map<String, dynamic> task(int after, String id) => row(after, [
+      {
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': id,
+        'task_type': 'local_bash',
+        'description': id,
+      },
+      {
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': id,
+        'status': 'completed',
+      },
+    ]);
+
+    final (chat, wire, index) = await _open(500);
+    // The transcript tells of one task's end itself.
+    index.other[460] = jsonEncode({
+      'type': 'user',
+      'uuid': 'u460',
+      'timestamp': _ts(460),
+      'message': {
+        'role': 'user',
+        'content':
+            '<task-notification>\n<task-id>told</task-id>\n'
+            '<status>completed</status>\n<summary>told ended</summary>\n'
+            '</task-notification>',
+      },
+    });
+    wire.tail(
+      500,
+      rows: [
+        {'ts': 'no time', 'ev': <dynamic>[]},
+        row(-1, [
+          {'relay': 'interrupt_failed', 'reason': 'at the start'},
+        ]),
+        card(100, 'far'),
+        card(300, 'between'),
+        card(420, 'older'),
+        task(460, 'told'),
+        task(470, 'untold'),
+        card(480, 'open'),
+        row(481, [
+          {'relay': 'exited', 'code': 1},
+        ]),
+      ],
+      // Another claude started since: the exit before it is no note.
+      then: [
+        {'relay': 'started', 'session_id': _sid},
+      ],
+    );
+    await _until(() => chat.moreBefore && !chat.loading);
+
+    List<String> seen() => [
+      for (final e in chat.entries)
+        switch (e) {
+          ChatSaid() => e.text.split('\n').first.substring(4),
+          ChatPermissionRequest() => e.requestId,
+          ChatNotice() => e.text,
+          _ => '${e.runtimeType}',
+        },
+    ];
+    void follows(String what, int message) {
+      final at = seen().indexOf(what);
+      expect(at, greaterThan(0), reason: '$what in ${seen()}');
+      expect(seen()[at - 1], '$message', reason: what);
+    }
+
+    follows('open', 480);
+    follows('Finished: untold', 470);
+    expect(seen().where((t) => t.contains('told ended')), hasLength(1));
+    expect(seen(), isNot(contains('Finished: told')));
+    expect(seen().where((t) => t.contains('exited')), isEmpty);
+    expect(seen(), isNot(contains('older')));
+
+    await chat.loadOlder();
+    follows('older', 420);
+    expect(seen(), isNot(contains('far')));
+
+    expect(await chat.reveal('u100'), isTrue);
+    follows('far', 100);
+    expect(seen(), isNot(contains('between')));
+    expect(seen(), isNot(contains('at the start')));
+    final hole = chat.entries.whereType<ChatHole>().single;
+    while (chat.entries.contains(hole) && !seen().contains('between')) {
+      await chat.fillHole(hole, down: true);
+    }
+    follows('between', 300);
+
+    while (chat.moreBefore) {
+      await chat.loadOlder();
+    }
+    expect(seen().first, 'at the start');
+    chat.dispose();
+  });
+
+  test('the panel lists what was read and which sub-agents ran before the '
+      'page, and a tab is named for the first thing typed', () async {
+    String call(String id, String name, Map<String, dynamic> input) =>
+        jsonEncode({
+          'type': 'assistant',
+          'uuid': 'c$id',
+          'message': {
+            'content': [
+              {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+            ],
+          },
+        });
+    final (chat, wire, index) = await _open(500);
+    // One sub-agent on the page, which the host lists among the calls too.
+    index.other[490] = call('a2', 'Agent', {'description': 'on show'});
+    index
+      ..typed = const [(uuid: 'u1', text: 'the first ask')]
+      ..wrote = [
+        call('r1', 'Read', {'file_path': '/src/old.txt'}),
+        call('a1', 'Agent', {
+          'description': 'look',
+          'subagent_type': 'Explore',
+        }),
+        index.other[490]!,
+      ];
+    wire.tail(500);
+    await _until(() => chat.subAgentsOf(null).length == 2);
+    expect([for (final r in chat.subAgentsOf(null)) r.toolUseId], ['a1', 'a2']);
+    expect(
+      chat.subAgentsOf(null).last.call,
+      same(chat.entries.whereType<ChatToolRun>().single),
+    );
+    expect(sessionFiles(chat.fileHistory).single.path, '/src/old.txt');
+    expect(changedFiles(chat.fileHistory), isEmpty);
+    expect(chat.firstSaid, 'the first ask');
+    chat.dispose();
+  });
+
+  test('a restart the state says is waiting is not noted twice, and a whole '
+      'conversation names the first thing typed', () async {
+    final (chat, wire, index) = await _open(30);
+    index.other[3] = jsonEncode({
+      'type': 'user',
+      'uuid': 'u3',
+      'message': {'role': 'user', 'content': 'the only ask'},
+    });
+    const waiting = {
+      'relay': 'restart_deferred',
+      'permission_mode': 'plan',
+      'tasks': 1,
+    };
+    wire.send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+    wire.send({'relay': 'state', 'restart': waiting});
+    wire.send({'relay': 'live'});
+    wire.send(waiting);
+    await _until(() => chat.entries.length == 30);
+    expect(chat.restartWaiting, 'applies after 1 task finish');
+    expect(chat.entries.whereType<ChatNotice>(), isEmpty);
+    expect(chat.firstSaid, 'the only ask');
+    chat.dispose();
+  });
+
+  group('the helper is asked what it can do', () {
+    AgentCli cli(String version, [List<String>? ran]) => AgentCli((c) async {
+      ran?.add(c);
+      return c.endsWith(' version') ? version : '';
+    });
+
+    test('by its version', () async {
+      expect(
+        await cli(
+          '{"version":"9","protocol":1,"features":["history","tail"]}\n',
+        ).pages.supported(),
+        isTrue,
+      );
+      expect(
+        await cli('{"version":"1","protocol":1}\n').pages.supported(),
+        isFalse,
+      );
+      expect(await cli('not found').pages.supported(), isFalse);
+    });
+
+    test('and its pages are read', () async {
+      final ran = <String>[];
+      final out =
+          '{"at":3,"n":1,"total":4,"generation":"ab","first":"u3"}\n'
+          '${_line(3)}\n';
+      final pages = AgentCli((c) async {
+        ran.add(c);
+        if (c.contains(' prompts ')) {
+          return '{"prompts":[{"uuid":"u","text":"hi"}]}\n';
+        }
+        if (c.contains(' changes ')) return '{"truncated":false}\n{"a":1}\n';
+        return out;
+      }).pages;
+      final page = await pages.open('s 1');
+      expect([page.at, page.total, page.generation], [3, 4, 'ab']);
+      expect(page.lines, [_line(3)]);
+      await pages.before('s', 'u3');
+      await pages.after('s', 'u3');
+      await pages.jump('s', 'u3');
+      expect(await pages.prompts('s'), [(uuid: 'u', text: 'hi')]);
+      expect(await pages.changes('s'), ['{"a":1}']);
+      expect(
+        [for (final c in ran) c.substring(c.indexOf(' history '))],
+        [
+          " history open --session 's 1'",
+          " history page --session 's' --before 'u3'",
+          " history page --session 's' --after 'u3'",
+          " history jump --session 's' --id 'u3'",
+          " history prompts --session 's' --limit 100",
+          " history changes --session 's'",
+        ],
+      );
+      expect(
+        () => AgentHistoryPage.parse('{"error":"not found"}'),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'not found',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('the list', () {
+    Widget view(AgentChat chat, {String? reveal}) {
+      final session = SessionManager().create(
+        const HostProfile(id: 'b', label: 'box', host: 'h', username: 'me'),
+      );
+      const tab = AgentTab(id: 'p-main', name: 'main');
+      const project = AgentProject(
+        id: 'p',
+        name: 'svc',
+        path: '/srv/svc',
+        tabs: [tab],
+      );
+      return MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: const Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [project],
+              ),
+              project: project,
+              tab: tab,
+              chat: chat,
+              revealUuid: reveal,
+            ),
+          ),
+        ),
+      );
+    }
+
+    void big(WidgetTester tester) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+    }
+
+    Finder msg(int i) => find.textContaining(
+      RegExp('^msg $i\$', multiLine: true),
+      findRichText: true,
+    );
+
+    ScrollPosition list(WidgetTester tester) => tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!
+        .position;
+
+    Future<void> frames(WidgetTester tester, [int n = 6]) async {
+      for (var i = 0; i < n; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<void> end(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('opens at its end with one page, and going up reads the one '
+        'before without moving what is read', (tester) async {
+      big(tester);
+      final (chat, wire, index) = await _open(300);
+      await tester.pumpWidget(view(chat));
+      wire.tail(300);
+      await frames(tester);
+      expect(msg(299).hitTestable(), findsOneWidget);
+      expect(index.asked, ['open']);
+      expect(_loaded(chat), _range(250, 300));
+      // Nothing new to see for having been read.
+      expect(find.textContaining('new', findRichText: true), findsNothing);
+
+      index.hold = Completer<void>();
+      final p = list(tester);
+      for (var i = 0; i < 40 && index.asked.length == 1; i++) {
+        p.jumpTo(math.max(p.minScrollExtent, p.pixels - 600));
+        await frames(tester, 2);
+      }
+      expect(index.asked, ['open', 'before u250']);
+      expect(find.text('Loading…'), findsNothing, reason: 'still above');
+      // The extent above is an estimate until the rows there are laid out.
+      for (var i = 0; i < 10 && find.text('Loading…').evaluate().isEmpty; i++) {
+        p.jumpTo(p.minScrollExtent);
+        await frames(tester);
+      }
+      expect(find.text('Loading…'), findsOneWidget);
+      expect(find.byType(TuiSpinner), findsWidgets);
+      final y = tester.getTopLeft(msg(250)).dy;
+      final at = p.pixels;
+
+      index.hold!.complete();
+      index.hold = null;
+      await frames(tester);
+      expect(_loaded(chat).first, '200');
+      // Not moved; a jump to the very edge settles by a fraction of a pixel.
+      expect(p.pixels, closeTo(at, 1));
+      expect(tester.getTopLeft(msg(250)).dy, closeTo(y, 1));
+      // What came above is not news.
+      expect(find.textContaining('50 new'), findsNothing);
+      await end(tester, chat);
+    });
+
+    testWidgets('a jump goes to its message, and the gap under it fills as it '
+        'is reached', (tester) async {
+      big(tester);
+      final (chat, wire, index) = await _open(500);
+      await tester.pumpWidget(view(chat, reveal: 'u100'));
+      wire.tail(500);
+      await frames(tester, 20);
+      expect(msg(100).hitTestable(), findsOneWidget);
+      expect(index.asked.take(2), ['open', 'jump u100']);
+      final p = list(tester);
+      for (
+        var i = 0;
+        i < 80 && !index.asked.any((a) => a.startsWith('after'));
+        i++
+      ) {
+        p.jumpTo(math.min(p.maxScrollExtent, p.pixels + 600));
+        await frames(tester, 2);
+      }
+      expect(index.asked, contains('after u125'));
+      await frames(tester);
+      expect(_loaded(chat), containsAll(_range(126, 176)));
+      await end(tester, chat);
+    });
+
+    testWidgets('a place that is nowhere any more opens at the end', (
+      tester,
+    ) async {
+      big(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.b.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 'u:u9999',
+          'offset': 40,
+          'said': 40,
+          'sid': _sid,
+        }),
+      });
+      final (chat, wire, index) = await _open(300);
+      await tester.pumpWidget(view(chat));
+      wire.tail(300);
+      await frames(tester, 20);
+      expect(index.asked.take(2), ['open', 'jump u9999']);
+      expect(msg(299).hitTestable(), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('a place left further back than the page is gone back to', (
+      tester,
+    ) async {
+      big(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.b.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 'u:u100',
+          'offset': 40,
+          'said': 40,
+          'seen': 'u:u497',
+          'sid': _sid,
+        }),
+      });
+      final (chat, wire, index) = await _open(500);
+      await tester.pumpWidget(view(chat));
+      wire.tail(500);
+      await frames(tester, 20);
+      expect(index.asked.take(2), ['open', 'jump u100']);
+      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final row = find.ancestor(
+        of: msg(100),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Container && w.padding == const EdgeInsets.only(bottom: 10),
+        ),
+      );
+      expect(tester.getTopLeft(row).dy - top, closeTo(40, 1));
+      // The two after the newest one seen.
+      expect(find.textContaining('2 new'), findsOneWidget);
+      await end(tester, chat);
+    });
+  });
+}

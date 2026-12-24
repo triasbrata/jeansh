@@ -14,6 +14,10 @@ import (
 // attach/envelope format changes in a way an older app cannot read.
 const Protocol = 1
 
+// features names what a newer helper can do that an app has to ask about
+// first: `history` (its verbs) and `tail` (attach --tail).
+var features = []string{"history", "tail"}
+
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
 // number here. A build with none says "dev", which the app does not read as a
@@ -39,7 +43,7 @@ func run(args []string) int {
 	rest := args[1:]
 	switch args[0] {
 	case "version":
-		return printJSON(map[string]any{"version": Version, "protocol": Protocol})
+		return printJSON(map[string]any{"version": Version, "protocol": Protocol, "features": features})
 	case "start":
 		return cmdStart(rest)
 	case "_serve":
@@ -64,6 +68,8 @@ func run(args []string) int {
 		return cmdTranscript(rest)
 	case "prompts":
 		return cmdPrompts(rest)
+	case "history":
+		return cmdHistory(rest)
 	case "picture":
 		return cmdPicture(rest)
 	case "tasktail":
@@ -112,12 +118,14 @@ func usage() int {
 	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
   version
   start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]
-  attach --ws W --tab T [--from SEQ] [--label L]
+  attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]
   list   [--ws W]
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
+  history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]
+          jump --session S --id ID [--around N] | prompts|changes --session S
   tasktail --session S --task T [--lines N] [--max BYTES]
   taskfollow --session S --task T [--ws W --tab T] [--lines N | --from BYTE] [--quiet D]
   schedules --ws W --tab T

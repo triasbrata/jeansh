@@ -319,6 +319,11 @@ func cmdServe(args []string) int {
 	s.loadJobs()
 	if !s.asOld {
 		s.restore = loadRestore(s.dir, s.meta.SessionID)
+		if s.restore != nil && s.restore.cut { // said, or its card asks for ever
+			s.mu.Lock()
+			s.restoreChangedLocked()
+			s.mu.Unlock()
+		}
 	}
 	if mode == "asleep" {
 		done := make(chan struct{})
@@ -710,6 +715,9 @@ func (s *server) onClaudeLine(line []byte) {
 	s.lastActive = time.Now()
 	if p.Type == "result" {
 		s.turnActive = false
+		// The history index follows the conversation, so the next device to
+		// open it does not wait for it.
+		kickIndex(s.meta.SessionID)
 	}
 	if p.Type == "result" || (p.Type == "system" && p.Subtype == "init") {
 		// A turn ends, or a turn begins (a peer's message is written to the
@@ -1044,6 +1052,7 @@ func (s *server) sendToLocked(c *client, ev map[string]any) {
 type hello struct {
 	Hello int    `json:"hello"`
 	From  uint64 `json:"from"`
+	Tail  int64  `json:"tail,omitempty"`
 	Label string `json:"label"`
 	Cmd   string `json:"cmd"`
 	Value string `json:"value"`
@@ -1165,7 +1174,7 @@ func (s *server) handleConn(conn net.Conn) {
 	sid := s.meta.SessionID
 	s.mu.Unlock()
 
-	go s.writer(c, files, h.From, snap, first1, sid)
+	go s.writer(c, files, h.From, h.Tail, snap, first1, sid)
 
 	for {
 		line, err := readLine(br, maxInputLine)
@@ -1178,7 +1187,7 @@ func (s *server) handleConn(conn net.Conn) {
 }
 
 // writer sends the attach banner, the replay and then the live queue.
-func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, sid string) {
+func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, snap, first uint64, sid string) {
 	defer func() {
 		for _, f := range files {
 			f.Close()
@@ -1196,21 +1205,53 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 		w.WriteString("}\n")
 		return true
 	}
-	banner(map[string]any{"relay": "attached", "protocol": Protocol, "session_id": sid,
-		"label": c.label, "first_seq": first, "last_seq": snap})
+	// A tail of the log, with what is still true of the rest said first, for a
+	// device that asks for one and can have the conversation from the index.
+	var cut int64 // the lines that start before this byte of the log are left out
+	if tail > 0 && from == 0 {
+		var total int64
+		for _, f := range files {
+			if st, err := f.Stat(); err == nil {
+				total += st.Size()
+			}
+		}
+		switch {
+		case total <= tail:
+		case indexReady(sid):
+			cut = total - tail
+		default:
+			kickIndex(sid) // for the next one; this one gets it all
+		}
+	}
+	attached := map[string]any{"relay": "attached", "protocol": Protocol, "session_id": sid,
+		"label": c.label, "first_seq": first, "last_seq": snap}
+	if cut > 0 {
+		attached["tail"] = true
+	}
+	banner(attached)
 	// A replay that cannot start where the client asked says so.
-	if first > 1 && from < first {
+	if cut == 0 && first > 1 && from < first {
 		banner(map[string]any{"relay": "gap", "requested": from, "first_seq": first})
 	}
+	state := newTailState()
+	var at int64
+	told := cut == 0
 	for _, f := range files {
 		br := bufio.NewReaderSize(f, 1<<20)
 		for {
 			line, err := br.ReadBytes('\n')
+			start := at
+			at += int64(len(line))
 			if n := lineSeq(line); n > 0 {
 				if n > snap {
 					break
 				}
-				if n >= from {
+				if start < cut {
+					state.see(line)
+				} else if n >= from {
+					if !told {
+						told = banner(state.banner())
+					}
 					if _, werr := w.Write(line); werr != nil {
 						return
 					}
@@ -1220,6 +1261,9 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 				break
 			}
 		}
+	}
+	if !told {
+		banner(state.banner())
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
 	// What runs in the background now, for a device whose replay began after

@@ -762,7 +762,15 @@ void main() {
         attach.ev(ev);
       }
       attach.relay('live', {'upto': 600});
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // Every outcome of the read leaves a note; a busy machine takes a while
+      // over the three tries.
+      for (
+        var i = 0;
+        i < 500 && !chat.entries.any((e) => e is ChatNotice);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       await attach.flush();
       return (chat, attach);
     }

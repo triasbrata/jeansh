@@ -355,3 +355,26 @@ func TestARestoreOutlivesTheRelay(t *testing.T) {
 		t.Error("took another session's")
 	}
 }
+
+// A relay that dies while claude is asked says so to whoever looks next, or
+// the card in the log asks for ever.
+func TestARelayThatDiesMidAskSaysSo(t *testing.T) {
+	sideBySide(t)
+	r, install := restoreRig(t, "FAKE_CLAUDE_RESTORE=ask")
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.user("BG 3600 build")
+	a.mustWait("shell", resultText("started build"))
+	install("2.0.0 (fake)")
+	a.mustWait("permission ask", isType("control_request"))
+	m, err := readMetaFor(r, "w", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	killPid(m.Pid) // the relay, one this test started
+	r.start("w", "t", "--resume", sid)
+	done := r.attach("B").mustWait("done", card("done"))
+	if states(done) != "shell=not_restarted" || item(done, 0)["reason"] != "the agent was restarted" {
+		t.Error(states(done), item(done, 0)["reason"])
+	}
+}

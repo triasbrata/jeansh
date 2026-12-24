@@ -18,6 +18,7 @@ import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_history.dart';
 import '../../agent/agent_cli.dart' show AgentCommands;
 import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
@@ -225,7 +226,15 @@ class _AgentTabViewState extends State<AgentTabView> {
   bool _savedReady = false;
   bool _restoreDone = false;
   bool _restoring = false;
-  ({bool bottom, String? id, double offset, int said, String? sid})? _saved;
+  ({
+    bool bottom,
+    String? id,
+    double offset,
+    int said,
+    String? seen,
+    String? sid,
+  })?
+  _saved;
   Timer? _saveTimer;
   ChatEntry? _target;
   final _targetKey = GlobalKey();
@@ -277,12 +286,77 @@ class _AgentTabViewState extends State<AgentTabView> {
     unawaited(_loadSaved());
   }
 
+  /// How many messages there are to have seen: those read in from older pages
+  /// are not news.
   int _saidCount() {
-    var n = 0;
+    var n = -(_chat?.olderSaid ?? 0);
     for (final e in _chat?.entries ?? const <ChatEntry>[]) {
       if (e is ChatSaid) n++;
     }
     return n;
+  }
+
+  /// The name of the newest message counted in [_baseSaid].
+  String? _seenSaid() {
+    final chat = _chat;
+    if (chat == null) return null;
+    var n = _saidCount() - _baseSaid;
+    for (final e in chat.entries.reversed) {
+      if (e is ChatSaid && n-- <= 0) return chat.idOf(e);
+    }
+    return null;
+  }
+
+  /// How many messages came after the one named [seen], null when it is not
+  /// loaded.
+  int? _saidAfter(String? seen) {
+    var n = 0;
+    for (final e in (_chat?.entries ?? const <ChatEntry>[]).reversed) {
+      if (seen != null && _chat!.idOf(e) == seen) return n;
+      if (e is ChatSaid) n++;
+    }
+    return null;
+  }
+
+  /// Reads the page above when the reader is within two views of the oldest
+  /// message loaded.
+  void _wantOlder() {
+    final chat = _chat;
+    if (chat == null ||
+        !chat.moreBefore ||
+        chat.loadingOlder ||
+        !_restoreDone ||
+        _restoring ||
+        !_scroll.hasClients) {
+      return;
+    }
+    final p = _scroll.position;
+    if (p.hasContentDimensions &&
+        p.pixels - p.minScrollExtent < 2 * p.viewportDimension) {
+      unawaited(chat.loadOlder());
+    }
+  }
+
+  /// Reads into a gap the row [hole] stands for, from the side the reader is
+  /// coming from.
+  void _fillHole(ChatHole hole) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chat = _chat;
+      final box = _boxes[hole];
+      final top = _listTop();
+      if (!mounted ||
+          chat == null ||
+          _restoring ||
+          box == null ||
+          !box.attached ||
+          top == null) {
+        return;
+      }
+      final y = box.localToGlobal(Offset.zero).dy - top;
+      unawaited(
+        chat.fillHole(hole, down: y > _scroll.position.viewportDimension / 2),
+      );
+    });
   }
 
   /// The reader scrolled (or the list did): pinned to the bottom or not.
@@ -453,6 +527,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// there is and asks for none.
   void _frameTick() {
     if (!mounted) return;
+    _wantOlder();
     _noteAnchor();
     _notePin();
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -952,6 +1027,7 @@ class _AgentTabViewState extends State<AgentTabView> {
             id: v['id'] as String?,
             offset: (v['offset'] as num?)?.toDouble() ?? 0,
             said: (v['said'] as num?)?.toInt() ?? 0,
+            seen: v['seen'] as String?,
             sid: v['sid'] as String?,
           );
         }
@@ -981,20 +1057,57 @@ class _AgentTabViewState extends State<AgentTabView> {
     final entry = saved == null || saved.bottom || saved.id == null
         ? null
         : chat.entryOfId(saved.id!);
+    // Left further back than what is loaded: its page is read in first.
+    final id = saved?.id;
+    final earlier =
+        saved != null &&
+        !saved.bottom &&
+        entry == null &&
+        id != null &&
+        id.startsWith('u:') &&
+        chat.moreBefore;
     if (saved == null ||
-        entry == null ||
+        (entry == null && !earlier) ||
         widget.tabContext.revealUuid != null) {
       _stick();
       return;
     }
-    setState(() {
-      _pinned = false;
+    void unseen() {
+      final after = _saidAfter(saved.seen);
+      if (after != null) {
+        _baseSaid = _saidCount() - after;
+        _unseen = after;
+        return;
+      }
       _baseSaid = saved.said;
       final now = _saidCount();
       _unseen = now > saved.said ? now - saved.said : 0;
+    }
+
+    setState(() {
+      _pinned = false;
+      unseen();
     });
     _restoring = true;
-    _restoreTo(entry, saved.offset, 0, walk: ++_walk);
+    final walk = ++_walk;
+    if (entry != null) {
+      _restoreTo(entry, saved.offset, 0, walk: walk);
+      return;
+    }
+    unawaited(() async {
+      final uuid = id!.substring(2);
+      await chat.reveal(uuid);
+      if (!mounted || walk != _walk) return;
+      final found = chat.entryOfUuid(uuid);
+      if (found == null) {
+        _restoring = false;
+        setState(() => _pinned = true);
+        _stick();
+        return;
+      }
+      setState(unseen);
+      _restoreTo(found, saved.offset, 0, walk: walk);
+    }());
   }
 
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
@@ -1093,6 +1206,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         'id': id,
         'offset': a.top,
         'said': _baseSaid,
+        'seen': ?_seenSaid(),
         'sid': chat.sessionId,
       };
     }
@@ -2186,6 +2300,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     Widget row(BuildContext context, int i) {
       if (i < _minBuilt) _minBuilt = i;
       if (i > _maxBuilt) _maxBuilt = i;
+      if (entries[i] case final ChatHole hole) _fillHole(hole);
       return _ItemProbe(
         key: ObjectKey(entries[i]),
         entry: entries[i],
@@ -2306,6 +2421,25 @@ class _AgentTabViewState extends State<AgentTabView> {
                               ? math.max(0, 1 - _foot / box.maxHeight)
                               : 0,
                           slivers: [
+                            // Above the center, so it takes nothing from
+                            // what is being read as it comes and goes.
+                            if (chat.loadingOlder && split > 0)
+                              const SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      TuiSpinner(size: 12),
+                                      SizedBox(width: 8),
+                                      TuiText(
+                                        'Loading…',
+                                        tone: TuiTextTone.muted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             SliverPadding(
                               padding: split == 0
                                   ? EdgeInsets.zero
