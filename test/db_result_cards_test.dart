@@ -590,4 +590,41 @@ void main() {
       closeTo(tester.getCenter(find.text('orders · postgres')).dy, 6),
     );
   });
+
+  testWidgets('a phone says a write another device allowed on two lines', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      DbAskCard(
+        name: 'orders',
+        engine: 'postgres',
+        env: DbEnvironment.staging,
+        statement: 'UPDATE orders SET status = 1',
+        state: DbAskState.elsewhere,
+        read: false,
+        result: DbAiResult.parse(
+          jsonEncode({
+            'connection': 'f',
+            'name': 'orders',
+            'engine': 'postgres',
+            'env': '',
+            'statement': 'UPDATE orders SET status = 1',
+            'class': 'write',
+            'columns': <Object>[],
+            'rows': <Object>[],
+            'row_count': 1198,
+            'affected': 1198,
+          }),
+        ),
+        onAllow: () {},
+        onDeny: () {},
+        onOpen: () {},
+        onCancel: () {},
+      ),
+    );
+    expect(find.text('Answered on another device: allowed'), findsOneWidget);
+    expect(find.text('1,198 rows updated'), findsOneWidget);
+    expect(find.byType(TuiButton), findsNothing);
+  });
 }

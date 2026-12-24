@@ -829,13 +829,20 @@ class DbAskCard extends StatelessWidget {
         if (!read) _open,
       ],
       DbAskState.elsewhere => [
-        if (result case final result?)
+        if (result case final result?) ...[
           _said(
             context,
             true,
-            'Answered on another device: allowed · ${dbAffected(result)}',
-          )
-        else if (deniedElsewhere)
+            wide
+                ? 'Answered on another device: allowed · ${dbAffected(result)}'
+                : 'Answered on another device: allowed',
+          ),
+          if (!wide)
+            Padding(
+              padding: const EdgeInsets.only(left: 24),
+              child: Text(dbAffected(result), style: muted),
+            ),
+        ] else if (deniedElsewhere)
           _said(context, false, 'Answered on another device: denied')
         else
           _said(context, null, 'Answered on another device.'),

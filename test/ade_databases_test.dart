@@ -517,6 +517,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(DbDiffersCard), findsOneWidget);
+    expect(find.text('On this device'), findsOneWidget);
+    // The same card in a phone's width.
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('This device'), findsOneWidget);
+    tester.view.reset();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.bySemanticsLabel('Allow this one'));
     await tester.tap(find.bySemanticsLabel('Allow this one'));
     await tester.pumpAndSettle();
@@ -767,6 +775,7 @@ void main() {
     addTearDown(tester.view.reset);
     await rig.save([_db('orders')]);
     await show('p');
+    expect(find.text('Not available'), findsOneWidget);
     await open();
     expect(find.byType(Dialog), findsNothing);
     expect(
