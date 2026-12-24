@@ -160,11 +160,13 @@ void main() {
         return parseForegroundScript((result.stdout as String).split('\n'));
       }
 
-      // At its prompt: the shell holds the terminal.
+      // At its prompt: the shell holds the terminal. While it still reads its
+      // profile, a command there holds it instead (dash gives each one the
+      // terminal), so the first reading may not be the prompt's.
       ForegroundReading? seen;
       for (var i = 0; i < 100; i++) {
         seen = await read();
-        if (seen != null) break;
+        if (seen?.shellInForeground ?? false) break;
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       expect(seen?.shellInForeground, isTrue);
