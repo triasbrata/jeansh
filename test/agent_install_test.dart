@@ -25,6 +25,18 @@ case "$1" in
 esac
 ''';
 
+const _systemDirs = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+
+/// A system tool, from where the system keeps them and not from the PATH of
+/// whoever runs the tests: that may put a stand-in first (a shell guard's
+/// `rm`), which need not run with PATH cut down to a folder of links.
+String? _systemTool(String name) {
+  for (final dir in _systemDirs) {
+    if (File('$dir/$name').existsSync()) return '$dir/$name';
+  }
+  return null;
+}
+
 /// A host that is only a script of answers, for the widget tests, which
 /// cannot wait on a real process. It knows the words the real script says.
 class FakeRemote implements AgentRemote {
@@ -80,10 +92,7 @@ class ShellRemote implements AgentRemote {
     final p = await Process.start(
       '/bin/sh',
       ['-c', command],
-      environment: {
-        'HOME': homePath,
-        'PATH': path ?? Platform.environment['PATH'] ?? '/usr/bin:/bin',
-      },
+      environment: {'HOME': homePath, 'PATH': path ?? _systemDirs.join(':')},
       includeParentEnvironment: false,
     );
     p.stdin.write(stdin);
@@ -339,14 +348,8 @@ void main() {
           'test',
           'env',
         ]) {
-          final found = await Process.run('/bin/sh', [
-            '-c',
-            'command -v $tool',
-          ]);
-          final path = '${found.stdout}'.trim();
-          if (found.exitCode == 0 && path.startsWith('/')) {
-            Link('${bin.path}/$tool').createSync(path);
-          }
+          final path = _systemTool(tool);
+          if (path != null) Link('${bin.path}/$tool').createSync(path);
         }
         expect(File('${bin.path}/curl').existsSync(), isFalse);
         final remote = ShellRemote(home, path: bin.path);
@@ -400,11 +403,8 @@ void main() {
         'sha256sum',
         'shasum',
       ]) {
-        final found = await Process.run('/bin/sh', ['-c', 'command -v $tool']);
-        final path = '${found.stdout}'.trim();
-        if (found.exitCode == 0 && path.startsWith('/')) {
-          Link('${bin.path}/$tool').createSync(path);
-        }
+        final path = _systemTool(tool);
+        if (path != null) Link('${bin.path}/$tool').createSync(path);
       }
       final remote = ShellRemote(home, path: bin.path);
       await expectLater(
