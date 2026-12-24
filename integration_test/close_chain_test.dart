@@ -267,6 +267,11 @@ Future<void> _backHome(WidgetTester tester) async {
         : find.bySemanticsLabel('Back').last,
   );
   await tester.pump(const Duration(milliseconds: 800));
+  // With Ask before closing on, the ✕ asks about Settings' tab too.
+  if (_asking) {
+    await tester.tap(_label('Close tab').last);
+    await tester.pump(const Duration(milliseconds: 800));
+  }
 }
 
 /// Settings' Ask before closing, set to [on] by its switch.
