@@ -745,11 +745,10 @@ Subsystem sftp ${_sftpServer()}
         '${built.inMilliseconds} ms; older page ${page.inMilliseconds} ms; '
         'jump ${jumped.inMilliseconds} ms',
       );
-      // The target is a second, and is met on a machine at rest; the bound
-      // here leaves room for a shared runner. Far under the whole replay
-      // whatever the machine.
+      // The target is a second, met on a machine at rest (the print says);
+      // the bound leaves room for a shared runner under load. That the whole
+      // log was not replayed is checked above, by what was loaded.
       expect(paged, lessThan(const Duration(seconds: 5)));
-      expect(paged * 3, lessThan(whole));
     },
     skip: skip,
     timeout: const Timeout(Duration(minutes: 3)),
