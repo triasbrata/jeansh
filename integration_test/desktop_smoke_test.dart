@@ -423,6 +423,16 @@ List<String> _text(TerminalView view) {
   ];
 }
 
+/// Whether [view] holds any text, read from the end and no further: reading a
+/// packed line of scrollback unpacks it, which one test counts.
+bool _drewSomething(TerminalView view) {
+  final lines = view.terminal.buffer.lines;
+  for (var i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].getText().trim().isNotEmpty) return true;
+  }
+  return false;
+}
+
 /// Runs [command] in [view]'s shell: what a key press ends in, typed where
 /// the keyboard would type it.
 void _run(TerminalView view, String command) {
@@ -2771,7 +2781,7 @@ Future<TerminalView> _reattach(WidgetTester tester, TerminalView before) async {
     final shown = find.byType(TerminalView).evaluate();
     if (shown.isEmpty) return false;
     final now = shown.first.widget as TerminalView;
-    return !identical(now.terminal, before.terminal) && _text(now).isNotEmpty;
+    return !identical(now.terminal, before.terminal) && _drewSomething(now);
   }, 'the tab to be rebuilt from the capture');
   await tester.pump(const Duration(seconds: 1));
   // A tap gives the new terminal the keyboard, for Ctrl+V.
@@ -5344,10 +5354,7 @@ touch '${done.path}'
       await press(asked.last, 'Allow');
       await adeWait(
         tester,
-        find.descendant(
-          of: asked.last,
-          matching: find.textContaining('1 row'),
-        ),
+        find.descendant(of: asked.last, matching: find.textContaining('1 row')),
         'the card saying what the write did',
         seconds: 60,
       );
