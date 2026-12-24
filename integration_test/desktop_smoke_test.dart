@@ -10335,6 +10335,71 @@ touch '${done.path}'
     },
   );
 
+  // A new agent's composer, before there is a session: the folder's commands
+  // and files are read on the host, and a photo goes with the first message.
+  _test(
+    "agent mode: a new agent's composer lists commands and files and takes a "
+    'photo',
+    skip: adeSkip,
+    (tester) async {
+      final picture = File('${_scratch().path}/ade-shot.png')
+        ..writeAsBytesSync(_onePixelPng);
+      agentPickFilesOverride = () async => [
+        (path: picture.path, name: 'ade-shot.png'),
+      ];
+      addTearDown(() => agentPickFilesOverride = null);
+      await adeStart(tester);
+      await adeSh('printf x > $adeHome/work/alpha/ade-notes.txt');
+      final field = find.byKey(const ValueKey('launcher-field'));
+      await tester.tap(find.byKey(const ValueKey('agent-new')));
+      await adeWait(tester, field, 'the launcher');
+      await tester.enterText(field, 'zz-new');
+      await tester.pump(const Duration(milliseconds: 300));
+      await adeWrite(tester);
+      await tester.enterText(field, '/');
+      await adeWait(tester, find.text('/code-review'), 'the folder commands');
+      expect(find.text('/deploy-check'), findsOneWidget);
+      expect(find.text('/compact'), findsNothing, reason: 'no session yet');
+      final send = find.byKey(const ValueKey('launcher-send'));
+      expect(tester.widget<TuiButton>(send).onPressed, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('/code-review'), findsNothing);
+      expect(send, findsOneWidget, reason: 'Escape shut the list alone');
+      await tester.enterText(field, '');
+      await tester.tap(find.byKey(const ValueKey('launcher-attach')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-photo')),
+        'the + menu',
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-photo')));
+      await adeWait(tester, find.text('ade-shot.png'), 'the photo card');
+      await tester.tap(find.byKey(const ValueKey('launcher-attach')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-mention')),
+        'the + menu',
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-mention')));
+      await adeWait(tester, find.text('ade-notes.txt'), 'the folder files');
+      await tester.tap(find.text('ade-notes.txt'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        '@ade-notes.txt ',
+      );
+      await tester.tap(send);
+      await adeAnswer(tester, '[image image/png ${_onePixelPng.length} bytes]');
+      await adeAnswer(tester, '@ade-notes.txt');
+    },
+  );
+
   // Another file goes up over SFTP into the project's .jeansh/uploads and is
   // named in the text by a path the agent can read.
   _test(

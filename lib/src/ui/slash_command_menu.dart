@@ -26,7 +26,12 @@ class SlashCommandMenu extends StatefulWidget {
     this.openState,
     this.enabled = true,
     this.card = false,
+    this.below = false,
   });
+
+  /// The list opens under what it wraps, for a box with a panel's title and
+  /// chips over it. It then closes at a tap outside, and at its ✕, too.
+  final bool below;
 
   /// Composer v2's card: rounded, each group under its heading with no heading
   /// of the list's own, the name and what it does in two columns, and the keys
@@ -73,6 +78,9 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   final _link = LayerLink();
   final _anchor = GlobalKey();
 
+  /// The box and its list, for a tap outside both.
+  final _region = Object();
+
   void _showOrHide() {
     if (!mounted) return;
     if (_open) {
@@ -86,6 +94,12 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onText);
+    // A box that already holds a `/` opens its list at once.
+    if (_queryOf(widget.controller.text) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onText();
+      });
+    }
   }
 
   @override
@@ -156,14 +170,20 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     );
   }
 
+  /// Shut until the box is emptied of its `/`.
+  void _close() {
+    if (!_open) return;
+    setState(() => _dismissed = true);
+    _tellOpen();
+    _showOrHide();
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (!_open || event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final matches = _matches;
     if (key == LogicalKeyboardKey.escape) {
-      setState(() => _dismissed = true);
-      _tellOpen();
-      _showOrHide();
+      _close();
       return KeyEventResult.handled;
     }
     if (matches.isEmpty) return KeyEventResult.ignored;
@@ -195,7 +215,13 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
         canRequestFocus: false,
         skipTraversal: true,
         onKeyEvent: _onKey,
-        child: widget.child,
+        child: widget.below
+            ? TapRegion(
+                groupId: _region,
+                onTapOutside: (_) => _close(),
+                child: widget.child,
+              )
+            : widget.child,
       ),
     ),
   );
@@ -206,24 +232,36 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     final box = _anchor.currentContext?.findRenderObject() as RenderBox?;
     if (!_open || box == null || !box.hasSize) return const SizedBox.shrink();
     final top = box.localToGlobal(Offset.zero).dy;
-    final room = top - MediaQuery.paddingOf(context).top - 8;
+    final media = MediaQuery.of(context);
+    final below = widget.below;
+    final room = below
+        ? media.size.height -
+              media.viewInsets.bottom -
+              (top + box.size.height) -
+              16
+        : top - media.padding.top - 8;
     if (room < 48) return const SizedBox.shrink();
+    final list = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: room.clamp(48, widget.card ? 360 : 300),
+      ),
+      child: _menu(context, box.size.width),
+    );
     return CompositedTransformFollower(
       link: _link,
       showWhenUnlinked: false,
-      targetAnchor: Alignment.topLeft,
-      followerAnchor: Alignment.bottomLeft,
-      offset: widget.card ? const Offset(0, -8) : Offset.zero,
+      targetAnchor: below ? Alignment.bottomLeft : Alignment.topLeft,
+      followerAnchor: below ? Alignment.topLeft : Alignment.bottomLeft,
+      offset: below
+          ? const Offset(0, 8)
+          : widget.card
+          ? const Offset(0, -8)
+          : Offset.zero,
       child: Align(
-        alignment: Alignment.bottomLeft,
+        alignment: below ? Alignment.topLeft : Alignment.bottomLeft,
         child: SizedBox(
           width: box.size.width,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: room.clamp(48, widget.card ? 360 : 300),
-            ),
-            child: _menu(context, box.size.width),
-          ),
+          child: below ? TapRegion(groupId: _region, child: list) : list,
         ),
       ),
     );
@@ -267,7 +305,9 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
       body = Padding(
         padding: const EdgeInsets.all(8),
         child: TuiText(
-          'No command chat can run starts with /$_query',
+          widget.card
+              ? 'No matching commands'
+              : 'No command chat can run starts with /$_query',
           tone: TuiTextTone.dim,
           size: 12,
         ),
@@ -316,12 +356,21 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     if (widget.card) {
       final hints = media.size.width >= _hintsFrom;
       return ListCard(
-        footer: hints || widget.onRefresh != null
+        footer: hints || widget.onRefresh != null || widget.below
             ? Row(
                 children: [
                   if (hints) const ListCardHints(),
                   const Spacer(),
                   if (widget.onRefresh != null) refresh,
+                  if (widget.below)
+                    IconButton(
+                      key: const ValueKey('slash-close'),
+                      tooltip: 'Close the list',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 16,
+                      onPressed: _close,
+                      icon: const Icon(Icons.close),
+                    ),
                 ],
               )
             : null,

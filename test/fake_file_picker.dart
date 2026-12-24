@@ -173,3 +173,32 @@ final class PhoneFile extends PlatformFile {
   @override
   Stream<Uint8List> readAsByteStream() => const Stream.empty();
 }
+
+/// A file on this machine, as a picker hands one over.
+final class PickedFile extends PlatformFile {
+  PickedFile(this.file);
+
+  final File file;
+
+  @override
+  String get name => file.uri.pathSegments.last;
+
+  @override
+  Uri get uri => file.uri;
+
+  @override
+  get xFile => throw UnimplementedError();
+
+  @override
+  int? lengthSync() => file.lengthSync();
+
+  @override
+  Future<int> length() => file.length();
+
+  @override
+  Future<Uint8List> readAsBytes() => file.readAsBytes();
+
+  @override
+  Stream<Uint8List> readAsByteStream() =>
+      file.openRead().map(Uint8List.fromList);
+}

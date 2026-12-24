@@ -1,30 +1,54 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../agent/agent_attach.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ChatModel;
-import '../composer_chips.dart' show composerModes, confirmBypass, modeIcon;
+import '../../chat/slash_commands.dart';
+import '../composer_chips.dart'
+    show composerModes, confirmBypass, modeIcon, showComposerPopup;
+import '../slash_command_menu.dart';
+import '../toast.dart';
 import '../tui.dart';
 import 'agent_composer.dart';
+import 'agent_composer_extras.dart';
 import 'agent_defaults.dart';
+import 'attachment_preview.dart';
+import 'agent_tab_view.dart' show agentPickOverride;
+
+/// Commands that act on a session, which a new agent does not have yet.
+const _needsSession = {
+  'agents',
+  'clear',
+  'color',
+  'compact',
+  'context',
+  'recap',
+};
 
 /// What the launcher returns.
 sealed class LauncherChoice {
   const LauncherChoice();
 }
 
-/// A new agent in [projectId], [text] its first message. [model] and
-/// [permission] are what applies to this one.
+/// A new agent in [projectId], [text] and [images] its first message. [model]
+/// and [permission] are what applies to this one.
 class LaunchNew extends LauncherChoice {
   const LaunchNew({
     required this.projectId,
     required this.text,
     required this.model,
     required this.permission,
+    this.images = const [],
   });
   final String projectId;
+  final List<AttachedImage> images;
   final String text;
   final String model;
   final String permission;
@@ -76,7 +100,9 @@ class LauncherAgent {
 /// the new agent's composer; Escape there goes back to the list.
 ///
 /// [machine] names the window's host, [current] the agent on show, which is
-/// not the row picked to begin with.
+/// not the row picked to begin with. [loadCommands] and [loadFiles] read a
+/// folder's slash commands and files on the host, for `/` and `@` in the new
+/// agent's box; null, and the box has neither.
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
@@ -88,6 +114,8 @@ Future<LauncherChoice?> showAgentLauncher(
   bool sessionsOnly = false,
   String machine = '',
   (String ws, String tab)? current,
+  Future<List<SlashCommand>> Function(String cwd)? loadCommands,
+  Future<ProjectFiles> Function(String cwd)? loadFiles,
 }) => showDialog<LauncherChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
@@ -102,6 +130,8 @@ Future<LauncherChoice?> showAgentLauncher(
     sessionsOnly: sessionsOnly,
     machine: machine,
     current: current,
+    loadCommands: loadCommands,
+    loadFiles: loadFiles,
   ),
 );
 
@@ -136,8 +166,12 @@ class AgentLauncher extends StatefulWidget {
     this.sessionsOnly = false,
     this.machine = '',
     this.current,
+    this.loadCommands,
+    this.loadFiles,
   });
 
+  final Future<List<SlashCommand>> Function(String cwd)? loadCommands;
+  final Future<ProjectFiles> Function(String cwd)? loadFiles;
   final String machine;
   final (String ws, String tab)? current;
   final List<AgentProject> projects;
@@ -168,6 +202,18 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// not open the composer again until it changes.
   String? _backFrom;
 
+  /// The pictures of the first message, and a tick for their list.
+  final _images = <ComposerAttachment>[];
+  final _attachTick = ValueNotifier(0);
+
+  /// Each folder's commands and files, once asked for.
+  final _commands = <String, AsyncSnapshot<List<SlashCommand>>>{};
+  final _files = <String, AsyncSnapshot<ProjectFiles>>{};
+
+  /// The `@` being typed in the composer, and its picked row.
+  MentionQuery? _mention;
+  int _mentionAt = 0;
+
   // The overrides for this agent only: null is "what Settings says".
   String? _project;
   String? _model;
@@ -177,6 +223,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   void initState() {
     super.initState();
     widget.search.addListener(_changed);
+    _text.addListener(_onText);
     widget.loadSessions().then(
       (s) {
         if (!mounted) return;
@@ -196,6 +243,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     widget.search.removeListener(_changed);
     _text.dispose();
     _focus.dispose();
+    _attachTick.dispose();
     super.dispose();
   }
 
@@ -347,6 +395,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   void _write() {
     setState(() => _writing = true);
+    _onText();
     _refocus();
   }
 
@@ -355,6 +404,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _writing = false;
       _backFrom = _typed;
       _index = null;
+      _mention = null;
     });
     widget.search.query(_text.text);
     _refocus();
@@ -370,8 +420,23 @@ class _AgentLauncherState extends State<AgentLauncher> {
     });
   }
 
+  /// A bare `/` is a command not yet chosen, not a message.
+  bool get _sendable =>
+      _images.isNotEmpty || (_typed.isNotEmpty && _typed != '/');
+
   void _send() {
-    if (_typed.isEmpty) return;
+    if (!_sendable) return;
+    final command = SlashCommand.named(_typed);
+    if (_images.isEmpty &&
+        command != null &&
+        SlashCommand.opensDialog(command)) {
+      showToast(
+        context,
+        '/$command is not available here: it opens a dialog in the terminal.',
+        type: TuiToastType.warning,
+      );
+      return;
+    }
     Navigator.pop(
       context,
       LaunchNew(
@@ -379,9 +444,185 @@ class _AgentLauncherState extends State<AgentLauncher> {
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
+        images: [for (final a in _images) a.image!],
       ),
     );
   }
+
+  AgentProject get _chosen =>
+      widget.projects.firstWhere((p) => p.id == _projectId);
+
+  String get _cwd => _chosen.path;
+
+  /// Asks the host for [key]'s [load] once, keeping what it answered.
+  void _ask<T>(
+    Map<String, AsyncSnapshot<T>> into,
+    String key,
+    Future<T> Function(String cwd) load,
+  ) {
+    if (into.containsKey(key)) return;
+    into[key] = AsyncSnapshot<T>.waiting();
+    unawaited(
+      load(key).then(
+        (value) {
+          if (!mounted) return;
+          setState(
+            () =>
+                into[key] = AsyncSnapshot.withData(ConnectionState.done, value),
+          );
+        },
+        onError: (Object error) {
+          if (!mounted) return;
+          setState(
+            () => into[key] = AsyncSnapshot<T>.withError(
+              ConnectionState.done,
+              error,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _wantCommands() {
+    if (widget.loadCommands case final load?) {
+      setState(() => _ask(_commands, _cwd, load));
+    }
+  }
+
+  AsyncSnapshot<List<SlashCommand>> get _offeredCommands {
+    final read = _commands[_cwd] ?? const AsyncSnapshot.nothing();
+    final all = read.data;
+    if (all == null) return read;
+    return AsyncSnapshot.withData(ConnectionState.done, [
+      for (final c in all)
+        if (!_needsSession.contains(c.name)) c,
+    ]);
+  }
+
+  /// Follows the `@` being typed in the composer.
+  void _onText() {
+    if (!_writing || widget.loadFiles == null) return;
+    final sel = _text.selection;
+    final at = sel.isValid && sel.isCollapsed
+        ? mentionAt(_text.text, sel.baseOffset)
+        : null;
+    if (at?.start != _mention?.start ||
+        at?.query != _mention?.query ||
+        (at == null) != (_mention == null)) {
+      setState(() {
+        _mention = at;
+        _mentionAt = 0;
+      });
+    }
+    if (at != null) _ask(_files, _cwd, widget.loadFiles!);
+  }
+
+  List<String> get _mentionMatches =>
+      _files[_cwd]?.data?.matching(_mention?.query ?? '') ?? const [];
+
+  void _pickMention(String path) {
+    final m = _mention;
+    if (m == null) return;
+    _text.value = applyMention(_text.value, m, path);
+    _focus.requestFocus();
+  }
+
+  /// `@` at the caret, a space before it where it would be part of a word.
+  void _startMention() {
+    final text = _text.text;
+    final sel = _text.selection;
+    final at = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final space = at == 0 || text[at - 1].trim().isEmpty ? '' : ' ';
+    _text.value = TextEditingValue(
+      text: text.replaceRange(at, end, '$space@'),
+      selection: TextSelection.collapsed(offset: at + space.length + 1),
+    );
+    _refocus();
+  }
+
+  Future<void> _attachMenu(BuildContext anchor) async {
+    final picked = await showComposerPopup<String>(
+      context,
+      anchor: anchor,
+      width: 260,
+      fromLeft: true,
+      builder: (ctx, close) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _MenuRow(
+            key: const ValueKey('attach-photo'),
+            icon: Icons.image_outlined,
+            label: 'Photo…',
+            onTap: () => close('photo'),
+          ),
+          if (widget.loadFiles != null)
+            _MenuRow(
+              key: const ValueKey('attach-mention'),
+              icon: Icons.alternate_email,
+              label: 'Mention a file',
+              onTap: () => close('mention'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (picked == 'photo') await _pickImages();
+    if (picked == 'mention') _startMention();
+  }
+
+  Future<void> _pickImages() async {
+    final custom = agentPickOverride;
+    final picked = custom != null
+        ? await custom()
+        : [
+            for (final f in await FilePicker.pickFiles(type: FileType.image))
+              if (f.path case final path?) (path: path, name: f.name),
+          ];
+    for (final file in picked) {
+      try {
+        final bytes = await File(file.path).readAsBytes();
+        final image = await prepareImage(bytes, file.name);
+        if (!mounted) return;
+        setState(() => _images.add(ComposerAttachment.picture(image)));
+        _attachTick.value++;
+      } on AttachException catch (error) {
+        _refuse(error.message);
+      } on FileSystemException catch (error) {
+        _refuse('${file.name} could not be read: ${error.message}');
+      }
+    }
+    _refocus();
+  }
+
+  void _refuse(String why) {
+    if (mounted) showToast(context, why, type: TuiToastType.warning);
+  }
+
+  List<AttachItem> _imageItems() => [
+    for (final a in _images)
+      AttachItem(
+        name: a.name,
+        subtitle: humanSize(a.size),
+        thumb: a.image?.bytes,
+        onOpen: () => unawaited(
+          showAttachmentPreview(
+            context,
+            AttachmentSource(
+              name: a.name,
+              size: a.size,
+              imageBytes: a.image?.bytes,
+            ),
+          ),
+        ),
+        onRemove: () {
+          setState(() => _images.remove(a));
+          _attachTick.value++;
+        },
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -473,6 +714,43 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
   }
 
+  Widget _mentionList() {
+    final read = _files[_cwd];
+    return MentionList(
+      project: _chosen.name,
+      matches: _mentionMatches,
+      at: _mentionAt,
+      onPick: _pickMention,
+      truncated: read?.data?.truncated ?? false,
+      loading: read?.connectionState == ConnectionState.waiting,
+      failed: read?.hasError ?? false ? '${read!.error}' : null,
+    );
+  }
+
+  KeyEventResult _onMentionKey(FocusNode node, KeyEvent event) {
+    if (_mention == null || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      setState(() => _mention = null);
+      return KeyEventResult.handled;
+    }
+    final matches = _mentionMatches;
+    if (matches.isEmpty) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      final step = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      setState(() => _mentionAt = (_mentionAt + step) % matches.length);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.tab) {
+      _pickMention(matches[_mentionAt.clamp(0, matches.length - 1)]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   /// The new agent, before it exists: where it works, then the box.
   Widget _composer(BuildContext context, bool narrow) {
     final p = TermulThemeData.of(context).palette;
@@ -511,67 +789,94 @@ class _AgentLauncherState extends State<AgentLauncher> {
             const SizedBox(height: 8),
             Flexible(
               child: SingleChildScrollView(
-                child: AgentComposer(
-                  places: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _projectChip(),
-                      _Chip<String>(
-                        keyName: 'machine',
-                        icon: Icons.dns_outlined,
-                        label: widget.machine,
-                        tip: 'This window works on one machine',
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onKeyEvent: _onWriteKey,
+                      child: SlashCommandMenu(
+                        card: true,
+                        below: true,
+                        enabled: widget.loadCommands != null,
+                        controller: _text,
+                        commands: _offeredCommands,
+                        onOpen: _wantCommands,
+                        child: AgentComposer(
+                          places: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              _projectChip(),
+                              _Chip<String>(
+                                keyName: 'machine',
+                                icon: Icons.dns_outlined,
+                                label: widget.machine,
+                                tip: 'This window works on one machine',
+                              ),
+                            ],
+                          ),
+                          attachments: AttachStrip(
+                            items: _imageItems,
+                            changes: _attachTick,
+                            tiles: true,
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                          ),
+                          focus: _focus,
+                          field: Focus(
+                            canRequestFocus: false,
+                            skipTraversal: true,
+                            onKeyEvent: _onMentionKey,
+                            child: TuiInput(
+                              key: const ValueKey('launcher-field'),
+                              framed: false,
+                              prompt: '',
+                              hint: 'Message the new agent…',
+                              controller: _text,
+                              focusNode: _focus,
+                              autofocus: true,
+                              minLines: 2,
+                              maxLines: 8,
+                              onSubmitted: (_) => _send(),
+                            ),
+                          ),
+                          lead: [
+                            Builder(
+                              builder: (anchor) => IconButton(
+                                key: const ValueKey('launcher-attach'),
+                                tooltip: 'Add a photo or a file',
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 18,
+                                onPressed: () => unawaited(_attachMenu(anchor)),
+                                icon: const Icon(Icons.add),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          mode: _modeChip(),
+                          model: _modelChip(),
+                          end: [
+                            const SizedBox(width: 8),
+                            ListenableBuilder(
+                              listenable: _text,
+                              builder: (context, _) => TuiButton(
+                                key: const ValueKey('launcher-send'),
+                                label: 'Send',
+                                logName: 'Launcher send',
+                                icon: Icons.arrow_upward,
+                                variant: _sendable
+                                    ? TuiButtonVariant.primary
+                                    : TuiButtonVariant.ghost,
+                                onPressed: _sendable ? _send : null,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
-                  attachments: const SizedBox.shrink(),
-                  focus: _focus,
-                  field: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: _onWriteKey,
-                    child: TuiInput(
-                      key: const ValueKey('launcher-field'),
-                      framed: false,
-                      prompt: '',
-                      hint: 'Message the new agent…',
-                      controller: _text,
-                      focusNode: _focus,
-                      autofocus: true,
-                      minLines: 2,
-                      maxLines: 8,
-                      onSubmitted: (_) => _send(),
                     ),
-                  ),
-                  lead: [
-                    const IconButton(
-                      key: ValueKey('launcher-attach'),
-                      tooltip: 'Attach files once the agent has started',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 18,
-                      onPressed: null,
-                      icon: Icon(Icons.add),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  mode: _modeChip(),
-                  model: _modelChip(),
-                  end: [
-                    const SizedBox(width: 8),
-                    ListenableBuilder(
-                      listenable: _text,
-                      builder: (context, _) => TuiButton(
-                        key: const ValueKey('launcher-send'),
-                        label: 'Send',
-                        logName: 'Launcher send',
-                        icon: Icons.arrow_upward,
-                        variant: _typed.isEmpty
-                            ? TuiButtonVariant.ghost
-                            : TuiButtonVariant.primary,
-                        onPressed: _typed.isEmpty ? null : _send,
-                      ),
-                    ),
+                    if (_mention != null) _mentionList(),
                   ],
                 ),
               ),
@@ -829,6 +1134,46 @@ class _Chip<T> extends StatelessWidget {
           PopupMenuItem<T>(value: v, child: Text(l)),
       ],
       child: chip,
+    );
+  }
+}
+
+/// A row of the + menu.
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return InkWell(
+      onTap: onTap,
+      hoverColor: p.selection,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: p.dim),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TuiText(
+                label,
+                size: 13,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
