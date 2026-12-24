@@ -3015,11 +3015,11 @@ void main() {
     await _shot(tester, 'desktop-terminal-default');
     await _closeTabs(tester);
 
-    await _settings(tester, 'terminal');
+    await _settings(tester, 'theme');
     await _shot(tester, 'desktop-settings-default');
-    // The Terminal section's own scroll: Home's tab strip under it is a list
+    // The Theme section's own scroll: Home's tab strip under it is a list
     // too.
-    final page = _settingsScroll('terminal');
+    final page = _settingsScroll('theme');
     await tester.scrollUntilVisible(
       _label('UI text size'),
       300,
@@ -3040,7 +3040,7 @@ void main() {
 
     // Settings to its end at that size.
     await tester.scrollUntilVisible(
-      _label('Programs may copy to the clipboard'),
+      _label('Reduce transparency'),
       300,
       scrollable: page,
     );
@@ -17337,14 +17337,18 @@ touch '${done.path}'
         : null,
     (tester) async {
       _standInClaudeFor();
-      addTearDown(() => terminalSettings.choose(size: 13));
-      await terminalSettings.choose(size: 13);
+      addTearDown(() async {
+        contentTextSize.value = null;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('sshbox.ui.contentTextSize');
+      });
+      contentTextSize.value = null;
       await _launch(tester);
 
-      await _settings(tester, 'terminal');
-      final page = _settingsScroll('terminal');
+      await _settings(tester, 'theme');
+      final page = _settingsScroll('theme');
       await tester.scrollUntilVisible(
-        _label('Content text size'),
+        _label('Text size'),
         300,
         scrollable: page,
       );
@@ -17356,7 +17360,7 @@ touch '${done.path}'
       await tester.pumpAndSettle();
       await tester.drag(find.byType(TuiSlider).last, const Offset(3000, 0));
       await tester.pumpAndSettle();
-      expect(terminalSettings.value.fontSize, maxFontSize);
+      expect(contentTextSize.value, maxFontSize);
       await _backHome(tester);
 
       await _chatAnswered(tester);
@@ -20239,14 +20243,14 @@ touch '${done.path}'
         findsWidgets,
         reason: 'no toast with the size',
       );
-      await _settings(tester, 'terminal');
+      await _settings(tester, 'theme');
       final slider = find.byWidgetPredicate(
         (w) => w is Semantics && w.properties.label == 'Set the UI text size',
       );
       await tester.scrollUntilVisible(
         slider,
         300,
-        scrollable: _settingsScroll('terminal'),
+        scrollable: _settingsScroll('theme'),
       );
       expect(find.text('120%'), findsOneWidget, reason: 'Settings disagrees');
       await _backHome(tester);

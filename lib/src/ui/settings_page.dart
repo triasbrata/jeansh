@@ -18,6 +18,8 @@ import '../notifications/notify_key.dart';
 import '../platform.dart';
 import '../session/open_command.dart';
 import '../system_fonts.dart';
+import '../terminal_prefs.dart';
+import '../data/profile_store.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
@@ -28,10 +30,13 @@ import 'bug_report.dart';
 import 'composer_chips.dart' show composerModes, confirmBypass;
 import 'key_bar.dart';
 import 'settings_index.dart';
+import 'settings_rows.dart';
 import 'dictation_ui.dart';
 import 'termul/tui_side_list.dart';
+import 'termul/tui_swatch.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
+import 'v2/profile_bar.dart' show ProfileColourLook, profileColourOrder;
 import 'security_settings.dart';
 import '../security/app_lock.dart';
 import 'terminal_schemes.dart';
@@ -138,6 +143,13 @@ class TerminalSettings extends ValueNotifier<TerminalStyle> {
           ? size.clamp(minFontSize, maxFontSize)
           : defaultStyle.fontSize,
     );
+    // Read here, with the terminal's own, so `main` reads one thing.
+    await Future.wait([
+      contentTextSize.load(),
+      terminalCursor.load(),
+      terminalScrollback.load(),
+      reduceTransparency.load(),
+    ]);
   }
 
   /// Whether [family] can be drawn: one bundled, or on a desktop one it has
@@ -235,6 +247,27 @@ class AppTheme
 
 /// The app's one; `main` reads the saved choice into it.
 final appTheme = AppTheme();
+
+/// Solid panels in place of tinted ones.
+class ReduceTransparencySetting extends ValueNotifier<bool> {
+  ReduceTransparencySetting() : super(false);
+
+  static const _key = 'sshbox.ui.reduceTransparency';
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getBool(_key) ?? false;
+  }
+
+  Future<void> choose(bool on) async {
+    value = on;
+    appLog.add('setting reduce transparency $on');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_key, on);
+  }
+}
+
+final reduceTransparency = ReduceTransparencySetting();
 
 /// One of the terminal key bar's items, in the place Settings put it: a key
 /// from [terminalKeys] by its id, or one the user made, under an id of its
@@ -892,6 +925,10 @@ class SettingsPage extends StatefulWidget {
   /// Material's compact breakpoint, as the tab strip uses.
   static const wideFrom = 600.0;
 
+  /// Shows another section of the Settings page around [context].
+  static void open(BuildContext context, String section) =>
+      context.findAncestorStateOfType<_SettingsPageState>()?._pick(section);
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -930,6 +967,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _query.addListener(() {
       setState(() {
         _results = searchSettings(_query.text);
+        _anchors.query.value = _query.text;
         _anchors.matches.value = {for (final e in _results) e.id};
       });
     });
@@ -1223,98 +1261,101 @@ class _SettingsPageState extends State<SettingsPage> {
     final p = TermulThemeData.of(context).palette;
     final sections = availableSections();
     final selected = _selected;
-    return SettingsScope(
-      anchors: _anchors,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          _wide = constraints.maxWidth >= SettingsPage.wideFrom;
-          final open = _wide ? null : _open;
-          final route = _isRoute(context);
-          final Widget body;
-          if (_wide) {
-            body = Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: 268,
-                  decoration: BoxDecoration(
-                    color: p.sidebar,
-                    border: Border(right: BorderSide(color: p.border)),
+    return LayoutBuilder(
+      builder: (context, constraints) => SettingsScope(
+        anchors: _anchors,
+        wide: constraints.maxWidth >= SettingsPage.wideFrom,
+        child: Builder(
+          builder: (context) {
+            _wide = constraints.maxWidth >= SettingsPage.wideFrom;
+            final open = _wide ? null : _open;
+            final route = _isRoute(context);
+            final Widget body;
+            if (_wide) {
+              body = Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 268,
+                    decoration: BoxDecoration(
+                      color: p.sidebar,
+                      border: Border(right: BorderSide(color: p.border)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (route)
+                          _back(
+                            context,
+                            'Back',
+                            () => Navigator.of(context).maybePop(),
+                          ),
+                        Expanded(child: _nav(context, sections)),
+                      ],
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (route)
-                        _back(
-                          context,
-                          'Back',
-                          () => Navigator.of(context).maybePop(),
-                        ),
-                      Expanded(child: _nav(context, sections)),
-                    ],
+                  Expanded(
+                    child: _searching && _results.isEmpty
+                        ? _noMatch(context)
+                        : _section(context, selected),
                   ),
-                ),
-                Expanded(
-                  child: _searching && _results.isEmpty
-                      ? _noMatch(context)
-                      : _section(context, selected),
-                ),
-              ],
-            );
-          } else if (open != null) {
-            body = _section(
-              context,
-              open,
-              top: _back(
+                ],
+              );
+            } else if (open != null) {
+              body = _section(
                 context,
-                'Settings',
-                () => setState(() => _open = null),
+                open,
+                top: _back(
+                  context,
+                  'Settings',
+                  () => setState(() => _open = null),
+                ),
+              );
+            } else {
+              body = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (route)
+                    _back(
+                      context,
+                      'Back',
+                      () => Navigator.of(context).maybePop(),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: Semantics(
+                      header: true,
+                      child: const TuiText('Settings', bold: true, size: 20),
+                    ),
+                  ),
+                  Expanded(child: _nav(context, sections)),
+                  if (_searching && _results.isEmpty)
+                    Expanded(child: _noMatch(context)),
+                ],
+              );
+            }
+            final tab = widget.onClose;
+            return PopScope(
+              // A tab is built while others show: it takes no Back of theirs.
+              canPop: tab == null ? _wide || open == null : !widget.showing,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) return;
+                // A section's page first, then the tab itself.
+                if (open != null || tab == null) {
+                  setState(() => _open = null);
+                } else {
+                  tab();
+                }
+              },
+              child: Focus(
+                focusNode: _keys,
+                autofocus: true,
+                onKeyEvent: _key,
+                child: Scaffold(body: SafeArea(child: body)),
               ),
             );
-          } else {
-            body = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (route)
-                  _back(
-                    context,
-                    'Back',
-                    () => Navigator.of(context).maybePop(),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                  child: Semantics(
-                    header: true,
-                    child: const TuiText('Settings', bold: true, size: 20),
-                  ),
-                ),
-                Expanded(child: _nav(context, sections)),
-                if (_searching && _results.isEmpty)
-                  Expanded(child: _noMatch(context)),
-              ],
-            );
-          }
-          final tab = widget.onClose;
-          return PopScope(
-            // A tab is built while others show: it takes no Back of theirs.
-            canPop: tab == null ? _wide || open == null : !widget.showing,
-            onPopInvokedWithResult: (didPop, _) {
-              if (didPop) return;
-              // A section's page first, then the tab itself.
-              if (open != null || tab == null) {
-                setState(() => _open = null);
-              } else {
-                tab();
-              }
-            },
-            child: Focus(
-              focusNode: _keys,
-              autofocus: true,
-              onKeyEvent: _key,
-              child: Scaffold(body: SafeArea(child: body)),
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -1458,42 +1499,294 @@ class _ThemeSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: appTheme,
-      builder: (context, look, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SettingAnchor(
-            id: 'theme.mode',
-            child: TuiSelect<ThemeMode>(
-              options: const [
-                (ThemeMode.system, 'System'),
-                (ThemeMode.light, 'Light'),
-                (ThemeMode.dark, 'Dark'),
-              ],
-              value: look.mode,
-              onChanged: (mode) => appTheme.choose(mode: mode),
-            ),
-          ),
-          SettingAnchor(
-            id: 'theme.colours',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const _Label('Colours'),
-                TuiSelect<TerminalScheme>(
-                  options: [
-                    for (final scheme in terminalSchemes) (scheme, scheme.name),
-                  ],
-                  value: look.scheme,
-                  onChanged: (scheme) => appTheme.choose(scheme: scheme),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        appTheme,
+        profileStore,
+        uiTextSize,
+        contentTextSize,
+        terminalSettings,
+        reduceTransparency,
+      ]),
+      builder: (context, _) {
+        final p = TermulThemeData.of(context).palette;
+        final look = appTheme.value;
+        final wide = SettingsScope.of(context)?.wide ?? true;
+        final size = contentTextSize.value ?? terminalSettings.value.fontSize;
+        final space = profileStore.active.colour;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _Label('Design language'),
+            _DesignLanguages(wide: wide),
+            const SizedBox(height: 16),
+            SettingAnchor(
+              id: 'theme.mode',
+              child: SettingRow(
+                title: 'Appearance',
+                subtitle: 'Follow the system or pick one',
+                below: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SegmentedChoice<ThemeMode>(
+                    options: const [
+                      (
+                        value: ThemeMode.light,
+                        label: 'Light',
+                        icon: Icons.light_mode_outlined,
+                        color: null,
+                      ),
+                      (
+                        value: ThemeMode.dark,
+                        label: 'Dark',
+                        icon: Icons.dark_mode_outlined,
+                        color: null,
+                      ),
+                      (
+                        value: ThemeMode.system,
+                        label: 'System',
+                        icon: Icons.settings_suggest_outlined,
+                        color: null,
+                      ),
+                    ],
+                    value: look.mode,
+                    onChanged: (mode) => appTheme.choose(mode: mode),
+                  ),
                 ),
-              ],
+              ),
             ),
+            SettingAnchor(
+              id: 'theme.space_colour',
+              child: SettingRow(
+                title: 'Space colour',
+                subtitle: 'Tints the backdrop in this space',
+                below: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final colour in profileColourOrder)
+                      TuiSwatch(
+                        color: colour.color,
+                        label: colour.label,
+                        selected: colour == space,
+                        onTap: () => profileStore.setColour(
+                          profileStore.activeId,
+                          colour,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            SettingAnchor(
+              id: 'theme.colours',
+              child: SettingRow(
+                title: 'Colours',
+                subtitle: 'The colour theme of the app and the terminal',
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TuiSelect<TerminalScheme>(
+                      options: [
+                        for (final scheme in terminalSchemes)
+                          (scheme, scheme.name),
+                      ],
+                      value: look.scheme,
+                      onChanged: (scheme) => appTheme.choose(scheme: scheme),
+                    ),
+                    const SizedBox(height: 12),
+                    _SchemePreview(look.scheme),
+                  ],
+                ),
+              ),
+            ),
+            SettingRow(
+              title: 'Terminal font',
+              subtitle: 'Set in Terminal settings',
+              control: TermulTextAction(
+                label: 'Settings › Terminal',
+                text: 'Settings › Terminal ›',
+                color: p.accent,
+                onTap: () => SettingsPage.open(context, 'terminal'),
+              ),
+            ),
+            SettingAnchor(
+              id: 'theme.ui_size',
+              child: SettingRow(
+                title: 'UI text size',
+                subtitle: 'Tabs, menus, dialogs and Settings',
+                // Named, for a screen reader and the e2e flow that sets it.
+                below: TuiSlider(
+                  semanticLabel: 'Set the UI text size',
+                  value: (uiTextSize.value * 100).roundToDouble(),
+                  min: UiTextSize.min * 100,
+                  max: UiTextSize.max * 100,
+                  divisions: ((UiTextSize.max - UiTextSize.min) * 10).round(),
+                  valueLabel: '${(uiTextSize.value * 100).round()}%',
+                  onChanged: (percent) => uiTextSize.choose(percent / 100),
+                ),
+              ),
+            ),
+            SettingAnchor(
+              id: 'theme.text_size',
+              child: SettingRow(
+                title: 'Text size',
+                subtitle: 'Chat and editor',
+                below: TuiSlider(
+                  semanticLabel: 'Set the chat and editor text size',
+                  value: size.roundToDouble(),
+                  min: minFontSize.roundToDouble(),
+                  max: maxFontSize.roundToDouble(),
+                  divisions: maxFontSize.round() - minFontSize.round(),
+                  valueLabel: '${size.round()}px',
+                  onChanged: (v) => contentTextSize.choose(v.roundToDouble()),
+                ),
+              ),
+            ),
+            SettingAnchor(
+              id: 'theme.reduce_transparency',
+              child: SettingRow(
+                title: 'Reduce transparency',
+                subtitle: 'Solid panels instead of tinted ones',
+                control: TuiSwitch(
+                  semanticLabel: 'Reduce transparency',
+                  logName: 'Reduce transparency',
+                  value: reduceTransparency.value,
+                  onChanged: reduceTransparency.choose,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The design languages: Spaces, the one built, and the two to come.
+class _DesignLanguages extends StatelessWidget {
+  const _DesignLanguages({required this.wide});
+
+  final bool wide;
+
+  static const _languages = [
+    ('Spaces', 'Arc-like spaces, floating card', true),
+    ('Paper', 'Calm, editorial, flat', false),
+    ('Glass', 'Translucent layers, Mac-like', false),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = [
+      for (final (name, line, built) in _languages)
+        _DesignCard(name: name, line: line, built: built),
+    ];
+    if (!wide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: cards,
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 16,
+      children: [for (final card in cards) Expanded(child: card)],
+    );
+  }
+}
+
+class _DesignCard extends StatelessWidget {
+  const _DesignCard({
+    required this.name,
+    required this.line,
+    required this.built,
+  });
+
+  final String name;
+  final String line;
+
+  /// Whether it can be had; one that cannot is faint and says so.
+  final bool built;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      container: true,
+      selected: built,
+      label: built ? '$name, $line' : '$name, $line, coming later',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: p.panel,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: built ? p.accent : p.border),
+        ),
+        child: Opacity(
+          opacity: built ? 1 : 0.55,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // A little picture of it: a rail and a card.
+              Container(
+                height: 72,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: p.selection,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    SizedBox(
+                      width: 32,
+                      child: Column(
+                        spacing: 6,
+                        children: [
+                          for (var i = 0; i < 4; i++)
+                            Container(height: 5, color: p.dim),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: p.bg,
+                          borderRadius: BorderRadius.circular(built ? 6 : 0),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                // Wrapped rather than a row: three cards beside each other
+                // leave little room for the two things said of one.
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  children: [
+                    TuiText(name, bold: true),
+                    if (built)
+                      Icon(Icons.check_circle, size: 18, color: p.accent)
+                    else
+                      const TuiText(
+                        'Coming later',
+                        tone: TuiTextTone.dim,
+                        size: 10,
+                      ),
+                  ],
+                ),
+              ),
+              TuiText(line, tone: TuiTextTone.dim, size: 11),
+            ],
           ),
-          const SizedBox(height: 12),
-          _SchemePreview(look.scheme),
-        ],
+        ),
       ),
     );
   }
@@ -1644,6 +1937,16 @@ class _FontOption extends StatelessWidget {
 
 /// The terminal's font and size, over a preview drawn by the terminal's own
 /// view: the cells, colours and fallback glyphs a shell would get.
+const _cursorNames = {
+  TerminalCursorType.block: 'Block',
+  TerminalCursorType.verticalBar: 'Bar',
+  TerminalCursorType.underline: 'Underline',
+};
+
+/// 10000 as "10,000".
+String _thousands(int n) =>
+    n < 1000 ? '$n' : '${n ~/ 1000},${(n % 1000).toString().padLeft(3, '0')}';
+
 class _TerminalSection extends StatefulWidget {
   const _TerminalSection();
 
@@ -1762,60 +2065,35 @@ class _TerminalSectionState extends State<_TerminalSection> {
                 // At the content size, as every terminal is: see ContentText.
                 child: ContentText(
                   scale: false,
-                  child: TerminalView(
-                    _preview,
-                    textStyle: style,
-                    theme: terminalThemeOf(context),
-                    padding: _previewPadding,
-                    readOnly: true,
+                  child: ListenableBuilder(
+                    listenable: terminalCursor,
+                    builder: (context, _) => TerminalView(
+                      _preview,
+                      cursorType: terminalCursor.value,
+                      textStyle: style,
+                      theme: terminalThemeOf(context),
+                      padding: _previewPadding,
+                      readOnly: true,
+                    ),
                   ),
                 ),
               ),
             ),
-            // The app's chrome — tabs, the key bar, menus, dialogs, Settings
-            // and Home — apart from what is read in a tab: see text_size.dart.
-            SettingAnchor(
-              id: 'terminal.ui_size',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Label('UI text size'),
-                  ValueListenableBuilder(
-                    valueListenable: uiTextSize,
-                    // Named, for a screen reader and the e2e flow that sets
-                    // it.
-                    builder: (context, scale, _) => TuiSlider(
-                      semanticLabel: 'Set the UI text size',
-                      value: (scale * 100).roundToDouble(),
-                      min: UiTextSize.min * 100,
-                      max: UiTextSize.max * 100,
-                      divisions: ((UiTextSize.max - UiTextSize.min) * 10)
-                          .round(),
-                      valueLabel: '${(scale * 100).round()}%',
-                      onChanged: (percent) => uiTextSize.choose(percent / 100),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // The terminal's font size, which chat, the editor, diffs, the
-            // Markdown preview and the database grid follow too.
             SettingAnchor(
               id: 'terminal.content_size',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Label('Content text size'),
-                  TuiSlider(
-                    value: style.fontSize.roundToDouble(),
-                    min: minFontSize.roundToDouble(),
-                    max: maxFontSize.roundToDouble(),
-                    divisions: (maxFontSize.round() - minFontSize.round()),
-                    valueLabel: '${style.fontSize.round()}px',
-                    onChanged: (size) =>
-                        terminalSettings.choose(size: size.roundToDouble()),
-                  ),
-                ],
+              child: SettingRow(
+                title: 'Terminal text size',
+                subtitle: 'In pixels',
+                below: TuiSlider(
+                  semanticLabel: 'Terminal text size',
+                  value: style.fontSize.roundToDouble(),
+                  min: minFontSize.roundToDouble(),
+                  max: maxFontSize.roundToDouble(),
+                  divisions: maxFontSize.round() - minFontSize.round(),
+                  valueLabel: '${style.fontSize.round()}px',
+                  onChanged: (size) =>
+                      terminalSettings.choose(size: size.roundToDouble()),
+                ),
               ),
             ),
             SettingAnchor(
@@ -1851,6 +2129,65 @@ class _TerminalSectionState extends State<_TerminalSection> {
                     'font draws.',
                   ),
                 ],
+              ),
+            ),
+            SettingAnchor(
+              id: 'terminal.cursor',
+              child: SettingRow(
+                title: 'Cursor style',
+                subtitle: 'Block, bar or underline',
+                control: ValueListenableBuilder(
+                  valueListenable: terminalCursor,
+                  builder: (context, type, _) => SelectBox(
+                    label: 'Cursor style',
+                    value: _cursorNames[type]!,
+                    onTap: (box) async {
+                      final picked = await showTuiDropdownMenu(
+                        box,
+                        anchor: box,
+                        options: [
+                          for (final entry in _cursorNames.entries)
+                            TuiDropdownOption(
+                              value: entry.key,
+                              label: entry.value,
+                            ),
+                        ],
+                        value: type,
+                      );
+                      if (picked is TerminalCursorType) {
+                        await terminalCursor.choose(picked);
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+            SettingAnchor(
+              id: 'terminal.scrollback',
+              child: SettingRow(
+                title: 'Scrollback lines',
+                subtitle: 'Per terminal, from the next one opened',
+                control: ValueListenableBuilder(
+                  valueListenable: terminalScrollback,
+                  builder: (context, lines, _) => SelectBox(
+                    label: 'Scrollback lines',
+                    value: _thousands(lines),
+                    onTap: (box) async {
+                      final picked = await showTuiDropdownMenu(
+                        box,
+                        anchor: box,
+                        options: [
+                          for (final n in TerminalScrollbackSetting.choices)
+                            TuiDropdownOption(value: n, label: _thousands(n)),
+                        ],
+                        value: lines,
+                      );
+                      if (picked is int) {
+                        await terminalScrollback.choose(picked);
+                      }
+                    },
+                  ),
+                ),
               ),
             ),
             SettingAnchor(

@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../terminal_prefs.dart';
 import '../agent/agent_program.dart'
     show
         parseWindowsShell,
@@ -193,7 +194,7 @@ class LiveSession extends ChangeNotifier {
   /// And a program may copy to the clipboard but never read it: see
   /// [ClipboardTerminal].
   Terminal _newTerminal() => ClipboardTerminal(
-    maxLines: 10000,
+    maxLines: terminalScrollback.value,
     onPrivateOSC: (code, args) => openRequests.handle(code, args),
     inputHandler: const _ReleaseOnlyIfAsked(
       CascadeInputHandler([

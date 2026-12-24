@@ -28,6 +28,7 @@ import '../session/clipboard_terminal.dart';
 import '../session/session_manager.dart' show SharedFile;
 import '../telemetry/app_log.dart' show appLog;
 import '../telemetry/input_log.dart' show inputLog;
+import '../terminal_prefs.dart';
 import 'ctrl_click.dart';
 import 'key_bar.dart' show SwipeKeyPad;
 import 'settings_page.dart';
@@ -1234,32 +1235,36 @@ class TerminalPaneViewState extends State<TerminalPaneView>
           child: ScrollConfiguration(
             // Not the zoom's guard: here the wheel is the program's.
             behavior: const MaterialScrollBehavior(),
-            child: TerminalView(
-              widget.terminal,
-              key: _viewKey,
-              controller: selection,
-              focusNode: _focusNode,
-              scrollController: _scrollController,
-              autofocus: widget.focused && widget.grabsFocus,
-              autoResize: widget.autoResize,
-              // The soft keyboard belongs to TerminalTextInput; xterm2 keeps
-              // hardware keys, shortcuts and mouse selection.
-              hardwareKeyboardOnly: true,
-              // Asked before xterm2's own shortcuts, and it claims the copy and
-              // paste chords alone.
-              onKeyEvent: _onCopyChord,
-              // Tapping a terminal that already has focus is how you ask for the
-              // keyboard back, and focus alone will not raise it.
-              onTapUp: (details, cell) {
-                _click(TerminalMouseButton.left, details.globalPosition);
-                widget.onTap(this, cell);
-              },
-              onSecondaryTapUp: isDesktop ? _contextMenu : null,
-              padding: widget.padding,
-              textStyle: widget.textStyle,
-              // The theme picked in Settings: a new pick repaints the shell at
-              // once, with no reconnect.
-              theme: terminalThemeOf(context),
+            child: ValueListenableBuilder(
+              valueListenable: terminalCursor,
+              builder: (context, cursor, _) => TerminalView(
+                widget.terminal,
+                key: _viewKey,
+                controller: selection,
+                focusNode: _focusNode,
+                scrollController: _scrollController,
+                autofocus: widget.focused && widget.grabsFocus,
+                autoResize: widget.autoResize,
+                // The soft keyboard belongs to TerminalTextInput; xterm2 keeps
+                // hardware keys, shortcuts and mouse selection.
+                hardwareKeyboardOnly: true,
+                // Asked before xterm2's own shortcuts, and it claims the copy and
+                // paste chords alone.
+                onKeyEvent: _onCopyChord,
+                // Tapping a terminal that already has focus is how you ask for the
+                // keyboard back, and focus alone will not raise it.
+                onTapUp: (details, cell) {
+                  _click(TerminalMouseButton.left, details.globalPosition);
+                  widget.onTap(this, cell);
+                },
+                onSecondaryTapUp: isDesktop ? _contextMenu : null,
+                padding: widget.padding,
+                textStyle: widget.textStyle,
+                // The theme picked in Settings: a new pick repaints the shell at
+                // once, with no reconnect.
+                theme: terminalThemeOf(context),
+                cursorType: cursor,
+              ),
             ),
           ),
         ),

@@ -82,7 +82,7 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'terminal',
     title: 'Terminal',
-    summary: 'Font, text size and clipboard for terminals.',
+    summary: 'Font, cursor and scrollback for terminals.',
     icon: Icons.terminal,
   ),
   const SettingsSection(
@@ -187,6 +187,13 @@ final List<SettingEntry> settingsIndex = [
     keywords: ['light', 'dark', 'system', 'appearance', 'mode', 'night'],
   ),
   const SettingEntry(
+    'theme.space_colour',
+    'Space colour',
+    'theme',
+    help: 'tints the backdrop in this space',
+    keywords: ['profile', 'accent', 'tint', 'sidebar', 'color'],
+  ),
+  const SettingEntry(
     'theme.colours',
     'Colours',
     'theme',
@@ -205,18 +212,32 @@ final List<SettingEntry> settingsIndex = [
     ],
   ),
   const SettingEntry(
-    'terminal.ui_size',
+    'theme.ui_size',
     'UI text size',
-    'terminal',
+    'theme',
     help: 'the size of tabs, menus, dialogs and settings',
     keywords: ['font', 'zoom', 'scale', 'interface', 'chrome', 'bigger'],
   ),
   const SettingEntry(
+    'theme.text_size',
+    'Text size',
+    'theme',
+    help: 'the size of text in chat, the editor, diffs and the database grid',
+    keywords: ['font', 'zoom', 'editor', 'chat', 'content', 'bigger'],
+  ),
+  const SettingEntry(
+    'theme.reduce_transparency',
+    'Reduce transparency',
+    'theme',
+    help: 'solid panels instead of tinted ones',
+    keywords: ['glass', 'solid', 'tint', 'contrast', 'backdrop'],
+  ),
+  const SettingEntry(
     'terminal.content_size',
-    'Content text size',
+    'Terminal text size',
     'terminal',
-    help: 'the size of text read in a tab: terminal, editor, chat',
-    keywords: ['font', 'size', 'zoom', 'editor', 'chat', 'bigger'],
+    help: 'the size of the text in terminals',
+    keywords: ['font', 'size', 'zoom', 'bigger'],
   ),
   const SettingEntry(
     'terminal.font',
@@ -232,6 +253,20 @@ final List<SettingEntry> settingsIndex = [
       'cascadia',
       'ligatures',
     ],
+  ),
+  const SettingEntry(
+    'terminal.cursor',
+    'Cursor style',
+    'terminal',
+    help: 'a block, a bar or an underline',
+    keywords: ['caret', 'block', 'bar', 'underline', 'beam'],
+  ),
+  const SettingEntry(
+    'terminal.scrollback',
+    'Scrollback lines',
+    'terminal',
+    help: 'how many lines a terminal keeps to scroll back to',
+    keywords: ['history', 'buffer', 'memory', 'scroll'],
   ),
   const SettingEntry(
     'terminal.clipboard',
@@ -581,6 +616,9 @@ class SettingsAnchors {
 
   /// The settings the search in the field found: lit while it is there.
   final ValueNotifier<Set<String>> matches = ValueNotifier(const {});
+
+  /// What is typed in the field, to pick out in a setting's name.
+  final ValueNotifier<String> query = ValueNotifier('');
   Timer? _timer;
   bool _disposed = false;
 
@@ -616,19 +654,31 @@ class SettingsAnchors {
     _timer?.cancel();
     highlighted.dispose();
     matches.dispose();
+    query.dispose();
   }
 }
 
 class SettingsScope extends InheritedWidget {
-  const SettingsScope({super.key, required this.anchors, required super.child});
+  const SettingsScope({
+    super.key,
+    required this.anchors,
+    this.wide = true,
+    required super.child,
+  });
 
   final SettingsAnchors anchors;
 
-  static SettingsAnchors? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<SettingsScope>()?.anchors;
+  /// Whether the page is wide: rows with hairlines rather than cards.
+  final bool wide;
+
+  static SettingsScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SettingsScope>();
+
+  static SettingsAnchors? maybeOf(BuildContext context) => of(context)?.anchors;
 
   @override
-  bool updateShouldNotify(SettingsScope old) => anchors != old.anchors;
+  bool updateShouldNotify(SettingsScope old) =>
+      anchors != old.anchors || wide != old.wide;
 }
 
 /// Marks one setting in the page: the place a search result scrolls to and
