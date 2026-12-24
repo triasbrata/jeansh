@@ -312,11 +312,11 @@ class DbBridge extends ChangeNotifier {
   Map<String, dynamic> get _offered => {
     'connections': [
       for (final fp in {for (final l in _locals) ?l.fp})
-        if (!_local(fp)!.never) _local(fp)!.summary,
+        if (!localOf(fp)!.never) localOf(fp)!.summary,
     ],
     'never': [
       for (final fp in {for (final l in _locals) ?l.fp})
-        if (_local(fp)!.never) fp,
+        if (localOf(fp)!.never) fp,
     ],
   };
 
@@ -345,7 +345,7 @@ class DbBridge extends ChangeNotifier {
 
   /// The saved connection with [fp]. Two may be one database: the stricter
   /// of them answers.
-  DbLocal? _local(String fp) {
+  DbLocal? localOf(String fp) {
     int strictness(DbLocal l) =>
         (l.never ? 100 : 0) +
         (l.db.safety.readOnly ? 10 : 0) +
@@ -428,7 +428,7 @@ class DbBridge extends ChangeNotifier {
       local.db.safety.level == 2 || local.db.safety.level == 4;
 
   Future<void> _check(String id, Map<String, dynamic> json) async {
-    final local = _local(_text(json, 'fp'));
+    final local = localOf(_text(json, 'fp'));
     final write = _isWrite(local, json);
     var refused = _refusal(local, write: write);
     if (refused.isEmpty && !write && _noReads.contains(_readKey(json))) {
@@ -468,7 +468,7 @@ class DbBridge extends ChangeNotifier {
   /// has allowed, and only what needs no tap.
   Future<void> _run(String id, Map<String, dynamic> json) async {
     if (!_ran.add(id)) return;
-    final local = _local(_text(json, 'fp'));
+    final local = localOf(_text(json, 'fp'));
     final write = _isWrite(local, json);
     final schema = _text(json, 'op') == 'schema';
     var refused = _refusal(local, write: write);
@@ -541,7 +541,7 @@ class DbBridge extends ChangeNotifier {
 
   Future<void> _ask(String id, Map<String, dynamic> json) async {
     if (id.isEmpty || _requests.containsKey(id)) return;
-    final local = _local(_text(json, 'fp'));
+    final local = localOf(_text(json, 'fp'));
     final statement = _text(json, 'statement');
     final write =
         _text(json, 'kind') != 'read' ||
@@ -644,7 +644,7 @@ class DbBridge extends ChangeNotifier {
     if (request is! DbPick || request.state != DbAskState.asking) return;
     final chosen = [
       for (final fp in fps)
-        if (_local(fp) case final l? when !l.never) l,
+        if (localOf(fp) case final l? when !l.never) l,
     ];
     if (chosen.isEmpty) return;
     request
@@ -808,7 +808,7 @@ class DbBridge extends ChangeNotifier {
     }
     _locals = await connections();
     final fp = request.descriptor.fp;
-    final local = _local(fp);
+    final local = localOf(fp);
     if (local == null || local.never) return false;
     // The grant's own scope, as the host has it. It is kept before the helper
     // hears of the connection, or its check would find no grant here.

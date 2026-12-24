@@ -14,9 +14,11 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
+import 'package:sshbox/src/db/ai/ade_databases.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
+import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -91,6 +93,9 @@ class _Harness {
   /// Counts the Reconnect presses when given.
   Future<bool> Function()? reconnect;
 
+  /// The window's databases, where a test has them.
+  AdeDatabases? databases;
+
   /// What the search palette's runs are asked, when a test wants them.
   final searches = <String>[];
   final recent = AgentRecent('box-test');
@@ -104,6 +109,7 @@ class _Harness {
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       session: session,
+      databases: databases,
       phoneBar: phoneBar,
       onOpenTerminal: onOpenTerminal,
       onClose: () => closed.add(1),
@@ -198,6 +204,44 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  testWidgets('a workspace\'s menu opens its database access, where there '
+      'are databases to give', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final row = find.byKey(const ValueKey('workspace-blur'));
+    var h = _Harness();
+    await _pump(tester, h);
+    await tester.longPress(row);
+    await tester.pumpAndSettle();
+    expect(find.text('Rename…'), findsOneWidget);
+    expect(find.text('Database access…'), findsNothing);
+    await _end(tester);
+    await tester.pumpAndSettle();
+
+    h = _Harness();
+    final commands = <String>[];
+    h.databases = AdeDatabases(
+      host: _host,
+      open: (_) async => throw StateError('no bridge here'),
+      cli: AgentCli((command) async {
+        commands.add(command);
+        return '{"path":"p","workspace":[],"agents":{}}';
+      }),
+      secrets: InMemorySecretStore(),
+      label: 'test',
+      connected: () => false,
+      dial: (_) async => throw StateError('no database here'),
+      confirm: (_, _) async => false,
+    );
+    await _pump(tester, h);
+    await tester.longPress(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Database access…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Database access · blurface'), findsOneWidget);
+    expect(commands.single, endsWith(" db grants --ws 'blur'"));
+    await _end(tester);
+  });
+
   testWidgets('removing an agent, a project or a workspace says how many '
       'running jobs stop with it', (tester) async {
     SharedPreferences.setMockInitialValues({});

@@ -128,7 +128,10 @@ void main() {
     expect(_ticked(tester, 'a'), isFalse);
     expect(find.byKey(const ValueKey('db-production-note')), findsNothing);
     expect(
-      find.text('Saved on dev-box (your server), not on a Jeansh server.'),
+      find.text(
+        'Your choice is saved on dev-box (your server), not on a Jeansh '
+        'server.',
+      ),
       findsOneWidget,
     );
 
@@ -322,7 +325,12 @@ void main() {
       await _pump(tester, list(grants));
       expect(_choice('a'), findsNothing);
       await _tap(tester, _button('+ Add connection'));
-      expect(find.text('dev-box · DEV'), findsOneWidget);
+      for (final shown in ['dev-box', 'DEV']) {
+        expect(
+          find.descendant(of: _choice('a'), matching: find.text(shown)),
+          findsOneWidget,
+        );
+      }
       expect(find.text('Never on this device'), findsOneWidget);
       await _tap(tester, _choice('l'));
       expect(_enabled(tester, 'Allow for workspace'), isFalse);
@@ -358,7 +366,7 @@ void main() {
       await _tap(tester, _button('+ Add connection'));
       expect(_choice('a'), findsNothing);
       expect(find.text('prod-api'), findsOneWidget);
-      expect(_button('Allow'), findsOneWidget);
+      expect(_button('Allow for workspace'), findsOneWidget);
       await _tap(tester, _button('Revoke'));
       expect(revoked, [('a', null)]);
     });

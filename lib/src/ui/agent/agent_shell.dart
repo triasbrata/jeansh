@@ -15,6 +15,7 @@ import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
+import 'ade_db_access.dart';
 import 'ade_db_card.dart' show OpenInDatabase;
 import '../../agent/agent_ensure.dart' show LiveAgentRemote;
 import '../../agent/agent_files.dart';
@@ -2899,6 +2900,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onRemoveProject: _removeProject,
       onChangeFolder: _changeFolder,
       isMissing: _missing,
+      onDatabaseAccess: widget.databases == null
+          ? null
+          : (w) => unawaited(showDbAccess(context, widget.databases!, w)),
     );
     if (!showAgents) {
       return ColoredBox(color: p.sidebar, child: workspaces);
@@ -3934,6 +3938,7 @@ class _WorkspaceSection extends StatelessWidget {
     required this.onChangeFolder,
     required this.isMissing,
     this.onThisMachine = false,
+    this.onDatabaseAccess,
   });
 
   /// The Local shell's agents: the rail says "on this machine".
@@ -3951,6 +3956,9 @@ class _WorkspaceSection extends StatelessWidget {
   final ValueChanged<Workspace> onRename;
   final ValueChanged<Workspace> onDelete;
   final void Function(Workspace, AgentProject) onRemoveProject;
+
+  /// "Database access…"; null where there are no databases to give.
+  final ValueChanged<Workspace>? onDatabaseAccess;
 
   @override
   Widget build(BuildContext context) {
@@ -4057,11 +4065,17 @@ class _WorkspaceSection extends StatelessWidget {
     final open = expanded.contains(w.id);
     final agents = w.allTabs.length;
     return TuiContextMenuRegion<String>(
-      entries: const [
-        TuiMenuItem(value: 'rename', label: 'Rename…'),
-        TuiMenuItem(value: 'delete', label: 'Delete…', destructive: true),
+      entries: [
+        const TuiMenuItem(value: 'rename', label: 'Rename…'),
+        if (onDatabaseAccess != null)
+          const TuiMenuItem(value: 'database', label: 'Database access…'),
+        const TuiMenuItem(value: 'delete', label: 'Delete…', destructive: true),
       ],
-      onSelected: (v) => v == 'rename' ? onRename(w) : onDelete(w),
+      onSelected: (v) => switch (v) {
+        'rename' => onRename(w),
+        'database' => onDatabaseAccess?.call(w),
+        _ => onDelete(w),
+      },
       child: Semantics(
         button: true,
         selected: selected,

@@ -43,14 +43,16 @@ Widget _line(BuildContext context, String text) => Text(
 /// under [dbUnpinnedKey].
 List<DbCardChoice> dbChoices(AdeDatabases databases) => [
   for (final l in databases.bridge?.locals ?? const <DbLocal>[])
-    DbCardChoice(
-      fp: l.fp ?? dbUnpinnedKey(l.db),
-      name: l.name,
-      engine: engineName(l.db.kind),
-      via: databases.hosts[l.db.hostId]?.displayName ?? '',
-      env: l.db.safety.env,
-      never: l.never,
-    ),
+    // One database saved twice is one choice, the strictest.
+    if (l.fp == null || identical(databases.bridge!.localOf(l.fp!), l))
+      DbCardChoice(
+        fp: l.fp ?? dbUnpinnedKey(l.db),
+        name: l.name,
+        engine: engineName(l.db.kind),
+        via: databases.hosts[l.db.hostId]?.displayName ?? '',
+        env: l.db.safety.env,
+        never: l.never,
+      ),
 ];
 
 /// Opens [statement] on the connection [match] picks, or says it is not here.

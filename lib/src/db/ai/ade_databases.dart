@@ -179,6 +179,12 @@ class AdeDatabases extends ChangeNotifier {
   Future<void> pick(String id, Set<String> keys, {required bool whole}) async {
     final bridge = _bridge;
     if (bridge == null) return;
+    bridge.pick(id, await _fingerprints(bridge, keys), whole: whole);
+  }
+
+  /// [keys] as fingerprints: a connection with none yet is dialled once, which
+  /// pins its SSH host.
+  Future<Set<String>> _fingerprints(DbBridge bridge, Set<String> keys) async {
     final unpinned = [
       for (final l in bridge.locals)
         if (l.fp == null && keys.contains(dbUnpinnedKey(l.db))) l.db,
@@ -193,11 +199,30 @@ class AdeDatabases extends ChangeNotifier {
       }
       await bridge.refresh();
     }
-    bridge.pick(id, {
+    return {
       ...keys,
       for (final l in bridge.locals)
         if (l.fp != null && keys.contains(dbUnpinnedKey(l.db))) l.fp!,
-    }, whole: whole);
+    };
+  }
+
+  /// Allows [keys] for every agent of [ws], here and on the host.
+  Future<void> allow(String ws, Set<String> keys) async {
+    final bridge = _bridge;
+    if (bridge == null) return;
+    for (final fp in await _fingerprints(bridge, keys)) {
+      final local = bridge.localOf(fp);
+      if (local == null || local.never) continue;
+      await bridge.own.add(host.id, ws, '', [fp]);
+      await cli.dbGrant(ws, null, local.descriptor);
+    }
+  }
+
+  /// Takes [fp] from [ws], or from the agent in [tab] alone. This device's own
+  /// goes first: a host that cannot be told leaves less allowed, not more.
+  Future<void> revoke(String ws, String? tab, String fp) async {
+    await _bridge?.own.remove(host.id, ws, tab ?? '', fp);
+    await cli.dbRevoke(ws, tab, fp);
   }
 
   Future<void> _connect() async {
