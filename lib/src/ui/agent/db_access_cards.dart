@@ -75,7 +75,10 @@ class DbEnvTag extends StatelessWidget {
 /// The two lines under everything that grants access: where results go, and
 /// where the choice is kept.
 class DbStorageNote extends StatelessWidget {
-  const DbStorageNote({super.key, required this.host});
+  const DbStorageNote({super.key, required this.host, this.subject = 'Saved'});
+
+  /// What is kept there: `This list is saved`.
+  final String subject;
 
   /// The host whose grants file keeps the choice.
   final String host;
@@ -98,7 +101,7 @@ class DbStorageNote extends StatelessWidget {
                 style: style,
               ),
               Text(
-                'Saved on $host (your server), not on a Jeansh server.',
+                '$subject on $host (your server), not on a Jeansh server.',
                 style: style,
               ),
             ],
@@ -159,7 +162,7 @@ class _ChoiceRow extends StatelessWidget {
   final ValueChanged<bool>? onTick;
   final bool phone;
 
-  /// Under the name; `via …` with the environment's tag beside when null.
+  /// Under the name; `via …` when null.
   final String? trailing;
 
   @override
@@ -221,7 +224,7 @@ class _ChoiceRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (!off && trailing == null) DbEnvTag(choice.env),
+                if (!off) DbEnvTag(choice.env),
               ],
             ),
           ),
@@ -495,7 +498,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
               ],
             ),
             const SizedBox(height: 8),
-            DbStorageNote(host: widget.host),
+            DbStorageNote(host: widget.host, subject: 'Your choice is saved'),
           ] else ...[
             Text(
               'Granted to: '
@@ -765,7 +768,7 @@ class DbDiffersCard extends StatelessWidget {
               style: muted,
             ),
           const SizedBox(height: 6),
-          DbStorageNote(host: host),
+          DbStorageNote(host: host, subject: 'The permission is saved'),
           const SizedBox(height: 10),
           Wrap(
             alignment: WrapAlignment.end,
@@ -901,7 +904,7 @@ class _DbAccessListState extends State<DbAccessList> {
         for (final g in e.value) _grant(g, tab: e.key),
     ];
     final allow = TuiButton(
-      label: phone ? 'Allow' : 'Allow for workspace',
+      label: 'Allow for workspace',
       logName: 'Database allow for workspace',
       onPressed: ticked.isEmpty
           ? null
@@ -939,9 +942,7 @@ class _DbAccessListState extends State<DbAccessList> {
             _ChoiceRow(
               choice: c,
               phone: phone,
-              trailing: phone || c.env == DbEnvironment.none
-                  ? c.via
-                  : '${c.via} · ${_envWord(c.env)}',
+              trailing: c.via,
               ticked: !c.never && _ticked.contains(c.fp),
               onTick: c.never
                   ? null
@@ -966,7 +967,7 @@ class _DbAccessListState extends State<DbAccessList> {
           ...agents,
           const SizedBox(height: 12),
         ],
-        DbStorageNote(host: widget.host),
+        DbStorageNote(host: widget.host, subject: 'This list is saved'),
       ],
     );
   }

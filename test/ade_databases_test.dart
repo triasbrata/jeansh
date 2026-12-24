@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/ui/agent/ade_db_access.dart';
+import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -778,6 +780,143 @@ void main() {
     rig.hub.dispose();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 8));
+  });
+
+  testWidgets('database access: the workspace\'s list is read from the host, '
+      'allowed and revoked there and on this device', (tester) async {
+    final rig = _Rig();
+    // Saved twice: one choice, the stricter.
+    const strict = DbConnection(
+      id: 'safe',
+      kind: DbKind.postgres,
+      hostId: 'mine',
+      port: 5432,
+      name: 'safe',
+      address: 'db.example.com',
+      database: 'shop',
+      safety: DbSafety(readOnly: true),
+    );
+    await rig.save([_db('orders'), strict]);
+    await rig.hub.start();
+    await tester.pumpAndSettle();
+    final fp = dbFingerprint(_db('orders'), hostPin: null)!;
+    Map<String, dynamic> grant(String of, String name) =>
+        DbGrant.of(_db(name), fp: of, name: name).toJson();
+    String listing({bool whole = false}) => jsonEncode({
+      'path': 'p',
+      'workspace': [if (whole) grant(fp, 'orders')],
+      'agents': {
+        't1': [grant('a1', 'cache')],
+        'gone': [grant('a2', 'old')],
+      },
+    });
+    rig.grantsSay = listing();
+    const workspace = Workspace(
+      id: 'w',
+      name: 'edot',
+      projects: [
+        AgentProject(
+          id: 'p',
+          name: 'svc',
+          path: '/svc',
+          tabs: [AgentTab(id: 't1', name: 'backend')],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showDbAccess(context, rig.hub, workspace),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('open'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('Database access · edot'), findsOneWidget);
+    expect(rig.commands.last, endsWith(" db grants --ws 'w'"));
+    expect(find.text('backend'), findsOneWidget);
+    expect(find.text('A closed agent'), findsOneWidget);
+    expect(
+      find.text(
+        'This list is saved on dev-box (your server), not on a Jeansh server.',
+      ),
+      findsOneWidget,
+    );
+    await tap(find.bySemanticsLabel('+ Add connection'));
+    expect(find.byKey(ValueKey('db-choice-$fp')), findsOneWidget);
+    expect(find.textContaining('safe'), findsOneWidget);
+    expect(find.textContaining('orders'), findsNothing);
+
+    await tap(find.byKey(ValueKey('db-choice-$fp')));
+    final before = rig.commands.length;
+    rig.grantsSay = listing(whole: true);
+    await tap(find.bySemanticsLabel('Allow for workspace'));
+    final ran = rig.commands.sublist(before);
+    expect(ran.first, endsWith(" db grant --ws 'w'"));
+    expect(ran.first, contains(fp));
+    expect(ran.last, endsWith(" db grants --ws 'w'"));
+    expect(await const DbOwnGrants().has('mine', 'w', 'any', fp), true);
+    expect(find.byKey(ValueKey('db-grant--$fp')), findsOneWidget);
+
+    // The host cannot be told: this device's own is gone all the same.
+    shownToasts.clear();
+    rig.grantsSay = '{"error":"disk full"}';
+    await tap(
+      find.descendant(
+        of: find.byKey(ValueKey('db-grant--$fp')),
+        matching: find.bySemanticsLabel('Revoke'),
+      ),
+    );
+    expect(await const DbOwnGrants().has('mine', 'w', 'any', fp), false);
+    expect(rig.commands, contains(endsWith(" db revoke --ws 'w' --fp '$fp'")));
+    expect(shownToasts.single, contains('disk full'));
+    expect(find.textContaining('disk full'), findsWidgets);
+    await tester.pump(const Duration(seconds: 8));
+
+    rig.grantsSay = listing();
+    await tap(find.bySemanticsLabel('Try again'));
+    expect(find.text('WHOLE WORKSPACE'), findsOneWidget);
+    await const DbOwnGrants().add('mine', 'w', 't1', ['a1']);
+    await tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('db-grant-t1-a1')),
+        matching: find.bySemanticsLabel('Revoke'),
+      ),
+    );
+    expect(
+      rig.commands,
+      contains(endsWith(" db revoke --ws 'w' --tab 't1' --fp 'a1'")),
+    );
+    expect(await const DbOwnGrants().has('mine', 'w', 't1', 'a1'), false);
+    await tap(find.byTooltip('Close'));
+    expect(find.text('Database access · edot'), findsNothing);
+
+    // A phone's list is a page of its own.
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    await tap(find.text('open'));
+    expect(find.byType(Dialog), findsNothing);
+    expect(
+      ModalRoute.of(tester.element(find.text('Database access · edot'))),
+      isA<MaterialPageRoute<Object?>>(),
+    );
+    await tap(find.byTooltip('Back'));
+    expect(find.text('Database access · edot'), findsNothing);
+    rig.hub.dispose();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a result under its tool row: the panel on a desktop, the card '
