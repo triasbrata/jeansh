@@ -104,6 +104,46 @@ func resetHostIdleCache() {
 	hostIdleCache.Unlock()
 }
 
+// A relay older than the setting rewrites meta.json without it. So what a
+// device picks for such an agent is kept in a file of its own beside meta,
+// until a relay that knows the setting starts and takes it into meta.
+const keptIdleFile = "idle"
+
+// keepIdle keeps val ("" follows the host) for the agent's next relay.
+func keepIdle(dir, val string) error {
+	if val == "" {
+		val = "default"
+	}
+	return writeFileAtomic(filepath.Join(dir, keptIdleFile), []byte(val))
+}
+
+// keptIdle is what keepIdle left, ok false when there is nothing.
+func keptIdle(dir string) (val string, ok bool) {
+	b, err := readFileRetry(filepath.Join(dir, keptIdleFile))
+	if err != nil {
+		return "", false
+	}
+	d, never, def, err := parseIdleSetting(string(b))
+	if err != nil {
+		return "", false
+	}
+	if def {
+		return "", true
+	}
+	return normIdle(d, never), true
+}
+
+func dropKeptIdle(dir string) { os.Remove(filepath.Join(dir, keptIdleFile)) }
+
+// ownIdle is the agent's own setting: the one waiting for its next relay,
+// else the one in meta.
+func ownIdle(dir string, m *meta) string {
+	if v, ok := keptIdle(dir); ok {
+		return v
+	}
+	return m.IdleOverride
+}
+
 // effectiveIdle is the idle time of an agent whose own setting is own ("" none).
 func effectiveIdle(own string) time.Duration {
 	if own != "" {
@@ -149,7 +189,8 @@ func writeHostIdle(v string) error {
 //	idle [--ws W --tab T]           show the settings, as JSON
 //
 // A running agent takes it at once; one that is not running has it written to
-// its meta, for its next start.
+// its meta, for its next start. One whose relay is older than the setting has
+// it kept for its next relay, and the answer says so (helper_too_old, saved).
 func cmdIdle(args []string) int {
 	fs := newFlags("idle")
 	ws := fs.String("ws", "", "")
@@ -182,7 +223,8 @@ func cmdIdle(args []string) int {
 		return fail(1, "idle: no such agent %s/%s", *ws, *tab)
 	}
 	if *set == "" {
-		return printJSON(map[string]any{"idle_set": m.IdleOverride, "idle_secs": idleSecs(effectiveIdle(m.IdleOverride))})
+		own := ownIdle(dir, m)
+		return printJSON(map[string]any{"idle_set": own, "idle_secs": idleSecs(effectiveIdle(own))})
 	}
 	d, never, isDef, err := parseIdleSetting(*set)
 	if err != nil {
@@ -195,7 +237,15 @@ func cmdIdle(args []string) int {
 	if agentRunning(dir) {
 		r := helloCmdValue(*ws, *tab, "idle", val)
 		if ok, _ := r["ok"].(bool); !ok {
-			return failReply("idle", r)
+			if r["code"] != codeHelperTooOld {
+				return failReply("idle", r)
+			}
+			if err := keepIdle(dir, val); err != nil {
+				return fail(1, "idle: %v", err)
+			}
+			printJSON(map[string]any{"error": r["error"], "code": codeHelperTooOld, "saved": true})
+			fmt.Fprintln(os.Stderr, "jeansh-agent: idle: saved; takes effect after a reload")
+			return 1
 		}
 		return printJSON(r)
 	}
@@ -203,6 +253,7 @@ func cmdIdle(args []string) int {
 	if err := writeMeta(dir, m); err != nil {
 		return fail(1, "idle: %v", err)
 	}
+	dropKeptIdle(dir)
 	return printJSON(map[string]any{"ok": true, "idle_set": val, "idle_secs": idleSecs(effectiveIdle(val))})
 }
 

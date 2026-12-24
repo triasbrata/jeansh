@@ -1590,21 +1590,45 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   late String _idleSent;
 
   /// The host keeps one "sleep when idle for" for every device: a device that
-  /// finds none there gives the one picked on it, and one that changes it in
-  /// Settings hands it over at once. A device where none was picked leaves the
-  /// host to its own.
+  /// finds none there gives the one picked on it, and one where it was changed
+  /// in Settings hands it over, at once with this window open and at the next
+  /// opening otherwise. A device where none was picked leaves the host to its
+  /// own.
   Future<void> _syncIdleDefault() async {
     if (!mounted || !agentDefaults.idleChosen) return;
     final host = await _ws.cli.idleDefault();
-    if (host == null || host.set || !mounted) return;
-    await _ws.cli.setIdleDefault(agentDefaults.idle.value).catchError((_) {});
+    if (host == null || !mounted) return;
+    final id = widget.session.host.id;
+    final handed = await agentDefaults.idleHandedTo(id);
+    if (!mounted) return;
+    final value = agentDefaults.idle.value;
+    final seq = agentDefaults.idleSeq;
+    // A Never picked before picks were counted has never reached a host that
+    // had a time already, and keeping agents awake is the safe way round.
+    final owed =
+        !host.set ||
+        seq > (handed ?? 0) ||
+        (handed == null && value == 'never' && host.secs != 0);
+    await _handIdle(owed ? value : null, seq);
+  }
+
+  /// Hands [value] to the host (null: it has nothing to hear) and remembers
+  /// that it is up to the pick [seq]; a failed hand-over is tried next time.
+  Future<void> _handIdle(String? value, int seq) async {
+    final id = widget.session.host.id;
+    try {
+      if (value != null) await _ws.cli.setIdleDefault(value);
+    } catch (_) {
+      return;
+    }
+    await agentDefaults.markIdleHanded(id, seq);
   }
 
   void _pushIdleDefault() {
     final v = agentDefaults.idle.value;
     if (v == _idleSent) return;
     _idleSent = v;
-    unawaited(_ws.cli.setIdleDefault(v).catchError((_) {}));
+    unawaited(_handIdle(v, agentDefaults.idleSeq));
   }
 
   /// "Sleep when idle…" of an agent's menu: its own time, or the host's.
@@ -1667,30 +1691,44 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (picked == null || !mounted) return;
     var tooOld = false;
+    var saved = false;
     await _guard(() async {
       try {
         await _ws.setIdle(wsId, e.tab.id, picked);
       } on AgentCliException catch (err) {
         if (err.code != AgentCliException.helperTooOld) rethrow;
         tooOld = true;
+        saved = err.saved;
+        // So the list and this menu show what was kept, reload or not.
+        if (saved) await _ws.refreshStates();
       }
       return null;
     });
-    if (tooOld && mounted) await _updateNeeded(wsId, e.tab.id, idle: picked);
+    if (tooOld && mounted) {
+      await _updateNeeded(wsId, e.tab.id, idle: picked, saved: saved);
+    }
   }
 
   /// "Update needed": the agent's relay is older than the helper on the host,
   /// which an action just found out. [idle] is that action's setting, applied
-  /// after the reload.
-  Future<void> _updateNeeded(String wsId, String tabId, {String? idle}) async {
+  /// after the reload, and [saved] says the helper already kept it for that.
+  Future<void> _updateNeeded(
+    String wsId,
+    String tabId, {
+    String? idle,
+    bool saved = false,
+  }) async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => TuiDialog(
-        title: 'Update needed',
-        message: 'This agent runs an older helper. Reload agent.',
+        title: saved ? 'Takes effect after a reload' : 'Update needed',
+        message: saved
+            ? 'Saved. This agent runs an older helper, which sleeps by its old '
+                  'time until it is reloaded.'
+            : 'This agent runs an older helper. Reload agent.',
         actions: [
           TuiButton(
-            label: 'Cancel',
+            label: saved ? 'Later' : 'Cancel',
             variant: TuiButtonVariant.ghost,
             logName: 'Agent dialog cancel',
             onPressed: () => Navigator.pop(ctx, false),
@@ -1847,7 +1885,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// holds it awake, or that it never does.
   String? noteOf(String wsId, String tabId) {
     // An older helper is said of a sleeping agent too.
-    if (_ws.infoOf(wsId, tabId)?.needsReload ?? false) return 'Update needed';
+    if (_ws.infoOf(wsId, tabId)?.needsReload ?? false) return oldHelperNote;
     if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
     final chat = _chats['$wsId/$tabId'];
     final jobs = chat != null && chat.caughtUp
