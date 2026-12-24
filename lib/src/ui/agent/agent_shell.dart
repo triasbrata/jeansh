@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -2864,7 +2865,13 @@ class _TabChip extends StatelessWidget {
                     const SizedBox(width: 6),
                     TuiText(_word(status), tone: _tone(status), size: 10),
                   ],
-                  if (note != null) ...[
+                  if (note == oldHelperNote) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: oldHelperNote,
+                      child: Icon(Icons.info_outline, size: 12, color: p.dim),
+                    ),
+                  ] else if (note != null) ...[
                     const SizedBox(width: 6),
                     TuiText(note!, tone: TuiTextTone.muted, size: 10),
                   ],
@@ -2879,6 +2886,9 @@ class _TabChip extends StatelessWidget {
 }
 
 // ---- the rail's two sections ------------------------------------------------
+
+/// The least of a row a name keeps beside what is said of it.
+const _nameRoom = 64.0;
 
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader(this.text);
@@ -3375,43 +3385,79 @@ class _AgentsSection extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              child: Row(
-                                children: [
-                                  TuiText(
-                                    _glyph(status),
-                                    tone: _tone(status),
-                                    size: 12,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: renaming
-                                        ? Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: _InlineName(
-                                              initial: e.tab.name,
-                                              onDone: (v) =>
-                                                  naming.commit(e, v),
-                                              onCancel: naming.cancel,
-                                            ),
-                                          )
-                                        : TuiText(
-                                            label,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                  ),
-                                  if (status != AgentTabStatus.running)
+                              // The name is what a row is for: what follows
+                              // is held to what is left beside it.
+                              child: LayoutBuilder(
+                                builder: (context, row) => Row(
+                                  children: [
                                     TuiText(
-                                      _word(status),
+                                      _glyph(status),
                                       tone: _tone(status),
-                                      size: 10,
+                                      size: 12,
                                     ),
-                                  if (note != null)
-                                    TuiText(
-                                      note,
-                                      tone: TuiTextTone.muted,
-                                      size: 10,
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: renaming
+                                          ? Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: _InlineName(
+                                                initial: e.tab.name,
+                                                onDone: (v) =>
+                                                    naming.commit(e, v),
+                                                onCancel: naming.cancel,
+                                              ),
+                                            )
+                                          : Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                TuiText(
+                                                  label,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                                // A sentence: a line of its own.
+                                                if (note == oldHelperNote)
+                                                  const TuiText(
+                                                    oldHelperNote,
+                                                    tone: TuiTextTone.muted,
+                                                    size: 10,
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                              ],
+                                            ),
                                     ),
-                                ],
+                                    if (status != AgentTabStatus.running) ...[
+                                      const SizedBox(width: 6),
+                                      TuiText(
+                                        _word(status),
+                                        tone: _tone(status),
+                                        size: 10,
+                                      ),
+                                    ],
+                                    if (note != null &&
+                                        note != oldHelperNote) ...[
+                                      const SizedBox(width: 6),
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: math.max(
+                                            0,
+                                            row.maxWidth - _nameRoom,
+                                          ),
+                                        ),
+                                        child: TuiText(
+                                          note,
+                                          tone: TuiTextTone.muted,
+                                          size: 10,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),

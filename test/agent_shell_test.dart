@@ -196,6 +196,43 @@ Future<void> _end(WidgetTester tester) async {
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
 void main() {
+  testWidgets('in the side list an old helper is explained under the name, '
+      'which stays, and nothing runs out of the row', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    agentLayout.reset();
+    addTearDown(agentLayout.reset);
+    unawaited(agentLayout.choose(AgentTabsPlace.side));
+    final h = _Harness();
+    h.host.states['blur/media-tests'] = 'sleeping';
+    h.host.states['blur/media-ui'] = 'running';
+    h.host.oldRelays.add('blur/media-tests');
+    h.host.holds['blur/media-ui'] = {'bg': 2, 'restart_pending': 'idle'};
+    await _pump(tester, h);
+    // An overflow would have failed the test by now.
+    final row = tester.getRect(_tab('media-tests'));
+    Rect inRow(String tab, Finder what) =>
+        tester.getRect(find.descendant(of: _tab(tab), matching: what));
+    final name = inRow('media-tests', find.textContaining('tests'));
+    final note = inRow('media-tests', find.text(oldHelperNote));
+    final word = inRow('media-tests', find.text('sleeping'));
+    expect(name.width, greaterThan(20));
+    expect(note.top, greaterThanOrEqualTo(name.bottom));
+    expect(word.left - name.left, greaterThan(20));
+    expect(note.right, lessThanOrEqualTo(word.left));
+    expect(word.right, lessThanOrEqualTo(row.right));
+    // A long note beside a name is cut before the name is gone.
+    final busy = inRow('media-ui', find.textContaining('Idle · 2 running'));
+    expect(
+      inRow('media-ui', find.textContaining('· ui')).width,
+      greaterThan(10),
+    );
+    expect(
+      busy.right,
+      lessThanOrEqualTo(tester.getRect(_tab('media-ui')).right),
+    );
+    await _end(tester);
+  });
+
   testWidgets('removing an agent, a project or a workspace says how many '
       'running jobs stop with it', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -378,7 +415,7 @@ void main() {
       h.host.oldRelays.add('blur/media-tests');
       h.host.holds['blur/media-tests'] = {'bg': 2, 'cron': 1, 'jobs': 1};
       await _pump(tester, h);
-      expect(find.text(oldHelperNote), findsWidgets);
+      expect(find.byTooltip(oldHelperNote), findsWidgets);
       final before = stopsAndStarts(h).length;
       await pickNever(tester);
       expect(
@@ -400,7 +437,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
-      expect(find.text(oldHelperNote), findsNothing);
+      expect(find.byTooltip(oldHelperNote), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);
       await _end(tester);
     });
@@ -465,7 +502,7 @@ void main() {
       h.host.idleSaved = true;
       await _pump(tester, h);
       // Said while it sleeps too: that is when it is looked for.
-      expect(find.text(oldHelperNote), findsWidgets);
+      expect(find.byTooltip(oldHelperNote), findsWidgets);
       expect(find.text('sleeping'), findsWidgets);
       await pickNever(tester);
       expect(find.text('TAKES EFFECT AFTER A RELOAD'), findsOneWidget);
