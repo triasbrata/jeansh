@@ -192,6 +192,31 @@ func TestTailStateRunOfWords(t *testing.T) {
 	}
 }
 
+// A finished restore is one row, where it began; one still going is the
+// banner's, after `live`.
+func TestTailStateKeepsAFinishedRestore(t *testing.T) {
+	st := newTailState()
+	card := func(id, phase, at string) {
+		st.see([]byte(`{"seq":1,"ev":{"relay":"restore","id":"` + id + `","phase":"` + phase + `"},"ts":"` + at + `"}` + "\n"))
+	}
+	card("a", "waiting", "1")
+	card("a", "asking", "2")
+	if len(st.rows) != 0 {
+		t.Fatalf("a running one is a row: %v", st.rows)
+	}
+	card("a", "done", "3")
+	card("b", "counting", "4")
+	card("b", "done", "5")
+	got := []string{}
+	for _, r := range st.rows {
+		got = append(got, r.At+" "+string(r.Ev[0]))
+	}
+	want := []string{`1 {"relay":"restore","id":"a","phase":"done"}`, `4 {"relay":"restore","id":"b","phase":"done"}`}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestTailStateRows(t *testing.T) {
 	ask := func(id, tool, input string) string {
 		return `{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"` + tool + `","input":` + input + `}}`

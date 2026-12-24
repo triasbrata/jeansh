@@ -5786,6 +5786,67 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: a new Claude Code reloads the agent, which counts down, leaves '
+    'out what was called off and starts the rest again',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'BG 3600 build');
+      await adeAnswer(tester, 'started build');
+      await adeSend(tester, 'CRON tick');
+      await adeAnswer(tester, 'scheduled tick');
+      await adeSh("echo '10.0.0 (fake)' > $adeState/version");
+      await _until(
+        tester,
+        () => _textHas('Restarting after reload in').evaluate().isNotEmpty,
+        'the countdown',
+        timeout: const Duration(seconds: 40),
+      );
+      // Selectable text, which _textHas does not read.
+      expect(
+        find.textContaining('Reloaded for Claude Code 10.0.0'),
+        findsOneWidget,
+      );
+      expect(_label('Shell'), findsOneWidget);
+      expect(_label('Cron'), findsOneWidget);
+      // The scheduled job's row, the second. The card is built before the
+      // view has scrolled down to it.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.ensureVisible(_label("Don't restart").last);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(_label("Don't restart").last);
+      await _until(
+        tester,
+        () => _label("Won't restart").evaluate().isNotEmpty,
+        'the row called off',
+      );
+      await _until(
+        tester,
+        () => _label('Restarted after reload').evaluate().isNotEmpty,
+        'the shell started again',
+        timeout: const Duration(seconds: 60),
+      );
+      expect(_label('Restarted'), findsOneWidget);
+      expect(_label('Not restarted'), findsOneWidget);
+      expect(_label('you skipped it'), findsOneWidget);
+      await tester.ensureVisible(
+        _textHas('Asked Claude to restart 1 item').last,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(_textHas('Asked Claude to restart 1 item').last);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('"command":"sleep; echo build"'), findsWidgets);
+      // What claude was told, as the fake one keeps it.
+      expect(
+        await adeSh(
+          'cat $adeState/*.txt | grep -c "Claude Code was restarted"',
+        ),
+        '1',
+      );
+    },
+  );
+
+  _test(
     'agent mode: the Allow menu of a permission card adds an allow rule for '
     'the project, and the same call is not asked about again',
     skip: adeSkip,

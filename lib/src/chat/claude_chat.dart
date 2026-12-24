@@ -255,13 +255,16 @@ class ChatToolRun extends ChatEntry {
 /// Something the run itself has to say: it started, it ended, it was refused.
 /// Not part of the conversation, so it draws quietly.
 class ChatNotice extends ChatEntry {
-  ChatNotice(this.text, {this.failed = false, this.retry});
+  ChatNotice(this.text, {this.failed = false, this.retry, this.reload = false});
 
   final String text;
   final bool failed;
 
   /// What a Retry beside the notice does, when it offers one.
   final Future<void> Function()? retry;
+
+  /// It says Claude was reloaded, and is drawn with that mark.
+  final bool reload;
 }
 
 /// Where the session's conversation was compacted, by `/compact` or by Claude
@@ -284,6 +287,54 @@ class ChatCompacted extends ChatEntry {
 
   /// What Claude was left with, once its line has come; Claude's own words.
   String? summary;
+}
+
+/// How the message jeansh-agent sends Claude after a reload opens.
+const restoreAskPrefix = '[jeansh] Claude Code was restarted';
+
+/// One thing a reload stopped: its kind (`monitor`, `shell`, `cron`, `loop`
+/// or `agent`), what it was, and where starting it again stands.
+class RestoreItem {
+  RestoreItem({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.state,
+    this.reason = '',
+  });
+
+  final String id, kind, label, state, reason;
+}
+
+/// What jeansh-agent does about what a reload stopped, as its `restore`
+/// events say it: the whole state each time.
+class ChatRestore extends ChatEntry {
+  ChatRestore(this.id);
+
+  final String id;
+
+  /// `waiting` for Claude to be idle, `counting`, `asking` or `done`.
+  String phase = 'waiting';
+  List<RestoreItem> items = const [];
+
+  /// When the count runs out, while `counting`, on this device's clock.
+  DateTime? due;
+
+  /// Whether the message asking for them has been sent.
+  bool asked = false;
+}
+
+/// The message Claude was sent to start them again: the relay's, not the
+/// user's, so it is a folded row rather than a bubble.
+class ChatAsked extends ChatEntry {
+  ChatAsked(this.text);
+
+  final String text;
+
+  /// The row is unfolded.
+  bool open = false;
+
+  int get count => RegExp(r'^\d+\. ', multiLine: true).allMatches(text).length;
 }
 
 /// What time it is, for a turn's elapsed seconds and how often the host is
@@ -5453,6 +5504,8 @@ class ClaudeChat extends ChangeNotifier {
         _entries.add(
           text.startsWith('[Request interrupted')
               ? ChatNotice('The user interrupted this turn.')
+              : text.startsWith(restoreAskPrefix)
+              ? ChatAsked(text)
               : ChatSaid(text, mine: true, pictures: pictures),
         );
     }

@@ -177,6 +177,67 @@ List<String> _range(int a, int b) => [for (var i = a; i < b; i++) '$i'];
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  group("a reload's card", () {
+    const asked = '$restoreAskPrefix, which stopped these.\n1. Bash {}';
+    Map<String, dynamic> card(String phase, {String? said}) => {
+      'relay': 'restore',
+      'id': 'a',
+      'phase': phase,
+      'asked': ?said,
+      'items': [
+        {'id': 'r1', 'kind': 'shell', 'label': 'build', 'state': 'restarted'},
+      ],
+    };
+    String askedLine(int i) => jsonEncode({
+      'type': 'user',
+      'uuid': 'u$i',
+      'timestamp': _ts(i),
+      'message': {'role': 'user', 'content': asked},
+    });
+
+    test('comes back where it began after a tail attach, and what was asked '
+        "is the transcript's", () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[91] = askedLine(91);
+      wire.tail(
+        120,
+        rows: [
+          {
+            'ts': _ts(90, true),
+            'ev': [card('done', said: asked)],
+          },
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      final entries = chat.entries;
+      final at = entries.indexWhere((e) => e is ChatRestore);
+      expect(entries.whereType<ChatRestore>().single.phase, 'done');
+      expect((entries[at - 1] as ChatSaid).text, startsWith('msg 90'));
+      expect(entries[at + 1], isA<ChatAsked>());
+      expect(entries.whereType<ChatAsked>(), hasLength(1));
+      expect(chat.working, isFalse);
+      chat.dispose();
+    });
+
+    test('that the log still carries says what was asked once a time it was '
+        'asked', () async {
+      final (chat, wire, index) = await _open(120);
+      index.other[80] = askedLine(80);
+      index.other[112] = askedLine(112);
+      wire.tail(
+        120,
+        then: [
+          card('counting'),
+          card('done', said: asked),
+        ],
+      );
+      await _until(() => chat.moreBefore && !chat.loading);
+      expect(chat.entries.whereType<ChatRestore>(), hasLength(1));
+      expect(chat.entries.whereType<ChatAsked>(), hasLength(2));
+      chat.dispose();
+    });
+  });
+
   group('the conversation', () {
     Future<(AgentChat, _Wire, _Index)> opened(int total) async {
       final (chat, wire, index) = await _open(total);

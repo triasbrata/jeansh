@@ -2171,6 +2171,23 @@ void main() {
     expect(host.commands.last, contains(' -f '));
   });
 
+  test("what jeansh-agent asked after a reload is not the user's bubble", () async {
+    const asked = '$restoreAskPrefix, which stopped these.\n1. Bash {}';
+    final text = jsonEncode({
+      'type': 'user',
+      'sessionId': _live.sessionId,
+      'message': {'role': 'user', 'content': asked},
+    });
+    final host = _hostWithHistory('${utf8.encode(text).length}\n$text\n');
+    final chat = ClaudeChat(open: host.open);
+    addTearDown(chat.dispose);
+
+    await chat.continueFrom(_live);
+
+    expect(chat.entries.whereType<ChatSaid>(), isEmpty);
+    expect(chat.entries.whereType<ChatAsked>().single.count, 1);
+  });
+
   test('a long transcript is read from its tail, and says so', () async {
     final text = _transcript(_live.sessionId);
     // Bigger than what is read: the first line of what came is a line cut in
@@ -5296,6 +5313,7 @@ void main() {
             ChatCompacted() => 'compacted',
             ChatPermissionRequest() => 'permission',
             ChatDbRequest() => 'database',
+            ChatRestore() || ChatAsked() => 'restore',
           },
       ];
       final gap = texts.indexWhere((text) => text.contains('left out'));

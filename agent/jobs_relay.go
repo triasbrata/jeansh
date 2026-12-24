@@ -450,7 +450,12 @@ func (s *server) noteStarted(pid int) {
 	s.lastClaude = v
 	s.meta.ClaudeVersion, s.meta.ClaudeInstalled = v, ""
 	writeMeta(s.dir, s.meta)
-	if prev != "" && prev != v {
+	manual := s.restore != nil && s.restore.Manual
+	if manual {
+		s.restore.Manual = false
+		saveRestore(s.dir, s.restore)
+	}
+	if manual || prev != "" && prev != v {
 		s.emitRelayLocked(map[string]any{"relay": "claude_reloaded", "version": v, "from": prev})
 	}
 }

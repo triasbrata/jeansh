@@ -50,6 +50,7 @@ import 'agent_dialogs.dart' show confirmStop;
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show shortSpan;
 import 'allow_scope_menu.dart';
+import 'restore_card.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -2364,6 +2365,11 @@ class _AgentTabViewState extends State<AgentTabView> {
                           ),
                         ),
                       },
+                  restore: (r) => RestoreCard(
+                    key: ObjectKey(r),
+                    restore: r,
+                    onCancel: chat.cancelRestore,
+                  ),
                   refused: (run) => AllowRetryButton(
                     key: ValueKey('allow-retry-${run.id}'),
                     rules: chat.rulesForRun(run),

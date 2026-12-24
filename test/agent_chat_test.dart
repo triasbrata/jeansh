@@ -114,6 +114,108 @@ void main() {
     chat.dispose();
   });
 
+  test('a reload somebody asked for is just Reloaded', () async {
+    final (chat, attach, _) = await _open();
+    attach.relay('claude_reloaded', {
+      'version': '2.1.360 (Claude Code)',
+      'from': '2.1.360 (Claude Code)',
+    });
+    attach.relay('claude_reloaded', {'version': '2.1.360', 'from': ''});
+    await attach.flush();
+    final notices = chat.entries.whereType<ChatNotice>().toList();
+    expect([for (final n in notices) n.text], ['Reloaded', 'Reloaded']);
+    expect(notices.every((n) => n.reload), isTrue);
+    chat.dispose();
+  });
+
+  Map<String, Object?> card(
+    String phase,
+    String state, {
+    String? asked,
+    int? left,
+  }) => {
+    'id': 'a',
+    'phase': phase,
+    'left_ms': ?left,
+    'asked': ?asked,
+    'items': [
+      {
+        'id': 'r1',
+        'kind': 'shell',
+        'label': 'bun\u001b run dev',
+        'state': state,
+        'reason': 'why',
+      },
+      'junk',
+    ],
+  };
+
+  const message =
+      '$restoreAskPrefix, which stopped these.\n1. Bash {}\n2. Monitor {}';
+
+  test('a restore is one card kept up to date, and what Claude was asked '
+      'is a row of its own, once', () async {
+    final now = DateTime(2026, 12, 24, 10);
+    chatNow = () => now;
+    addTearDown(() => chatNow = DateTime.now);
+    final (chat, attach, _) = await _open();
+    attach.relay('restore', {'id': 1, 'items': <Object?>[]});
+    attach.relay('restore', {'id': 'a'});
+    attach.logged('restore', card('counting', 'pending', left: 6000));
+    await attach.flush();
+    final r = chat.entries.whereType<ChatRestore>().single;
+    expect(r.phase, 'counting');
+    expect(r.due, now.add(const Duration(seconds: 6)));
+    expect(r.items.single.label, 'bun run dev');
+    expect(r.items.single.reason, 'why');
+    expect(chat.working, isFalse);
+    attach.logged('restore', card('asking', 'starting', asked: message));
+    attach.logged('restore', card('asking', 'restarted', asked: message));
+    await attach.flush();
+    expect(chat.entries.whereType<ChatRestore>().single, same(r));
+    expect(r.due, isNull);
+    expect(r.items.single.state, 'restarted');
+    expect(chat.entries.whereType<ChatAsked>().single.count, 2);
+    expect(chat.working, isTrue);
+    attach.logged('restore', {'id': 'a', 'items': <Object?>[]});
+    await attach.flush();
+    expect(r.phase, 'done');
+    chat.dispose();
+  });
+
+  test('cancelling says which item, or none for all', () async {
+    final (chat, attach, _) = await _open();
+    final before = attach.written.length;
+    expect(chat.cancelRestore('r2'), isTrue);
+    expect(chat.cancelRestore(), isTrue);
+    expect(attach.written.skip(before).toList(), [
+      {'type': 'jeansh_restore_cancel', 'item': 'r2'},
+      {'type': 'jeansh_restore_cancel'},
+    ]);
+    chat.dispose();
+  });
+
+  test("the message the relay sent is never the user's bubble", () async {
+    final (chat, attach, _) = await _open();
+    for (final content in <Object>[
+      message,
+      [
+        {'type': 'text', 'text': message},
+      ],
+    ]) {
+      attach.logged('user', {
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': content},
+        },
+      });
+    }
+    await attach.flush();
+    expect(chat.entries.whereType<ChatSaid>(), isEmpty);
+    expect(chat.entries.whereType<ChatAsked>().length, 2);
+    chat.dispose();
+  });
+
   test('a call a Stop cut short is not offered Allow and retry; a call '
       'refused is', () async {
     final out = StreamController<Uint8List>();
