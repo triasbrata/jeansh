@@ -1,6 +1,7 @@
 import 'fake_dictation.dart';
 
 import 'package:sshbox/src/ui/dictation_ui.dart';
+import 'package:sshbox/src/ui/agent/agent_working_line.dart';
 import 'package:sshbox/src/ui/composer_chips.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/dictation.dart';
@@ -344,7 +345,7 @@ void main() {
       await _settle(tester);
       expect(find.text('Interrupted'), findsOneWidget);
       expect(find.text('Stopping…'), findsNothing);
-      expect(find.text('Working…'), findsNothing);
+      expect(find.byType(AgentWorkingLine), findsNothing);
       expect(find.text('kept for later'), findsOneWidget);
       expect(_sendButton, findsOneWidget);
       await _close(tester, chat);
@@ -409,6 +410,147 @@ void main() {
       expect(lost.text, 'lost words');
       expect(lost.delivery, Delivery.failed);
       await _close(tester, chat);
+    });
+
+    group('the working line', () {
+      final glyph = find.byKey(const ValueKey('working-glyph'));
+      String shown(WidgetTester tester) => tester.widget<Text>(glyph).data!;
+      late DateTime now;
+      setUp(() {
+        now = DateTime(2026, 12, 24, 10);
+        messageNow = () => now;
+      });
+      tearDown(() => messageNow = DateTime.now);
+
+      /// The slide is over and the one that left is gone.
+      Future<void> slid(WidgetTester tester) async {
+        await _settle(tester);
+        await _settle(tester);
+      }
+
+      Future<void> later(WidgetTester tester, int seconds) async {
+        now = now.add(Duration(seconds: seconds));
+        await tester.pump(const Duration(seconds: 1));
+        await slid(tester);
+      }
+
+      Map<String, dynamic> says(String id, int sent, int received) => {
+        'type': 'assistant',
+        'message': {
+          'id': id,
+          'content': [
+            {'type': 'text', 'text': 'on it'},
+          ],
+          'usage': {
+            'input_tokens': sent,
+            'cache_creation_input_tokens': 100,
+            'cache_read_input_tokens': 90000,
+            'output_tokens': received,
+          },
+        },
+      };
+
+      testWidgets('is a spinner and the time, which takes turns with the '
+          'tokens the turn used', (tester) async {
+        final (chat, wire) = await _working(tester);
+        final first = shown(tester);
+        expect(workingGlyphs, contains(first));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(shown(tester), isNot(first));
+        expect(find.text('0s'), findsOneWidget);
+        // Nothing counted yet: the time stays.
+        await later(tester, 3);
+        expect(find.text('3s'), findsOneWidget);
+        expect(find.textContaining('↑'), findsNothing);
+
+        // A message's blocks repeat its usage; another message adds to it.
+        // What the cache gave back is not counted.
+        wire.ev(says('m1', 1000, 40));
+        wire.ev(says('m1', 1000, 3000));
+        wire.ev(says('m2', 0, 400));
+        await slid(tester);
+        expect(find.text('↑1.2k ↓3.4k'), findsOneWidget);
+        expect(find.text('3s'), findsNothing);
+        expect(find.bySemanticsLabel('Working, ↑1.2k ↓3.4k'), findsOneWidget);
+        await later(tester, 3);
+        expect(find.text('6s'), findsOneWidget);
+        expect(find.textContaining('↑'), findsNothing);
+
+        // The next turn counts from nothing.
+        wire.ev({'type': 'result', 'subtype': 'success'});
+        await _settle(tester);
+        expect(find.byType(AgentWorkingLine), findsNothing);
+        expect(chat.turnStarted, isNull);
+        expect(chat.turnTokensOut, 0);
+        _turn(wire);
+        await _settle(tester);
+        expect(find.text('0s'), findsOneWidget);
+        await _close(tester, chat);
+      });
+
+      testWidgets('the one slides up out of the way of the other', (
+        tester,
+      ) async {
+        final (chat, wire) = await _working(tester);
+        wire.ev(says('m1', 0, 20));
+        await _settle(tester);
+        now = now.add(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 100));
+        final time = tester.getTopLeft(find.text('0s'));
+        final tokens = tester.getTopLeft(find.textContaining('↑'));
+        expect(tokens.dy, greaterThan(time.dy));
+        await _close(tester, chat);
+      });
+
+      testWidgets('with animations off the glyph is still and nothing slides', (
+        tester,
+      ) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        final (chat, wire) = await _working(tester);
+        wire.ev(says('m1', 0, 20));
+        await _settle(tester);
+        final first = shown(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(shown(tester), first);
+        now = now.add(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(find.textContaining('↑'), findsOneWidget);
+        expect(find.text('0s'), findsNothing);
+        await _close(tester, chat);
+      });
+
+      testWidgets('a turn joined in the middle counts from when the log says '
+          'it began, never below nothing', (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(_view(chat));
+        const sent = {
+          'relay': 'user',
+          'message': {
+            'type': 'user',
+            'message': {'role': 'user', 'content': 'go'},
+          },
+        };
+        wire.relay('attached');
+        wire.evAt(now.subtract(const Duration(seconds: 125)), sent);
+        wire.relay('live');
+        await _settle(tester);
+        expect(find.text('2m 5s'), findsOneWidget);
+        // A host whose clock is ahead of this device's.
+        wire.ev({'type': 'result', 'subtype': 'success'});
+        wire.relay('attached');
+        wire.evAt(now.add(const Duration(minutes: 5)), sent);
+        wire.relay('live');
+        await _settle(tester);
+        expect(find.text('0s'), findsOneWidget);
+        await _close(tester, chat);
+      });
     });
 
     testWidgets('what the agent is doing is the last row of the conversation, '

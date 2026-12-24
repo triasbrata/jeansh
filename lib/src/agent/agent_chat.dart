@@ -266,6 +266,29 @@ class AgentChat extends ChangeNotifier {
   bool get working => _working;
   bool _working = false;
 
+  /// When the turn in flight began, or null between turns.
+  DateTime? get turnStarted => _turnStarted;
+  DateTime? _turnStarted;
+
+  /// Tokens of the turn in flight: what was newly sent (not read back from the
+  /// cache) and what was received.
+  int get turnTokensIn => _turnTokens.values.fold(0, (sum, n) => sum + n.$1);
+  int get turnTokensOut => _turnTokens.values.fold(0, (sum, n) => sum + n.$2);
+
+  /// By message id: each block of a message repeats the message's usage.
+  final Map<String, (int, int)> _turnTokens = {};
+
+  /// Keeps the turn's start and tokens while one runs. An event of the replay
+  /// began the turn when it was logged, not now.
+  void _trackTurn(Object? stamp) {
+    if (!_working) {
+      _turnStarted = null;
+      _turnTokens.clear();
+    } else {
+      _turnStarted ??= (_replaying ? parseStamp(stamp) : null) ?? messageNow();
+    }
+  }
+
   /// A Stop this device asked for, until the relay says how it went.
   String? _stopAsk;
   bool get stopping => _stopAsk != null;
@@ -1177,6 +1200,7 @@ class AgentChat extends ChangeNotifier {
       _content(ev);
     }
     _stamp(before, parseStamp(decoded['ts']) ?? parseStamp(ev['ts']));
+    _trackTurn(decoded['ts']);
     for (var i = before; i < _entries.length; i++) {
       _ids[_entries[i]] ??= 's:$_eventSeq:${i - before}';
     }
@@ -1682,6 +1706,19 @@ class AgentChat extends ChangeNotifier {
         _context = ChatContext.from(message) ?? _context;
         final model = message is Map ? message['model'] : null;
         if (model is String && !model.startsWith('<')) _modelId = model;
+        final id = message is Map ? message['id'] : null;
+        final usage = message is Map ? message['usage'] : null;
+        if (id is String && usage is Map) {
+          int count(String key) {
+            final value = usage[key];
+            return value is int && value > 0 ? value : 0;
+          }
+
+          _turnTokens[id] = (
+            count('input_tokens') + count('cache_creation_input_tokens'),
+            count('output_tokens'),
+          );
+        }
       case 'rate_limit_event':
         _quota = ChatQuota.fromRateLimitEvent(ev, asOf: chatNow()) ?? _quota;
       case 'control_response':
