@@ -446,12 +446,17 @@ func (s *server) noteStarted(pid int) {
 	if v == "" || !s.childAlive || s.meta.ClaudePid != pid {
 		return
 	}
+	prev := s.lastClaude
+	s.lastClaude = v
 	s.meta.ClaudeVersion, s.meta.ClaudeInstalled = v, ""
 	writeMeta(s.dir, s.meta)
+	if prev != "" && prev != v {
+		s.emitRelayLocked(map[string]any{"relay": "claude_reloaded", "version": v, "from": prev})
+	}
 }
 
-// checkVersion says when the installed claude is no longer the running one. It
-// only says so: nothing is restarted for it.
+// checkVersion notes when the installed claude is no longer the running one,
+// and says so; claude_reload.go takes it up once the agent is idle.
 func (s *server) checkVersion() {
 	v := claudeVersion(s.claude)
 	s.mu.Lock()

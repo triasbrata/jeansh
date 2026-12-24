@@ -100,6 +100,11 @@ type server struct {
 	spoken     bool // the session has a conversation --resume can find
 	asOld      bool // behave as a relay from before reloads (tests)
 	restartBy  string
+	// The version of the claude last started for this agent, so a newer one is
+	// said once (noteStarted); and the idle clock kept over a restart that
+	// takes a newer one up (claude_reload.go).
+	lastClaude string
+	keptClock  time.Time
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
@@ -280,7 +285,8 @@ func cmdServe(args []string) int {
 	if kept != nil {
 		// Everything set on the agent since its start is in meta, not in the
 		// arguments it was started with.
-		kept.ClaudeVersion, kept.ClaudePath, kept.ClaudeSource = s.meta.ClaudeVersion, claude, claudeSource
+		// ClaudeVersion stays that of the claude last started (noteStarted).
+		kept.ClaudePath, kept.ClaudeSource = claude, claudeSource
 		if chosenForMe {
 			kept.IdleOverride = waiting
 		}
@@ -290,6 +296,13 @@ func cmdServe(args []string) int {
 	}
 	if !s.asOld {
 		s.meta.HelperVersion = Version
+	}
+	s.lastClaude = s.meta.ClaudeVersion
+	if kept == nil && *resume {
+		// The relay before this one ran the session on the version it noted.
+		if old, err := readMeta(dir); err == nil && old.ClaudeVersion != "" {
+			s.lastClaude = old.ClaudeVersion
+		}
 	}
 	s.spoken = *resume || mode == "awake"
 	if reloaded || took {
@@ -431,6 +444,8 @@ loop:
 			s.statusLocked(true)
 		case st == "running" && s.idleLocked():
 			s.beginSleepLocked()
+		case s.claudeReloadDueLocked():
+			s.claudeReloadLocked()
 		case st == "sleeping" && !s.childAlive && n == 0 && !s.owesLocked() && time.Since(emptySince) >= sleepGrace(),
 			st == "exited" && n == 0 && time.Since(emptySince) >= lingerGrace():
 			s.mu.Unlock()
@@ -558,9 +573,7 @@ func (s *server) startChild(resume bool) error {
 	s.emitRelayLocked(map[string]any{"relay": "started", "pid": cmd.Process.Pid, "session_id": m.SessionID,
 		"resumed": resume, "claude_version": m.ClaudeVersion, "claude_path": m.ClaudePath, "diag": diag, "cwd": m.Cwd})
 	s.mu.Unlock()
-	if resume {
-		go s.noteStarted(cmd.Process.Pid)
-	}
+	go s.noteStarted(cmd.Process.Pid)
 
 	go func() {
 		s.pump(stdout)
@@ -1796,12 +1809,14 @@ func (s *server) wake() {
 		s.mu.Lock()
 		if len(s.queue) == 0 {
 			s.reloadWake = false // it reloads once it is idle again
+			s.restoreClockLocked()
 			s.setStateLocked("running")
 			s.mu.Unlock()
 			return
 		}
 		q := s.queue
 		s.queue = nil
+		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
 		s.mu.Unlock()
 		for _, l := range q {
