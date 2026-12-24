@@ -8,6 +8,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// keeps the login keychain: see docs/macos-developer-id.md.
 const macosKeychainGroup = String.fromEnvironment('MACOS_KEYCHAIN_GROUP');
 
+/// The keychain service a macOS build keeps its secrets under, for a test
+/// profile (tools/conformance/) that must never meet the real app's items.
+/// Empty for every other build: the plugin's own name.
+const macosKeychainService = String.fromEnvironment('MACOS_KEYCHAIN_SERVICE');
+
 /// What the secret store has to tell the user, at most once a key a run: a
 /// secret it could not move, or one that was moved where this build cannot
 /// reach. Never a key or a value, only what to do. The app shell toasts it.
@@ -150,6 +155,7 @@ class KeystoreSecretStore implements SecretStore {
 
   static final _shared = forPlatform(
     group: macosKeychainGroup,
+    service: macosKeychainService,
     macOS: defaultTargetPlatform == TargetPlatform.macOS,
   );
 
@@ -160,13 +166,16 @@ class KeystoreSecretStore implements SecretStore {
   static KeystoreSecretStore forPlatform({
     required String group,
     required bool macOS,
+    String service = '',
   }) {
-    const login = FlutterSecureStorage(
+    final account = service.isEmpty ? AppleOptions.defaultAccountName : service;
+    final login = FlutterSecureStorage(
       aOptions: AndroidOptions(),
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.first_unlock_this_device,
       ),
       mOptions: MacOsOptions(
+        accountName: account,
         accessibility: KeychainAccessibility.first_unlock_this_device,
         usesDataProtectionKeychain: false,
       ),
@@ -178,6 +187,7 @@ class KeystoreSecretStore implements SecretStore {
     return KeystoreSecretStore.over(
       FlutterSecureStorage(
         mOptions: MacOsOptions(
+          accountName: account,
           accessibility: KeychainAccessibility.first_unlock_this_device,
           usesDataProtectionKeychain: true,
           groupId: group,

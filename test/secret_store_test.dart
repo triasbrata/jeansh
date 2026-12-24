@@ -570,6 +570,45 @@ void main() {
       expect(store.tracksMoves, isFalse);
     });
 
+    test(
+      'a test profile keeps its secrets under a service of its own',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final services = <Object?>{};
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel(
+                'plugins.it_nomads.com/flutter_secure_storage',
+              ),
+              (call) async {
+                services.add(
+                  ((call.arguments as Map)['options'] as Map)['accountName'],
+                );
+                return null;
+              },
+            );
+        SharedPreferences.setMockInitialValues({});
+        for (final group in ['', 'TEAMID.example.app']) {
+          final store = KeystoreSecretStore.forPlatform(
+            group: group,
+            macOS: true,
+            service: 'example.test',
+          );
+          await store.write('key', 'value');
+        }
+        expect(services, {'example.test'});
+
+        services.clear();
+        await KeystoreSecretStore.forPlatform(
+          group: '',
+          macOS: true,
+        ).read('key');
+        expect(services, {'flutter_secure_storage_service'});
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+
     test('the build carries no group unless the build script gave one', () {
       expect(macosKeychainGroup, isEmpty);
     });
