@@ -14,7 +14,12 @@ import (
 func reloadRig(t *testing.T, extra ...string) (*rig, func(string)) {
 	t.Helper()
 	v := filepath.Join(t.TempDir(), "version")
-	install := func(version string) { writeFileAtomic(v, []byte(version)) }
+	install := func(version string) {
+		t.Helper()
+		if err := writeFileAtomic(v, []byte(version)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	install("1.0.0 (fake)")
 	r := newRig(t, append([]string{"FAKE_CLAUDE_VERSION_FILE=" + v,
 		"JEANSH_AGENT_VERSION_CHECK=200ms", "JEANSH_AGENT_CLAUDE_SETTLE=400ms"}, extra...)...)
@@ -178,10 +183,41 @@ func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
 	}
 }
 
+// The version said to be running is the one that was started, however slow
+// claude is to say it: one installed right after the start is a newer one,
+// and takes a restart.
+func TestNewClaudeInstalledRightAfterAStart(t *testing.T) {
+	t.Parallel()
+	r, install := reloadRig(t, "FAKE_CLAUDE_VERSION_DELAY=1s")
+	r.start("w", "t")
+	cpid := r.claudePid("w", "t")
+	install("2.0.0 (fake)")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+	if r.claudePid("w", "t") == cpid {
+		t.Error("said reloaded without a restart")
+	}
+}
+
+// An agent nobody has spoken to has no conversation to come back to, so it is
+// left alone until it has one.
+func TestNewClaudeWaitsForAConversation(t *testing.T) {
+	t.Parallel()
+	r, install := reloadRig(t)
+	r.start("w", "t")
+	cpid := r.claudePid("w", "t")
+	install("2.0.0 (fake)")
+	r.held("before the first message", cpid)
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
+}
+
 // One try for each version: one that does not take cannot restart claude for
 // ever.
 func TestNewClaudeIsTriedOnce(t *testing.T) {
-	s := &server{state: "running", childAlive: true,
+	s := &server{state: "running", childAlive: true, spoken: true,
 		meta: &meta{ClaudeInstalled: "2.0.0 (fake)", ClaudeReloadFor: "1.0.0 (fake)"}}
 	if !s.claudeReloadDueLocked() {
 		t.Fatal("not due for a version not tried")

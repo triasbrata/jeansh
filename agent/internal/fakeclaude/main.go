@@ -86,6 +86,10 @@ func main() {
 	}
 	for _, a := range args {
 		if a == "--version" {
+			// A slow claude says what it is a while after it was asked.
+			if d, err := time.ParseDuration(os.Getenv("FAKE_CLAUDE_VERSION_DELAY")); err == nil {
+				time.Sleep(d)
+			}
 			if b, err := os.ReadFile(os.Getenv("FAKE_CLAUDE_VERSION_FILE")); err == nil {
 				fmt.Println(strings.TrimSpace(string(b)))
 				return

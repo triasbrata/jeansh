@@ -27,6 +27,10 @@ func (s *server) claudeReloadDueLocked() bool {
 		len(s.queue) > 0 || s.restartPend != nil || s.intr != nil || s.bgUnheldLocked() > 0 {
 		return false
 	}
+	// Nobody has spoken to it: --resume would find no conversation.
+	if !s.spoken && transcriptSize(s.meta.SessionID) == 0 {
+		return false
+	}
 	s.sched.active(time.Now()) // drops what has expired
 	for _, j := range s.sched.jobs {
 		if j.kind != "wakeup" {

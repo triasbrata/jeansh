@@ -312,7 +312,7 @@ with a wakeup pending go to sleep.
 compares `claude --version` with the one it started. A different one is said once as
 `{"relay":"claude_update","running":…,"installed":…}` and as `claude_installed` in `list`.
 The relay then closes claude and starts it again with `--resume` once that loses
-nothing: no turn, ask, queued message or pending restart, no background task but jobs
+nothing: a conversation to resume, no turn, ask, queued message or pending restart, no background task but jobs
 (which run on), no scheduled job but a wakeup (which the relay holds), and 10 s of quiet
 (`JEANSH_AGENT_CLAUDE_SETTLE`). The idle clock is not reset by it, so the sleep setting
 holds as before. Each version is tried once. A sleeping agent is not woken: its next
