@@ -186,11 +186,9 @@ Subsystem sftp ${_sftpServer()}
       'basename',
       'head',
     ]) {
-      final r = Process.runSync('/bin/sh', ['-c', 'command -v $tool']);
-      final path = '${r.stdout}'.trim();
-      if (r.exitCode == 0 && path.startsWith('/')) {
-        Link('${bin.path}/$tool').createSync(path);
-      }
+      // The system's own, not the first on the PATH of whoever runs this.
+      final path = _which(tool);
+      if (path != null) Link('${bin.path}/$tool').createSync(path);
     }
     File('${dir.path}/path').writeAsStringSync(bin.path);
   }
