@@ -148,6 +148,7 @@ class TerminalSettings extends ValueNotifier<TerminalStyle> {
       contentTextSize.load(),
       terminalCursor.load(),
       terminalScrollback.load(),
+      terminalLigatures.load(),
       reduceTransparency.load(),
     ]);
   }
@@ -2066,10 +2067,14 @@ class _TerminalSectionState extends State<_TerminalSection> {
                 child: ContentText(
                   scale: false,
                   child: ListenableBuilder(
-                    listenable: terminalCursor,
+                    listenable: Listenable.merge([
+                      terminalCursor,
+                      terminalLigatures,
+                    ]),
                     builder: (context, _) => TerminalView(
                       _preview,
                       cursorType: terminalCursor.value,
+                      ligatures: terminalLigatures.value,
                       textStyle: style,
                       theme: terminalThemeOf(context),
                       padding: _previewPadding,
@@ -2129,6 +2134,23 @@ class _TerminalSectionState extends State<_TerminalSection> {
                     'font draws.',
                   ),
                 ],
+              ),
+            ),
+            SettingAnchor(
+              id: 'terminal.ligatures',
+              child: SettingRow(
+                title: 'Font ligatures',
+                subtitle:
+                    'Draw -> and != as single glyphs, in a font that has them',
+                control: ValueListenableBuilder(
+                  valueListenable: terminalLigatures,
+                  builder: (context, on, _) => TuiSwitch(
+                    semanticLabel: 'Font ligatures',
+                    logName: 'Font ligatures',
+                    value: on,
+                    onChanged: terminalLigatures.choose,
+                  ),
+                ),
               ),
             ),
             SettingAnchor(
