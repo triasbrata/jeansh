@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_attach.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
@@ -300,60 +301,57 @@ void main() {
     chat.dispose();
   });
 
-  test(
-    'a message with a picture is image blocks ahead of its text, and the '
-    'echo shows it with its picture; one with the bytes left out keeps its place',
-    () async {
-      final (chat, a, _) = await _open();
-      final img = AttachedImage(
-        name: 'a.png',
-        mediaType: 'image/png',
-        bytes: Uint8List.fromList(base64Decode(_onePixel)),
-      );
-      expect(chat.sendWith('what is this?', [img]), isTrue);
-      expect(chat.sendWith('', [img]), isTrue, reason: 'a picture alone');
-      final content = (a.written.first['message'] as Map)['content'] as List;
-      expect((content[0] as Map)['type'], 'image');
-      expect(((content[0] as Map)['source'] as Map)['data'], _onePixel);
-      expect((content[1] as Map)['text'], 'what is this?');
-      expect(((a.written.last['message'] as Map)['content'] as List).length, 1);
-      // The relay's echo of the first, as the log holds it.
-      a.logged('user', {'by': 'mac', 'message': a.written.first});
-      // And one whose pictures the relay left out of a message too big.
-      a.logged('user', {
-        'by': 'mac',
+  test('a message with a picture is image blocks ahead of its text, and the '
+      'echo shows it with its picture; one with the bytes left out keeps its place', () async {
+    final (chat, a, _) = await _open();
+    final img = AttachedImage(
+      name: 'a.png',
+      mediaType: 'image/png',
+      bytes: Uint8List.fromList(base64Decode(_onePixel)),
+    );
+    expect(chat.sendWith('what is this?', [img]), isTrue);
+    expect(chat.sendWith('', [img]), isTrue, reason: 'a picture alone');
+    final content = (a.written.first['message'] as Map)['content'] as List;
+    expect((content[0] as Map)['type'], 'image');
+    expect(((content[0] as Map)['source'] as Map)['data'], _onePixel);
+    expect((content[1] as Map)['text'], 'what is this?');
+    expect(((a.written.last['message'] as Map)['content'] as List).length, 1);
+    // The relay's echo of the first, as the log holds it.
+    a.logged('user', {'by': 'mac', 'message': a.written.first});
+    // And one whose pictures the relay left out of a message too big.
+    a.logged('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
         'message': {
-          'type': 'user',
-          'message': {
-            'role': 'user',
-            'content': [
-              {
-                'type': 'image',
-                'source': {
-                  'type': 'base64',
-                  'media_type': 'image/png',
-                  'data': '',
-                  'omitted': true,
-                },
+          'role': 'user',
+          'content': [
+            {
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': 'image/png',
+                'data': '',
+                'omitted': true,
               },
-              {'type': 'text', 'text': 'and this'},
-            ],
-          },
+            },
+            {'type': 'text', 'text': 'and this'},
+          ],
         },
-      });
-      await a.flush();
-      final said = chat.entries.whereType<ChatSaid>().toList();
-      expect(said.length, 2);
-      expect(said[0].text, 'what is this?');
-      expect(said[0].pictures.length, 1);
-      expect(said[0].pictures.single.bytes, isNotEmpty);
-      expect(said[1].text, 'and this');
-      // Kept, with neither bytes nor a name to fetch it by: a lost one.
-      expect(said[1].pictures.single.bytes, isNull);
-      expect(said[1].pictures.single.ref, isNull);
-      chat.dispose();
-    },
-  );
+      },
+    });
+    await a.flush();
+    final said = chat.entries.whereType<ChatSaid>().toList();
+    expect(said.length, 2);
+    expect(said[0].text, 'what is this?');
+    expect(said[0].pictures.length, 1);
+    expect(said[0].pictures.single.bytes, isNotEmpty);
+    expect(said[1].text, 'and this');
+    // Kept, with neither bytes nor a name to fetch it by: a lost one.
+    expect(said[1].pictures.single.bytes, isNull);
+    expect(said[1].pictures.single.ref, isNull);
+    chat.dispose();
+  });
 
   group('the permission card', () {
     Future<(AgentChat, _Attach, ChatPermissionRequest)> ask() async {
@@ -606,6 +604,218 @@ void main() {
     ];
     expect(texts, ['from the transcript', 'old answer', 'brand new']);
     chat.dispose();
+  });
+
+  group('after a gap', () {
+    Map<String, dynamic> said(String text, String uuid) => {
+      'type': 'assistant',
+      'uuid': uuid,
+      'message': {
+        'role': 'assistant',
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      },
+    };
+
+    /// A reloaded agent's view: a new chat, whose log begins past the start.
+    Future<(AgentChat, _Attach)> reloaded(
+      AgentHistory history, {
+      List<Map<String, dynamic>> replay = const [],
+    }) async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 'sess-1',
+        history: history,
+        reconnectDelay: const Duration(milliseconds: 1),
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 0, 'first_seq': 500});
+      for (final ev in replay) {
+        attach.ev(ev);
+      }
+      attach.relay('live', {'upto': 600});
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await attach.flush();
+      return (chat, attach);
+    }
+
+    List<String> texts(AgentChat chat) => [
+      for (final e in chat.entries)
+        if (e is ChatSaid) e.text else if (e is ChatNotice) '(${e.text})',
+    ];
+
+    Future<List<String>> lines(List<Map<String, dynamic>> all) async => [
+      for (final e in all) jsonEncode(e),
+    ];
+
+    test('a transcript that goes back further than the log is shown above '
+        'it, each message once', () async {
+      final (chat, _) = await reloaded(
+        (_) =>
+            lines([said('one', 'u1'), said('two', 'u2'), said('three', 'u3')]),
+        replay: [said('three', 'u3')],
+      );
+      expect(texts(chat), [
+        'one',
+        'two',
+        '(Earlier output is read from the Claude transcript.)',
+        'three',
+      ]);
+      chat.dispose();
+    });
+
+    test('a log that goes back further than the transcript is kept', () async {
+      final (chat, _) = await reloaded(
+        (_) => lines([said('three', 'u3')]),
+        replay: [said('one', 'u1'), said('two', 'u2'), said('three', 'u3')],
+      );
+      expect(texts(chat), [
+        '(Earlier output is no longer kept on the host.)',
+        'one',
+        'two',
+        'three',
+      ]);
+      chat.dispose();
+    });
+
+    test('a transcript that cannot be read leaves the conversation on show, '
+        'and Retry reads it', () async {
+      var fail = true;
+      var reads = 0;
+      final (chat, _) = await reloaded((_) async {
+        reads++;
+        if (fail) throw Exception('no channel');
+        return lines([said('one', 'u1'), said('two', 'u2')]);
+      }, replay: [said('two', 'u2')]);
+      expect(reads, 3);
+      expect(
+        appLog.current,
+        contains('agent chat t: history not read: Exception: no channel'),
+      );
+      expect(texts(chat), [
+        '(Earlier turns could not be read from the Claude transcript.)',
+        'two',
+      ]);
+      fail = false;
+      final notice = chat.entries.whereType<ChatNotice>().single;
+      await notice.retry!();
+      expect(texts(chat), [
+        'one',
+        '(Earlier output is read from the Claude transcript.)',
+        'two',
+      ]);
+      chat.dispose();
+    });
+
+    test('a read that fails once is tried again by itself', () async {
+      var reads = 0;
+      final (chat, _) = await reloaded((_) async {
+        if (reads++ == 0) throw Exception('no channel');
+        return lines([said('one', 'u1')]);
+      });
+      expect(texts(chat), [
+        'one',
+        '(Earlier output is read from the Claude transcript.)',
+      ]);
+      chat.dispose();
+    });
+
+    test('a transcript with nothing in it leaves the log on show', () async {
+      final (chat, _) = await reloaded(
+        (_) async => const [],
+        replay: [said('two', 'u2')],
+      );
+      expect(texts(chat), [
+        '(Earlier output is no longer kept on the host.)',
+        'two',
+      ]);
+      chat.dispose();
+    });
+
+    test('a card still waiting is not lost under the transcript', () async {
+      final (chat, _) = await reloaded(
+        (_) => lines([said('one', 'u1'), said('two', 'u2')]),
+        replay: [
+          _canUse('r-1', 'Bash', {'command': 'ls'}),
+        ],
+      );
+      expect(
+        chat.entries.whereType<ChatPermissionRequest>().single.pending,
+        isTrue,
+      );
+      expect(texts(chat).first, 'one');
+      chat.dispose();
+    });
+
+    test('what arrives while the transcript is still being read stays, '
+        'once', () async {
+      final read = Completer<List<String>>();
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 'sess-1',
+        history: (_) => read.future,
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 0, 'first_seq': 500});
+      attach.relay('live', {'upto': 600});
+      attach.ev(said('two', 'u2'));
+      attach.ev(said('three', 'u3'));
+      await attach.flush();
+      // The transcript was read after two was written, before three.
+      read.complete(await lines([said('one', 'u1'), said('two', 'u2')]));
+      await attach.flush();
+      expect(texts(chat), [
+        'one',
+        '(Earlier output is read from the Claude transcript.)',
+        'two',
+        'three',
+      ]);
+      chat.dispose();
+    });
+
+    test('a gap met on reattaching keeps what was on show before it', () async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 'sess-1',
+        history: (_) =>
+            lines([said('two', 'u2'), said('three', 'u3'), said('four', 'u4')]),
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.ev(said('one', 'u1'));
+      attach.ev(said('two', 'u2'));
+      attach.relay('live', {'upto': 2});
+      // The log turned over while away: three is in no replay any more.
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 3, 'first_seq': 500});
+      attach.ev(said('four', 'u4'));
+      attach.relay('live', {'upto': 600});
+      await attach.flush();
+      await attach.flush();
+      expect(texts(chat), [
+        'one',
+        '(Earlier output is read from the Claude transcript.)',
+        'two',
+        'three',
+        'four',
+      ]);
+      chat.dispose();
+    });
   });
 
   test('an attach that fails for good says so and does not retry', () async {
