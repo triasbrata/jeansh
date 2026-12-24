@@ -9,7 +9,8 @@
 // with the text beside it; a label wider than the room it is given, as at
 // a large UI text size, wraps rather than overflows. A button can carry a
 // widget before its label (leading), for the spinner of one that is running;
-// `centered` puts the label in the middle of a button given a width to fill.
+// `centered` puts the label in the middle of a button given a width to fill;
+// `icon` draws a square button with that icon, its label still what is read.
 
 import 'package:flutter/material.dart';
 
@@ -30,6 +31,7 @@ class TuiButton extends StatefulWidget {
     this.leading,
     this.logName,
     this.centered = false,
+    this.icon,
   });
 
   final String label;
@@ -44,6 +46,9 @@ class TuiButton extends StatefulWidget {
 
   /// Jeansh: the label in the middle of a button wider than it.
   final bool centered;
+
+  /// Jeansh: drawn alone in a rounded square, in the label's place.
+  final IconData? icon;
 
   /// A mark before the label that is not a letter, such as a spinner. Added
   /// for Jeansh.
@@ -71,7 +76,9 @@ class _TuiButtonState extends State<TuiButton> {
     // Light primary: paper fill + ink label + indigo mark square.
     // Dark themes keep filled accent primary.
     final lightPrimary =
-        p.isLight && widget.variant == TuiButtonVariant.primary;
+        p.isLight &&
+        widget.icon == null &&
+        widget.variant == TuiButtonVariant.primary;
 
     late final Color fg;
     late final Color bg;
@@ -122,77 +129,85 @@ class _TuiButtonState extends State<TuiButton> {
             decoration: BoxDecoration(
               color: bg,
               border: Border.all(color: border),
+              borderRadius: widget.icon == null
+                  ? null
+                  : BorderRadius.circular(8),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: widget.centered
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      left: lightPrimary ? 12 : 12,
-                      right: lightPrimary ? 8 : 12,
-                      top: 6,
-                      bottom: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.leading != null) ...[
-                          widget.leading!,
-                          const SizedBox(width: 6),
-                        ],
-                        if (widget.prefix != null && !lightPrimary) ...[
-                          Text(
-                            widget.prefix!,
-                            style: TextStyle(
-                              fontFamily: TermulFonts.mono,
-                              color: fg,
-                              fontSize: 11,
-                              height: 1.2,
-                              letterSpacing: 0.4,
-                            ),
+            child: widget.icon != null
+                ? SizedBox.square(
+                    dimension: 32,
+                    child: Icon(widget.icon, size: 18, color: fg),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: widget.centered
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.start,
+                    children: [
+                      Flexible(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            left: lightPrimary ? 12 : 12,
+                            right: lightPrimary ? 8 : 12,
+                            top: 6,
+                            bottom: 6,
                           ),
-                          const SizedBox(width: 6),
-                        ],
-                        Flexible(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.leading != null) ...[
+                                widget.leading!,
+                                const SizedBox(width: 6),
+                              ],
+                              if (widget.prefix != null && !lightPrimary) ...[
+                                Text(
+                                  widget.prefix!,
+                                  style: TextStyle(
+                                    fontFamily: TermulFonts.mono,
+                                    color: fg,
+                                    fontSize: 11,
+                                    height: 1.2,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  widget.label.toUpperCase(),
+                                  style: TextStyle(
+                                    fontFamily: TermulFonts.mono,
+                                    color: fg,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.2,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (lightPrimary)
+                        Container(
+                          width: 28,
+                          height: 28,
+                          color: enabled ? p.accent : p.dim,
+                          alignment: Alignment.center,
                           child: Text(
-                            widget.label.toUpperCase(),
+                            widget.prefix ?? '/',
                             style: TextStyle(
-                              fontFamily: TermulFonts.mono,
-                              color: fg,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              height: 1.2,
-                              letterSpacing: 0.4,
+                              fontFamily: TermulFonts.display,
+                              color: p.panel,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w400,
+                              height: 1,
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
-                ),
-                if (lightPrimary)
-                  Container(
-                    width: 28,
-                    height: 28,
-                    color: enabled ? p.accent : p.dim,
-                    alignment: Alignment.center,
-                    child: Text(
-                      widget.prefix ?? '/',
-                      style: TextStyle(
-                        fontFamily: TermulFonts.display,
-                        color: p.panel,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        height: 1,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
           ),
         ),
       ),

@@ -405,8 +405,10 @@ class ModeChip extends StatelessWidget {
     required this.onPick,
     this.enabled = true,
     this.disabledHint,
+    this.radius = 4,
   });
 
+  final double radius;
   final ChatPermission mode;
   final ValueChanged<ChatPermission> onPick;
   final bool enabled;
@@ -470,7 +472,7 @@ class ModeChip extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
                 border: Border.all(color: danger ? p.red : p.border),
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(radius),
               ),
               // Scaled down, not cut, where the row is short of room.
               child: FittedBox(
@@ -502,6 +504,10 @@ class ModeChip extends StatelessWidget {
   }
 }
 
+/// Agent mode's two halves of the info chip: the model chip, which picks the
+/// model and the effort, and the context ring, which opens the SESSION card.
+enum InfoChipPart { model, ring }
+
 /// The info chip: `Opus 5.5 · med · ◔ 28%` and a dot when a limit is near.
 class InfoChip extends StatelessWidget {
   const InfoChip({
@@ -512,8 +518,11 @@ class InfoChip extends StatelessWidget {
     this.onPickEffort,
     this.onCompact,
     this.onOpen,
-    this.split = false,
+    this.part,
+    this.radius = 4,
   });
+
+  final double radius;
 
   /// Redraws the chip and the popover it opens as the session reports.
   final Listenable listenable;
@@ -525,11 +534,10 @@ class InfoChip extends StatelessWidget {
   /// Called when the details open: a caller refreshes what it can then.
   final VoidCallback? onOpen;
 
-  /// Agent mode's two buttons: the model chip, which picks the model and the
-  /// effort, and the context ring, which opens the SESSION card. There the
-  /// context turns red from [splitWarnFraction], and a weekly limit says the
-  /// day it resets.
-  final bool split;
+  /// Which of Agent mode's two buttons this is; null is Chat mode's one chip.
+  /// In Agent mode the context turns red from [splitWarnFraction], and a weekly
+  /// limit says the day it resets.
+  final InfoChipPart? part;
 
   static const warnFraction = 0.85;
   static const splitWarnFraction = 0.8;
@@ -538,10 +546,10 @@ class InfoChip extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: listenable,
     builder: (context, _) =>
-        split ? _buttons(context, info()) : _chip(context, info()),
+        part == null ? _chip(context, info()) : _button(context, info()),
   );
 
-  Widget _buttons(BuildContext context, ComposerInfo i) {
+  Widget _button(BuildContext context, ComposerInfo i) {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < composerSheetBelow;
     final name = i.modelName == null
@@ -560,7 +568,7 @@ class InfoChip extends StatelessWidget {
         : limit >= 90
         ? p.red
         : p.yellow;
-    final canPick = split ? i.canPickModel : i.canPickModel || i.canPickEffort;
+    final canPick = i.canPickModel;
     final context_ = [
       if (percent != null) 'context $percent% used',
       if (i.contextRecounting) 'context compacted, counted at the next reply',
@@ -572,6 +580,7 @@ class InfoChip extends StatelessWidget {
       required String tip,
       required void Function(BuildContext anchor)? onTap,
       required List<Widget> children,
+      bool framed = true,
     }) => Builder(
       builder: (anchor) => TuiTooltip(
         message: tip,
@@ -589,8 +598,8 @@ class InfoChip extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 32, minWidth: 32),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(4),
+                border: framed ? Border.all(color: p.border) : null,
+                borderRadius: BorderRadius.circular(radius),
               ),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -601,57 +610,53 @@ class InfoChip extends StatelessWidget {
         ),
       ),
     );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // A phone's row has the ring alone: the card's Model row picks.
-        if (!narrow)
-          Flexible(
-            child: button(
-              key: const ValueKey('model-chip'),
-              label: 'Model ${[?i.modelName, ?effort].join(', ')}',
-              tip: canPick
-                  ? i.modelId ?? 'Model'
-                  : i.pickHint ?? 'Not attached to the agent.',
-              onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
-              children: [
-                TuiText(name, size: 12),
-                if (effort != null) ...[
-                  _sep(p),
-                  TuiText(effort, size: 12, tone: TuiTextTone.dim),
-                ],
-                if (canPick) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.expand_more, size: 14, color: p.dim),
-                ],
-              ],
-            ),
-          ),
-        const SizedBox(width: 8),
-        button(
-          key: const ValueKey('info-chip'),
-          label:
-              'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
-              'Details',
-          tip: context_.isEmpty ? 'Session details' : context_,
-          onTap: (anchor) => _open(context, anchor),
-          children: [
-            ContextGauge(
-              fraction: fraction ?? 0,
-              warn: fraction != null && fraction >= splitWarnFraction,
-              warnColor: p.red,
-            ),
-            if (dot != null) ...[
-              const SizedBox(width: 6),
-              Container(
-                key: const ValueKey('limit-dot'),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-              ),
-            ],
+    if (part == InfoChipPart.model) {
+      // A phone's row has no model chip: the SESSION card's Model row picks.
+      if (narrow) return const SizedBox.shrink();
+      return button(
+        key: const ValueKey('model-chip'),
+        label: 'Model ${[?i.modelName, ?effort].join(', ')}',
+        tip: canPick
+            ? i.modelId ?? 'Model'
+            : i.pickHint ?? 'Not attached to the agent.',
+        onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
+        children: [
+          TuiText(name, size: 12),
+          if (effort != null) ...[
+            _sep(p),
+            TuiText(effort, size: 12, tone: TuiTextTone.dim),
           ],
+          if (canPick) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more, size: 14, color: p.dim),
+          ],
+        ],
+      );
+    }
+    // The ring sits in the context strip, bare.
+    return button(
+      framed: false,
+      key: const ValueKey('info-chip'),
+      label:
+          'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
+          'Details',
+      tip: context_.isEmpty ? 'Session details' : context_,
+      onTap: (anchor) => _open(context, anchor),
+      children: [
+        ContextGauge(
+          fraction: fraction ?? 0,
+          warn: fraction != null && fraction >= splitWarnFraction,
+          warnColor: p.red,
         ),
+        if (dot != null) ...[
+          const SizedBox(width: 6),
+          Container(
+            key: const ValueKey('limit-dot'),
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+        ],
       ],
     );
   }
@@ -786,7 +791,7 @@ class InfoChip extends StatelessWidget {
             info: info(),
             close: close,
             canCompact: onCompact != null,
-            split: split,
+            split: part != null,
           ),
         ),
       ),
@@ -856,7 +861,7 @@ class InfoChip extends StatelessWidget {
       anchor: anchor,
       title: 'Effort',
       footer: 'Applies to the next message · /effort',
-      choices: _effortChoices(info(), withDefault: split),
+      choices: _effortChoices(info(), withDefault: part != null),
     );
     if (picked != null) onPickEffort?.call(picked);
   }

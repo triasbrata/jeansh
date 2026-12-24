@@ -131,15 +131,25 @@ void main() {
 
   group("Agent mode's model chip and context ring", () {
     final picks = <String>[];
-    Widget chip(ComposerInfo info, {bool split = true}) => _app(
-      InfoChip(
-        split: split,
+    // Agent mode's two halves, side by side; null is Chat mode's one chip.
+    Widget chip(ComposerInfo info, {bool split = true}) {
+      InfoChip part(InfoChipPart? p) => InfoChip(
+        part: p,
         listenable: ValueNotifier(0),
         info: () => info,
         onPickModel: (m) => picks.add('model $m'),
         onPickEffort: (e) => picks.add('effort $e'),
-      ),
-    );
+      );
+      return _app(
+        split
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [part(InfoChipPart.model), part(InfoChipPart.ring)],
+              )
+            : part(null),
+      );
+    }
+
     // A Monday, 09:00 where the test runs.
     final monday = DateTime(2030, 1, 7, 9);
     ComposerInfo info({int tokens = 160000, double weekly = 90}) =>
@@ -205,7 +215,7 @@ void main() {
       expect(find.text('SESSION'), findsOneWidget);
       expect(find.text('resets in 1h 12m'), findsOneWidget);
       expect(find.text('resets Mon 09:00'), findsOneWidget);
-      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip).first))
           .palette;
       expect(colour(tester, '160k of 200k'), p.red);
       expect(colour(tester, 'resets Mon 09:00'), p.red);
@@ -215,7 +225,7 @@ void main() {
     testWidgets('below 80% and 90% nothing is red', (tester) async {
       await tester.pumpWidget(chip(info(tokens: 158000, weekly: 89)));
       await open(tester, 'info-chip');
-      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip).first))
           .palette;
       expect(colour(tester, '158k of 200k'), isNot(p.red));
       expect(colour(tester, 'resets Mon 09:00'), isNot(p.red));
@@ -294,7 +304,7 @@ void main() {
           ),
         ),
       );
-      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip).first))
           .palette;
       expect(dot(), p.yellow);
 
@@ -470,7 +480,7 @@ void main() {
       expect(find.text('resets in 3d 6h'), findsOneWidget);
       expect(find.text(r'$0.42'), findsOneWidget);
       expect(find.text('2 sessions on dev-box'), findsOneWidget);
-      final p = TermulThemeData.of(tester.element(find.byType(InfoChip)))
+      final p = TermulThemeData.of(tester.element(find.byType(InfoChip).first))
           .palette;
       expect(
         tester.widget<Text>(find.text('resets in 50m').last).style!.color,

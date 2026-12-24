@@ -25,7 +25,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
-import 'package:sshbox/src/ui/agent/composer_row.dart';
+import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/ui/composer_chips.dart' show composerSheetBelow;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
@@ -1291,7 +1292,8 @@ void main() {
       // character is left to a terminal font's luck.
       expect(find.text('↑↓'), findsNothing);
       expect(find.text('⏎'), findsNothing);
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      // The header's ↑, and the one on Send.
+      expect(find.byIcon(Icons.arrow_upward), findsNWidgets(2));
       expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
       expect(find.byIcon(Icons.keyboard_return), findsOneWidget);
       expect(find.byIcon(Icons.refresh), findsOneWidget);
@@ -2254,6 +2256,99 @@ void main() {
     });
   });
 
+  group('composer v2', () {
+    Finder key(String k) => find.byKey(ValueKey(k));
+    TuiButton button(WidgetTester tester, String k) =>
+        tester.widget<TuiButton>(key(k));
+
+    testWidgets('the strip says where the agent works, with nothing to press, '
+        'and why it cannot be changed', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (final (place, name) in const [
+        ('composer-folder', 'svc'),
+        ('composer-machine', 'dev box'),
+      ]) {
+        expect(
+          find.descendant(of: key(place), matching: find.text(name)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: key(place), matching: find.byType(InkWell)),
+          findsNothing,
+          reason: '$place is a label',
+        );
+        expect(
+          find.descendant(
+            of: key(place),
+            matching: find.byIcon(Icons.expand_more),
+          ),
+          findsNothing,
+        );
+      }
+      expect(find.byTooltip('/srv/svc\n$composerPlaceNote'), findsOneWidget);
+      expect(find.byTooltip(composerPlaceNote), findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('the mic is drawn and dead on a desktop', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      final mic = tester.widget<IconButton>(key('mic-button'));
+      expect(mic.onPressed, isNull);
+      expect(find.byTooltip('Dictation is not available yet'), findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Send is filled once there is something to send, and a running '
+        'turn makes an empty box Stop', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      expect(button(tester, 'composer-send').variant, TuiButtonVariant.ghost);
+      expect(key('composer-stop'), findsNothing);
+      await tester.enterText(find.byType(EditableText), 'hello');
+      await tester.pump();
+      expect(button(tester, 'composer-send').variant, TuiButtonVariant.primary);
+      await tester.enterText(find.byType(EditableText), '');
+      _turn(wire);
+      await _settle(tester);
+      expect(key('composer-send'), findsNothing);
+      expect(button(tester, 'composer-stop').icon, Icons.stop);
+      // With a draft it sends again, queued behind the turn.
+      await tester.enterText(find.byType(EditableText), 'and this');
+      await tester.pump();
+      expect(key('composer-stop'), findsNothing);
+      expect(button(tester, 'composer-send').variant, TuiButtonVariant.primary);
+      await _close(tester, chat);
+    });
+
+    testWidgets('the box border is the accent while the field has the focus', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      Color border() =>
+          ((tester.widget<DecoratedBox>(key('composer-box')).decoration
+                          as BoxDecoration)
+                      .border!
+                  as Border)
+              .top
+              .color;
+      final palette = TermulPalette.paper;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(border(), palette.border);
+      await tester.tap(find.byType(EditableText));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(border(), palette.accent);
+      await _close(tester, chat);
+    });
+  });
+
   group('the composer in a narrow window', () {
     Finder key(String k) => find.byKey(ValueKey(k));
 
@@ -2292,40 +2387,45 @@ void main() {
       return chat;
     }
 
-    for (final (width, oneLine) in const [
-      (1400.0, true),
-      (900.0, true),
-      (650.0, false),
-      (420.0, false),
-      (320.0, false),
-    ]) {
-      testWidgets('at $width px the field has room and the chips sit '
-          '${oneLine ? 'beside' : 'under'} it', (tester) async {
+    for (final width in const [1400.0, 900.0, 650.0, 420.0, 320.0]) {
+      testWidgets('at $width px the box holds the field over its toolbar, the '
+          'ring above it', (tester) async {
         final chat = await open(tester, width);
+        final box = tester.getRect(key('composer-box'));
         final field = tester.getRect(find.byType(TuiInput));
         final mode = tester.getRect(key('mode-chip'));
-        final info = tester.getRect(key('info-chip'));
-        final send = tester.getRect(find.widgetWithText(TuiButton, 'SEND'));
+        final ring = tester.getRect(key('info-chip'));
+        final send = tester.getRect(key('composer-send'));
         final plus = tester.getRect(key('attach-button'));
-        final row = width - 32;
-        expect(field.width, greaterThanOrEqualTo(math.min(280, row * 0.6)));
-        expect(send.right, width - 16);
-        if (oneLine) {
-          expect(mode.left, greaterThan(field.right));
-          expect(info.left, greaterThan(mode.right));
-          expect(send.left, greaterThan(info.right));
-          expect(mode.center.dy, moreOrLessEquals(field.center.dy));
-        } else {
-          expect(field.right, width - 16);
-          expect(mode.top, greaterThanOrEqualTo(field.bottom));
-          expect(mode.left, plus.left);
-          expect(info.left, greaterThan(mode.right));
-          expect(send.left, greaterThanOrEqualTo(info.right));
-          expect(send.center.dy, moreOrLessEquals(info.center.dy));
+        final phone = width < composerSheetBelow;
+        // In the middle, no wider than the column.
+        final wide = math.min(width, agentColumnWidth) - 32;
+        expect(box.width, wide);
+        expect(box.center.dx, moreOrLessEquals(width / 2));
+        expect(field.width, wide);
+        // Where it works and how full the context is, above the box.
+        expect(ring.bottom, lessThanOrEqualTo(box.top));
+        expect(ring.right, box.right - 6);
+        for (final place in ['composer-folder', 'composer-machine']) {
+          expect(tester.getRect(key(place)).bottom, lessThan(box.top));
         }
-        // What the row would be is what it is.
-        final box = tester.renderObject<RenderBox>(find.byType(ComposerRow));
-        expect(box.getDryLayout(box.constraints), box.size);
+        // The toolbar, under the field: +, mode, then model, mic and send.
+        expect(plus.top, greaterThanOrEqualTo(field.bottom));
+        expect(mode.left, greaterThan(plus.right));
+        expect(send.right, box.right - 8);
+        expect(send.center.dy, moreOrLessEquals(plus.center.dy));
+        expect(mode.center.dy, moreOrLessEquals(send.center.dy));
+        if (phone) {
+          expect(key('model-chip'), findsNothing, reason: 'the card picks');
+          expect(key('mic-button'), findsNothing);
+          expect(mode.right, lessThanOrEqualTo(send.left));
+        } else {
+          final model = tester.getRect(key('model-chip'));
+          final mic = tester.getRect(key('mic-button'));
+          expect(model.left, greaterThan(mode.right));
+          expect(mic.left, greaterThanOrEqualTo(model.right));
+          expect(send.left, greaterThanOrEqualTo(mic.right));
+        }
         // A chip is still pressed where it now is.
         await tester.tap(key('mode-chip'));
         await tester.pump(const Duration(milliseconds: 500));
@@ -2339,9 +2439,11 @@ void main() {
         'all the same', (tester) async {
       final chat = await open(tester, 600, mode: false);
       expect(key('mode-chip'), findsNothing);
-      final field = tester.getRect(find.byType(TuiInput));
-      expect(field.right, 584);
-      expect(tester.getRect(key('model-chip')).top, greaterThan(field.bottom));
+      final box = tester.getRect(key('composer-box'));
+      final model = tester.getRect(key('model-chip'));
+      expect(model.top, greaterThan(tester.getRect(find.byType(TuiInput)).top));
+      // The model keeps the right, with no mode to the left of it.
+      expect(model.center.dx, greaterThan(box.center.dx));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -2598,7 +2700,7 @@ void main() {
         'between them; history starts only above the first', (tester) async {
       final (chat, _) = await open(tester);
       // One line of text, drawn as several.
-      final draft = 'alpha ' * 80;
+      final draft = 'alpha ' * 40;
       await type(tester, draft);
       final field = tester.state<EditableTextState>(
         find.byType(EditableText).first,
@@ -3154,8 +3256,8 @@ void main() {
       await realIo(tester);
     }
 
-    testWidgets('chips start at the composer\'s left edge, where the + is, and '
-        'a tap on one opens the text of the file read-only; the ✕ does not', (
+    testWidgets('tiles sit in the box, in line with the words, and a tap on '
+        'one opens the text of the file read-only; the ✕ does not', (
       tester,
     ) async {
       _big(tester);
@@ -3163,11 +3265,15 @@ void main() {
       await attach(tester, chat, await texts(tester, 1));
       final chip = find.byKey(const ValueKey('attach-f1.txt'));
       expect(chip, findsOneWidget);
+      final box = tester.getRect(find.byKey(const ValueKey('composer-box')));
+      final words = tester.getRect(find.byType(EditableText));
+      expect(box.contains(tester.getRect(chip).bottomRight), isTrue);
       expect(
         tester.getTopLeft(chip).dx,
-        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
-        reason: 'chip x = composer x',
+        words.left,
+        reason: 'tile x = words x',
       );
+      expect(tester.getRect(chip).bottom, lessThanOrEqualTo(words.top));
       // The ✕ takes it out and shows no preview.
       await tester.tap(find.byTooltip('Remove f1.txt'));
       await tester.pump(const Duration(milliseconds: 300));
@@ -3252,7 +3358,7 @@ void main() {
       // Three chips and the +N are one row from the left.
       expect(
         tester.getTopLeft(find.byKey(const ValueKey('attach-f1.txt'))).dx,
-        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+        tester.getRect(find.byType(EditableText)).left,
       );
 
       await tester.tap(find.byKey(const ValueKey('attach-more')));

@@ -48,7 +48,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
-import 'package:sshbox/src/ui/agent/composer_row.dart' show ComposerRow;
+import 'package:sshbox/src/ui/agent/agent_composer.dart' show AgentComposer;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/chat/claude_chat.dart'
     show ChatNotice, ChatSaid, ClaudeChat;
@@ -4887,8 +4887,7 @@ touch '${done.path}'
               (w.logName == 'Agent send' || w.logName == 'Agent stop'),
         )
         .last;
-    final send = _label('Send').last;
-    final row = find.ancestor(of: button, matching: find.byType(ComposerRow));
+    final row = find.ancestor(of: button, matching: find.byType(AgentComposer));
     final input = find.descendant(of: row, matching: find.byType(EditableText));
     // Focus the box first: with a peek open something else may hold it, and
     // enterText types into whichever field holds the keyboard.
@@ -4905,7 +4904,7 @@ touch '${done.path}'
     // Read now: once sent, the Send button can give way to Stop, and [input],
     // found from it, no longer matches anything (run 51025804969).
     final composer = tester.widget<EditableText>(input).controller;
-    await tester.tap(send, warnIfMissed: false);
+    await tester.tap(button, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 300));
     if (composer.text == text) {
       debugPrint('ADE send: the tap did not send, submitting from the field');
@@ -7502,7 +7501,11 @@ touch '${done.path}'
       expect(_textHas('run the whole suite'), findsWidgets);
       expect(_label('Running in the background elsewhere.'), findsOneWidget);
       expect(_label('Fork a copy here'), findsOneWidget);
-      expect(_label('Send'), findsNothing, reason: 'nothing to type into');
+      expect(
+        find.byType(AgentComposer),
+        findsNothing,
+        reason: 'nothing to type into',
+      );
       expect(
         await adeSh(
           'ls $adeHome/.local/state/jeansh/agents/alpha/imp-media-tests 2>&1',
@@ -7796,6 +7799,65 @@ touch '${done.path}'
       expect(args, matches(RegExp(r'--permission-mode\nbypassPermissions')));
       expect(args, contains('--resume'));
       expect(args, matches(RegExp(r'--effort\nhigh')));
+    },
+  );
+
+  _test(
+    'agent mode: the composer says where the agent works, and Send turns into '
+    'Stop while a turn runs',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      final folder = find.byKey(const ValueKey('composer-folder'));
+      final machine = find.byKey(const ValueKey('composer-machine'));
+      final composerBox = find.byKey(const ValueKey('composer-box'));
+      await adeWait(tester, folder, 'the context strip');
+      expect(
+        find.descendant(of: folder, matching: find.text('alpha')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: machine, matching: find.text(adeLabel)),
+        findsOneWidget,
+      );
+      // Above the box, with the context ring; the mode and Send inside it.
+      final top = tester.getRect(composerBox).top;
+      for (final place in [
+        folder,
+        machine,
+        find.byKey(const ValueKey('info-chip')),
+      ]) {
+        expect(tester.getRect(place).bottom, lessThanOrEqualTo(top));
+      }
+      for (final k in ['attach-button', 'mode-chip', 'model-chip']) {
+        expect(tester.getRect(find.byKey(ValueKey(k))).top, greaterThan(top));
+      }
+      expect(
+        tester.widget<IconButton>(find.byKey(const ValueKey('mic-button'))),
+        isA<IconButton>().having((b) => b.onPressed, 'onPressed', isNull),
+      );
+      final send = find.byKey(const ValueKey('composer-send'));
+      final stop = find.byKey(const ValueKey('composer-stop'));
+      expect(send, findsOneWidget);
+      expect(stop, findsNothing);
+      await adeSend(tester, 'HANG composer');
+      await adeWait(tester, stop, 'Stop while the turn runs');
+      expect(send, findsNothing);
+      await adeWait(tester, _textHas('sleep 600 composer'), 'the command');
+      // A draft brings Send back, and clearing it brings Stop.
+      final input = find.descendant(
+        of: composerBox,
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(input, 'and this');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(send, findsOneWidget);
+      expect(stop, findsNothing);
+      await tester.enterText(input, '');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(stop);
+      await adeWait(tester, send, 'Send again, the turn over');
+      expect(stop, findsNothing);
     },
   );
 
@@ -10262,12 +10324,20 @@ touch '${done.path}'
         find.byKey(const ValueKey('attach-ade-notes.txt')),
         'the file as a chip',
       );
-      // The chip starts at the composer's left edge, and opens the text.
+      // The tile is inside the box, above the words, and opens the text.
+      final composerBox = tester.getRect(
+        find.byKey(const ValueKey('composer-box')),
+      );
+      final tile = tester.getRect(
+        find.byKey(const ValueKey('attach-ade-notes.txt')),
+      );
+      expect(composerBox.contains(tile.topLeft), isTrue);
+      expect(composerBox.contains(tile.bottomRight), isTrue);
       expect(
-        tester
-            .getTopLeft(find.byKey(const ValueKey('attach-ade-notes.txt')))
-            .dx,
-        tester.getTopLeft(find.byKey(const ValueKey('attach-button'))).dx,
+        tile.bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(const ValueKey('composer-send'))).top,
+        ),
       );
       // A chip still uploading ignores its tap (run 51025701705).
       await _until(
@@ -10541,14 +10611,15 @@ touch '${done.path}'
 
   _test(
     'agent mode: in a narrow window the message box keeps its width, the chips '
-    'under it',
+    'under it and the context ring above',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
       final box = find.byWidgetPredicate(
         (w) => w is TuiInput && w.hint.startsWith('Message'),
       );
-      final chip = find.byKey(const ValueKey('info-chip'));
+      final chip = find.byKey(const ValueKey('model-chip'));
+      final ring = find.byKey(const ValueKey('info-chip'));
       // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
       // window is given. At 1000 the sidebar and the File and Git panel leave
       // the conversation about 450.
@@ -10570,6 +10641,7 @@ touch '${done.path}'
       );
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
       expect(tester.getRect(chip).top, greaterThanOrEqualTo(field.bottom));
+      expect(tester.getRect(ring).bottom, lessThanOrEqualTo(field.top));
     },
   );
 
