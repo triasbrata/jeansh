@@ -256,8 +256,12 @@ func cmdServe(args []string) int {
 	// This agent's own setting: the flag, else what an earlier run of the
 	// agent kept; with none, the host's follows.
 	override := ""
+	waiting, chosenForMe := keptIdle(dir) // picked while an older relay ran
+	chosenForMe = chosenForMe && !s.asOld
 	if *idleFlag != "" {
 		override = normIdle(idle, idle == 0)
+	} else if chosenForMe {
+		override = waiting
 	} else if old, err := readMeta(dir); err == nil {
 		override = old.IdleOverride
 	}
@@ -268,6 +272,9 @@ func cmdServe(args []string) int {
 		// Everything set on the agent since its start is in meta, not in the
 		// arguments it was started with.
 		kept.ClaudeVersion, kept.ClaudePath, kept.ClaudeSource = s.meta.ClaudeVersion, claude, claudeSource
+		if chosenForMe {
+			kept.IdleOverride = waiting
+		}
 		kept.Idle = effectiveIdle(kept.IdleOverride).String()
 		kept.Pid = os.Getpid()
 		s.meta = kept
@@ -314,6 +321,9 @@ func cmdServe(args []string) int {
 		os.Chmod("sock", 0o600)
 	}
 	writeFileAtomic(filepath.Join(dir, "ready"), []byte("1\n"))
+	if chosenForMe {
+		dropKeptIdle(dir) // meta holds it now
+	}
 
 	go func() {
 		for {

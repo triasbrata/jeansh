@@ -17,6 +17,8 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   static const _modelKey = 'sshbox.agent.defaultModel';
   static const _permissionKey = 'sshbox.agent.defaultPermission';
   static const _idleKey = 'sshbox.agent.defaultIdle';
+  static const _idleSeqKey = 'sshbox.agent.defaultIdleSeq';
+  static const _idleHandedKey = 'sshbox.agent.idleHanded.';
 
   /// How long an agent sits idle before it sleeps (`5m`, `1h`, `never`). The
   /// open agent windows hand it to their host, which keeps it for every
@@ -28,6 +30,11 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   /// `JEANSH_AGENT_IDLE`.
   bool get idleChosen => _idleChosen;
   bool _idleChosen = false;
+
+  /// How many times a time was picked here: a host that was handed an older
+  /// pick is owed the new one, though it has a time of its own by now.
+  int get idleSeq => _idleSeq;
+  int _idleSeq = 0;
 
   static String _idle(String? v) =>
       idleChoices.any((c) => c.value == v) ? v! : idleFallback;
@@ -47,6 +54,7 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
     );
     final saved = prefs.getString(_idleKey);
     _idleChosen = idleChoices.any((c) => c.value == saved);
+    _idleSeq = prefs.getInt(_idleSeqKey) ?? 0;
     idle.value = _idle(saved);
   }
 
@@ -66,10 +74,21 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
 
   Future<void> setIdle(String v) async {
     _idleChosen = true;
+    _idleSeq++;
     idle.value = _idle(v);
     appLog.add('setting agent sleep when idle ${idle.value}');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_idleKey, idle.value);
+    await prefs.setInt(_idleSeqKey, _idleSeq);
+  }
+
+  /// The [idleSeq] that host [hostId] was last brought up to, null for never.
+  Future<int?> idleHandedTo(String hostId) async =>
+      (await SharedPreferences.getInstance()).getInt('$_idleHandedKey$hostId');
+
+  Future<void> markIdleHanded(String hostId, int seq) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('$_idleHandedKey$hostId', seq);
   }
 }
 

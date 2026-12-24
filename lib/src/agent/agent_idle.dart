@@ -52,10 +52,15 @@ String nextInWords(Duration left) {
   if (min < 60) return 'next in $min min';
   if (min >= 24 * 60) return 'next in ${min ~/ (24 * 60)} d';
   final rest = min % 60;
-  return rest == 0 ? 'next in ${min ~/ 60} h' : 'next in ${min ~/ 60} h $rest min';
+  return rest == 0
+      ? 'next in ${min ~/ 60} h'
+      : 'next in ${min ~/ 60} h $rest min';
 }
 
 String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
+
+/// What the list says of an agent whose relay predates the sleep settings.
+const oldHelperNote = 'Old helper: reload to use Sleep settings';
 
 /// The line under a running agent in the agent list: what holds it awake and
 /// when it will sleep. Null when there is nothing to add (it is working,
@@ -67,17 +72,18 @@ String? agentIdleNote(
   int? schedules,
   DateTime? next,
 }) {
-  if (a == null || a.state != 'running') return null;
+  if (a == null) return null;
+  // Why an old one sleeps whatever was set is said while it sleeps too.
+  if (a.needsReload && a.state == 'sleeping') return oldHelperNote;
+  if (a.state != 'running') return null;
   // An older helper says nothing true about sleeping.
-  if (a.needsReload) return 'Update needed';
+  if (a.needsReload) return oldHelperNote;
   final running = background ?? a.bg;
   final scheduled = schedules ?? a.cron;
   if (running + scheduled > 0) {
     final soonest =
         next ??
-        (a.nextRun > 0
-            ? DateTime.fromMillisecondsSinceEpoch(a.nextRun)
-            : null);
+        (a.nextRun > 0 ? DateTime.fromMillisecondsSinceEpoch(a.nextRun) : null);
     final held = [
       'Idle',
       if (running > 0) '$running running',
