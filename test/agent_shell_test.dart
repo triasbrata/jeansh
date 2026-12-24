@@ -937,6 +937,51 @@ void main() {
     await _end(tester);
   });
 
+  testWidgets('a narrow window on a Linux desktop keeps the header inside '
+      'itself: the actions go under ⋮, then the name and the badge', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final h = _Harness();
+    final header = find.byKey(const ValueKey('agent-header'));
+    Finder inHeader(Finder what) => find.descendant(of: header, matching: what);
+    final name = inHeader(find.text('Jeansh'));
+    final more = find.byKey(const ValueKey('agent-header-more'));
+    // An overflow of the row fails the test by itself.
+    _size(tester, const Size(420, 800));
+    await tester.pumpWidget(h.app(onOpenTerminal: () {}));
+    await tester.pumpAndSettle();
+    expect(name, findsNothing);
+    expect(inHeader(find.byType(TuiBadge)), findsNothing);
+    for (final what in ['Workspaces', 'Files']) {
+      expect(inHeader(find.byTooltip(what)), findsOneWidget, reason: what);
+    }
+    expect(more, findsOneWidget);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.text('Wake sleeping agents…'), findsOneWidget);
+    expect(find.text('SSH terminal'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 700));
+    await tester.pumpAndSettle();
+
+    // With no buttons of its own to clear there is room for the name, and,
+    // wider still, for the actions.
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    _size(tester, const Size(480, 800));
+    await tester.pumpWidget(h.app(onOpenTerminal: () {}));
+    await tester.pumpAndSettle();
+    expect(more, findsOneWidget);
+    expect(name, findsOneWidget);
+    expect(inHeader(find.byTooltip('SSH terminal')), findsNothing);
+    _size(tester, const Size(599, 800));
+    await tester.pumpAndSettle();
+    expect(more, findsNothing);
+    expect(name, findsOneWidget);
+    expect(inHeader(find.byTooltip('SSH terminal')), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+    await _end(tester);
+  });
+
   testWidgets('the top bar is the title row on a desktop: no room kept above '
       'it, the Mac\'s buttons cleared, a compact height', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
