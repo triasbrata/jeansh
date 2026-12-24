@@ -1,0 +1,134 @@
+# The phone's "Set up now" (#548, the ADBpm boards): an agent's query over the
+# real jeansh-agent, the database allowed on the picker card, its connection
+# then removed from the phone, and the next query's "Not available" card set
+# up again from the card, after which the waiting query runs. Claude is the
+# fake of agent/internal/fakeclaude, which calls the tool a message names.
+# u_v2_phone_db_agent puts it, the agent and ~/e2e-v2db-agent.db (people: ann,
+# bob) on the host and empties the saved databases first.
+appId: cloud.brata.terminal
+env:
+  HOST_LABEL: "WSL via"
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: '(?s).*${HOST_LABEL}.*\n.*'
+    timeout: 15000
+# This phone's connection.
+- tapOn: "Database mode"
+- extendedWaitUntil:
+    visible: "(?s)No connections.*"
+    timeout: 10000
+- tapOn: "Add connection"
+- extendedWaitUntil:
+    visible: "Add database"
+    timeout: 10000
+- tapOn: "SQLite.*"
+- tapOn: "Name"
+- inputText: "shop"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "File on the host"
+    timeout: 20000
+- tapOn: "File on the host"
+- inputText: "~/e2e-v2db-agent.db"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s)shop .*"
+    timeout: 15000
+# A workspace, and an agent in it.
+- tapOn: "Home mode"
+- runFlow:
+    file: v2_new_workspace.yaml
+    env:
+      WS: "e2edb"
+- takeScreenshot: v2-db-agent-home
+- runFlow:
+    when:
+      visible: "(?s)main\n.*"
+    commands:
+      - tapOn: "(?s)main\n.*"
+# A project with no agent offers one; the launcher's first row starts it empty.
+- runFlow:
+    when:
+      notVisible: "(?s)Message .*"
+    commands:
+      - tapOn: "New agent"
+      - tapOn: "(?s).*An empty agent in .*"
+# The first agent of a host asks once to add the hook that wakes sleeping ones.
+- extendedWaitUntil:
+    visible: "(?si).*sleeping agent.*"
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      visible: "(?si).*sleeping agent.*"
+    commands:
+      - tapOn: "(?i)not now"
+- extendedWaitUntil:
+    visible: "(?s)Message .*"
+    timeout: 40000
+# The first query: nothing is allowed yet, so the card asks.
+- tapOn: "(?s)Message .*"
+- inputText: 'MCP jeansh-db query {"connection":"shop","statement":"SELECT name FROM people"}'
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Allow"
+    timeout: 60000
+- hideKeyboard
+- takeScreenshot: v2-db-agent-picker
+- tapOn: "Allow"
+- extendedWaitUntil:
+    visible: "(?s).*2 rows · .*"
+    timeout: 60000
+# The phone loses the connection; the host still has it allowed.
+- runFlow:
+    when:
+      notVisible: "Database mode"
+    commands:
+      - pressKey: Back
+- extendedWaitUntil:
+    visible: "Database mode"
+    timeout: 10000
+- tapOn: "Database mode"
+- extendedWaitUntil:
+    visible: "(?s)shop .*"
+    timeout: 10000
+- longPressOn: "(?s)shop .*"
+- tapOn: "(?s)Remove….*"
+- tapOn: "(?i)delete"
+- extendedWaitUntil:
+    visible: "(?s)No connections.*"
+    timeout: 10000
+# The next query: no connected device has it.
+- tapOn: "Home mode"
+# The agent is named after its first message by now.
+- tapOn: "(?s)MCP jeansh-db.*"
+- extendedWaitUntil:
+    visible: "(?s)Message .*"
+    timeout: 40000
+- tapOn: "(?s)Message .*"
+- inputText: 'MCP jeansh-db query {"connection":"shop","statement":"SELECT name FROM people WHERE id = 2"}'
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Set up now"
+    timeout: 60000
+- hideKeyboard
+- assertVisible: "(?s).*Not available.*"
+- assertVisible: "Not now"
+- takeScreenshot: v2-db-agent-not-available
+- tapOn: "Set up now"
+- extendedWaitUntil:
+    visible: "Add connection"
+    timeout: 15000
+- assertVisible: "Save & allow"
+- takeScreenshot: v2-db-agent-add
+- tapOn: "Save & allow"
+# Saved and allowed: the query that waited answers. The card saying "set up"
+# is not waited for, the result pushing it off a phone's screen at once.
+- extendedWaitUntil:
+    visible: "(?s).*1 row · .*"
+    timeout: 60000
+- takeScreenshot: v2-db-agent-ran
