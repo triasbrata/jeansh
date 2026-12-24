@@ -15,6 +15,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -483,10 +484,8 @@ void main() {
       h.wire.edit('t1', 'src/auth.go', 'old line', 'new line\nsecond');
       await _frames(tester);
       expect(_k('file-row-/srv/svc/src/auth.go'), findsOneWidget);
-      Finder tag(String path, String word) => find.descendant(
-        of: _k('file-row-$path'),
-        matching: find.text(word),
-      );
+      Finder tag(String path, String word) =>
+          find.descendant(of: _k('file-row-$path'), matching: find.text(word));
       // The counts stand where the word was: green and red, at the right.
       expect(tag('/srv/svc/src/auth.go', 'edited'), findsNothing);
       final added = tag('/srv/svc/src/auth.go', '+2');
@@ -633,7 +632,16 @@ void main() {
         findsOneWidget,
         reason: 'a path with a space',
       );
-      expect(find.byIcon(Icons.folder_outlined), findsNWidgets(2));
+      // The two folders in the list; the composer's strip has one of its own.
+      for (final path in ['.claude', 'my dir']) {
+        expect(
+          find.descendant(
+            of: _k('git-$path'),
+            matching: find.byIcon(Icons.folder_outlined),
+          ),
+          findsOneWidget,
+        );
+      }
       await tester.tap(_k('git-.claude'));
       await tester.pumpAndSettle();
       expect(h.files.reads, isEmpty, reason: 'a folder is never read');
@@ -826,7 +834,6 @@ void main() {
       expect(_k('file-tab-/srv/svc/b.go'), findsOneWidget);
       await _end(tester);
     });
-
   });
 
   group('a narrow window', () {
@@ -1202,29 +1209,32 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('sub-agents are listed with how they stand and their last line, '
-        'running ones first', (tester) async {
-      final h = _Harness();
-      await _pump(tester, h);
-      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
-      h.wire.subAgent('a2', 'Plan', 'first\nWriting the plan\n');
-      h.wire.taskEnded('a2', 'completed');
-      await _frames(tester);
-      expect(inRow('sub-a1', 'Explore'), findsOneWidget);
-      expect(inRow('sub-a1', 'sub-agent'), findsOneWidget);
-      expect(inRow('sub-a1', 'running'), findsOneWidget);
-      expect(inRow('sub-a1', 'Looking at the tests'), findsOneWidget);
-      expect(inRow('sub-a2', 'done'), findsOneWidget);
-      expect(inRow('sub-a2', 'Writing the plan'), findsOneWidget);
-      expect(
-        tester.getTopLeft(_k('sub-a1')).dy,
-        lessThan(tester.getTopLeft(_k('sub-a2')).dy),
-      );
-      h.wire.taskEnded('a1', 'failed');
-      await _frames(tester);
-      expect(inRow('sub-a1', 'failed'), findsOneWidget);
-      await _end(tester);
-    });
+    testWidgets(
+      'sub-agents are listed with how they stand and their last line, '
+      'running ones first',
+      (tester) async {
+        final h = _Harness();
+        await _pump(tester, h);
+        h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+        h.wire.subAgent('a2', 'Plan', 'first\nWriting the plan\n');
+        h.wire.taskEnded('a2', 'completed');
+        await _frames(tester);
+        expect(inRow('sub-a1', 'Explore'), findsOneWidget);
+        expect(inRow('sub-a1', 'sub-agent'), findsOneWidget);
+        expect(inRow('sub-a1', 'running'), findsOneWidget);
+        expect(inRow('sub-a1', 'Looking at the tests'), findsOneWidget);
+        expect(inRow('sub-a2', 'done'), findsOneWidget);
+        expect(inRow('sub-a2', 'Writing the plan'), findsOneWidget);
+        expect(
+          tester.getTopLeft(_k('sub-a1')).dy,
+          lessThan(tester.getTopLeft(_k('sub-a2')).dy),
+        );
+        h.wire.taskEnded('a1', 'failed');
+        await _frames(tester);
+        expect(inRow('sub-a1', 'failed'), findsOneWidget);
+        await _end(tester);
+      },
+    );
 
     testWidgets('a session it talks with links to the sidebar agent of that '
         'name, and never makes a second one', (tester) async {
@@ -1290,14 +1300,14 @@ void main() {
       final h = _Harness();
       h.files.files['/srv/svc/a.go'] = 'a';
       await _pump(tester, h);
-      final wide = tester.getSize(find.byType(TextField).first).width;
+      final wide = tester.getSize(find.byType(AgentTabView)).width;
       expect(_k('panel-reopen'), findsNothing);
       await tester.tap(_k('panel-close'));
       await tester.pumpAndSettle();
       expect(_k('agent-panel'), findsNothing);
       expect(_k('agent-panel-rail'), findsNothing);
       expect(
-        tester.getSize(find.byType(TextField).first).width,
+        tester.getSize(find.byType(AgentTabView)).width,
         greaterThan(wide),
       );
       final prefs = await SharedPreferences.getInstance();
@@ -1511,7 +1521,9 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('one that failed is red and says its exit code', (tester) async {
+    testWidgets('one that failed is red and says its exit code', (
+      tester,
+    ) async {
       final h = _Harness();
       await _pump(tester, h);
       h.wire.background('b1', 'bg1', 'make');
@@ -1848,7 +1860,8 @@ void main() {
       final asked = <String>[];
       final h = _Harness()
         ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
-        ..diffText = 'diff --git a/src/a.go b/src/a.go\n'
+        ..diffText =
+            'diff --git a/src/a.go b/src/a.go\n'
             '--- a/src/a.go\n+++ b/src/a.go\n@@ -1 +1 @@\n-x\n+y\n'
         ..onOpenGit = (workspace, project, file) =>
             asked.add('$workspace $project $file');
