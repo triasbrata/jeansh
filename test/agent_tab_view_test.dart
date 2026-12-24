@@ -2,6 +2,7 @@ import 'fake_dictation.dart';
 
 import 'package:sshbox/src/ui/dictation_ui.dart';
 import 'package:sshbox/src/ui/agent/agent_working_line.dart';
+import 'package:sshbox/src/ui/agent/prompt_pin.dart';
 import 'package:sshbox/src/ui/composer_chips.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/dictation.dart';
@@ -409,6 +410,44 @@ void main() {
       final lost = chat.entries.whereType<ChatSaid>().last;
       expect(lost.text, 'lost words');
       expect(lost.delivery, Delivery.failed);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a wide pane keeps the conversation and the pinned message in '
+        'the composer\'s column, a narrow one uses the whole pane', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      _turn(wire);
+      for (var i = 0; i < 60; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': 'line number $i'},
+            ],
+          },
+        });
+      }
+      await _settle(tester);
+      await _settle(tester);
+      final list = find.byKey(const ValueKey('conversation'));
+      final status = find.byKey(const ValueKey('agent-status'));
+      final pin = find.byType(PromptPinBar);
+      // The scroll view is the pane's, its rows the column's.
+      expect(tester.getSize(list).width, 1200);
+      expect(tester.getTopLeft(status).dx, (1200 - agentColumnWidth) / 2 + 24);
+      expect(tester.getSize(status).width, agentColumnWidth - 48);
+      expect(find.byKey(const ValueKey('prompt-pin')), findsOneWidget);
+      expect(tester.getSize(pin).width, agentColumnWidth);
+      expect(tester.getCenter(pin).dx, moreOrLessEquals(600, epsilon: 1));
+
+      await tester.pumpWidget(_view(chat, width: 420));
+      await _settle(tester);
+      expect(tester.getTopLeft(status).dx, 24);
+      expect(tester.getSize(status).width, 420 - 48);
       await _close(tester, chat);
     });
 
@@ -1428,8 +1467,8 @@ void main() {
     expect(retried, 1);
   });
 
-  testWidgets('the conversation fills a wide tab: the answer to its width, '
-      'the user\'s bubble at the real right edge', (tester) async {
+  testWidgets('on a wide tab the answer and the user\'s bubble stay in the '
+      'composer\'s column, in the middle', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(2200, 900);
     addTearDown(tester.view.reset);
@@ -1453,12 +1492,17 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));
+    const left = (2200 - agentColumnWidth) / 2 + 24;
+    const right = left + agentColumnWidth - 48;
     final answer = tester.getRect(find.byType(MarkdownBody).last);
-    expect(answer.width, greaterThan(2000), reason: 'not a 820 px column');
+    expect(answer.left, greaterThanOrEqualTo(left));
+    expect(answer.right, lessThanOrEqualTo(right));
+    expect(answer.width, greaterThan(agentColumnWidth / 2));
     final bubble = tester.getRect(
       find.textContaining('hi there', findRichText: true).first,
     );
-    expect(bubble.right, greaterThan(2100), reason: 'right edge, not 900');
+    expect(bubble.right, lessThanOrEqualTo(right));
+    expect(bubble.center.dx, greaterThan(1100), reason: 'still on the right');
   });
 
   group('the slash menu in the agent box', () {

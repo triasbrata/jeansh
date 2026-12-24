@@ -2404,6 +2404,8 @@ class _AgentTabViewState extends State<AgentTabView> {
                         return false;
                       },
                       child: LayoutBuilder(
+                        // The scroll view is as wide as the pane, so the
+                        // wheel works beside the column; its rows are not.
                         builder: (context, box) => CustomScrollView(
                           key: const ValueKey('conversation'),
                           controller: _scroll,
@@ -2437,7 +2439,12 @@ class _AgentTabViewState extends State<AgentTabView> {
                             SliverPadding(
                               padding: split == 0
                                   ? EdgeInsets.zero
-                                  : const EdgeInsets.fromLTRB(24, _foot, 24, 0),
+                                  : EdgeInsets.fromLTRB(
+                                      _side(box),
+                                      _foot,
+                                      _side(box),
+                                      0,
+                                    ),
                               sliver: _rowSliver(
                                 entries,
                                 count: split,
@@ -2448,9 +2455,9 @@ class _AgentTabViewState extends State<AgentTabView> {
                             SliverPadding(
                               key: _newer,
                               padding: EdgeInsets.fromLTRB(
-                                24,
+                                _side(box),
                                 split == 0 ? _foot : 0,
-                                24,
+                                _side(box),
                                 0,
                               ),
                               sliver: _rowSliver(
@@ -2463,10 +2470,10 @@ class _AgentTabViewState extends State<AgentTabView> {
                             // The end of the conversation: what waits for
                             // the running turn, then what the agent is doing.
                             SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                24,
+                              padding: EdgeInsets.fromLTRB(
+                                _side(box),
                                 0,
-                                24,
+                                _side(box),
                                 _foot,
                               ),
                               sliver: SliverToBoxAdapter(
@@ -2494,12 +2501,15 @@ class _AgentTabViewState extends State<AgentTabView> {
                 top: 0,
                 left: 0,
                 right: 0,
-                child: PromptPinBar(
-                  pin: _pin,
-                  scroll: _scroll,
-                  push: _pinPush,
-                  onJump: _jumpToPrompt,
-                  touch: MediaQuery.sizeOf(context).width < composerSheetBelow,
+                child: _column(
+                  PromptPinBar(
+                    pin: _pin,
+                    scroll: _scroll,
+                    push: _pinPush,
+                    onJump: _jumpToPrompt,
+                    touch:
+                        MediaQuery.sizeOf(context).width < composerSheetBelow,
+                  ),
                 ),
               ),
               if (!_pinned)
@@ -2569,6 +2579,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     );
     return _dropTarget(body);
   }
+
+  /// What keeps a conversation row inside the composer's column.
+  double _side(BoxConstraints pane) =>
+      math.max(24, (pane.maxWidth - agentColumnWidth) / 2 + 24);
 
   /// [child] in the middle, no wider than the composer.
   Widget _column(Widget child) => Center(

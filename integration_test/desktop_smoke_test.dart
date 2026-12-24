@@ -7879,6 +7879,15 @@ touch '${done.path}'
       await adeWait(tester, stop, 'Stop while the turn runs');
       expect(send, findsNothing);
       await adeWait(tester, _textHas('sleep 600 composer'), 'the command');
+      // In a wide window the conversation is in the composer's column.
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1900, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      final column = tester.getRect(composerBox);
+      final last = tester.getRect(find.byKey(const ValueKey('agent-status')));
+      expect(last.left, greaterThanOrEqualTo(column.left));
+      expect(last.right, lessThanOrEqualTo(column.right));
       // The last row: a spinner that cycles, and the time, which counts.
       final glyph = find.byKey(const ValueKey('working-glyph'));
       final seen = <String>{};
