@@ -512,6 +512,7 @@ func TestReloadWaitsForAJob(t *testing.T) {
 // A background job does not hold back a restart for a new claude: it runs on
 // through it, and its end is told to the claude that came after.
 func TestNewClaudeKeepsTheJobRunning(t *testing.T) {
+	t.Parallel()
 	v := filepath.Join(t.TempDir(), "version")
 	os.WriteFile(v, []byte("1.0.0 (fake)"), 0o600)
 	r := jobRig(t, "FAKE_CLAUDE_VERSION_FILE="+v, "JEANSH_AGENT_VERSION_CHECK=200ms", "JEANSH_AGENT_CLAUDE_SETTLE=400ms")

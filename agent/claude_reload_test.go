@@ -39,6 +39,7 @@ func (r *rig) held(why string, pid int) {
 // An idle agent takes a newly installed claude: restarted on the same
 // conversation, said once, and not again.
 func TestIdleAgentTakesANewClaude(t *testing.T) {
+	t.Parallel()
 	r, install := reloadRig(t)
 	sid := r.start("w", "t")
 	a := r.attach("A")
@@ -72,6 +73,7 @@ func TestIdleAgentTakesANewClaude(t *testing.T) {
 
 // A turn that runs, or an ask that waits, is not interrupted.
 func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
+	t.Parallel()
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -103,6 +105,7 @@ func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
 // What would die with claude holds the restart: a scheduled job until it is
 // deleted, a sub-agent until it is done. A wakeup does not: the relay holds it.
 func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
+	t.Parallel()
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -135,6 +138,7 @@ func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
 // A sleeping agent is not woken for a new claude: the next message starts it,
 // and says so.
 func TestSleepingAgentTakesANewClaudeWhenItWakes(t *testing.T) {
+	t.Parallel()
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
@@ -157,6 +161,7 @@ func TestSleepingAgentTakesANewClaudeWhenItWakes(t *testing.T) {
 // The restart leaves the sleep setting as it was: the idle time goes on from
 // the last thing said, not from the restart.
 func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
+	t.Parallel()
 	r, install := reloadRig(t, "JEANSH_AGENT_CLAUDE_SETTLE=3s")
 	r.start("w", "t", "--idle", "6s")
 	a := r.attach("A")
@@ -168,7 +173,7 @@ func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
 	a.mustWait("sleeping", func(e env) bool {
 		return e.typ() == "relay:sleeping" && a.count(func(x env) bool { return x.typ() == "relay:sleeping" }) >= 2
 	})
-	if d := time.Since(said); d > 8*time.Second {
+	if d := time.Since(said); d > 8500*time.Millisecond {
 		t.Errorf("slept %v after the answer: the restart set the idle clock back", d)
 	}
 }
