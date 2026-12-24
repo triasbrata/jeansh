@@ -19,18 +19,26 @@ env:
 - tapOn: "Edit"
 
 - extendedWaitUntil:
-    visible: "Edit host"
+    visible: "Edit host.*"
     timeout: 10000
 
-# All three modes are offered.
-- assertVisible: "Password"
-- assertVisible: "Key"
-- assertVisible: "Tailscale"
+# Tailscale SSH is a switch on the Connection page.
+- scrollUntilVisible:
+    element:
+      text: "(?s)Host options.*"
+    direction: DOWN
+- tapOn: "(?s)Host options.*"
+- tapOn: "(?s)Connection.*"
+- scrollUntilVisible:
+    element:
+      text: "(?s)Tailscale SSH.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "(?s)Tailscale SSH.*"
 
-- tapOn: "Tailscale"
-
-# Choosing it replaces the credential fields with an explanation, because
-# there is nothing for the user to enter.
+# With it on, Sign-in explains itself instead of asking for a credential.
+- tapOn: "Back"
+- tapOn: "(?s)Sign-in.*"
 - extendedWaitUntil:
-    visible: "(?s).*No credential is stored.*"
+    visible: "(?s).*Nothing is stored here.*"
     timeout: 10000

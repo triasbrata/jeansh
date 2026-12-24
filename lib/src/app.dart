@@ -37,6 +37,7 @@ import 'security/app_lock.dart';
 import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
+import 'ui/host_actions.dart';
 import 'ui/duplicate_tab.dart';
 import 'ui/file_editor_page.dart' show hasUnsavedEdits;
 import 'ui/html_outside.dart';
@@ -500,6 +501,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onDeleteProfile: _deleteProfile,
     onOpenHost: (hostId) =>
         openHost(hostId, restoredFirst: true, window: window),
+    onAddHost: () => _addHost(window),
     home: _home,
     onOpenAgent: (host, focus) =>
         unawaited(_openAgentWindow(window, host, focus)),
@@ -1135,6 +1137,20 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // the upload runs on the page the user is looking at.
     session.queueUploads(_pendingShares);
     _pendingShares.clear();
+  }
+
+  /// "Add host" in [window]: the editor, and the connect that keeps the host.
+  Future<void> _addHost(AppWindow window) async {
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    await addHostAndConnect(
+      context,
+      repository: _repository,
+      secrets: _secrets,
+      sessions: window.sessions,
+      transport: widget.transport,
+      open: (hostId) => openHost(hostId, window: window),
+    );
   }
 
   /// An Agent mode host: a window of its own on one connection, where the
@@ -1865,6 +1881,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       restoredFirst: true,
                       window: window,
                     ),
+                    onAddHost: () => _addHost(window),
                     onOpenHostTerminal: (hostId) => openHost(
                       hostId,
                       terminal: true,

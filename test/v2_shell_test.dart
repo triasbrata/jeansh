@@ -694,8 +694,8 @@ void main() {
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('CANCEL'));
+    expect(find.byType(HostEditPage), findsNothing);
     expect(_inSidebar('No workspace yet'), findsNothing);
   });
 

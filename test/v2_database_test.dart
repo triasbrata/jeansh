@@ -972,11 +972,12 @@ void main() {
       host: box,
       address: '10.0.0.5',
       fingerprint: 'SHA256:abc',
+      keyType: 'ssh-ed25519',
       pinned: null,
       otherAddress: null,
     );
     await _tap(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('TRUST'));
+    await _tap(tester, find.text('TRUST & CONNECT'));
     expect(rig.server.trusted, isTrue);
     expect(_row('shop'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
