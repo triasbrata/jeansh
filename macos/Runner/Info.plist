@@ -35,5 +35,9 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Jeansh listens only while you dictate a message.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Jeansh turns what you dictate into text.</string>
 </dict>
 </plist>

@@ -16,6 +16,9 @@
 	     A Developer ID build (MACOS_DEVELOPER_ID, docs/macos-developer-id.md)
 	     has tools/build_apple.sh add it, with the application identifier,
 	     when it signs. -->
+	<!-- Dictation. The hardened runtime of a signed build wants it named. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
 	<key>com.apple.security.network.client</key>

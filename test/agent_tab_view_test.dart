@@ -1,3 +1,11 @@
+import 'fake_dictation.dart';
+
+import 'package:sshbox/src/ui/dictation_ui.dart';
+import 'package:sshbox/src/ui/composer_chips.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/dictation.dart';
+import 'package:flutter/gestures.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,7 +14,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -28,10 +35,8 @@ import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart'
     show ListCard, ListCardHints;
-import 'package:sshbox/src/ui/composer_chips.dart' show composerSheetBelow;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
-import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
@@ -2399,16 +2404,6 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('the mic is drawn and dead on a desktop', (tester) async {
-      _big(tester);
-      final (chat, _) = await _chat();
-      await tester.pumpWidget(_view(chat));
-      final mic = tester.widget<IconButton>(key('mic-button'));
-      expect(mic.onPressed, isNull);
-      expect(find.byTooltip('Dictation is not available yet'), findsOneWidget);
-      await _close(tester, chat);
-    });
-
     testWidgets('Send is filled once there is something to send, and a running '
         'turn makes an empty box Stop', (tester) async {
       _big(tester);
@@ -2582,6 +2577,8 @@ void main() {
     for (final width in const [1400.0, 900.0, 650.0, 420.0, 320.0]) {
       testWidgets('at $width px the box holds the field over its toolbar, the '
           'ring above it', (tester) async {
+        dictationEnginesOverride = [FakeEngine()];
+        addTearDown(() => dictationEnginesOverride = null);
         final chat = await open(tester, width);
         final box = tester.getRect(key('composer-box'));
         final field = tester.getRect(find.byType(TuiInput));
@@ -2589,7 +2586,6 @@ void main() {
         final ring = tester.getRect(key('info-chip'));
         final send = tester.getRect(key('composer-send'));
         final plus = tester.getRect(key('attach-button'));
-        final phone = width < composerSheetBelow;
         // In the middle, no wider than the column.
         final wide = math.min(width, agentColumnWidth) - 32;
         expect(box.width, wide);
@@ -2607,18 +2603,11 @@ void main() {
         expect(send.right, box.right - 8);
         expect(send.center.dy, moreOrLessEquals(plus.center.dy));
         expect(mode.center.dy, moreOrLessEquals(send.center.dy));
-        if (phone) {
-          final model = tester.getRect(key('model-chip'));
-          expect(key('mic-button'), findsNothing);
-          expect(model.left, greaterThanOrEqualTo(mode.right));
-          expect(send.left, greaterThanOrEqualTo(model.right));
-        } else {
-          final model = tester.getRect(key('model-chip'));
-          final mic = tester.getRect(key('mic-button'));
-          expect(model.left, greaterThan(mode.right));
-          expect(mic.left, greaterThanOrEqualTo(model.right));
-          expect(send.left, greaterThanOrEqualTo(mic.right));
-        }
+        final model = tester.getRect(key('model-chip'));
+        final mic = tester.getRect(key('mic-button'));
+        expect(model.left, greaterThanOrEqualTo(mode.right));
+        expect(mic.left, greaterThanOrEqualTo(model.right));
+        expect(send.left, greaterThanOrEqualTo(mic.right));
         // A chip is still pressed where it now is.
         await tester.tap(key('mode-chip'));
         await tester.pump(const Duration(milliseconds: 500));
@@ -3304,6 +3293,336 @@ void main() {
       expect(text(tester), 'first prompt');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('dictating', () {
+    late FakeEngine here;
+    late FakeEngine away;
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      here = FakeEngine();
+      away = FakeEngine(onDevice: false);
+      dictationEnginesOverride = [here, away];
+      dictationEngine.value = null;
+    });
+    tearDown(() {
+      dictationEnginesOverride = null;
+      dictationEngine.value = null;
+    });
+
+    Finder key(String name) => find.byKey(ValueKey(name));
+    Finder button(String label) =>
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+    String written(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    TuiButton send(WidgetTester tester) =>
+        tester.widget<TuiButton>(key('composer-send'));
+    int chips(WidgetTester tester) => find.byType(InfoChip).evaluate().length;
+
+    Future<(AgentChat, _Wire)> show(
+      WidgetTester tester, {
+      Size size = const Size(1200, 900),
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      return (chat, wire);
+    }
+
+    testWidgets('the first tap asks where, this device picked; after that it '
+        'listens at once', (tester) async {
+      final (chat, _) = await show(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(key('dictation-chooser'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('dictation-engine-device'),
+          matching: find.byIcon(Icons.radio_button_checked),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(button('Not now'));
+      await _settle(tester);
+      expect(here.sessions, isEmpty);
+      expect(dictationEngine.value, isNull);
+
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.tap(key('dictation-engine-system'));
+      await _settle(tester);
+      await tester.tap(button('Continue'));
+      await _settle(tester);
+      expect(dictationEngine.value, 'system');
+      expect(away.sessions, hasLength(1));
+      expect(find.text('may leave device'), findsOneWidget);
+      await tester.tap(key('dictation-stop'));
+      await _settle(tester);
+
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(key('dictation-chooser'), findsNothing);
+      expect(away.sessions, hasLength(2));
+      expect(here.sessions, isEmpty);
+      await _close(tester, chat);
+    });
+
+    testWidgets('nothing is picked for the user where the only engine sends '
+        'audio away', (tester) async {
+      dictationEnginesOverride = [away];
+      final (chat, _) = await show(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(find.byIcon(Icons.radio_button_checked), findsNothing);
+      expect(tester.widget<TuiButton>(button('Continue')).onPressed, isNull);
+      await _close(tester, chat);
+    });
+
+    testWidgets('no engine, no mic', (tester) async {
+      dictationEnginesOverride = [];
+      final (chat, _) = await show(tester);
+      expect(key('mic-button'), findsNothing);
+      await _close(tester, chat);
+    });
+
+    testWidgets('while listening the box says so, the line stands for the mode '
+        'and model, nothing sends, and stop puts the words at the cursor', (
+      tester,
+    ) async {
+      dictationEngine.value = 'device';
+      final (chat, wire) = await show(tester);
+      final before = chips(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(find.text('Listening…'), findsOneWidget);
+      expect(key('dictation-meter'), findsOneWidget);
+      expect(find.text('on device'), findsOneWidget);
+      expect(chips(tester), before - 1);
+      expect(send(tester).onPressed, isNull);
+      here.session.heard.add(0.8);
+      await tester.pump();
+
+      await tester.enterText(find.byType(EditableText), 'fix');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _settle(tester);
+      expect(written(tester), 'fix');
+      expect(send(tester).onPressed, isNull);
+
+      here.reading = Completer();
+      await tester.tap(key('dictation-stop'));
+      await _settle(tester);
+      await tester.enterText(find.byType(EditableText), '');
+      await tester.pump();
+      expect(find.text('Transcribing…'), findsOneWidget);
+      await tester.tap(key('dictation-stop'));
+      await tester.enterText(find.byType(EditableText), 'fix');
+      here.reading!.complete();
+      await _settle(tester);
+      expect(written(tester), 'fix hello there');
+      expect(chips(tester), before);
+      expect(key('dictation-meter'), findsNothing);
+      expect(send(tester).onPressed, isNotNull);
+      expect(
+        wire.written.where((l) => '$l'.contains('hello there')),
+        isEmpty,
+        reason: 'put in the box, not sent',
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('in a turn, Stop stays the agent\'s; Esc ends dictation first, '
+        'then the turn', (tester) async {
+      dictationEngine.value = 'device';
+      here.says = '';
+      final (chat, wire) = await show(tester);
+      _turn(wire);
+      await _settle(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.enterText(find.byType(EditableText), 'and');
+      await tester.pump();
+      expect(key('composer-stop'), findsOneWidget);
+      await tester.enterText(find.byType(EditableText), '');
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(here.session.finished, isTrue);
+      expect(key('dictation-stop'), findsNothing);
+      expect(_stops(wire), isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(_stops(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('Esc ends dictation with no turn running, and is not taken '
+        'while the words are read', (tester) async {
+      dictationEngine.value = 'device';
+      final (chat, _) = await show(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      here.reading = Completer();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      here.reading!.complete();
+      await _settle(tester);
+      expect(written(tester), 'hello there');
+      await _close(tester, chat);
+    });
+
+    testWidgets('a refused microphone says how to allow it, and the mic is '
+        'struck through', (tester) async {
+      dictationEngine.value = 'device';
+      here.refuse = const DictationDenied();
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        dictationChannel,
+        (call) async {
+          opened.add(call.method);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          dictationChannel,
+          null,
+        ),
+      );
+      final (chat, _) = await show(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(key('dictation-denied'), findsOneWidget);
+      await tester.tap(button('Not now'));
+      await _settle(tester);
+      expect(opened, isEmpty);
+      expect(find.byIcon(Icons.mic_off), findsOneWidget);
+      expect(find.byTooltip('Microphone is off'), findsOneWidget);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.tap(button('Open settings'));
+      await _settle(tester);
+      expect(opened, ['openSettings']);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a failure to listen is a toast', (tester) async {
+      dictationEngine.value = 'device';
+      here.refuse = const DictationFailed('No microphone.');
+      final (chat, _) = await show(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      expect(find.text('No microphone.'), findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a long press or a right click picks another engine, and '
+        'leads to Settings', (tester) async {
+      dictationEngine.value = 'device';
+      final (chat, _) = await show(tester);
+      expect(find.byTooltip('Dictate · On this device'), findsOneWidget);
+      await tester.longPress(key('mic-button'));
+      await _settle(tester);
+      expect(key('dictation-menu'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: key('dictation-use-device'),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(key('dictation-use-system'));
+      await _settle(tester);
+      expect(dictationEngine.value, 'system');
+
+      await tester.tap(key('mic-button'), buttons: kSecondaryButton);
+      await _settle(tester);
+      await tester.tap(key('dictation-settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(find.byType(DictationOptions), findsOneWidget);
+      await tester.tap(key('dictation-engine-device'));
+      await tester.pumpAndSettle();
+      expect(dictationEngine.value, 'device');
+      await _close(tester, chat);
+    });
+
+    testWidgets('Settings marks the on-device engine until one is chosen, and '
+        'says when there is none', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      Future<void> open() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            theme: jeanshTheme(TermulPalette.paper),
+            home: const SettingsPage(initialSection: 'dictation'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      dictationEnginesOverride = [away, here];
+      await open();
+      expect(
+        find.descendant(
+          of: key('dictation-engine-device'),
+          matching: find.byIcon(Icons.radio_button_checked),
+        ),
+        findsOneWidget,
+      );
+      expect(dictationEngine.value, isNull);
+      dictationEnginesOverride = [];
+      await open();
+      expect(
+        find.text('This device has no speech recognition.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a tab that goes out of sight stops listening and keeps the '
+        'words', (tester) async {
+      dictationEngine.value = 'device';
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final (chat, _) = await _chat();
+      Widget shown(bool visible) =>
+          Visibility(visible: visible, maintainState: true, child: _view(chat));
+      await tester.pumpWidget(shown(true));
+      await _settle(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.pumpWidget(shown(false));
+      await _settle(tester);
+      expect(here.session.finished, isTrue);
+      await tester.pumpWidget(shown(true));
+      await _settle(tester);
+      expect(written(tester), 'hello there');
+      await _close(tester, chat);
+    });
+
+    testWidgets('a phone has the mic too, and asks in a sheet', (tester) async {
+      final (chat, _) = await show(tester, size: const Size(390, 800));
+      await tester.tap(key('mic-button'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(key('dictation-chooser'), findsOneWidget);
+      await tester.tap(button('Continue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(here.sessions, hasLength(1));
+      expect(find.text('Listening…'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _close(tester, chat);
     });
   });
 

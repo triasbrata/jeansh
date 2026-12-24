@@ -78,6 +78,8 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    // Dictation's microphone and recogniser.
+    SpeechChannel.register(with: flutterViewController.engine.binaryMessenger)
     // Where Dart starts sentry-cocoa, before it starts sentry_flutter.
     NativeCrashesChannel.register(
       with: flutterViewController.registrar(forPlugin: "NativeCrashes"))

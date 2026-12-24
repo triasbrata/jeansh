@@ -27,6 +27,7 @@ class AgentComposer extends StatelessWidget {
     required this.lead,
     this.mode,
     required this.model,
+    this.middle,
     required this.end,
     this.boxKey,
   });
@@ -58,6 +59,10 @@ class AgentComposer extends StatelessWidget {
   final Widget? mode;
 
   final Widget model;
+
+  /// Stands where the mode and the model do, while there is something else to
+  /// show there.
+  final Widget? middle;
 
   /// The toolbar's right buttons.
   final List<Widget> end;
@@ -127,14 +132,16 @@ class AgentComposer extends StatelessWidget {
                     // The mode stays left and the model right, each cut only
                     // when its own half of what is left is too little.
                     Expanded(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(child: mode ?? const SizedBox.shrink()),
-                          const SizedBox(width: gap),
-                          Flexible(child: model),
-                        ],
-                      ),
+                      child:
+                          middle ??
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(child: mode ?? const SizedBox.shrink()),
+                              const SizedBox(width: gap),
+                              Flexible(child: model),
+                            ],
+                          ),
                     ),
                     ...end,
                   ],

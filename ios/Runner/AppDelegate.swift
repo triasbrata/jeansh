@@ -12,6 +12,10 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Dictation's microphone and recogniser.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Dictation") {
+      SpeechChannel.register(with: registrar.messenger())
+    }
     // Where Dart starts sentry-cocoa, before it starts sentry_flutter.
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeCrashes") {
       NativeCrashesChannel.register(with: registrar)
