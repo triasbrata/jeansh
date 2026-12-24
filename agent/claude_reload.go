@@ -38,7 +38,7 @@ func (s *server) claudeReloadDueLocked() bool {
 	if bytes.Contains(s.bgRaw, []byte(`"local_agent"`)) {
 		return false
 	}
-	if time.Since(s.lastActive) < claudeReloadSettle() || s.seq == s.restoreBlockedAt {
+	if time.Since(s.lastActive) < claudeReloadSettle() || s.restoreBlockedAt > 0 && s.seq == s.restoreBlockedAt {
 		return false
 	}
 	// Nor can a task whose call is no longer in the log; looked at again once

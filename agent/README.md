@@ -18,7 +18,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
-| `stop --ws W --tab T` | closes claude's stdin, then TERM after 5 s, KILL after 8 s |
+| `stop --ws W --tab T [--reload]` | closes claude's stdin, then TERM after 5 s, KILL after 8 s; `--reload` keeps the jobs running and writes down what else it stops, for the next `start --resume` to start again |
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
 | `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
@@ -312,13 +312,25 @@ with a wakeup pending go to sleep.
 compares `claude --version` with the one it started. A different one is said once as
 `{"relay":"claude_update","running":…,"installed":…}` and as `claude_installed` in `list`.
 The relay then closes claude and starts it again with `--resume` once that loses
-nothing: a conversation to resume, no turn, ask, queued message or pending restart, no background task but jobs
-(which run on), no scheduled job but a wakeup (which the relay holds), and 10 s of quiet
+nothing that cannot be started again: a conversation to resume, no turn, ask, queued
+message or pending restart, no sub-agent running, and 10 s of quiet
 (`JEANSH_AGENT_CLAUDE_SETTLE`). The idle clock is not reset by it, so the sleep setting
 holds as before. Each version is tried once. A sleeping agent is not woken: its next
 message starts the new claude. Whenever the claude started is not the one the agent ran
 last, the relay logs `{"relay":"claude_reloaded","version":…,"from":…}`, which the app shows
 as "Reloaded for Claude Code X". Works on Windows too.
+
+**What a reload stops is started again** (`restore.go`): monitors, background shells with
+no job, and scheduled jobs (jobs run on, and the relay holds wakeups). Before claude is
+closed, for a new version or by `stop --reload` followed by `start --resume`, they are
+written to `restore.json`. Once the new claude is idle the relay logs
+`{"relay":"restore","id":…,"phase":"counting","left_ms":10000,"items":[…]}`; a device can
+send `{"type":"jeansh_restore_cancel","item":"r2"}`, or with no item for all, and the first
+word counts. Then claude is sent one user message asking for the same tool calls
+(`phase: asking`, with the text in `asked`), and each item ends `restarted`, `failed`,
+`not_restarted`, `skipped` or `cant` (`phase: done`). The relay runs and allows nothing
+itself: claude's permission rules meet each call. A message a device sends during the
+count goes first, and the count starts over. A plain `stop` restores nothing.
 
 **Windows** has no jobs: the prefix is not set, and background tasks end with claude.
 
