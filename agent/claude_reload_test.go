@@ -140,34 +140,26 @@ func TestNewClaudeWaitsForTheTurnAndTheAsk(t *testing.T) {
 	a.mustWait("reloaded after the stop", reloadedFor("3.0.0 (fake)"))
 }
 
-// What would die with claude holds the restart: a scheduled job until it is
-// deleted, a sub-agent until it is done. A wakeup does not: the relay holds it.
+// What could not be started again holds the restart: a sub-agent until it is
+// done. A scheduled job does not (restore.go starts it again), nor does a
+// wakeup: the relay holds it.
 func TestNewClaudeWaitsForWhatItWouldKill(t *testing.T) {
 	sideBySide(t)
 	r, install := reloadRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
-
-	a.user("CRON tick")
-	a.mustWait("scheduled", resultText("scheduled tick"))
-	cpid := r.claudePid("w", "t")
-	install("2.0.0 (fake)")
-	r.held("with a cron job", cpid)
-	a.user("CRONDEL c001")
-	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
-
 	a.user("SUB 3 look")
 	a.mustWait("sub-agent", resultText("launched look"))
-	cpid = r.claudePid("w", "t")
-	install("3.0.0 (fake)")
+	cpid := r.claudePid("w", "t")
+	install("2.0.0 (fake)")
 	r.held("with a sub-agent running", cpid)
-	a.mustWait("reloaded once it is done", reloadedFor("3.0.0 (fake)"))
+	a.mustWait("reloaded once it is done", reloadedFor("2.0.0 (fake)"))
 
 	a.user("WAKE 60")
 	a.mustWait("wakeup", resultText("wakeup in 60"))
 	cpid = r.claudePid("w", "t")
-	install("4.0.0 (fake)")
-	a.mustWait("reloaded with a wakeup", reloadedFor("4.0.0 (fake)"))
+	install("3.0.0 (fake)")
+	a.mustWait("reloaded with a wakeup", reloadedFor("3.0.0 (fake)"))
 	if _, err := os.Stat(filepath.Join(r.agentDir("w", "t"), wakeupFile)); err != nil {
 		t.Error("the wakeup was lost:", err)
 	}

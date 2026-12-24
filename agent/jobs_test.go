@@ -509,6 +509,33 @@ func TestReloadWaitsForAJob(t *testing.T) {
 	waitFor(t, "the newer helper", 30*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
 }
 
+// A reload by hand keeps a job running, and has nothing to ask claude for.
+func TestAReloadByHandKeepsTheJob(t *testing.T) {
+	t.Parallel()
+	r := jobRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.user("JOB 60000 loop")
+	startedJob(a)
+	j := r.theJob("w", "t")
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t", "--reload"); code != 0 {
+		t.Fatalf("stop: %d %s", code, out)
+	}
+	r.start("w", "t", "--resume", sid)
+	b := r.attach("B")
+	said := b.mustWait("reloaded", relayIs("claude_reloaded"))
+	if said.Ev["version"] == "" {
+		t.Errorf("%v", said.Ev)
+	}
+	time.Sleep(2 * time.Second)
+	if !pidAlive(j.Pid) {
+		t.Fatal("the job was stopped")
+	}
+	if b.count(relayIs("restore")) != 0 {
+		t.Error("asked claude to start a job that runs")
+	}
+}
+
 // A background job does not hold back a restart for a new claude: it runs on
 // through it, and its end is told to the claude that came after.
 func TestNewClaudeKeepsTheJobRunning(t *testing.T) {
