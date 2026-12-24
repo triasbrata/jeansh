@@ -141,14 +141,14 @@ Future<(AgentChat, _Wire)> _three(
 }
 
 ScrollController _scroll(WidgetTester tester) =>
-    tester.widget<ListView>(find.byType(ListView)).controller!;
+    tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
 
 double _listTop(WidgetTester tester) =>
-    tester.getTopLeft(find.byType(ListView)).dy;
+    tester.getTopLeft(find.byType(CustomScrollView)).dy;
 
 /// [text] in the list, not on the pin over it.
 Finder _inList(String text) => find.descendant(
-  of: find.byType(ListView),
+  of: find.byType(CustomScrollView),
   matching: find.textContaining(text, findRichText: true),
 );
 
@@ -166,17 +166,31 @@ Finder _row(String text) => find
 double _rowTop(WidgetTester tester, String text) =>
     tester.getTopLeft(_row(text)).dy - _listTop(tester);
 
+/// To the first message: the list may start below nought, and how far is
+/// only guessed until it has been walked.
+Future<void> _toTop(WidgetTester tester) async {
+  final scroll = _scroll(tester);
+  double? last;
+  while (last != scroll.position.minScrollExtent) {
+    last = scroll.position.minScrollExtent;
+    scroll.jumpTo(last);
+    await tester.pump();
+  }
+}
+
 /// Scrolls until the row of [text] starts [at] below the top of the view.
 Future<void> _put(WidgetTester tester, String text, double at) async {
   final scroll = _scroll(tester);
   final found = _inList(text);
   if (found.evaluate().isEmpty) {
-    scroll.jumpTo(0);
-    await tester.pump();
+    await _toTop(tester);
     while (found.evaluate().isEmpty &&
         scroll.offset < scroll.position.maxScrollExtent) {
       scroll.jumpTo(
-        (scroll.offset + 300).clamp(0, scroll.position.maxScrollExtent),
+        (scroll.offset + 300).clamp(
+          scroll.position.minScrollExtent,
+          scroll.position.maxScrollExtent,
+        ),
       );
       await tester.pump();
     }
@@ -184,7 +198,7 @@ Future<void> _put(WidgetTester tester, String text, double at) async {
   for (var i = 0; i < 4; i++) {
     scroll.jumpTo(
       (scroll.offset + _rowTop(tester, text) - at).clamp(
-        0,
+        scroll.position.minScrollExtent,
         scroll.position.maxScrollExtent,
       ),
     );
@@ -277,7 +291,7 @@ void main() {
     await _put(tester, 'answer 0.2', 0);
     expect(_pinned(tester), 'first prompt');
     // The first prompt itself fully on screen at the top.
-    _scroll(tester).jumpTo(0);
+    await _toTop(tester);
     await _settle(tester);
     expect(_pinned(tester), isNull);
     expect(_arrow('Previous prompt'), findsNothing);
@@ -347,7 +361,7 @@ void main() {
     _scroll(tester).jumpTo(_scroll(tester).offset + 100);
     await _settle(tester);
     expect(_pinned(tester), 'first prompt');
-    _scroll(tester).jumpTo(0);
+    await _toTop(tester);
     await _settle(tester);
     expect(_arrow('Next prompt'), findsNothing);
   });

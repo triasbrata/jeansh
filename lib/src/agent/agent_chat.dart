@@ -213,6 +213,24 @@ class AgentChat extends ChangeNotifier {
   final List<ChatEntry> _entries = [];
   List<ChatEntry> get entries => List.unmodifiable(_entries);
 
+  // While the log replays nothing is said: a view would draw, and scroll, for
+  // every line of it. [_quietFrom] is how many entries were there before.
+  bool _quiet = false;
+  int _quietFrom = 0;
+
+  /// The entries a view draws: while the log replays, those there before it.
+  List<ChatEntry> get drawn => _quiet
+      ? List.unmodifiable(_entries.take(_quietFrom))
+      : entries;
+
+  /// The first replay is under way, with nothing to show yet.
+  bool get loading => _quiet && _quietFrom == 0;
+
+  @override
+  void notifyListeners() {
+    if (!_quiet) super.notifyListeners();
+  }
+
   AgentLink _link = AgentLink.connecting;
   AgentLink get link => _link;
 
@@ -649,6 +667,9 @@ class AgentChat extends ChangeNotifier {
   /// The hint for an ask this tab cannot answer any more, or null.
   String? askHint(ChatAsk ask) => _askHints[ask];
 
+  /// The notices of exits, until a later start in the same replay.
+  final Set<ChatEntry> _exits = {};
+
   // History after a gap: see [_onGap].
   bool _gapped = false;
   // The gap is at the start of a view that had nothing yet (a new tab, or an
@@ -738,6 +759,10 @@ class AgentChat extends ChangeNotifier {
     unawaited(_lines?.cancel());
     _lines = null;
     if (_disposed) return;
+    if (_quiet) {
+      _quiet = false;
+      notifyListeners();
+    }
     if (_link != AgentLink.closed) _scheduleRetry();
   }
 
@@ -762,6 +787,7 @@ class AgentChat extends ChangeNotifier {
     _channel?.close();
     _channel = null;
     _link = AgentLink.reconnecting;
+    _quiet = false;
     notifyListeners();
   }
 
@@ -1064,6 +1090,7 @@ class AgentChat extends ChangeNotifier {
       // `{"error":...}` from a failed attach.
       final err = decoded['error'];
       if (err is String) {
+        _quiet = false;
         error = err;
         _link = AgentLink.closed;
         _entries.add(ChatNotice(err, failed: true));
@@ -1107,6 +1134,8 @@ class AgentChat extends ChangeNotifier {
       case 'attached':
         _link = AgentLink.live;
         _replaying = true;
+        _quiet = true;
+        _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
         unawaited(_loadPastPrompts());
@@ -1115,6 +1144,7 @@ class AgentChat extends ChangeNotifier {
       case 'live':
         _link = AgentLink.live;
         _replaying = false;
+        _quiet = false;
         _liveMark = _entries.length;
         if (_gapped) _gapLive();
       case 'user':
@@ -1143,6 +1173,10 @@ class AgentChat extends ChangeNotifier {
         // did: it wins over whatever the replay made of it.
         _bg.replaceRunning(ev['tasks']);
       case 'started':
+        if (_replaying) {
+          _entries.removeWhere(_exits.contains);
+          _exits.clear();
+        }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
         // The log begins with a session that was resumed: it was made
@@ -1214,7 +1248,9 @@ class AgentChat extends ChangeNotifier {
         for (final p in _permissions.values) {
           if (p.pending) p.state = PermissionState.withdrawn;
         }
-        _entries.add(ChatNotice(_exitedText(ev), failed: ev['code'] != 0));
+        final exit = ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+        _entries.add(exit);
+        _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
         // Only a relay from before Stop refuses one this way.

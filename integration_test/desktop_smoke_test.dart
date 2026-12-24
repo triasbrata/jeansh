@@ -94,7 +94,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
-    show AgentTabView, agentPickFilesOverride;
+    show agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -1770,11 +1770,7 @@ $r = New-Object W+RECT
 ''';
 
 /// The conversation's own list in an agent tab: the window has other lists.
-Finder _adeListFinder() => find.byWidgetPredicate(
-  (w) =>
-      w is ListView &&
-      w.padding == const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-);
+Finder _adeListFinder() => find.byKey(const ValueKey('conversation'));
 
 /// Its scroll position.
 ScrollPosition _adeList(WidgetTester tester) => tester
@@ -5125,12 +5121,7 @@ touch '${done.path}'
       await adeSend(tester, 'LONG 32');
       await adeAnswer(tester, 'msg 31');
       await tester.pump(const Duration(seconds: 1));
-      final list = find
-          .descendant(
-            of: find.byType(AgentTabView),
-            matching: find.byType(ListView),
-          )
-          .first;
+      final list = _adeListFinder();
       final pin = find.byKey(const ValueKey('prompt-pin'));
       String? pinned() => pin.evaluate().isEmpty
           ? null
