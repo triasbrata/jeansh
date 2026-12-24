@@ -542,6 +542,9 @@ void main() {
       expect(asked, ['/srv/dev']);
       expect(row('code-review'), findsOneWidget);
       expect(row('deploy-notes'), findsOneWidget);
+      // Each group says where it is from.
+      expect(find.text('Commands · dev-box'), findsOneWidget);
+      expect(find.text('Skills · dev'), findsOneWidget);
       for (final name in ['clear', 'compact', 'context', 'agents']) {
         expect(row(name), findsNothing, reason: name);
       }
@@ -628,6 +631,12 @@ void main() {
         expect(row('code-review'), findsNothing);
         expect(_key('launcher-send'), findsOneWidget);
       }
+      // On a phone + is a sheet with its own heading.
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add to message'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       await type(tester, '');
       await tester.tap(_key('launcher-chip-project'));
       await tester.pumpAndSettle();

@@ -12,7 +12,12 @@ import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ChatModel;
 import '../../chat/slash_commands.dart';
 import '../composer_chips.dart'
-    show composerModes, confirmBypass, modeIcon, showComposerPopup;
+    show
+        composerModes,
+        composerSheetBelow,
+        confirmBypass,
+        modeIcon,
+        showComposerPopup;
 import '../slash_command_menu.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -552,6 +557,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // A sheet on a phone is away from the button, so it says what it
+          // is.
+          if (MediaQuery.sizeOf(ctx).width < composerSheetBelow)
+            const Padding(
+              padding: EdgeInsets.only(left: 10, bottom: 8),
+              child: TuiText('Add to message', bold: true),
+            ),
           _MenuRow(
             key: const ValueKey('attach-photo'),
             icon: Icons.image_outlined,
@@ -800,6 +812,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
                       child: SlashCommandMenu(
                         card: true,
                         below: true,
+                        places: {
+                          if (widget.machine.isNotEmpty)
+                            SlashGroup.builtIn: widget.machine,
+                          SlashGroup.skills: _chosen.name,
+                        },
                         enabled: widget.loadCommands != null,
                         controller: _text,
                         commands: _offeredCommands,

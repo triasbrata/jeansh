@@ -27,7 +27,12 @@ class SlashCommandMenu extends StatefulWidget {
     this.enabled = true,
     this.card = false,
     this.below = false,
+    this.places = const {},
   });
+
+  /// Where a card's group comes from, after its heading: the machine, the
+  /// folder.
+  final Map<SlashGroup, String> places;
 
   /// The list opens under what it wraps, for a box with a panel's title and
   /// chips over it. It then closes at a tap outside, and at its ✕, too.
@@ -325,7 +330,10 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
             child: widget.card
                 ? TuiText(
-                    group == SlashGroup.builtIn ? 'Commands' : group.label,
+                    [
+                      group == SlashGroup.builtIn ? 'Commands' : group.label,
+                      ?widget.places[group],
+                    ].join(' · '),
                     tone: TuiTextTone.dim,
                     size: 11,
                     bold: true,
