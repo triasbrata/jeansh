@@ -133,6 +133,19 @@ func TestTailStateRules(t *testing.T) {
 	}
 }
 
+func TestTailStateReloadedVersion(t *testing.T) {
+	m := state(t, `{"relay":"started","claude_version":"2.1.1 (Claude Code)","claude_path":"/c"}`,
+		`{"relay":"claude_reloaded","version":"2.1.2 (Claude Code)","from":"2.1.1 (Claude Code)"}`)
+	st, _ := m["started"].(map[string]any)
+	if st["claude_version"] != "2.1.2 (Claude Code)" || st["claude_path"] != "/c" {
+		t.Errorf("after a reload: %v", m)
+	}
+	// With no start in the log, there is nothing to say it of.
+	if m = state(t, `{"relay":"claude_reloaded","version":"2.1.2"}`); m["started"] != nil {
+		t.Errorf("no start: %v", m)
+	}
+}
+
 // Of a run of plain answers only the last is decoded, to the same end as all.
 func TestTailStateRunOfWords(t *testing.T) {
 	words := func(model string, tokens int) string {

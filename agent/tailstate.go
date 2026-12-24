@@ -126,6 +126,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		Mode      *string         `json:"permission_mode"`
 		Model     *string         `json:"model"`
 		Effort    *string         `json:"effort"`
+		Version   string          `json:"version"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -144,6 +145,13 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
 		clear(t.asks)
 		t.endTasks()
+	case "claude_reloaded":
+		// The version installed now, which the start before it did not name.
+		var started map[string]any
+		if e.Version != "" && json.Unmarshal(t.started, &started) == nil {
+			started["claude_version"] = e.Version
+			t.started, _ = json.Marshal(started)
+		}
 	case "exited":
 		t.working, t.sleep, t.bgRefused = false, "", t.bgRefused || e.Reason == "running_in_background"
 		clear(t.midTurn)
