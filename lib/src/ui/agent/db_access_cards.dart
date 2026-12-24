@@ -561,13 +561,12 @@ class DbNoticeCard extends StatelessWidget {
          title: phone
              ? 'Not available'
              : "Not available: this database's settings aren't on this device.",
-         // A SQLite file has no address to say, only its path.
          text: phone
              ? "This database's settings aren't on this device. "
                    '${granted.label}'
-                   '${granted.host.isEmpty ? ': ${granted.database}' : ' on ${_address(granted)}'}.'
-             : '${granted.label}: ${granted.database}'
-                   '${granted.host.isEmpty ? '' : ' on ${_address(granted)}'}. '
+                   '${granted.host.isEmpty ? ': ${_file(granted)}' : ' on ${_address(granted)}'}.'
+             : '${granted.label}: '
+                   '${granted.host.isEmpty ? _file(granted) : '${granted.database} on ${_address(granted)}'}. '
                    'No connected device has it either.',
          icon: Icons.storage_outlined,
          action: 'Set up now',
@@ -576,6 +575,10 @@ class DbNoticeCard extends StatelessWidget {
          onOther: onNotNow,
          actionLog: 'Database set up',
        );
+
+  /// A SQLite file has no address, only where it lies.
+  static String _file(DbGrant granted) =>
+      'the file ${granted.database} on the host';
 
   /// `bastion-staging:5432 as app`.
   static String _address(DbGrant granted) =>
