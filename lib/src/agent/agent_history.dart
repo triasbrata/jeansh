@@ -30,7 +30,6 @@ class AgentHistoryPage {
   final List<String> lines;
 
   int get end => at + lines.length;
-  bool get moreBefore => at > 0;
 
   /// A page as the helper prints it: a header, then the lines. Throws a
   /// [FormatException] for anything else, the helper's `{"error":…}` with its

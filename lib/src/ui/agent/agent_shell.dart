@@ -811,7 +811,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
-      pages: _ws.cli.pages,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,

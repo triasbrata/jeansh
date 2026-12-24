@@ -50,6 +50,13 @@ class _Index implements AgentHistoryPages {
   List<AgentPrompt> typed = const [];
   List<String> wrote = const [];
 
+  /// A line that is not one, at the head of every page.
+  bool torn = false;
+
+  /// The pages after a message come back empty.
+  bool dry = false;
+  bool noPrompts = false;
+
   int _at(String id) => int.parse(id.substring(1));
 
   Future<AgentHistoryPage> _page(String what, int from, int to) async {
@@ -61,7 +68,7 @@ class _Index implements AgentHistoryPages {
       at: a,
       total: total,
       generation: generation,
-      lines: [for (var i = a; i < b; i++) _line(i)],
+      lines: [if (torn) '{torn', for (var i = a; i < b; i++) _line(i)],
     );
   }
 
@@ -75,12 +82,13 @@ class _Index implements AgentHistoryPages {
       _page('before $id', _at(id) - 50, _at(id));
   @override
   Future<AgentHistoryPage> after(String session, String id) =>
-      _page('after $id', _at(id) + 1, _at(id) + 51);
+      _page('after $id', _at(id) + 1, _at(id) + (dry ? 1 : 51));
   @override
   Future<AgentHistoryPage> jump(String session, String id) =>
       _page('jump $id', _at(id) - 25, _at(id) + 26);
   @override
-  Future<List<AgentPrompt>> prompts(String session) async => typed;
+  Future<List<AgentPrompt>> prompts(String session) async =>
+      noPrompts ? throw const FormatException('old') : typed;
   @override
   Future<List<String>> changes(String session) async => wrote;
 }
@@ -293,6 +301,127 @@ void main() {
     });
   });
 
+  group('the log and the page as one', () {
+    test('a card still waiting and a notice before where they meet stay, '
+        'what the transcript has past the log follows, and the log saying '
+        'a paged message again adds nothing', () async {
+      final (chat, wire, _) = await _open(122);
+      wire.send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+      wire.send({
+        'relay': 'state',
+        'working': false,
+        'status': {
+          'type': 'system',
+          'subtype': 'status',
+          'permissionMode': 'plan',
+        },
+      });
+      wire.send({
+        'relay': 'restart_deferred',
+        'permission_mode': 'plan',
+        'tasks': 1,
+      });
+      wire.send({
+        'type': 'control_request',
+        'request_id': 'p1',
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'Bash',
+          'tool_use_id': 't1',
+          'input': {'command': 'ls'},
+        },
+      });
+      for (var i = 110; i < 120; i++) {
+        wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+      }
+      wire.send({'relay': 'live'});
+      await _until(() => chat.moreBefore && !chat.loading);
+      final kinds = [
+        for (final e in chat.entries)
+          if (e is ChatSaid)
+            e.text.split('\n').first.substring(4)
+          else
+            '${e.runtimeType}',
+      ];
+      expect(kinds, [
+        ..._range(72, 110),
+        'ChatNotice',
+        'ChatPermissionRequest',
+        ..._range(110, 122),
+      ]);
+      expect(chat.permission?.name, 'plan');
+      // The log catching up with what the page brought.
+      wire.send(jsonDecode(_line(121)) as Map<String, dynamic>);
+      await _tick();
+      expect(chat.entries, hasLength(52));
+      chat.dispose();
+    });
+
+    test('a small log, replayed whole, is paged once a jump goes before '
+        'it', () async {
+      final (chat, wire, index) = await _open(500);
+      wire.send({'relay': 'attached', 'session_id': _sid});
+      for (var i = 490; i < 500; i++) {
+        wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+      }
+      wire.send({'relay': 'live'});
+      await _until(() => chat.entries.length == 10);
+      expect(index.asked, isEmpty);
+      expect(await chat.reveal('u10'), isTrue);
+      expect(index.asked, ['open', 'jump u10']);
+      expect(_loaded(chat), [..._range(0, 36), '36-450', ..._range(450, 500)]);
+      chat.dispose();
+    });
+
+    test('a gap that cannot be read stays, and one with nothing in it goes; '
+        'a torn line and no prompts are passed over', () async {
+      final (chat, wire, index) = await _open(500);
+      index
+        ..noPrompts = true
+        ..torn = true;
+      wire.tail(500);
+      await _until(() => chat.moreBefore && !chat.loading);
+      expect(_loaded(chat), _range(450, 500));
+      index.torn = false;
+      expect(await chat.reveal('u100'), isTrue);
+      final hole = chat.entries.whereType<ChatHole>().single;
+      index.fails = true;
+      await chat.fillHole(hole, down: true);
+      expect(chat.entries, contains(hole));
+      index
+        ..fails = false
+        ..dry = true;
+      await chat.fillHole(hole, down: true);
+      expect(chat.entries.whereType<ChatHole>(), isEmpty);
+      chat.dispose();
+    });
+  });
+
+  test('after a gap, a page that cannot be read gives way to the transcript '
+      'as before', () async {
+    final wire = _Wire();
+    final index = _Index(120)..fails = true;
+    final chat = AgentChat(
+      open: wire.open,
+      ws: 'w',
+      tab: 'p-main',
+      device: 'mac',
+      sessionId: _sid,
+      pages: index,
+      history: (_) async => [_line(1), _line(2)],
+    );
+    await chat.connect();
+    wire.send({'relay': 'attached', 'session_id': _sid});
+    wire.send({'relay': 'gap', 'requested': 0, 'first_seq': 500});
+    wire.send(jsonDecode(_line(2)) as Map<String, dynamic>);
+    wire.send({'relay': 'live'});
+    await _until(() => _loaded(chat).length == 2);
+    expect(index.asked, ['open']);
+    expect(_loaded(chat), ['1', '2']);
+    expect(chat.moreBefore, isFalse);
+    chat.dispose();
+  });
+
   group('the helper is asked what it can do', () {
     AgentCli cli(String version, [List<String>? ran]) => AgentCli((c) async {
       ran?.add(c);
@@ -479,6 +608,28 @@ void main() {
       expect(index.asked, contains('after u125'));
       await frames(tester);
       expect(_loaded(chat), containsAll(_range(126, 176)));
+      await end(tester, chat);
+    });
+
+    testWidgets('a place that is nowhere any more opens at the end', (
+      tester,
+    ) async {
+      big(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.b.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 'u:u9999',
+          'offset': 40,
+          'said': 40,
+          'sid': _sid,
+        }),
+      });
+      final (chat, wire, index) = await _open(300);
+      await tester.pumpWidget(view(chat));
+      wire.tail(300);
+      await frames(tester, 20);
+      expect(index.asked.take(2), ['open', 'jump u9999']);
+      expect(msg(299).hitTestable(), findsOneWidget);
       await end(tester, chat);
     });
 
