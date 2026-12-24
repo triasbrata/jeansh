@@ -87,6 +87,7 @@ class AttachStrip extends StatelessWidget {
     this.alignment = Alignment.centerLeft,
     this.widthFactor,
     this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 0),
+    this.tiles = false,
   });
 
   /// Read again on each [changes], since the list is open in a route of its
@@ -94,6 +95,10 @@ class AttachStrip extends StatelessWidget {
   final List<AttachItem> Function() items;
   final Listenable? changes;
   final Alignment alignment;
+
+  /// The composer box's square tiles, the name under the picture and the ✕ on
+  /// the corner, rather than the chips a sent message shows.
+  final bool tiles;
 
   /// 1 to be only as wide as the chips, as inside a bubble.
   final double? widthFactor;
@@ -120,11 +125,13 @@ class AttachStrip extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final item in all.take(attachShown)) _Chip(item: item),
+              for (final item in all.take(attachShown))
+                tiles ? _Tile(item: item) : _Chip(item: item),
               if (more > 0)
                 Builder(
                   builder: (chipContext) => _MoreChip(
                     count: more,
+                    height: tiles ? _Tile.height : 46,
                     onTap: () => unawaited(
                       showAttachmentList(
                         context,
@@ -146,9 +153,14 @@ class AttachStrip extends StatelessWidget {
 final _never = ValueNotifier<int>(0);
 
 class _MoreChip extends StatelessWidget {
-  const _MoreChip({required this.count, required this.onTap});
+  const _MoreChip({
+    required this.count,
+    required this.height,
+    required this.onTap,
+  });
 
   final int count;
+  final double height;
   final VoidCallback onTap;
 
   @override
@@ -163,7 +175,7 @@ class _MoreChip extends StatelessWidget {
         hoverColor: p.selection,
         onTap: onTap,
         child: Container(
-          height: 46,
+          height: height,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -438,6 +450,85 @@ class _Chip extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Tile extends StatelessWidget {
+  const _Tile({required this.item});
+
+  final AttachItem item;
+
+  static const width = 92.0;
+  static const height = 80.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final radius = BorderRadius.circular(8);
+    return Container(
+      key: ValueKey('attach-${item.name}'),
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border.all(color: p.border),
+        borderRadius: radius,
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              // The tile opens its preview; the ✕ on it only takes it out.
+              child: InkWell(
+                borderRadius: radius,
+                onTap: item.onOpen,
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Center(child: _Thumb(item: item, size: 36)),
+                      ),
+                      TuiText(
+                        item.name,
+                        size: 10,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      TuiText(
+                        item.uploading ? 'uploading…' : item.subtitle,
+                        tone: TuiTextTone.dim,
+                        size: 10,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (item.onRemove != null)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: IconButton(
+                tooltip: 'Remove ${item.name}',
+                padding: const EdgeInsets.all(2),
+                constraints: const BoxConstraints(),
+                style: IconButton.styleFrom(
+                  backgroundColor: p.surface,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                iconSize: 14,
+                onPressed: item.onRemove,
+                icon: const Icon(Icons.close),
+              ),
+            ),
+        ],
       ),
     );
   }

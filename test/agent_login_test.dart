@@ -460,7 +460,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('login-card')), findsNothing);
       await tester.enterText(find.byType(TextField).last, '/login');
-      await tester.tap(find.text('SEND'));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pump();
       expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
       expect(written, isEmpty);

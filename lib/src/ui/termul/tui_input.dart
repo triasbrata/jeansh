@@ -29,6 +29,7 @@ class TuiInput extends StatefulWidget {
     this.maxLines = 1,
     this.minLines = 1,
     this.leading,
+    this.framed = true,
   });
 
   final TextEditingController? controller;
@@ -51,6 +52,9 @@ class TuiInput extends StatefulWidget {
 
   /// Jeansh: drawn in the prompt's place, such as an icon.
   final Widget? leading;
+
+  /// Jeansh: false where the field sits in a box of the caller's own.
+  final bool framed;
 
   @override
   State<TuiInput> createState() => _TuiInputState();
@@ -96,11 +100,15 @@ class _TuiInputState extends State<TuiInput> {
       label: widget.hint.isNotEmpty ? widget.hint : 'command input',
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: p.sidebar,
-          border: Border.all(color: focused ? p.accent : p.border),
-        ),
+        padding: widget.framed
+            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+            : const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        decoration: widget.framed
+            ? BoxDecoration(
+                color: p.sidebar,
+                border: Border.all(color: focused ? p.accent : p.border),
+              )
+            : null,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

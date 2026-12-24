@@ -40,9 +40,9 @@ import '../copy_on_select.dart';
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
+import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
 import 'agent_dialogs.dart' show confirmStop;
-import 'composer_row.dart';
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show shortSpan;
 import 'allow_scope_menu.dart';
@@ -1401,7 +1401,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   /// The history list a phone opens, where there is no ↑.
-  /// The composer's row, which the history card opens over.
+  /// The composer's box, which the history card opens over.
   final _composerKey = GlobalKey();
 
   Future<void> _historyList() async {
@@ -2394,197 +2394,237 @@ class _AgentTabViewState extends State<AgentTabView> {
             onStop: t.onHoldStop,
           )
         else ...[
-          _StatusLine(chat: chat),
-          if (_mentionOpen)
-            MentionList(
-              matches: _mentionMatches,
-              at: _mentionAt,
-              onPick: _pickMention,
-              truncated: _projectFiles?.truncated ?? false,
-              loading: _filesLoading && _projectFiles == null,
-              failed: _projectFiles == null ? _filesError : null,
-            ),
-          if (chat.queued.isNotEmpty)
-            ConstrainedBox(
-              key: const ValueKey('queued-messages'),
-              constraints: const BoxConstraints(maxHeight: 180),
-              child: SingleChildScrollView(
-                reverse: true,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final e in chat.queued)
-                      _withSent(
-                        e,
-                        drawAgentEntry(
-                          _withoutPictures(e),
-                          header: _sentTiles(e),
-                          onTapLink: _link,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          AttachStrip(items: _composerItems, changes: _attachTick),
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: _onEnterKey,
-            child: SlashCommandMenu(
-              controller: _text,
-              commands: chat.slashCommands == null
-                  ? const AsyncSnapshot.nothing()
-                  : AsyncSnapshot.withData(
-                      ConnectionState.done,
-                      chat.slashCommands!,
-                    ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: p.border)),
-                ),
-                child: ComposerRow(
-                  key: _composerKey,
-                  lead: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        key: const ValueKey('attach-button'),
-                        tooltip: 'Attach a file or picture',
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 20,
-                        onPressed: _pickFiles,
-                        icon: const Icon(Icons.add),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
+          _column(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _StatusLine(chat: chat),
+                if (_mentionOpen)
+                  MentionList(
+                    matches: _mentionMatches,
+                    at: _mentionAt,
+                    onPick: _pickMention,
+                    truncated: _projectFiles?.truncated ?? false,
+                    loading: _filesLoading && _projectFiles == null,
+                    failed: _projectFiles == null ? _filesError : null,
                   ),
-                  field: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    onKeyEvent: _onMentionKey,
-                    child: Actions(
-                      actions: {
-                        PasteTextIntent: _PasteImageOrText(_pasteImage),
-                      },
-                      child: TuiInput(
-                        controller: _text,
-                        focusNode: _focus,
-                        hint: 'Message ${t.tab.name}…',
-                        maxLines: composerMaxLines,
-                        onSubmitted: (_) => _send(),
-                      ),
-                    ),
-                  ),
-                  chips: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // A phone has no ↑: its history, left of the shield.
-                      if (MediaQuery.sizeOf(context).width <
-                              composerSheetBelow &&
-                          _prompts.isNotEmpty)
-                        IconButton(
-                          key: const ValueKey('history-button'),
-                          tooltip: 'Prompt history',
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 20,
-                          onPressed: () => unawaited(_historyList()),
-                          icon: const Icon(Icons.history),
-                        ),
-                      if (chat.permission != null) ...[
-                        // Claude's mode, changed for every device: live, or for
-                        // Bypass by the relay starting Claude again with
-                        // --resume.
-                        Flexible(
-                          child: ModeChip(
-                            mode: chat.permission!,
-                            enabled: chat.canChange,
-                            disabledHint: 'Not attached to the agent.',
-                            onPick: (mode) async {
-                              if (mode == chat.permission) return;
-                              if (mode == ChatPermission.bypass &&
-                                  !await confirmBypass(
-                                    context,
-                                    restarts: true,
-                                  )) {
-                                return;
-                              }
-                              if (!chat.setPermission(mode) &&
-                                  context.mounted) {
-                                showToast(
-                                  context,
-                                  'Not changed: not attached to the agent yet.',
-                                  type: TuiToastType.warning,
-                                );
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: ComposerRow.gap),
-                      ],
-                      Flexible(
-                        child: InfoChip(
-                          split: true,
-                          listenable: chat,
-                          onPickModel: (alias) => chat.setModel(alias),
-                          onPickEffort: (level) {
-                            if (level != null) chat.setEffort(level);
-                          },
-                          info: () {
-                            final id = chat.modelId ?? t.tab.model;
-                            return ComposerInfo(
-                              modelId: id,
-                              modelName:
-                                  ChatModel.shortName(id) ??
-                                  ChatModel.shortName(chat.modelAlias),
-                              modelAlias: chat.modelAlias,
-                              effort: chat.effort,
-                              contextTokens: chat.context?.recounting ?? false
-                                  ? null
-                                  : chat.context?.tokens,
-                              contextWindow: chat.context?.window,
-                              tokensIn: chat.tokensIn,
-                              tokensOut: chat.tokensOut,
-                              costUsd: chat.costUsd,
-                              limits: chat.quota?.windows ?? const [],
-                              canPickModel: chat.canChange,
-                              canPickEffort: chat.canChange,
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  // While a turn runs an empty box stops it; with something
-                  // written it sends, queued behind the turn.
-                  send: ListenableBuilder(
-                    listenable: _text,
-                    builder: (context, _) => chat.working && _composerEmpty
-                        ? TuiButton(
-                            label: 'Stop',
-                            logName: 'Agent stop',
-                            onPressed: () => unawaited(_stop()),
-                          )
-                        : TuiButton(
-                            label: 'Send',
-                            logName: 'Agent send',
-                            onPressed: _send,
-                          ),
-                  ),
-                ),
-              ),
+              ],
             ),
           ),
+          if (chat.queued.isNotEmpty)
+            _column(
+              ConstrainedBox(
+                key: const ValueKey('queued-messages'),
+                constraints: const BoxConstraints(maxHeight: 180),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final e in chat.queued)
+                        _withSent(
+                          e,
+                          drawAgentEntry(
+                            _withoutPictures(e),
+                            header: _sentTiles(e),
+                            onTapLink: _link,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          _column(_composer(context, chat)),
         ],
         ?widget.terminal?.call(context, t),
       ],
     );
     return _dropTarget(body);
+  }
+
+  /// [child] in the middle, no wider than the composer.
+  Widget _column(Widget child) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: agentColumnWidth),
+      // Full width up to it: a column is otherwise as narrow as its words.
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+
+  Widget _composer(BuildContext context, AgentChat chat) {
+    final t = widget.tabContext;
+    final p = TermulThemeData.of(context).palette;
+    final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    ComposerInfo info() {
+      final id = chat.modelId ?? t.tab.model;
+      return ComposerInfo(
+        modelId: id,
+        modelName:
+            ChatModel.shortName(id) ?? ChatModel.shortName(chat.modelAlias),
+        modelAlias: chat.modelAlias,
+        effort: chat.effort,
+        contextTokens: chat.context?.recounting ?? false
+            ? null
+            : chat.context?.tokens,
+        contextWindow: chat.context?.window,
+        tokensIn: chat.tokensIn,
+        tokensOut: chat.tokensOut,
+        costUsd: chat.costUsd,
+        limits: chat.quota?.windows ?? const [],
+        canPickModel: chat.canChange,
+        canPickEffort: chat.canChange,
+      );
+    }
+
+    InfoChip chip(InfoChipPart part) => InfoChip(
+      part: part,
+      radius: 8,
+      listenable: chat,
+      onPickModel: (alias) => chat.setModel(alias),
+      onPickEffort: (level) {
+        if (level != null) chat.setEffort(level);
+      },
+      info: info,
+    );
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onEnterKey,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: SlashCommandMenu(
+          controller: _text,
+          commands: chat.slashCommands == null
+              ? const AsyncSnapshot.nothing()
+              : AsyncSnapshot.withData(
+                  ConnectionState.done,
+                  chat.slashCommands!,
+                ),
+          child: AgentComposer(
+            boxKey: _composerKey,
+            focus: _focus,
+            folder: t.project.name,
+            folderPath: t.project.path,
+            machine: t.session.host.displayName,
+            ring: chip(InfoChipPart.ring),
+            attachments: AttachStrip(
+              items: _composerItems,
+              changes: _attachTick,
+              tiles: true,
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+            ),
+            field: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: _onMentionKey,
+              child: Actions(
+                actions: {PasteTextIntent: _PasteImageOrText(_pasteImage)},
+                child: TuiInput(
+                  controller: _text,
+                  focusNode: _focus,
+                  framed: false,
+                  prompt: '',
+                  // A phone's one line has no room for the rest.
+                  hint: phone
+                      ? 'Message ${t.tab.name}…'
+                      : 'Message ${t.tab.name} — @ for files, / for commands',
+                  maxLines: composerMaxLines,
+                  onSubmitted: (_) => _send(),
+                ),
+              ),
+            ),
+            lead: [
+              IconButton(
+                key: const ValueKey('attach-button'),
+                tooltip: 'Attach a file or picture',
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                onPressed: _pickFiles,
+                icon: const Icon(Icons.add),
+              ),
+              // A phone has no ↑: its history, left of the shield.
+              if (phone && _prompts.isNotEmpty)
+                IconButton(
+                  key: const ValueKey('history-button'),
+                  tooltip: 'Prompt history',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  onPressed: () => unawaited(_historyList()),
+                  icon: const Icon(Icons.history),
+                ),
+              const SizedBox(width: 4),
+            ],
+            // Claude's mode, changed for every device: live, or for Bypass by
+            // the relay starting Claude again with --resume.
+            mode: chat.permission == null
+                ? null
+                : ModeChip(
+                    radius: 8,
+                    mode: chat.permission!,
+                    enabled: chat.canChange,
+                    disabledHint: 'Not attached to the agent.',
+                    onPick: (mode) async {
+                      if (mode == chat.permission) return;
+                      if (mode == ChatPermission.bypass &&
+                          !await confirmBypass(context, restarts: true)) {
+                        return;
+                      }
+                      if (!chat.setPermission(mode) && context.mounted) {
+                        showToast(
+                          context,
+                          'Not changed: not attached to the agent yet.',
+                          type: TuiToastType.warning,
+                        );
+                      }
+                    },
+                  ),
+            model: chip(InfoChipPart.model),
+            end: [
+              const SizedBox(width: 4),
+              // Dictation is drawn but not built: where speech is recognised is
+              // still to be decided.
+              if (!phone)
+                IconButton(
+                  key: const ValueKey('mic-button'),
+                  tooltip: 'Dictation is not available yet',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  color: p.dim,
+                  onPressed: null,
+                  icon: const Icon(Icons.mic_none),
+                ),
+              const SizedBox(width: 4),
+              // While a turn runs an empty box stops it; with something written
+              // it sends, queued behind the turn.
+              ListenableBuilder(
+                listenable: _text,
+                builder: (context, _) => chat.working && _composerEmpty
+                    ? TuiButton(
+                        key: const ValueKey('composer-stop'),
+                        label: 'Stop',
+                        logName: 'Agent stop',
+                        icon: Icons.stop,
+                        variant: TuiButtonVariant.ghost,
+                        onPressed: () => unawaited(_stop()),
+                      )
+                    : TuiButton(
+                        key: const ValueKey('composer-send'),
+                        label: 'Send',
+                        logName: 'Agent send',
+                        icon: Icons.arrow_upward,
+                        variant: _composerEmpty
+                            ? TuiButtonVariant.ghost
+                            : TuiButtonVariant.primary,
+                        onPressed: _send,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
