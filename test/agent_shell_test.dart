@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
@@ -82,6 +84,9 @@ class _Harness {
     session = SessionManager().create(profile);
   }
 
+  /// How a tab's chat reaches its relay: never, unless a test says.
+  Future<CommandChannel> Function(String)? open;
+
   /// What a test draws for a tab instead of the plain text, to reach the
   /// tab's context.
   Widget Function(BuildContext, AgentTabContext)? view;
@@ -151,7 +156,7 @@ class _Harness {
       pickFolder: pick ?? (start) async => '/picked/folder',
       pollEvery: const Duration(days: 1),
       chatFor: (wsId, tab, sid) => chats['$wsId/${tab.id}'] = AgentChat(
-        open: (_) => Completer<Never>().future,
+        open: open ?? (_) => Completer<Never>().future,
         ws: wsId,
         tab: tab.id,
         device: 'test',
@@ -396,6 +401,58 @@ void main() {
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
       expect(find.text('Update needed'), findsNothing);
       expect(find.text('Never sleeps'), findsWidgets);
+      await _end(tester);
+    });
+
+    testWidgets('Reload agent keeps the conversation on show and follows it '
+        'on from the last event seen', (tester) async {
+      final h = _Harness();
+      final attaches = <String>[];
+      final relay = <StreamController<Uint8List>>[];
+      h.open = (command) async {
+        attaches.add(command);
+        relay.add(StreamController<Uint8List>());
+        return (output: relay.last.stream, write: (_) {}, close: () {});
+      };
+      void say(int seq, String text) => relay.last.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': seq,
+            'ev': {
+              'type': 'assistant',
+              'message': {
+                'role': 'assistant',
+                'content': [
+                  {'type': 'text', 'text': text},
+                ],
+              },
+            },
+          })}\n',
+        ),
+      );
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.oldRelays.add('blur/media-tests');
+      await _pump(tester, h);
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
+      final chat = h.chats['blur/media-tests']!;
+      say(41, 'said before the reload');
+      await tester.pumpAndSettle();
+
+      await pickNever(tester);
+      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.pumpAndSettle();
+      expect(identical(h.chats['blur/media-tests'], chat), isTrue);
+      expect(attaches.last, contains(' --from 42 '));
+      say(42, 'said after it');
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final e in chat.entries)
+            if (e is ChatSaid) e.text,
+        ],
+        ['said before the reload', 'said after it'],
+      );
       await _end(tester);
     });
 

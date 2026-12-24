@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
@@ -650,12 +651,16 @@ class AgentChat extends ChangeNotifier {
 
   // History after a gap: see [_onGap].
   bool _gapped = false;
+  // The gap is at the start of a view that had nothing yet (a new tab, or an
+  // agent just reloaded), not one in a conversation already on show.
+  bool _gapAtStart = true;
+  // How many entries were there when the replay ended.
+  int _liveMark = 0;
   bool _replaying = true;
 
   /// The log's replay is over: what arrives now is as it happens.
   bool get caughtUp => !_replaying;
   bool _historyDone = true;
-  final List<Map<String, dynamic>> _held = [];
 
   /// Opens the attach, from just after the last seq seen.
   Future<void> connect() async {
@@ -669,6 +674,7 @@ class AgentChat extends ChangeNotifier {
     _link = AgentLink.connecting;
     _replaying = true;
     notifyListeners();
+    final generation = _generation;
     try {
       final channel = await open(
         AgentCommands.attach(
@@ -678,7 +684,7 @@ class AgentChat extends ChangeNotifier {
           label: device,
         ),
       );
-      if (_disposed) {
+      if (_disposed || generation != _generation) {
         channel.close();
         return;
       }
@@ -691,6 +697,7 @@ class AgentChat extends ChangeNotifier {
           .transform(const LineSplitter())
           .listen(handleLine, onDone: _onDone, onError: (_) => _onDone());
     } catch (e) {
+      if (generation != _generation) return;
       _channel = null;
       _scheduleRetry();
     }
@@ -745,11 +752,25 @@ class AgentChat extends ChangeNotifier {
     });
   }
 
-  /// Starts over after the user restarted a stopped agent.
-  Future<void> reopen() async {
+  /// Stops following while the agent is stopped and started again: what is
+  /// on show stays, and [reopen] goes on from the last event seen.
+  void pause() {
+    _generation++;
     _retry?.cancel();
+    unawaited(_lines?.cancel());
+    _lines = null;
     _channel?.close();
     _channel = null;
+    _link = AgentLink.reconnecting;
+    notifyListeners();
+  }
+
+  // Counts the pauses: an attach opened before one is dropped.
+  int _generation = 0;
+
+  /// Starts over after the user restarted a stopped agent.
+  Future<void> reopen() async {
+    pause();
     _link = AgentLink.connecting;
     error = null;
     await connect();
@@ -1094,6 +1115,7 @@ class AgentChat extends ChangeNotifier {
       case 'live':
         _link = AgentLink.live;
         _replaying = false;
+        _liveMark = _entries.length;
         if (_gapped) _gapLive();
       case 'user':
         final sent = ev['message'];
@@ -1287,49 +1309,136 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
+  /// The relay's log no longer goes back as far as was asked: the transcript
+  /// is read for what is older. What the log still replays is shown as it
+  /// comes, so the view is never emptied for a read that fails or comes short.
   void _onGap(Map<String, dynamic> ev) {
-    _gapped = true;
     if (history == null || sessionId == null) {
       _entries.add(ChatNotice('Earlier output is no longer kept on the host.'));
-      _gapped = false;
       return;
     }
+    final asked = ev['requested'];
+    _gapAtStart = asked is! int || asked <= 1;
+    _gapped = true;
+    if (!_replaying) _liveMark = _entries.length;
     _historyDone = false;
-    _held.clear();
     unawaited(_loadHistory());
   }
 
   List<ChatEntry>? _historyEntries;
+  bool _historyFailed = false;
 
   Future<void> _loadHistory() async {
-    final lines = await history!(sessionId!).catchError((_) => <String>[]);
+    List<String>? lines;
+    // A connection busy just after a reload refuses a channel for a moment.
+    for (var i = 0; i < 3 && lines == null; i++) {
+      if (i > 0) await Future<void>.delayed(reconnectDelay);
+      if (_disposed) return;
+      try {
+        lines = await history!(sessionId!);
+      } catch (e) {
+        appLog.add('agent chat $tab: history not read (${e.runtimeType})');
+      }
+    }
     if (_disposed) return;
-    _historyEntries = _parse(lines);
+    _historyFailed = lines == null;
+    _historyEntries = _parse(lines ?? const []);
     _historyDone = true;
     if (!_replaying) _gapLive();
     notifyListeners();
   }
 
-  /// The replay is over: the transcript stands for everything before, and
-  /// what arrived live meanwhile goes after it.
+  Future<void> _retryHistory() async {
+    _entries.removeWhere((e) => e is ChatNotice && e.retry != null);
+    // All that is on show is kept.
+    _liveMark = 0;
+    _gapAtStart = true;
+    _gapped = true;
+    _historyDone = false;
+    notifyListeners();
+    await _loadHistory();
+  }
+
+  /// What the same message is named by in the transcript and in the log.
+  String? _keyOf(ChatEntry e) => switch (e) {
+    ChatToolRun() => 't:${e.id}',
+    ChatQuestion() => 't:${e.ask.toolUseId}',
+    _ => _uuids[e] == null ? null : 'u:${_uuids[e]}',
+  };
+
+  /// The replay is over and the transcript is read: the older turns it has go
+  /// above what the log replayed.
   void _gapLive() {
     if (!_historyDone) return;
     final base = _historyEntries ?? const <ChatEntry>[];
-    _entries
-      ..clear()
-      ..addAll(base)
-      ..add(ChatNotice('Earlier output is read from the Claude transcript.'));
-    _tools
-      ..clear()
-      ..addEntries([
-        for (final e in _entries.whereType<ChatToolRun>()) MapEntry(e.id, e),
-      ]);
-    for (final held in _held) {
-      _content(held, direct: true);
-    }
-    _held.clear();
     _historyEntries = null;
     _gapped = false;
+    final shown = List<ChatEntry>.of(_entries);
+    if (base.isEmpty) {
+      _entries.insert(
+        0,
+        _historyFailed
+            ? ChatNotice(
+                'Earlier turns could not be read from the Claude transcript.',
+                failed: true,
+                retry: _retryHistory,
+              )
+            : ChatNotice('Earlier output is no longer kept on the host.'),
+      );
+      return;
+    }
+    final at = <String, int>{};
+    for (var i = 0; i < shown.length; i++) {
+      final k = _keyOf(shown[i]);
+      if (k != null) at.putIfAbsent(k, () => i);
+    }
+    // The first message both have.
+    var b = 0;
+    int? s;
+    for (; b < base.length; b++) {
+      s = at[_keyOf(base[b])];
+      if (s != null) break;
+    }
+    // The log may reach back further than the transcript's tail does.
+    if (s != null && s >= b && _gapAtStart) {
+      _entries.insert(
+        0,
+        ChatNotice('Earlier output is no longer kept on the host.'),
+      );
+      return;
+    }
+    final keys = {for (final e in base) ?_keyOf(e)};
+    final mark = math.min(_liveMark, shown.length);
+    final next = <ChatEntry>[
+      if (s == null)
+        ...base
+      else ...[
+        ...(s > b ? shown.sublist(0, s) : base.sublist(0, b)),
+      ],
+      ChatNotice('Earlier output is read from the Claude transcript.'),
+      if (s != null) ...base.sublist(b),
+      for (final e in shown.sublist(mark))
+        if (!keys.contains(_keyOf(e))) e,
+    ];
+    // What still waits for an answer is not lost with what it came among.
+    final waiting = [
+      for (final e in shown)
+        if (((e is ChatPermissionRequest && e.pending) ||
+                (e is ChatQuestion && e.ask.open)) &&
+            !next.contains(e))
+          e,
+    ];
+    _entries
+      ..clear()
+      ..addAll(next)
+      ..addAll(waiting);
+    final runs = _entries.whereType<ChatToolRun>().toList();
+    _tools
+      ..clear()
+      ..addEntries([for (final e in runs) MapEntry(e.id, e)]);
+    for (final run in runs) {
+      if (run.isSubAgentCall) _registerCall(run);
+    }
   }
 
   List<ChatEntry> _parse(List<String> lines) {
@@ -1397,25 +1506,6 @@ class AgentChat extends ChangeNotifier {
         return;
       }
       if (type == 'system') _bg.apply(ev);
-    }
-    // After a gap: the replay's content is not kept, the transcript has it;
-    // what comes after `live` waits for the transcript to arrive.
-    if (_gapped && !direct && !fromRelay) {
-      if (_replaying) {
-        if (ev['type'] == 'control_request') _controlRequest(ev);
-        return;
-      }
-      if (!_historyDone) {
-        _held.add(ev);
-        return;
-      }
-    }
-    if (_gapped && fromRelay && !direct) {
-      if (_replaying) return;
-      if (!_historyDone) {
-        _held.add(ev);
-        return;
-      }
     }
     final before = _entries.length;
     _dispatch(ev, fromRelay: fromRelay, transcript: transcript);

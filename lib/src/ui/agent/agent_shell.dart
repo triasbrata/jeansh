@@ -807,7 +807,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       history: _ws.cli.transcript,
-            prompts: _ws.cli.prompts,
+      prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
       taskTail: _ws.cli.taskTail,
       subAgents: _ws.cli.subAgents,
@@ -1455,10 +1455,27 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (yes != true || !mounted) return;
     await _guard(() async {
-      await _ws.cli.stop(wsId, tabId);
-      if (!mounted) return null;
-      _chats.remove('$wsId/$tabId')?.dispose();
-      await _ws.ensureStarted(wsId, tabId);
+      // The same view goes on over the reload: what was said stays on show.
+      final key = '$wsId/$tabId';
+      final chat = _chats[key];
+      chat?.pause();
+      var started = false;
+      try {
+        await _ws.cli.stop(wsId, tabId);
+        if (!mounted) return null;
+        final session = await _ws.ensureStarted(wsId, tabId);
+        if (session != null) chat?.sessionId = session;
+        started = session != null;
+      } finally {
+        if (_chats[key] == chat && chat != null) {
+          if (started) {
+            unawaited(chat.reopen());
+          } else {
+            // Opened anew below, which says why the agent did not start.
+            _chats.remove(key)?.dispose();
+          }
+        }
+      }
       if (idle != null) await _ws.setIdle(wsId, tabId, idle);
       await _ws.refreshStates();
       return null;
