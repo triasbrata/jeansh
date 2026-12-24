@@ -1332,6 +1332,67 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('on a phone a detached head has the checkout’s history in the '
+      'picker too, marked while it shows', (tester) async {
+    late String sha;
+    final rig = await _open(
+      tester,
+      before: (host) {
+        released(host);
+        host.git('api', ['switch', '--quiet', '-c', 'other']);
+        host.commit('api', 'other.txt', 'o\n');
+        host.git('api', ['switch', '--quiet', '--detach', 'main']);
+        sha = host.git('api', ['rev-parse', '--short', 'HEAD']);
+      },
+    );
+    await _phone(tester);
+    bool marked(String label) => tester
+        .widget<TuiSheetOption>(
+          find.byWidgetPredicate(
+            (w) => w is TuiSheetOption && w.label == label,
+          ),
+        )
+        .selected;
+
+    await _tap(tester, _named('History of $sha'));
+    expect(marked('$sha (checked out)'), isTrue);
+    await _tap(tester, _inSheet('other'));
+    expect(_row('edit other.txt'), findsOneWidget);
+
+    await _tap(tester, _named('History of other'));
+    expect(marked('$sha (checked out)'), isFalse);
+    await _tap(tester, _inSheet('$sha (checked out)'));
+    expect(_named('History of $sha'), findsOneWidget);
+    expect(_row('edit other.txt'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('History in the sidebar runs down to the 50th commit, and no '
+      'further', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.history('api', 52);
+        host.workspace();
+      },
+    );
+
+    // Newest first, so 3 is the 50th and 2 the first left out.
+    await tester.scrollUntilVisible(
+      _row('edit n.txt 3'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(GitModeBody.bodyKey),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(_row('edit n.txt 2'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('on a phone the history picker and its rows take a thumb', (
     tester,
   ) async {
