@@ -126,10 +126,8 @@ env:
 - assertVisible: "Save & allow"
 - takeScreenshot: v2-db-agent-add
 - tapOn: "Save & allow"
-# Saved and allowed: the card says so, and the query that waited answers.
-- extendedWaitUntil:
-    visible: "(?s).*set up.*"
-    timeout: 30000
+# Saved and allowed: the query that waited answers. The card saying "set up"
+# is not waited for, the result pushing it off a phone's screen at once.
 - extendedWaitUntil:
     visible: "(?s).*1 row · .*"
     timeout: 60000
