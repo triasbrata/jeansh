@@ -2494,6 +2494,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         limits: chat.quota?.windows ?? const [],
         canPickModel: chat.canChange,
         canPickEffort: chat.canChange,
+        canCompact: chat.canChange && !chat.working,
       );
     }
 
@@ -2506,8 +2507,45 @@ class _AgentTabViewState extends State<AgentTabView> {
       onPickEffort: (level) {
         if (level != null) chat.setEffort(level);
       },
+      onCompact: () => chat.send('/compact'),
       info: info,
     );
+    // Claude's mode, changed for every device: live, or for Bypass by the
+    // relay starting Claude again with --resume.
+    Widget? modeChip(bool compact) => chat.permission == null
+        ? null
+        : ModeChip(
+            radius: 8,
+            compact: compact,
+            mode: chat.permission!,
+            enabled: chat.canChange,
+            disabledHint: 'Not attached to the agent.',
+            onPick: (mode) async {
+              if (mode == chat.permission) return;
+              if (mode == ChatPermission.bypass &&
+                  !await confirmBypass(context, restarts: true)) {
+                return;
+              }
+              if (!chat.setPermission(mode) && context.mounted) {
+                showToast(
+                  context,
+                  'Not changed: not attached to the agent yet.',
+                  type: TuiToastType.warning,
+                );
+              }
+            },
+          );
+    // A phone has no ↑: its history, right of the mode.
+    Widget? history() => !phone || _prompts.isEmpty
+        ? null
+        : IconButton(
+            key: const ValueKey('history-button'),
+            tooltip: 'Prompt history',
+            visualDensity: VisualDensity.compact,
+            iconSize: 20,
+            onPressed: () => unawaited(_historyList()),
+            icon: const Icon(Icons.history),
+          );
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -2557,6 +2595,10 @@ class _AgentTabViewState extends State<AgentTabView> {
                           ? 'Message ${t.tab.name}…'
                           : 'Message ${t.tab.name} — @ for files, / for commands',
                       maxLines: composerMaxLines,
+                      // A phone's Return is a new line; its Send button sends.
+                      textInputAction: phone
+                          ? TextInputAction.newline
+                          : TextInputAction.send,
                       onSubmitted: (_) => _send(),
                     ),
                   ),
@@ -2570,43 +2612,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onPressed: _pickFiles,
                     icon: const Icon(Icons.add),
                   ),
-                  // A phone has no ↑: its history, left of the shield.
-                  if (phone && _prompts.isNotEmpty)
-                    IconButton(
-                      key: const ValueKey('history-button'),
-                      tooltip: 'Prompt history',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
-                      onPressed: () => unawaited(_historyList()),
-                      icon: const Icon(Icons.history),
-                    ),
                   const SizedBox(width: 4),
                 ],
-                // Claude's mode, changed for every device: live, or for Bypass by
-                // the relay starting Claude again with --resume.
-                mode: chat.permission == null
-                    ? null
-                    : ModeChip(
-                        radius: 8,
-                        compact: compact,
-                        mode: chat.permission!,
-                        enabled: chat.canChange,
-                        disabledHint: 'Not attached to the agent.',
-                        onPick: (mode) async {
-                          if (mode == chat.permission) return;
-                          if (mode == ChatPermission.bypass &&
-                              !await confirmBypass(context, restarts: true)) {
-                            return;
-                          }
-                          if (!chat.setPermission(mode) && context.mounted) {
-                            showToast(
-                              context,
-                              'Not changed: not attached to the agent yet.',
-                              type: TuiToastType.warning,
-                            );
-                          }
-                        },
-                      ),
+                mode: switch ((modeChip(compact && !phone), history())) {
+                  (null, null) => null,
+                  (final mode, final past) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (mode != null) Flexible(child: mode),
+                      ?past,
+                    ],
+                  ),
+                },
                 model: chip(InfoChipPart.model, compact: compact),
                 end: [
                   const SizedBox(width: 4),

@@ -623,8 +623,6 @@ class InfoChip extends StatelessWidget {
       ),
     );
     if (part == InfoChipPart.model) {
-      // A phone's row has no model chip: the SESSION card's Model row picks.
-      if (narrow) return const SizedBox.shrink();
       return button(
         key: const ValueKey('model-chip'),
         label: 'Model ${[?i.modelName, ?effort].join(', ')}',

@@ -616,6 +616,11 @@ void main() {
       tester,
     ) async {
       await compose(tester, text: '/', size: const Size(390, 800));
+      // A phone's Return is a new line.
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).textInputAction,
+        TextInputAction.newline,
+      );
       await key(tester, LogicalKeyboardKey.escape);
       expect(row('code-review'), findsNothing);
       expect(_key('launcher-send'), findsOneWidget);

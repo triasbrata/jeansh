@@ -1079,7 +1079,17 @@ void main() {
       'type': 'jeansh_restart',
       'permission_mode': 'bypassPermissions',
     });
+    // The link lost while it asks: said, not dropped.
+    final sent = wire.written.length;
+    await choose('bypass');
+    unawaited(wire.out.close());
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Not changed: not attached'), findsOneWidget);
+    expect(wire.written, hasLength(sent));
     chat.dispose();
+    await tester.pump(const Duration(seconds: 10));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -2598,9 +2608,10 @@ void main() {
         expect(send.center.dy, moreOrLessEquals(plus.center.dy));
         expect(mode.center.dy, moreOrLessEquals(send.center.dy));
         if (phone) {
-          expect(key('model-chip'), findsNothing, reason: 'the card picks');
+          final model = tester.getRect(key('model-chip'));
           expect(key('mic-button'), findsNothing);
-          expect(mode.right, lessThanOrEqualTo(send.left));
+          expect(model.left, greaterThanOrEqualTo(mode.right));
+          expect(send.left, greaterThanOrEqualTo(model.right));
         } else {
           final model = tester.getRect(key('model-chip'));
           final mic = tester.getRect(key('mic-button'));
@@ -3012,7 +3023,7 @@ void main() {
       expect(find.byKey(const ValueKey('history-draft')), findsNothing);
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
-      // Left of the shield, where there is one.
+      // Right of the shield, where there is one.
       wire.ev({
         'type': 'system',
         'subtype': 'init',
@@ -3023,10 +3034,12 @@ void main() {
         find.byKey(const ValueKey('history-button')),
       );
       final shield = tester.getRect(find.byKey(const ValueKey('mode-chip')));
-      expect(history.right, lessThanOrEqualTo(shield.left));
-      expect(find.byKey(const ValueKey('info-chip')), findsOneWidget);
-      expect(find.byKey(const ValueKey('model-chip')), findsNothing);
-      // The model is picked from the card instead.
+      expect(shield.right, lessThanOrEqualTo(history.left));
+      expect(
+        tester.getRect(find.byKey(const ValueKey('model-chip'))).left,
+        greaterThanOrEqualTo(history.right),
+      );
+      // The card picks the model too.
       await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('detail-Model')));
@@ -3291,6 +3304,83 @@ void main() {
       expect(text(tester), 'first prompt');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('on a phone', () {
+    Future<(AgentChat, _Wire)> phone(
+      WidgetTester tester, {
+      double width = 390,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await tester.pump(const Duration(milliseconds: 100));
+      return (chat, wire);
+    }
+
+    Future<void> done(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    testWidgets('Return is a new line, where a wider window sends', (
+      tester,
+    ) async {
+      TextInputAction action() => tester
+          .widget<EditableText>(find.byType(EditableText))
+          .textInputAction!;
+      var (chat, _) = await phone(tester);
+      expect(action(), TextInputAction.newline);
+      await done(tester, chat);
+      (chat, _) = await phone(tester, width: 900);
+      expect(action(), TextInputAction.send);
+      await done(tester, chat);
+    });
+
+    testWidgets('a tap on the folder or the machine says when they were set, '
+        'and a tap elsewhere shuts it', (tester) async {
+      final (chat, _) = await phone(tester);
+      final note = find.textContaining(composerPlaceNote);
+      expect(note, findsNothing);
+      for (final place in ['composer-folder', 'composer-machine']) {
+        await tester.tap(find.byKey(ValueKey(place)));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(note, findsOneWidget, reason: place);
+        await tester.tapAt(const Offset(200, 200));
+        await tester.pumpAndSettle();
+        expect(note, findsNothing, reason: place);
+      }
+      await done(tester, chat);
+    });
+
+    testWidgets("the ring's card compacts, and not while a turn runs", (
+      tester,
+    ) async {
+      final (chat, wire) = await phone(tester);
+      final compact = find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label == 'Compact now',
+      );
+      Future<TuiButton> card() async {
+        await tester.tap(find.byKey(const ValueKey('info-chip')));
+        // The sheet slides up: a frame to start it, one to end it.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        return tester.widget<TuiButton>(compact);
+      }
+
+      expect((await card()).onPressed, isNotNull);
+      await tester.tap(compact);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(jsonEncode(wire.written.last), contains('/compact'));
+      _turn(wire);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect((await card()).onPressed, isNull);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      await done(tester, chat);
     });
   });
 
