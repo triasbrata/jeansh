@@ -117,7 +117,12 @@ class _Host extends ChangeNotifier {
       environment: env,
     );
     if (result.exitCode != 0) {
-      fail('git ${args.join(' ')}: ${result.stdout}${result.stderr}');
+      // The exit code too: git has once failed here saying nothing, which
+      // only a signal (a code below 0) would explain.
+      fail(
+        'git ${args.join(' ')}: exit ${result.exitCode} '
+        '${result.stdout}${result.stderr}',
+      );
     }
     return (result.stdout as String).trim();
   }
