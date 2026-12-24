@@ -213,7 +213,7 @@ final _answer = find.textContaining(
 /// A Local shell's chat opened, a message sent, and the stand-in's answer in.
 Future<void> _chatAnswered(WidgetTester tester) async {
   await _localShell(tester);
-  await tester.tap(find.byTooltip('Chat with Claude'));
+  await tapShellAction(tester, 'Chat with Claude');
   await _until(
     tester,
     () => _composer.evaluate().isNotEmpty,
@@ -1150,12 +1150,7 @@ Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
   // The key bar's own Git button: v2's sidebar has one of that name too, in
   // its mode bar. A Local shell has no host in the sidebar, so the key bar's
   // opens the Git panel as a tab, as it did.
-  await tester.tap(
-    find.descendant(
-      of: find.byType(TerminalKeyBar),
-      matching: find.byTooltip('Git'),
-    ),
-  );
+  await tapShellAction(tester, 'Git');
   await _pickRepo(tester, repo);
 }
 
@@ -2484,7 +2479,7 @@ Future<void> _assertSiteConfined(
 /// folder, which it lists.
 Future<void> _drawerAtSite(WidgetTester tester, Directory dir) async {
   await _localShell(tester);
-  await tester.tap(find.byTooltip('Browse files'));
+  await tapShellAction(tester, 'Browse files');
   final folder = find.text(dir.path.split('/').last);
   await _until(
     tester,
@@ -8497,7 +8492,15 @@ touch '${done.path}'
       await adeWait(tester, find.text('Open in terminal'), 'the folder menu');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Open in terminal'));
-      await adeWait(tester, find.byTooltip('Browse files'), 'the shell in sub');
+      await adeWait(
+        tester,
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message == 'Browse files' || w.message == 'Terminal menu'),
+        ),
+        'the shell in sub',
+      );
 
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(seconds: 1));
@@ -8508,8 +8511,9 @@ touch '${done.path}'
         tester,
         () async {
           if (row(files, 'inner.txt').evaluate().isNotEmpty) return true;
-          final button = find.byTooltip('Browse files').hitTestable();
-          if (button.evaluate().isNotEmpty) await tester.tap(button);
+          if (shellActionThere('Browse files')) {
+            await tapShellAction(tester, 'Browse files');
+          }
           await tester.pump(const Duration(seconds: 2));
           if (row(files, 'inner.txt').evaluate().isEmpty) {
             await tester.binding.handlePopRoute();
@@ -14616,7 +14620,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -14710,7 +14714,7 @@ touch '${done.path}'
         final file = find.text(name);
         if (file.evaluate().isEmpty) {
           await _localShell(tester);
-          await tester.tap(find.byTooltip('Browse files'));
+          await tapShellAction(tester, 'Browse files');
           final folder = find.text(dir.path.split('/').last);
           await _until(
             tester,
@@ -14861,7 +14865,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -16682,7 +16686,7 @@ touch '${done.path}'
       // for the test, as a person would drag it, and put back after.
       if (Platform.isMacOS) await _macWidenWindow(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () =>
@@ -16874,7 +16878,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () =>
@@ -17161,7 +17165,7 @@ touch '${done.path}'
         });
         await _launch(tester);
         await _localShell(tester);
-        await tester.tap(find.byTooltip('Chat with Claude'));
+        await tapShellAction(tester, 'Chat with Claude');
         await _until(
           tester,
           () =>
@@ -17241,7 +17245,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -17451,7 +17455,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final input = find.byWidgetPredicate(
         (w) => w is TextField && w.decoration?.prefixText == '❯ ',
       );
@@ -18400,7 +18404,7 @@ touch '${done.path}'
       final notes = File('${dir.path}/e2e-notes.txt')..writeAsStringSync('x');
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -19362,12 +19366,12 @@ touch '${done.path}'
             tester.tap(_label('Trust'));
             return false;
           }
-          return find.byTooltip('Chat with Claude').evaluate().isNotEmpty;
+          return shellActionThere('Chat with Claude');
         },
         'the SSH tab, connected',
         timeout: const Duration(seconds: 60),
       );
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -20431,7 +20435,7 @@ touch '${done.path}'
       await _launch(tester);
       await uiTextSize.choose(1);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -20569,7 +20573,7 @@ touch '${done.path}'
 
       // The first of them, pushed out long ago, opened as a person opens one.
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -22298,7 +22302,7 @@ touch '${done.path}'
 
         await _launch(tester);
         await _localShell(tester);
-        await tester.tap(find.byTooltip('Chat with Claude'));
+        await tapShellAction(tester, 'Chat with Claude');
         await _until(
           tester,
           () => _composer.evaluate().isNotEmpty,
@@ -22473,7 +22477,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final row = find.text('E2E pane session');
       await _showSessions(tester, row);
       await _until(
@@ -22982,7 +22986,7 @@ touch '${done.path}'
       final shellChip = find
           .ancestor(of: shell, matching: find.byType(InkWell))
           .first;
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final row = find.text('E2E live session');
       await _showSessions(tester, row);
       await _until(
@@ -25485,7 +25489,7 @@ class _EditorSave {
     final k = _EditorSave._(tester, file, text);
     await _launch(tester);
     await _localShell(tester);
-    await tester.tap(find.byTooltip('Browse files'));
+    await tapShellAction(tester, 'Browse files');
     final folder = find.text(dir.path.split('/').last);
     await _until(
       tester,

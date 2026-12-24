@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -7,10 +6,8 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
-import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
-import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
@@ -836,25 +833,8 @@ class _ShellRowState extends State<_ShellRow> {
     if (!widget.shell.isConnected) return row();
     return ShellFolder(
       shell: widget.shell,
-      onFolder: (folder) => _folder = _fromHome(folder, widget.shell.host),
+      onFolder: (folder) => _folder = folderFromHome(folder, widget.shell.host),
       builder: (context, _) => row(),
     );
-  }
-
-  /// [folder] with the home it is under as ~: this computer's, or the one
-  /// the login's name says on a host.
-  static String _fromHome(String folder, HostProfile host) {
-    final user = host.username;
-    final homes = host.id == localHostId
-        ? [Platform.environment['HOME'] ?? '']
-        : user == 'root'
-        ? ['/root']
-        : ['/home/$user', '/Users/$user'];
-    for (final home in homes) {
-      if (home.length > 1 && RemotePath.isWithin(folder, home)) {
-        return '~${folder.substring(home.length)}';
-      }
-    }
-    return folder;
   }
 }
