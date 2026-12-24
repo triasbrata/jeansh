@@ -408,6 +408,12 @@ func TestDBWriteRunsOnceOnTheFirstAllow(t *testing.T) {
 	if text, failed := m.result(n); failed || text != `{"affected":412}` {
 		t.Fatalf("%v %s", failed, text)
 	}
+	// The one that did not answer is told how it ended.
+	o := phone.expect("outcome")
+	if o["id"] != onPhone["id"] || o["allowed"] != true || o["affected"] != float64(412) || o["ms"] == nil || o["error"] != nil {
+		t.Fatalf("outcome: %v", o)
+	}
+	mac.quiet()
 
 	// A Deny from the other device closes it too.
 	n = m.query("shop", "drop table users")
@@ -416,26 +422,49 @@ func TestDBWriteRunsOnceOnTheFirstAllow(t *testing.T) {
 	mac.expect("ask")
 	phone.reply(onPhone, "answer", map[string]any{"allow": false})
 	mac.expect("answered")
+	if o := mac.expect("outcome"); o["allowed"] != false || o["affected"] != nil {
+		t.Fatalf("denied outcome: %v", o)
+	}
 	m.wantError(n, "Denied by the user")
+
+	// A statement that failed says why.
+	n = m.query("shop", "update nowhere set x=1")
+	phone.reply(phone.expect("check"), "checked", map[string]any{"class": "write"})
+	onPhone = phone.expect("ask")
+	mac.expect("ask")
+	phone.reply(onPhone, "answer", map[string]any{"allow": true})
+	mac.expect("answered")
+	phone.expect("go")
+	phone.reply(onPhone, "result", map[string]any{"ok": false, "error": "no such table"})
+	m.wantError(n, "no such table")
+	if o := mac.expect("outcome"); o["allowed"] != true || o["error"] != "no such table" || o["affected"] != nil {
+		t.Fatalf("failed outcome: %v", o)
+	}
 }
 
 // The device that was told to run it goes away: claude is not told it failed,
 // only that nobody knows.
 func TestDBWinnerGone(t *testing.T) {
 	r := newRig(t)
-	mac := r.device("mac", []map[string]any{summary(fpShop, "shop")})
+	mac, phone := r.two(summary(fpShop, "shop"))
 	r.grant("", fpShop, "shop")
 	mac.expect("grants")
+	phone.expect("grants")
 	m := r.mcp()
 	n := m.query("shop", "delete from users")
-	mac.reply(mac.expect("check"), "checked", map[string]any{"class": "write"})
-	card := mac.expect("ask")
-	mac.reply(card, "answer", map[string]any{"allow": true})
-	mac.expect("go")
-	mac.in.Close()
+	phone.reply(phone.expect("check"), "checked", map[string]any{"class": "write"})
+	card := phone.expect("ask")
+	mac.expect("ask")
+	phone.reply(card, "answer", map[string]any{"allow": true})
+	phone.expect("go")
+	mac.expect("answered")
+	phone.in.Close()
 	got, failed := m.result(n)
 	if !failed || !strings.Contains(got, "may or may not have run") {
 		t.Fatalf("%v %s", failed, got)
+	}
+	if o := mac.expect("outcome"); o["allowed"] != true || !strings.Contains(o["error"].(string), "may or may not have run") {
+		t.Fatalf("outcome: %v", o)
 	}
 }
 
