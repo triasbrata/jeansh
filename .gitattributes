@@ -1,0 +1,2 @@
+# The helper's test compares these byte for byte: never CRLF them.
+test/fixtures/agent_tail/* -text
