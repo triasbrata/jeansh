@@ -398,4 +398,64 @@ void main() {
     expect(find.textContaining('exited with code 1'), findsOneWidget);
     await _end(tester, chat);
   });
+
+  // What 1.0.173 did: within the list's padding at its top, the hold of the
+  // reader's place took each move of its own for a move of the content, and
+  // the view went up and down 14 px every frame.
+  testWidgets(
+    'a short conversation read at its top stays still, the pinned '
+    'prompt coming and going',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(675, 700);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      wire.relay('user', {
+        'by': 'phone',
+        'message': {
+          'type': 'user',
+          'message': {
+            'content': [
+              {
+                'type': 'image',
+                'source': {'ref': 'r1'},
+              },
+              {'type': 'text', 'text': 'why is it broken [Image #1]'},
+            ],
+          },
+        },
+      });
+      wire.say(1, 24);
+      wire.relay('live');
+      await tester.pumpWidget(_view(chat));
+      await _frames(tester);
+      // The list whatever draws it: 1.0.173's was a ListView.
+      final view = find.byWidgetPredicate(
+        (w) => w is ScrollView && w.controller != null,
+      );
+      await tester.drag(view, const Offset(0, 200));
+      await _frames(tester);
+
+      var pinned = 0, hidden = 0;
+      // Through the top padding, and on past where the prompt leaves the view.
+      for (final at in <double>[0, 3, 7, 12, 14, 20, 60, 120, 200, 0]) {
+        final list = tester.widget<ScrollView>(view).controller!.position
+          ..jumpTo(at);
+        await tester.pump();
+        var moves = 0;
+        void count() => moves++;
+        list.addListener(count);
+        await _frames(tester);
+        list.removeListener(count);
+        expect((moves, list.pixels), (0, at), reason: 'moved at $at');
+        find.byKey(const ValueKey('prompt-pin')).evaluate().isEmpty
+            ? hidden++
+            : pinned++;
+      }
+      expect(pinned, greaterThan(0));
+      expect(hidden, greaterThan(0));
+      await _end(tester, chat);
+    },
+  );
 }
