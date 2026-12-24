@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-import '../session/terminal_session.dart' show Tunnel;
+import '../session/terminal_session.dart' show SshSessionException, Tunnel;
 
 /// What a database said no with, or why talking to it failed, in words the
 /// database browser shows as the result.
@@ -35,7 +35,14 @@ class Wire {
   int _at = 0;
 
   Future<void> _more() async {
-    if (!await _input.moveNext()) {
+    final bool more;
+    try {
+      more = await _input.moveNext();
+    } on SshSessionException catch (error) {
+      // Every caller catches a [DbException], and many nothing else.
+      throw DbException(error.message);
+    }
+    if (!more) {
       throw const DbException('The database closed the connection.');
     }
     _chunk = _input.current;
