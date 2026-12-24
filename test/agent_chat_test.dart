@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_attach.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
@@ -693,6 +694,10 @@ void main() {
         return lines([said('one', 'u1'), said('two', 'u2')]);
       }, replay: [said('two', 'u2')]);
       expect(reads, 3);
+      expect(
+        appLog.current,
+        contains('agent chat t: history not read: Exception: no channel'),
+      );
       expect(texts(chat), [
         '(Earlier turns could not be read from the Claude transcript.)',
         'two',

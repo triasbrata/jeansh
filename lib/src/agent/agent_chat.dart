@@ -1337,11 +1337,19 @@ class AgentChat extends ChangeNotifier {
       try {
         lines = await history!(sessionId!);
       } catch (e) {
-        appLog.add('agent chat $tab: history not read (${e.runtimeType})');
+        // The cause, on one line; the log scrubs what names a host or a path.
+        appLog.error(
+          'agent chat $tab: history not read: '
+          '${'$e'.split('\n').first}',
+        );
       }
     }
     if (_disposed) return;
     _historyFailed = lines == null;
+    // Nothing at all says nothing by itself: the log keeps that too.
+    if (lines != null && lines.isEmpty) {
+      appLog.add('agent chat $tab: history read empty');
+    }
     _historyEntries = _parse(lines ?? const []);
     _historyDone = true;
     if (!_replaying) _gapLive();
