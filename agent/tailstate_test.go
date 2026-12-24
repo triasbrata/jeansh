@@ -21,12 +21,19 @@ func TestTailStateOfTheRecordedLog(t *testing.T) {
 	}
 	c, _ := os.ReadFile(tailFixtures + "cut.txt")
 	cut, _ := strconv.Atoi(strings.TrimSpace(string(c)))
-	st := newTailState()
-	for _, line := range bytes.SplitAfter(log, []byte("\n"))[:cut] {
-		st.see(line)
+	banner := func(log []byte) []byte {
+		st := newTailState()
+		for _, line := range bytes.SplitAfter(log, []byte("\n"))[:cut] {
+			st.see(line)
+		}
+		b, _ := json.MarshalIndent(st.banner(), "", " ")
+		return append(b, '\n')
 	}
-	got, _ := json.MarshalIndent(st.banner(), "", " ")
-	got = append(got, '\n')
+	got := banner(log)
+	// A log whose lines end CRLF says the same.
+	if crlf := banner(bytes.ReplaceAll(log, []byte("\n"), []byte("\r\n"))); !bytes.Equal(crlf, got) {
+		t.Errorf("with CRLF lines:\n%s", crlf)
+	}
 	if os.Getenv("JEANSH_UPDATE_FIXTURES") != "" {
 		os.WriteFile(tailFixtures+"state.json", got, 0o644)
 	}
