@@ -1,7 +1,8 @@
-# tool/test_release_flow.sh, tool/e2e_coverage.py, flutter analyze and
-# flutter test on every pull request and every push to main. `check` is the status the main branch
-# ruleset asks a pull request for. On main, `badge` then publishes the tests'
-# line coverage for the README's badge.
+# tool/test_release_flow.sh, tool/e2e_coverage.py, flutter analyze,
+# jeansh-agent's tests and flutter test on every pull request and every push to
+# main, as parallel jobs. `check`, which passes when they all have, is the
+# status the main branch ruleset asks a pull request for. On main, `badge` then
+# publishes the tests' line coverage for the README's badge.
 name: CI
 
 on:
@@ -49,17 +50,14 @@ jobs:
           tools/build_agent.sh
           ls -l build/agent/windows-amd64/jeansh-agent.exe build/agent/windows-arm64/jeansh-agent.exe
 
-  check:
+  # What `check` is made of. Each was a step of it until the suite outgrew one
+  # job's time: analyze and the script checks, jeansh-agent's Go tests, and
+  # the Flutter tests in four shards at once.
+  analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      coverage: ${{ steps.coverage.outputs.pct }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          # A pull request is checked out as a merge commit: its first parent
-          # is the base the diff below is taken against.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # The release flow's own steps, and every call of one workflow from
       # another that GitHub would refuse to start. A workflow GitHub refuses
@@ -90,10 +88,25 @@ jobs:
       - name: Every passed feature has a guard
         run: python3 tool/e2e_coverage.py
 
+      # A shard that lost a file would let its tests go unrun with `check`
+      # still green.
+      - name: Every test file is in one shard
+        run: tool/test_shard.sh check 4
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+      - run: flutter analyze
+
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
       # jeansh-agent (agent/, a Go module apart from the app): its tests run
       # on this Linux runner against a fake claude, then the built
-      # linux-amd64 binary is run for real. Seconds, so no path filter: the
-      # `check` job is the required status and must always run.
+      # linux-amd64 binary is run for real. No path filter: `check`, which needs
+      # this job, is the required status and must always run.
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24'
@@ -116,22 +129,85 @@ jobs:
           case $out in *'"protocol":1'*) ;; *) echo "unexpected version output"; exit 1;; esac
           cd agent && JEANSH_AGENT_BIN="$bin" CGO_ENABLED=0 go test -count=1 ./...
 
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Every shard's failures at once, not the first shard's alone.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      # The live tests build jeansh-agent themselves and skip without go.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
-      - run: flutter analyze
       # The *_live_test files skip themselves: no SSH server, database or
       # tmux runs here.
-      - run: flutter test --coverage
+      - name: flutter test
+        run: |
+          files=$(tool/test_shard.sh ${{ matrix.shard }} 4)
+          flutter test --coverage $files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov-${{ matrix.shard }}
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
-      # The share of lib/'s lines the tests run, from the lcov file flutter
-      # test writes: on the run's summary, and on main, the README's badge.
+  # The one required status: green only when every part above is. `always()`,
+  # or a failed or cancelled part would leave this one skipped, which the
+  # ruleset counts as passed.
+  check:
+    needs: [analyze, agent, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      coverage: ${{ steps.coverage.outputs.pct }}
+    steps:
+      - name: Every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "analyze, agent, test: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as a merge commit: its first parent
+          # is the base the diff below is taken against.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lcov-*
+          path: ${{ runner.temp }}/lcov
+
+      # The share of lib/'s lines the tests run, from the lcov files flutter
+      # test writes, one a shard: on the run's summary, and on main, the
+      # README's badge. A file in several of them counts once, a line hit in
+      # any counting as hit, which tool/uncovered_changed_lines.py's reader
+      # does with the files one after another.
       # ponytail: lcov lists only the files some test loads, so a file no
       # test imports at all is left out rather than counted as 0%.
       - name: Coverage
         id: coverage
         run: |
-          pct=$(awk -F: '/^LF:/ { lf += $2 } /^LH:/ { lh += $2 }
-            END { if (lf) printf "%.1f", 100 * lh / lf }' coverage/lcov.info)
+          mkdir -p coverage
+          cat "$RUNNER_TEMP"/lcov/*/lcov.info > coverage/lcov.info
+          pct=$(PYTHONPATH=tool python3 -c '
+          from uncovered_changed_lines import lcov
+          hits = [n for f in lcov("coverage/lcov.info").values() for n in f.values()]
+          print("%.1f" % (100 * sum(1 for n in hits if n) / len(hits)) if hits else "")
+          ')
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
           echo "Line coverage of \`lib/\`: **${pct:-unmeasured}%**" >> "$GITHUB_STEP_SUMMARY"
 
