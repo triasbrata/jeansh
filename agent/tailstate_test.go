@@ -228,6 +228,16 @@ func TestTailStateRows(t *testing.T) {
 	if !slices.Equal(got, []string{"control_request+control_cancel_request"}) {
 		t.Errorf("started: %v", got)
 	}
+	// A restart is waited for until it happens or the process goes.
+	wait := `{"relay":"restart_deferred","tasks":1}`
+	if state(t, wait)["restart"] == nil {
+		t.Error("the wait is not said")
+	}
+	for _, over := range []string{`{"relay":"restarted"}`, `{"relay":"exited"}`} {
+		if got := state(t, wait, over)["restart"]; got != nil {
+			t.Errorf("after %s: %v", over, got)
+		}
+	}
 	// A long input is cut, and the oldest rows go past the cap.
 	long := strings.Repeat("é", rowStringMax)
 	var lines []string

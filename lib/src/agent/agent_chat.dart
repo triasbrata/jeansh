@@ -2053,6 +2053,9 @@ class AgentChat extends ChangeNotifier {
         }
       }
     }
+    // Its note is among the rows; the relay says it again once live.
+    final restart = map(ev['restart']);
+    if (restart != null) _restartWaiting = _deferred(restart);
     final rows = ev['rows'];
     if (rows is List) rows.whereType<Map<String, dynamic>>().forEach(_pastRow);
     // The asks that wait, and the messages said while a turn ran that are not

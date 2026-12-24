@@ -107,10 +107,19 @@ AgentChat _make(_Relay relay, {_Pages? pages, List<String>? whole}) =>
       history: whole == null ? null : (_) async => whole,
     );
 
+/// What the relay says again after `live` while a restart waits.
+const _waiting = {
+  'relay': 'restart_deferred',
+  'permission_mode': 'plan',
+  'tasks': 1,
+  'scheduled': 0,
+};
+
 void _replayWhole(_Relay relay) {
   relay.relay({'relay': 'attached', 'session_id': _sid});
   _log.forEach(relay.send);
   relay.relay({'relay': 'live'});
+  relay.relay(_waiting);
 }
 
 void _replayTail(_Relay relay) {
@@ -118,6 +127,7 @@ void _replayTail(_Relay relay) {
   relay.send(jsonEncode({'ev': jsonDecode(_state)}));
   _log.skip(_cut).forEach(relay.send);
   relay.relay({'relay': 'live'});
+  relay.relay(_waiting);
 }
 
 Future<void> _settle() =>

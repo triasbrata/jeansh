@@ -25,6 +25,7 @@ type tailState struct {
 	sleep                           string
 
 	started, init, status, rate, context json.RawMessage
+	restart                              json.RawMessage // one still waiting
 	settings                             map[string]string
 
 	cost          *float64
@@ -238,7 +239,12 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 			return r.exit
 		})
 		t.endTasks()
-	case "interrupt_failed", "rejected", "restart_deferred":
+	case "restart_deferred":
+		t.restart = ev
+		t.row(at, false, ev)
+	case "restarted":
+		t.restart = nil
+	case "interrupt_failed", "rejected":
 		t.row(at, false, ev)
 	case "claude_reloaded":
 		t.row(at, false, ev)
@@ -253,6 +259,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		clear(t.midTurn)
 		t.withdrawn()
 		t.row(at, true, ev)
+		t.restart = nil
 		t.endTasks()
 	case "sleeping":
 		t.sleep, t.working = "sleeping", false
@@ -526,7 +533,7 @@ func (t *tailState) banner() map[string]any {
 		out["model"] = t.model
 	}
 	for k, v := range map[string]json.RawMessage{"started": t.started, "init": t.init, "status": t.status,
-		"rate": t.rate, "context": t.context} {
+		"rate": t.rate, "context": t.context, "restart": t.restart} {
 		if v != nil {
 			out[k] = v
 		}
