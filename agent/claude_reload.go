@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"bytes"
+	"time"
+)
 
 // A newer Claude Code installed on the host (checkVersion) is taken up by
 // closing claude and starting it again with --resume, the same relay going on.
@@ -24,20 +27,27 @@ func (s *server) claudeReloadDueLocked() bool {
 		return false
 	}
 	if s.state != "running" || !s.childAlive || s.turnActive || len(s.pending) > 0 ||
-		len(s.queue) > 0 || s.restartPend != nil || s.intr != nil || s.bgUnheldLocked() > 0 {
+		len(s.queue) > 0 || s.restartPend != nil || s.intr != nil || s.restore.pending() {
 		return false
 	}
 	// Nobody has spoken to it: --resume would find no conversation.
 	if !s.spoken && transcriptSize(s.meta.SessionID) == 0 {
 		return false
 	}
-	s.sched.active(time.Now()) // drops what has expired
-	for _, j := range s.sched.jobs {
-		if j.kind != "wakeup" {
-			return false
-		}
+	// A sub-agent cannot be started again.
+	if bytes.Contains(s.bgRaw, []byte(`"local_agent"`)) {
+		return false
 	}
-	return time.Since(s.lastActive) >= claudeReloadSettle()
+	if time.Since(s.lastActive) < claudeReloadSettle() || s.seq == s.restoreBlockedAt {
+		return false
+	}
+	// Nor can a task whose call is no longer in the log; looked at again once
+	// something more is logged.
+	if s.restoreBlockedLocked() {
+		s.restoreBlockedAt = s.seq
+		return false
+	}
+	return true
 }
 
 // claudeReloadLocked closes claude to come back as the installed version.
@@ -46,6 +56,7 @@ func (s *server) claudeReloadLocked() {
 	writeMeta(s.dir, s.meta)
 	// Before the close: startChild counts as activity.
 	s.keptClock = s.idleClockLocked()
+	s.keepRestoreLocked()
 	s.applyRestartLocked("", "jeansh")
 }
 

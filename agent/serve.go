@@ -104,7 +104,11 @@ type server struct {
 	// said once (noteStarted); and the idle clock kept over a restart that
 	// takes a newer one up (claude_reload.go).
 	lastClaude string
-	keptClock  time.Time
+	// What the last reload stopped and is being started again (restore.go).
+	restore          *restoreRun
+	restoreList      map[string]bool // claude's CronList calls of the turn that asks
+	restoreBlockedAt uint64          // the log's seq when something could not be restored
+	keptClock        time.Time
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
@@ -311,6 +315,9 @@ func cmdServe(args []string) int {
 		s.mu.Unlock()
 	}
 	s.loadJobs()
+	if !s.asOld {
+		s.restore = loadRestore(s.dir, s.meta.SessionID)
+	}
 	if mode == "asleep" {
 		done := make(chan struct{})
 		close(done)
@@ -427,6 +434,10 @@ loop:
 		st = s.state // a job's end or a wakeup may have woken the agent
 		s.statusLocked(false)
 		s.schedSyncLocked()
+		if l := s.restoreTickLocked(); l != nil {
+			write = append(write, l)
+			st = s.state
+		}
 		switch {
 		case newer && s.reloadDueLocked():
 			if st == "running" { // claude goes first, and comes back after
@@ -711,6 +722,7 @@ func (s *server) onClaudeLine(line []byte) {
 		s.sched.turnResult(line)
 	}
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
+	s.restoreSeenLocked(line, p.Type)
 	if s.intr != nil {
 		switch {
 		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && p.Response.Subtype != "success":
@@ -1222,6 +1234,16 @@ func (s *server) writer(c *client, files []*os.File, from, snap, first uint64, s
 	if len(jobs) > 0 {
 		banner(map[string]any{"relay": "jobs", "jobs": jobs})
 	}
+	// What a reload stopped, while it is being started again: the time left.
+	s.mu.Lock()
+	var card map[string]any
+	if s.restore.pending() {
+		card = s.restore.event(time.Now())
+	}
+	s.mu.Unlock()
+	if card != nil {
+		banner(card)
+	}
 	// A restart that waits for them.
 	s.mu.Lock()
 	pend := s.restartPend
@@ -1286,6 +1308,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		Type           string `json:"type"`
 		PermissionMode string `json:"permission_mode"`
 		RequestID      string `json:"request_id"`
+		Item           string `json:"item"`
 		Request        struct {
 			Subtype  string         `json:"subtype"`
 			Mode     string         `json:"mode"`
@@ -1336,6 +1359,9 @@ func (s *server) handleInput(c *client, line []byte) {
 		return
 	case "jeansh_restart":
 		s.restartWith(c, p.PermissionMode)
+		return
+	case "jeansh_restore_cancel":
+		s.cancelRestore(p.Item)
 		return
 	}
 	s.mu.Lock()
@@ -1625,6 +1651,8 @@ func (s *server) sleepable() string {
 	case s.bgUnheldLocked() > 0:
 		// Closing claude would kill them.
 		return "background tasks are running"
+	case s.restore.pending():
+		return "what the reload stopped is being started again"
 	case s.sched.active(time.Now()) > 0:
 		// Scheduled jobs live in claude's memory only.
 		return "scheduled jobs are active"
