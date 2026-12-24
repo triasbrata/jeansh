@@ -31,9 +31,16 @@ const (
 // awake agent must have been idle before it is restarted.
 func reloadEvery() time.Duration { return envDuration("JEANSH_AGENT_RELOAD_EVERY", 2*time.Second) }
 
+// versionTries is how many looks a file gets to say its version. macOS now and
+// then kills a program the moment it is started (seen: syspolicyd, "Malware
+// rejection"), and one such kill must not hide a newer helper for good.
+const versionTries = 5
+
 type upgrade struct {
 	self   string
 	seen   string // the file last looked at
+	mute   string // one that has not said its version yet, and how often
+	tries  int
 	bad    string // one that could not be run over this relay
 	ready  bool
 	looked time.Time
@@ -65,8 +72,17 @@ func (u *upgrade) look() bool {
 	if mark == u.seen || mark == u.bad {
 		return u.ready
 	}
+	version := versionOf(u.self)
+	if version == "" {
+		if u.mute != mark {
+			u.mute, u.tries = mark, 0
+		}
+		if u.tries++; u.tries < versionTries {
+			return u.ready
+		}
+	}
 	u.seen = mark
-	u.ready = newerVersion(versionOf(u.self), Version)
+	u.ready = newerVersion(version, Version)
 	return u.ready
 }
 

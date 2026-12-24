@@ -181,6 +181,26 @@ func withoutEnv(env []string, name string) []string {
 	return o
 }
 
+// A newer helper whose first run is killed, as macOS does now and then, is
+// still taken at a later look.
+func TestReloadAfterAKilledVersionCheck(t *testing.T) {
+	r := versionRig(t, "1.0.0")
+	r.start("w", "t")
+	marker := filepath.Join(r.home, "killed-once")
+	script := "#!/bin/sh\nif [ ! -e '" + marker + "' ]; then : > '" + marker + "'; kill -9 $$; fi\n" +
+		"exec '" + release(t, "2.0.0") + "' \"$@\"\n"
+	if err := os.WriteFile(r.bin+".new", []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.bin+".new", r.bin); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the first run was not killed")
+	}
+}
+
 // Never sleep, set before the helper changed, is still set after it.
 func TestReloadKeepsTheAgentsSettings(t *testing.T) {
 	r := versionRig(t, "1.0.0")
