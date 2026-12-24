@@ -36,7 +36,7 @@ UNITS=(smoke connect_and_keybar
   chat_effort chat_cwd
   folder_zip chat_outbox chat_outbox_reconnect chat_fixes
   chat_edit_previous chat_ask_watched chat_slash chat_ask chat_follow_jump
-  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_db v2_phone_git
+  chat_tasks bug_button tmux_mouse_reattach pane_menu pane_chrome tab_strip tab_tags close_ask settings_nav host_resume tmux_close text_size_home soft_backspace v2_phone_shell v2_phone_files v2_phone_db v2_phone_db_agent v2_phone_git
   # Near the end, since they leave their session's tab open; text_size last.
   md_rich_text md_rich_caret md_rich_speed md_touch_scroll md_mermaid md_chrome editor_save file_editor text_size)
 if [ "${E2E_UNITS:-}" = list ]; then
@@ -5058,6 +5058,43 @@ v2_phone_db() {
   return "$status"
 }
 
+# The v2 phone's "Set up now" (#548, .maestro/v2_phone_db_agent.yaml): the
+# real jeansh-agent from agent/, Claude stood in for by its own test fake,
+# which calls the tool a message names, and a SQLite file of two people. The
+# fake is a program of its own behind the usual stand-in script, so the guard
+# on $STAND_IN holds; all of it is removed again.
+v2_phone_db_agent() {
+  local status=0 home=/home/$SSH_USER built
+  local agent=$home/.local/share/jeansh file=$home/e2e-v2db-agent.db
+  local fake=$home/.e2e-fakeclaude state=$home/.e2e-fakestate
+  echo "::group::v2_phone_db_agent: allowed, removed, set up from the card"
+  built=$(mktemp -d)
+  if ! (cd "$ROOT/agent" &&
+    CGO_ENABLED=0 go build -ldflags '-X main.Version=99.0.0' -o "$built/jeansh-agent" . &&
+    CGO_ENABLED=0 go build -o "$built/claude" ./internal/fakeclaude); then
+    echo "::error::jeansh-agent or the fake claude did not build"
+    echo "::endgroup::"
+    return 1
+  fi
+  sudo -u "$SSH_USER" mkdir -p "$agent" "$state"
+  sudo install -o "$SSH_USER" -m 0700 "$built/jeansh-agent" "$agent/jeansh-agent"
+  sudo install -o "$SSH_USER" -m 0700 "$built/claude" "$fake"
+  put_stand_in <<SH
+export FAKE_CLAUDE_STATE=$state
+exec $fake "\$@"
+SH
+  sudo -u "$SSH_USER" rm -f "$file"
+  sudo -u "$SSH_USER" sqlite3 "$file" \
+    "create table people(id integer primary key, name text); insert into people(name) values('ann'),('bob');"
+  app_no_databases
+  flow v2_phone_db_agent || status=1
+  sudo pkill -u "$SSH_USER" -x jeansh-agent 2>/dev/null
+  put_stand_in remove
+  sudo rm -rf "$agent" "$file" "$fake" "$state" "$built"
+  echo "::endgroup::"
+  return "$status"
+}
+
 # The v2 phone's connection editor (.maestro/v2_phone_db_editor.yaml). Nothing
 # is connected to, so no file is made on the host.
 v2_phone_db_editor() {
@@ -5360,6 +5397,7 @@ u_editor_save() { report editor_save editor_save; }
 u_v2_phone_shell() { report_bare v2_phone_shell v2_phone_shell; }
 u_v2_phone_files() { report_bare v2_phone_files v2_phone_files; }
 u_v2_phone_db() { report_bare v2_phone_db v2_phone_db; }
+u_v2_phone_db_agent() { report_bare v2_phone_db_agent v2_phone_db_agent; }
 u_v2_phone_db_editor() { report_bare v2_phone_db_editor v2_phone_db_editor; }
 u_v2_phone_git() { report_bare v2_phone_git v2_phone_git; }
 u_md_rich_text() { report_bare md_rich_text md_rich_text; }

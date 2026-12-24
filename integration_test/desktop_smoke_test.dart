@@ -59,7 +59,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart' show DbOwnGrants;
 import 'package:sshbox/src/db/ai/db_result.dart' show maskedValue;
 import 'package:sshbox/src/db/db_session.dart'
-    show DbConnection, DbKind, saveDatabases;
+    show DbConnection, DbKind, loadDatabases, saveDatabases;
 import 'package:sshbox/src/ui/agent/db_result_cards.dart'
     show DbAskCard, DbResultPanel;
 import 'package:sshbox/src/files/file_browser.dart'
@@ -5385,6 +5385,184 @@ touch '${done.path}'
         'the read after it was allowed here',
         seconds: 60,
       );
+    },
+  );
+
+  // #548: what the workspace's "Database access…" list and the chat's "Set up
+  // now" do, over the same real jeansh-agent as the test above.
+  const adeShop = '$adeHome/e2e-ai/shop.sqlite';
+
+  /// An agent's workspace on a host with one SQLite database of this device,
+  /// nothing allowed yet.
+  Future<void> adeShopStart(WidgetTester tester) async {
+    await adeStart(
+      tester,
+      prep:
+          'mkdir -p $adeHome/e2e-ai && rm -f $adeShop && sqlite3 $adeShop '
+          '"create table orders(id integer primary key, email text); '
+          "insert into orders values (1,'ada@example.com'),"
+          "(2,'bo@example.com')\"",
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(DbOwnGrants.key);
+    addTearDown(() async {
+      await saveDatabases(const []);
+      await prefs.remove(DbOwnGrants.key);
+    });
+    await saveDatabases(const [
+      DbConnection(
+        id: 'e2e-shop',
+        kind: DbKind.sqlite,
+        hostId: adeHostId,
+        port: 0,
+        name: 'shop',
+        database: adeShop,
+      ),
+    ]);
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  String adeQuery(String column) =>
+      'MCP jeansh-db query ${jsonEncode({'connection': 'shop', 'statement': 'SELECT id AS $column FROM orders'})}';
+
+  Future<void> adeTap(WidgetTester tester, Finder target, String what) async {
+    await adeWait(tester, target, what, seconds: 60);
+    await tester.ensureVisible(target.last);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(target.last);
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  /// The result of the query that named its column [column].
+  Finder adeResult(String column) => find.descendant(
+    of: find.byType(DbResultPanel),
+    matching: find.textContaining(RegExp(column, caseSensitive: false)),
+  );
+
+  _test(
+    'agent mode: database access: a workspace allows a database from its '
+    'menu, the agent reads it unasked, and once revoked there it is refused',
+    skip: adeSkip,
+    (tester) async {
+      await adeShopStart(tester);
+      final picker = find.byKey(const ValueKey('db-picker'));
+      final choice = adeKeyed('db-choice-');
+      final granted = adeKeyed('db-grant-');
+      Future<void> openList() async {
+        await tester.tap(
+          adeKeyed('workspace-').first,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        await adeTap(tester, _label('Database access…'), 'the menu item');
+        await adeWait(
+          tester,
+          find.text('Database access · alpha'),
+          'the list',
+        );
+      }
+
+      Future<void> close() async {
+        await tester.tap(find.byTooltip('Close').last);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await openList();
+      await adeTap(tester, _label('+ Add connection'), 'Add connection');
+      await adeTap(tester, choice, 'the database to allow');
+      await adeTap(
+        tester,
+        _label('Allow for workspace'),
+        'Allow for workspace',
+      );
+      await adeWait(tester, granted, 'the database in the list', seconds: 60);
+      await close();
+
+      await adeSend(tester, adeQuery('by_list'));
+      await adeWait(
+        tester,
+        adeResult('by_list'),
+        'the read the list allowed',
+        seconds: 60,
+      );
+      expect(picker, findsNothing, reason: 'an allowed database was asked for');
+
+      await openList();
+      await adeTap(tester, _label('Revoke'), 'Revoke');
+      await adeWait(
+        tester,
+        find.text('Nothing allowed for every agent.'),
+        'the list without it',
+        seconds: 60,
+      );
+      expect(granted, findsNothing);
+      await close();
+
+      // Asked again, as if never allowed; Not now refuses the call.
+      await adeSend(tester, adeQuery('after_revoke'));
+      await adeWait(tester, picker, 'the question again', seconds: 60);
+      expect(find.text('Allow it here too?'), findsNothing);
+      await adeTap(
+        tester,
+        find.descendant(of: picker, matching: _label('Not now')),
+        'Not now',
+      );
+      await adeWait(
+        tester,
+        find.text('Database: not now'),
+        'the card saying it was refused',
+      );
+      // The call came back refused, so the turn ended and the next one runs.
+      await adeSend(tester, 'after');
+      await adeAnswer(tester, 'echo: after');
+      expect(adeResult('after_revoke'), findsNothing);
+    },
+  );
+
+  _test(
+    'agent mode: set up now: a database allowed here and since removed is set '
+    'up from the card, saved and allowed, and the waiting query runs',
+    skip: adeSkip,
+    (tester) async {
+      await adeShopStart(tester);
+      final picker = find.byKey(const ValueKey('db-picker'));
+      await adeSend(tester, adeQuery('first_read'));
+      await adeTap(
+        tester,
+        find.descendant(of: picker, matching: _label('Allow')),
+        'Allow on the picker',
+      );
+      await adeWait(
+        tester,
+        adeResult('first_read'),
+        'the first read',
+        seconds: 60,
+      );
+
+      // This device no longer has it; the host's list still does.
+      await saveDatabases(const []);
+      (await SharedPreferences.getInstance()).remove(DbOwnGrants.key);
+      await tester.pump(const Duration(seconds: 2));
+      await adeSend(tester, adeQuery('set_up'));
+      await adeTap(tester, _label('Set up now'), 'Set up now');
+      await adeWait(tester, _label('Save & allow'), 'the form');
+      // SQLite has no password to type, and its host is known by its key.
+      expect(find.byKey(const ValueKey('db-add-Password')), findsNothing);
+      expect(find.byKey(const ValueKey('db-add-through')), findsNothing);
+      await adeTap(tester, _label('Save & allow'), 'Save & allow');
+      await adeWait(
+        tester,
+        adeResult('set_up'),
+        'the query that was waiting',
+        seconds: 90,
+      );
+      expect(find.text('Allow it here too?'), findsNothing);
+      final saved = (await loadDatabases()).single;
+      expect((saved.name, saved.database, saved.hostId), (
+        'shop',
+        adeShop,
+        adeHostId,
+      ));
     },
   );
 
