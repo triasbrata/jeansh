@@ -322,6 +322,30 @@ void main() {
     await _end(tester, chat);
   });
 
+  testWidgets('a reader scrolled up is not moved when the list is made '
+      'shorter or taller, as a status line under it does', (tester) async {
+    big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    wire.say(0, 300);
+    wire.relay('live');
+    await _frames(tester);
+    _list(tester).jumpTo(-3000);
+    await _frames(tester);
+    final read = _onScreen(tester);
+    double y() => tester.getTopLeft(_msg(read)).dy;
+    final before = y();
+
+    for (final height in [860.0, 900.0]) {
+      tester.view.physicalSize = Size(1200, height);
+      await tester.pump();
+      expect(y(), closeTo(before, 0.5), reason: 'in the first frame');
+      await _frames(tester);
+      expect(y(), closeTo(before, 0.5));
+    }
+    await _end(tester, chat);
+  });
+
   for (final reading in [false, true]) {
     testWidgets('history put above after a gap moves nothing'
         '${reading ? ' for a reader scrolled up' : ''}', (tester) async {

@@ -8159,13 +8159,13 @@ touch '${done.path}'
       p.jumpTo(p.pixels - 9000);
       await tester.pump(const Duration(milliseconds: 600));
       final before = _adeFirst(tester);
-      final offset = _adeList(tester).pixels;
       await adeWait(
         tester,
         find.textContaining(RegExp(r"^↓ \d+ new messages$")),
         'the pill counting what arrived',
       );
-      expect(_adeList(tester).pixels, offset);
+      // By where it is on screen, not by the offset: the list hangs from the
+      // foot of the view, which the status line under it moves.
       final after = _adeFirst(tester);
       expect(after.text, before.text);
       expect((after.dy - before.dy).abs(), lessThan(2.5));

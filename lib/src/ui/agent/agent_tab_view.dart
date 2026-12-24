@@ -166,7 +166,9 @@ class AgentTabView extends StatefulWidget {
 }
 
 class _AgentTabViewState extends State<AgentTabView> {
-  final _scroll = _EndController();
+  late final _scroll = _EndController(
+    reading: () => !_pinned && _anchorId != null,
+  );
   final _text = TextEditingController();
   final _focus = FocusNode();
 
@@ -3196,7 +3198,14 @@ class _RenderItemProbe extends RenderProxyBox {
 
 /// While [toEnd] is set, the list is put at its end as it is laid out, before
 /// anything is painted, where a jump after the frame would be seen.
+///
+/// Anchored, the list hangs from the foot of the view, so a view made shorter
+/// or taller would take what a reader scrolled up is reading with it: while
+/// [reading], the offset moves with it, also before anything is painted.
 class _EndController extends ScrollController {
+  _EndController({required this.reading});
+
+  final bool Function() reading;
   bool toEnd = false;
 
   @override
@@ -3221,6 +3230,14 @@ class _EndPosition extends ScrollPositionWithSingleContext {
   });
 
   final _EndController _controller;
+
+  @override
+  bool applyViewportDimension(double viewportDimension) {
+    if (hasViewportDimension && hasPixels && _controller.reading()) {
+      correctBy(viewportDimension - this.viewportDimension);
+    }
+    return super.applyViewportDimension(viewportDimension);
+  }
 
   @override
   bool applyContentDimensions(double min, double max) {
