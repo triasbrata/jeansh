@@ -23,6 +23,21 @@ func reloadRig(t *testing.T, extra ...string) (*rig, func(string)) {
 	install("1.0.0 (fake)")
 	r := newRig(t, append([]string{"FAKE_CLAUDE_VERSION_FILE=" + v,
 		"JEANSH_AGENT_VERSION_CHECK=200ms", "JEANSH_AGENT_CLAUDE_SETTLE=400ms"}, extra...)...)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		// What the relay believed, for a failure seen only on a CI host.
+		dir := r.agentDir("w", "t")
+		for _, name := range []string{"meta.json", "diag.log", "log", "hook.log", "stderr.log"} {
+			b, _ := os.ReadFile(filepath.Join(dir, name))
+			for _, l := range strings.Split(string(b), "\n") {
+				if name == "meta.json" || strings.Contains(l, "claude") && len(l) < 600 {
+					t.Log(name+": ", l)
+				}
+			}
+		}
+	})
 	return r, install
 }
 
