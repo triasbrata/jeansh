@@ -104,7 +104,8 @@ env:
     timeout: 10000
 # The next query: no connected device has it.
 - tapOn: "Home mode"
-- tapOn: "(?s)(main|Agent \\d+)\n.*"
+# The agent is named after its first message by now.
+- tapOn: "(?s)MCP jeansh-db.*"
 - extendedWaitUntil:
     visible: "(?s)Message .*"
     timeout: 40000
