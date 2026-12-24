@@ -486,6 +486,39 @@ void main() {
     await rig.line({'t': 'answered', 'id': 'b'});
     expect(rig.bridge.request('b')!.state, DbAskState.elsewhere);
 
+    // How it went there, said after.
+    var told = 0;
+    rig.bridge.addListener(() => told++);
+    DbOutcome? of(String id) => (rig.bridge.request(id)! as DbAsk).outcome;
+    await rig.line({'t': 'outcome', 'id': 'a', 'allowed': 'yes'});
+    expect(of('a'), isNull);
+    await rig.line({
+      't': 'outcome',
+      'id': 'a',
+      'allowed': true,
+      'affected': 1198,
+      'ms': 40,
+    });
+    expect(of('a'), (allowed: true, affected: 1198, error: ''));
+    expect(told, 1);
+    await rig.line({
+      't': 'outcome',
+      'id': 'b',
+      'allowed': false,
+      'affected': 'x',
+      'error': 'gone',
+    });
+    expect(of('b'), (allowed: false, affected: null, error: 'gone'));
+    // Before the card: kept for it. For one still asking: not believed.
+    await rig.line({'t': 'answered', 'id': 'early'});
+    await rig.line({'t': 'outcome', 'id': 'early', 'allowed': true});
+    await rig.ask('early', 'orders', _update);
+    expect(of('early'), (allowed: true, affected: null, error: ''));
+    await rig.ask('open', 'orders', _update);
+    await rig.line({'t': 'outcome', 'id': 'open', 'allowed': true});
+    expect(of('open'), isNull);
+    expect(rig.bridge.request('open')!.state, DbAskState.asking);
+
     // Before the card was made.
     await rig.line({'t': 'cancelled', 'id': 'c'});
     await rig.ask('c', 'orders', _update);

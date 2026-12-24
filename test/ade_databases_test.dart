@@ -368,25 +368,28 @@ void main() {
     await rig.hub.start();
     await tester.pumpAndSettle();
     final entry = ChatDbRequest('a', const {'name': 'orders'});
-    Future<void> show({AdeDatabases? databases, String tab = 't'}) =>
-        tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: AdeDbCard(
-                  key: ValueKey('$tab-${databases == null}'),
-                  entry: entry,
-                  databases: databases,
-                  agent: 'main',
-                  workspace: 'edot',
-                  tab: tab,
-                  onOpen: (db, statement, {required run}) =>
-                      opened.add((db.id, statement, run)),
-                ),
-              ),
+    Future<void> show({
+      AdeDatabases? databases,
+      String tab = 't',
+      String id = 'a',
+    }) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AdeDbCard(
+              key: ValueKey('$id-$tab-${databases == null}'),
+              entry: id == 'a' ? entry : ChatDbRequest(id, const {}),
+              databases: databases,
+              agent: 'main',
+              workspace: 'edot',
+              tab: tab,
+              onOpen: (db, statement, {required run}) =>
+                  opened.add((db.id, statement, run)),
             ),
           ),
-        );
+        ),
+      ),
+    );
     await show();
     expect(
       find.text('Database: orders · waiting for an answer on another device'),
@@ -435,6 +438,29 @@ void main() {
     await tester.ensureVisible(_openButton);
     await tester.tap(_openButton);
     expect(opened, [('orders', update, false)]);
+
+    // A second write, tapped on another device: what it did is said here.
+    rig.channel.say({
+      't': 'ask',
+      'id': 'z',
+      'ws': 'w',
+      'tab': 't',
+      'session': 's',
+      'kind': 'write',
+      'fp': fp,
+      'name': 'orders',
+      'statement': update,
+    });
+    await show(databases: rig.hub, id: 'z');
+    rig.channel.say({'t': 'answered', 'id': 'z'});
+    rig.channel.say({
+      't': 'outcome',
+      'id': 'z',
+      'allowed': true,
+      'affected': 3,
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('3 rows updated'), findsOneWidget);
     rig.hub.dispose();
     await tester.pumpWidget(const SizedBox());
   });

@@ -184,20 +184,26 @@ String dbSize(DbAiResult r) {
   };
 }
 
+/// How a call ran that another device was tapped for.
+typedef DbOutcome = ({bool allowed, int? affected, String error});
+
 /// What a write did: `1,198 rows updated`.
-String dbAffected(DbAiResult r) {
-  final verb = switch (r.statement.trimLeft().split(RegExp(r'\s')).first) {
+String dbAffected(DbAiResult r) => dbChanged(r.engine, r.statement, r.affected);
+
+/// [dbAffected] from what is known without a result.
+String dbChanged(String engine, String statement, int affected) {
+  final verb = switch (statement.trimLeft().split(RegExp(r'\s')).first) {
     final w when w.toUpperCase() == 'UPDATE' => 'updated',
     final w when w.toUpperCase() == 'DELETE' => 'deleted',
     final w when w.toUpperCase() == 'INSERT' => 'inserted',
     _ => 'affected',
   };
   // Redis mostly answers `OK` and counts nothing.
-  if (r.engine == 'redis' && r.affected == 0) return 'Done';
-  final one = switch (r.engine) {
+  if (engine == 'redis' && affected == 0) return 'Done';
+  final one = switch (engine) {
     'mongodb' => 'document',
     'redis' => 'item',
     _ => 'row',
   };
-  return '${_count(r.affected, one)} $verb';
+  return '${_count(affected, one)} $verb';
 }

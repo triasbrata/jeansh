@@ -490,7 +490,7 @@ void main() {
       bool read = false,
       String impact = 'About 1,204 rows in orders',
       DbAiResult? result,
-      bool deniedElsewhere = false,
+      DbOutcome? outcome,
     }) => wide(
       tester,
       DbAskCard(
@@ -503,7 +503,7 @@ void main() {
         read: read,
         impact: impact,
         result: result,
-        deniedElsewhere: deniedElsewhere,
+        outcome: outcome,
         onAllow: () => allowed++,
         onDeny: () => denied++,
         onCancel: () {},
@@ -557,16 +557,38 @@ void main() {
     expect(find.text('You denied reading. Nothing was sent.'), findsOneWidget);
     expect(_button('Open in Database tab'), findsNothing);
 
-    await show(DbAskState.elsewhere, result: done);
+    await show(
+      DbAskState.elsewhere,
+      outcome: (allowed: true, affected: 1198, error: ''),
+    );
     expect(find.text('answered'), findsOneWidget);
     expect(
       find.text('Answered on another device: allowed · 1,198 rows updated'),
       findsOneWidget,
     );
     expect(find.byType(TuiButton), findsNothing);
-    await show(DbAskState.elsewhere, deniedElsewhere: true);
+    await show(
+      DbAskState.elsewhere,
+      outcome: (allowed: false, affected: null, error: ''),
+    );
     expect(find.text('Answered on another device: denied'), findsOneWidget);
     expect(find.byType(TuiButton), findsNothing);
+    await show(
+      DbAskState.elsewhere,
+      outcome: (allowed: true, affected: null, error: 'It may have run.'),
+    );
+    expect(find.text('Answered on another device: allowed'), findsOneWidget);
+    expect(find.text('It may have run.'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsNothing);
+    await show(
+      DbAskState.elsewhere,
+      read: true,
+      outcome: (allowed: true, affected: 0, error: ''),
+    );
+    expect(find.text('Answered on another device: allowed'), findsOneWidget);
+    expect(find.textContaining('affected'), findsNothing);
+    await show(DbAskState.elsewhere);
+    expect(find.text('Answered on another device.'), findsOneWidget);
   });
 
   testWidgets('a desktop says a failed query on one header line', (
@@ -603,20 +625,7 @@ void main() {
         statement: 'UPDATE orders SET status = 1',
         state: DbAskState.elsewhere,
         read: false,
-        result: DbAiResult.parse(
-          jsonEncode({
-            'connection': 'f',
-            'name': 'orders',
-            'engine': 'postgres',
-            'env': '',
-            'statement': 'UPDATE orders SET status = 1',
-            'class': 'write',
-            'columns': <Object>[],
-            'rows': <Object>[],
-            'row_count': 1198,
-            'affected': 1198,
-          }),
-        ),
+        outcome: (allowed: true, affected: 1198, error: ''),
         onAllow: () {},
         onDeny: () {},
         onOpen: () {},

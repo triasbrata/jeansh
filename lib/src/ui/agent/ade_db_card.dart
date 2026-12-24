@@ -239,6 +239,7 @@ class AdeDbCard extends StatelessWidget {
         blocked: ask.blocked,
         result: ask.result,
         error: ask.error,
+        outcome: ask.outcome,
         onAllow: () {
           bridge.active();
           bridge.allow(ask.id);
