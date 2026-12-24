@@ -527,4 +527,73 @@ void main() {
       [('s', false), ('s', true)],
     );
   });
+
+  testWidgets('a phone stacks a missing database\'s answers across the card, '
+      'and puts a differing one\'s side by side above the storage line', (
+    tester,
+  ) async {
+    const size = Size(390, 844);
+    var answered = 0;
+    DbGrant grant(String host, String database) => DbGrant(
+      fp: '$host/$database',
+      name: 'orders',
+      engine: 'postgres',
+      env: DbEnvironment.staging,
+      host: host,
+      port: 5432,
+      database: database,
+      user: 'app',
+    );
+    await _pump(
+      tester,
+      DbNoticeCard.notHere(
+        granted: grant('bastion-staging', 'orders'),
+        onSetUp: () => answered++,
+        onNotNow: () => answered++,
+        phone: true,
+      ),
+      size: size,
+    );
+    expect(find.text('Not available'), findsOneWidget);
+    expect(
+      find.text(
+        "This database's settings aren't on this device. orders · postgres on "
+        'bastion-staging:5432 as app.',
+      ),
+      findsOneWidget,
+    );
+    final setUp = tester.getRect(_button('Set up now'));
+    final notNow = tester.getRect(_button('Not now'));
+    // Each the card's width, 14 in from its edges, one under the other.
+    expect((setUp.width, setUp.height), (360, 48));
+    expect((notNow.width, notNow.height), (360, 48));
+    expect(notNow.top, setUp.bottom + 8);
+    await _tap(tester, _button('Set up now'));
+    await _tap(tester, _button('Not now'));
+    expect(answered, 2);
+
+    await _pump(
+      tester,
+      DbDiffersCard(
+        workspace: 'edot',
+        host: 'dev-box',
+        granted: grant('bastion-staging', 'orders'),
+        here: grant('10.0.0.31', 'orders_dev'),
+        onAllow: () {},
+        onNotNow: () {},
+        phone: true,
+      ),
+      size: size,
+    );
+    expect(find.text("This device's orders is different"), findsOneWidget);
+    expect(find.text('This device'), findsOneWidget);
+    final no = tester.getRect(_button('Not now'));
+    final yes = tester.getRect(_button('Allow this one'));
+    expect(no.top, yes.top);
+    expect((no.width, no.height), (yes.width, 48));
+    expect(
+      tester.getTopLeft(find.textContaining('saved on dev-box')).dy,
+      greaterThan(yes.bottom),
+    );
+  });
 }

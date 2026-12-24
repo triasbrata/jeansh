@@ -544,6 +544,7 @@ class DbNoticeCard extends StatelessWidget {
     this.other,
     this.onOther,
     this.actionLog = 'Choose databases',
+    this.phone = false,
   });
 
   /// No connected device has the connection [label] stands for; [onSetUp]
@@ -553,15 +554,18 @@ class DbNoticeCard extends StatelessWidget {
     required DbGrant granted,
     required VoidCallback onSetUp,
     required VoidCallback onNotNow,
+    bool phone = false,
   }) : this(
          key: key,
-         title:
-             "Not available: this database's settings aren't on this device.",
-         text:
-             '${granted.label}: ${granted.database} on ${granted.host}'
-             '${granted.port == null ? '' : ':${granted.port}'}'
-             '${granted.user.isEmpty ? '' : ' as ${granted.user}'}. '
-             'No connected device has it either.',
+         phone: phone,
+         title: phone
+             ? 'Not available'
+             : "Not available: this database's settings aren't on this device.",
+         text: phone
+             ? "This database's settings aren't on this device. "
+                   '${granted.label} on ${_address(granted)}.'
+             : '${granted.label}: ${granted.database} on ${_address(granted)}. '
+                   'No connected device has it either.',
          icon: Icons.storage_outlined,
          action: 'Set up now',
          onAction: onSetUp,
@@ -569,6 +573,12 @@ class DbNoticeCard extends StatelessWidget {
          onOther: onNotNow,
          actionLog: 'Database set up',
        );
+
+  /// `bastion-staging:5432 as app`.
+  static String _address(DbGrant granted) =>
+      '${granted.host}'
+      '${granted.port == null ? '' : ':${granted.port}'}'
+      '${granted.user.isEmpty ? '' : ' as ${granted.user}'}';
 
   /// The user has not allowed it; [onChoose] opens the picker again.
   const DbNoticeCard.notAllowed({
@@ -602,61 +612,83 @@ class DbNoticeCard extends StatelessWidget {
   final VoidCallback? onOther;
   final String actionLog;
 
+  /// The answers one under the other, each the card's width.
+  final bool phone;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final buttons = [
+      if (action case final action?)
+        TuiButton(
+          label: action,
+          logName: actionLog,
+          variant: other == null
+              ? TuiButtonVariant.ghost
+              : TuiButtonVariant.primary,
+          centered: phone,
+          onPressed: onAction,
+        ),
+      if (other case final second?)
+        TuiButton(
+          label: second,
+          logName: 'Database not now',
+          variant: TuiButtonVariant.ghost,
+          centered: phone,
+          onPressed: onOther,
+        ),
+    ];
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: p.sidebar,
         border: Border.all(color: p.border),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: p.yellow),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: p.text,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(text, style: TextStyle(color: p.muted, fontSize: 12)),
-                if (action case final action?) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      TuiButton(
-                        label: action,
-                        logName: actionLog,
-                        variant: other == null
-                            ? TuiButtonVariant.ghost
-                            : TuiButtonVariant.primary,
-                        onPressed: onAction,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 16, color: p.yellow),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: p.text,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
                       ),
-                      if (other case final second?)
-                        TuiButton(
-                          label: second,
-                          logName: 'Database not now',
-                          variant: TuiButtonVariant.ghost,
-                          onPressed: onOther,
-                        ),
+                    ),
+                    if (!phone) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        text,
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                      if (buttons.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(spacing: 8, runSpacing: 8, children: buttons),
+                      ],
                     ],
-                  ),
-                ],
-              ],
-            ),
+                  ],
+                ),
+              ),
+            ],
           ),
+          if (phone) ...[
+            const SizedBox(height: 8),
+            Text(text, style: TextStyle(color: p.muted, fontSize: 12)),
+            for (final button in buttons) ...[
+              const SizedBox(height: 8),
+              SizedBox(height: 48, child: button),
+            ],
+          ],
         ],
       ),
     );
@@ -674,8 +706,10 @@ class DbDiffersCard extends StatelessWidget {
     required this.here,
     required this.onAllow,
     required this.onNotNow,
+    this.phone = false,
   });
 
+  final bool phone;
   final String workspace;
 
   /// The host the workspace's list is saved on.
@@ -718,6 +752,23 @@ class DbDiffersCard extends StatelessWidget {
           ),
       ],
     );
+    final storage = DbStorageNote(
+      host: host,
+      subject: 'The permission is saved',
+    );
+    final notNow = TuiButton(
+      label: 'Not now',
+      logName: 'Database not now',
+      variant: TuiButtonVariant.ghost,
+      centered: phone,
+      onPressed: onNotNow,
+    );
+    final allow = TuiButton(
+      label: 'Allow this one',
+      logName: 'Database allow this one',
+      centered: phone,
+      onPressed: onAllow,
+    );
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -734,7 +785,7 @@ class DbDiffersCard extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  "This device's ${here.label} is different",
+                  "This device's ${phone ? here.name : here.label} is different",
                   style: TextStyle(
                     color: p.text,
                     fontWeight: FontWeight.w700,
@@ -753,7 +804,12 @@ class DbDiffersCard extends StatelessWidget {
               child: Table(
                 columnWidths: const {0: FlexColumnWidth(0.6)},
                 children: [
-                  row('', 'Allowed for $workspace', 'On this device', muted),
+                  row(
+                    '',
+                    'Allowed for $workspace',
+                    phone ? 'This device' : 'On this device',
+                    muted,
+                  ),
                   for (final (field, allowed, ours) in differ)
                     row(field, allowed, ours, mono),
                 ],
@@ -767,27 +823,28 @@ class DbDiffersCard extends StatelessWidget {
                   .replaceFirstMapped(RegExp('^.'), (m) => m[0]!.toUpperCase()),
               style: muted,
             ),
-          const SizedBox(height: 6),
-          DbStorageNote(host: host, subject: 'The permission is saved'),
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              TuiButton(
-                label: 'Not now',
-                logName: 'Database not now',
-                variant: TuiButtonVariant.ghost,
-                onPressed: onNotNow,
-              ),
-              TuiButton(
-                label: 'Allow this one',
-                logName: 'Database allow this one',
-                onPressed: onAllow,
-              ),
-            ],
-          ),
+          if (phone) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(child: SizedBox(height: 48, child: notNow)),
+                const SizedBox(width: 8),
+                Expanded(child: SizedBox(height: 48, child: allow)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            storage,
+          ] else ...[
+            const SizedBox(height: 6),
+            storage,
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [notNow, allow],
+            ),
+          ],
         ],
       ),
     );

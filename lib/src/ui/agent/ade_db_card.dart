@@ -204,7 +204,7 @@ class AdeDbCard extends StatelessWidget {
         return switch (request) {
           DbAsk() => _ask(context, bridge, request, phone),
           DbPick() => _pick(context, bridge, request, phone),
-          DbSetup() => _setup(context, bridge, request),
+          DbSetup() => _setup(context, bridge, request, phone),
         };
       },
     );
@@ -239,6 +239,7 @@ class AdeDbCard extends StatelessWidget {
         blocked: ask.blocked,
         result: ask.result,
         error: ask.error,
+        outcome: ask.outcome,
         onAllow: () {
           bridge.active();
           bridge.allow(ask.id);
@@ -284,6 +285,7 @@ class AdeDbCard extends StatelessWidget {
         here: here.descriptor,
         onAllow: () => databases.pick(pick.id, {here.fp!}, whole: false),
         onNotNow: () => bridge.deny(pick.id),
+        phone: phone,
       );
     }
     return DbPickerCard(
@@ -303,7 +305,12 @@ class AdeDbCard extends StatelessWidget {
     );
   }
 
-  Widget _setup(BuildContext context, DbBridge bridge, DbSetup setup) {
+  Widget _setup(
+    BuildContext context,
+    DbBridge bridge,
+    DbSetup setup,
+    bool phone,
+  ) {
     switch (setup.state) {
       case DbAskState.asking:
         break;
@@ -318,6 +325,7 @@ class AdeDbCard extends StatelessWidget {
       granted: setup.descriptor,
       onSetUp: () => setUpDatabase(context, databases!, setup),
       onNotNow: () => bridge.deny(setup.id),
+      phone: phone,
     );
   }
 }

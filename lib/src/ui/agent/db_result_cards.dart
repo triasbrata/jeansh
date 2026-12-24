@@ -622,7 +622,7 @@ class DbAskCard extends StatelessWidget {
     this.impact = '',
     this.blocked = '',
     this.result,
-    this.deniedElsewhere = false,
+    this.outcome,
     this.error = '',
   });
 
@@ -651,8 +651,8 @@ class DbAskCard extends StatelessWidget {
   /// What the write did, once it has run, here or on another device.
   final DbAiResult? result;
 
-  /// Another device said no.
-  final bool deniedElsewhere;
+  /// How it went on the device that was tapped.
+  final DbOutcome? outcome;
   final String error;
 
   String get _status => switch (state) {
@@ -798,6 +798,37 @@ class DbAskCard extends StatelessWidget {
         )
       : _wide('Open in Database tab', 'Open database result', onOpen);
 
+  List<Widget> _elsewhere(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final muted = TextStyle(color: p.muted, fontSize: 12);
+    final how = outcome;
+    if (how == null) {
+      return [_said(context, null, 'Answered on another device.')];
+    }
+    if (!how.allowed) {
+      return [_said(context, false, 'Answered on another device: denied')];
+    }
+    // A read's rows are in the conversation; only a write says what it did.
+    final did = switch (how.affected) {
+      final n? when !read => dbChanged(engine, statement, n),
+      _ => '',
+    };
+    const allowed = 'Answered on another device: allowed';
+    return [
+      _said(
+        context,
+        how.error.isEmpty ? true : null,
+        wide && did.isNotEmpty ? '$allowed · $did' : allowed,
+      ),
+      if (!wide && did.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(left: 24),
+          child: Text(did, style: muted),
+        ),
+      if (how.error.isNotEmpty) _Error(how.error),
+    ];
+  }
+
   List<Widget> _end(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final muted = TextStyle(color: p.muted, fontSize: 12);
@@ -828,18 +859,7 @@ class DbAskCard extends StatelessWidget {
         ),
         if (!read) _open,
       ],
-      DbAskState.elsewhere => [
-        if (result case final result?)
-          _said(
-            context,
-            true,
-            'Answered on another device: allowed · ${dbAffected(result)}',
-          )
-        else if (deniedElsewhere)
-          _said(context, false, 'Answered on another device: denied')
-        else
-          _said(context, null, 'Answered on another device.'),
-      ],
+      DbAskState.elsewhere => _elsewhere(context),
       DbAskState.gone => [Text('No longer needed.', style: muted)],
     };
   }

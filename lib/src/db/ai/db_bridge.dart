@@ -148,6 +148,9 @@ class DbAsk extends DbRequest {
   DbAiResult? result;
   String error = '';
 
+  /// How it went where another device was tapped; null until that is said.
+  DbOutcome? outcome;
+
   /// Tapped, and through safe mode's own checks.
   bool _confirmed = false;
 }
@@ -281,6 +284,7 @@ class DbBridge extends ChangeNotifier {
   final _requests = <String, DbRequest>{};
   final _ran = <String>{};
   final _closed = <String, DbAskState>{};
+  final _outcomes = <String, DbOutcome>{};
   bool _disposed = false;
 
   /// Reads allowed, and refused, for an agent session's life.
@@ -385,6 +389,8 @@ class DbBridge extends ChangeNotifier {
         _close(id, DbAskState.elsewhere);
       case 'cancelled':
         _close(id, DbAskState.gone);
+      case 'outcome':
+        _outcome(id, json);
       case 'grants':
         notifyListeners();
     }
@@ -521,9 +527,32 @@ class DbBridge extends ChangeNotifier {
 
   /// The first request under an id stands: a second one, still being made
   /// when the first was shown, must not change what a tap would run.
+  /// Says how another device's run of [id] ended. It may come before the card
+  /// is made.
+  void _outcome(String id, Map<String, dynamic> json) {
+    final allowed = json['allowed'];
+    if (id.isEmpty || allowed is! bool) return;
+    final affected = json['affected'];
+    final outcome = (
+      allowed: allowed,
+      affected: affected is int ? affected : null,
+      error: _text(json, 'error'),
+    );
+    switch (_requests[id]) {
+      case final DbAsk ask when ask.state == DbAskState.elsewhere:
+        ask.outcome = outcome;
+        notifyListeners();
+      case null:
+        _outcomes[id] = outcome;
+      default:
+    }
+  }
+
   void _put(DbRequest request) {
     if (_requests.containsKey(request.id)) return;
     request.state = _closed.remove(request.id) ?? request.state;
+    final outcome = _outcomes.remove(request.id);
+    if (request is DbAsk) request.outcome = outcome;
     _requests[request.id] = request;
     notifyListeners();
   }
