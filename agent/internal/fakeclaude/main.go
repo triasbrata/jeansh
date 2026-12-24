@@ -87,6 +87,11 @@ func main() {
 	for _, a := range args {
 		if a == "--version" {
 			if b, err := os.ReadFile(os.Getenv("FAKE_CLAUDE_VERSION_FILE")); err == nil {
+				// Said, for a test that must not install before the relay has asked.
+				if f, err := os.OpenFile(os.Getenv("FAKE_CLAUDE_VERSION_FILE")+".reads", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					f.WriteString("read\n")
+					f.Close()
+				}
 				fmt.Println(strings.TrimSpace(string(b)))
 				return
 			}
