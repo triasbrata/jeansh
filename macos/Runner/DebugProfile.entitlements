@@ -10,6 +10,9 @@
 	     build's: it would demand a development certificate to sign. -->
 	<key>com.apple.security.cs.allow-jit</key>
 	<true/>
+	<!-- Dictation. The hardened runtime of a signed build wants it named. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
 	<key>com.apple.security.network.client</key>

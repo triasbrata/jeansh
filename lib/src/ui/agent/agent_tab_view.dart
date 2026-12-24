@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
@@ -33,6 +34,7 @@ import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
+import '../dictation_ui.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
@@ -190,6 +192,12 @@ class _AgentTabViewState extends State<AgentTabView> {
   );
   final _text = TextEditingController();
   final _focus = FocusNode();
+  late final _dictation = Dictation(
+    _text,
+    onProblem: (message) {
+      if (mounted) dictationProblem(context, message);
+    },
+  );
 
   /// The reader is at the bottom (within [bottomSlack]): new things scroll
   /// into view. Away from it, nothing ever moves the view.
@@ -746,6 +754,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     _flashTimer?.cancel();
     _saveTimer?.cancel();
     unawaited(_saveScroll());
+    _dictation.dispose();
     _text.removeListener(_onText);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -816,7 +825,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         event.logicalKey != LogicalKeyboardKey.escape ||
         !mounted ||
         !_composerShown ||
-        !(_chat?.working ?? false)) {
+        !(_chat?.working ?? false) && !_dictation.busy) {
       return false;
     }
     final keys = HardwareKeyboard.instance;
@@ -848,7 +857,12 @@ class _AgentTabViewState extends State<AgentTabView> {
         return false;
       }
     }
-    unawaited(_stop());
+    // Dictating: this Esc ends that, the next one the turn.
+    if (_dictation.busy) {
+      unawaited(_dictation.finish());
+    } else {
+      unawaited(_stop());
+    }
     return true;
   }
 
@@ -1703,7 +1717,8 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _send() {
     final chat = _chat;
-    if (chat == null) return;
+    // The words are not all in the box yet.
+    if (chat == null || _dictation.busy) return;
     final text = _text.text;
     // In the order of their tokens in the text, which is how they are named.
     final images = [
@@ -2448,7 +2463,6 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   Widget _composer(BuildContext context, AgentChat chat) {
     final t = widget.tabContext;
-    final p = TermulThemeData.of(context).palette;
     final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
     ComposerInfo info() {
       final id = chat.modelId ?? t.tab.model;
@@ -2520,6 +2534,12 @@ class _AgentTabViewState extends State<AgentTabView> {
             onPressed: () => unawaited(_historyList()),
             icon: const Icon(Icons.history),
           );
+    // Out of sight, as under another tab: listening ends, the words kept.
+    if (_dictation.busy && !Visibility.of(context)) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_dictation.finish()),
+      );
+    }
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -2531,114 +2551,114 @@ class _AgentTabViewState extends State<AgentTabView> {
             // A split, an open panel or a small window: the mode is its icon,
             // the model its family.
             final compact = box.maxWidth < _composerCompactBelow;
-            return SlashCommandMenu(
-              card: true,
-              controller: _text,
-              commands: chat.slashCommands == null
-                  ? const AsyncSnapshot.nothing()
-                  : AsyncSnapshot.withData(
-                      ConnectionState.done,
-                      chat.slashCommands!,
+            return ListenableBuilder(
+              listenable: _dictation,
+              builder: (context, _) => SlashCommandMenu(
+                card: true,
+                controller: _text,
+                commands: chat.slashCommands == null
+                    ? const AsyncSnapshot.nothing()
+                    : AsyncSnapshot.withData(
+                        ConnectionState.done,
+                        chat.slashCommands!,
+                      ),
+                child: AgentComposer(
+                  boxKey: _composerKey,
+                  focus: _focus,
+                  folder: t.project.name,
+                  folderPath: t.project.path,
+                  machine: t.session.host.displayName,
+                  ring: chip(InfoChipPart.ring),
+                  attachments: AttachStrip(
+                    items: _composerItems,
+                    changes: _attachTick,
+                    tiles: true,
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                  ),
+                  field: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onMentionKey,
+                    child: Actions(
+                      actions: {
+                        PasteTextIntent: _PasteImageOrText(_pasteImage),
+                      },
+                      child: TuiInput(
+                        controller: _text,
+                        focusNode: _focus,
+                        framed: false,
+                        prompt: '',
+                        // A phone's one line has no room for the rest.
+                        hint: _dictation.state == DictationState.listening
+                            ? 'Listening…'
+                            : _dictation.state == DictationState.transcribing
+                            ? 'Transcribing…'
+                            : phone
+                            ? 'Message ${t.tab.name}…'
+                            : 'Message ${t.tab.name} — @ for files, / for commands',
+                        maxLines: composerMaxLines,
+                        // A phone's Return is a new line; its Send button sends.
+                        textInputAction: phone
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        onSubmitted: (_) => _send(),
+                      ),
                     ),
-              child: AgentComposer(
-                boxKey: _composerKey,
-                focus: _focus,
-                folder: t.project.name,
-                folderPath: t.project.path,
-                machine: t.session.host.displayName,
-                ring: chip(InfoChipPart.ring),
-                attachments: AttachStrip(
-                  items: _composerItems,
-                  changes: _attachTick,
-                  tiles: true,
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-                ),
-                field: Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onKeyEvent: _onMentionKey,
-                  child: Actions(
-                    actions: {PasteTextIntent: _PasteImageOrText(_pasteImage)},
-                    child: TuiInput(
-                      controller: _text,
-                      focusNode: _focus,
-                      framed: false,
-                      prompt: '',
-                      // A phone's one line has no room for the rest.
-                      hint: phone
-                          ? 'Message ${t.tab.name}…'
-                          : 'Message ${t.tab.name} — @ for files, / for commands',
-                      maxLines: composerMaxLines,
-                      // A phone's Return is a new line; its Send button sends.
-                      textInputAction: phone
-                          ? TextInputAction.newline
-                          : TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                    ),
                   ),
-                ),
-                lead: [
-                  IconButton(
-                    key: const ValueKey('attach-button'),
-                    tooltip: 'Attach a file or picture',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 20,
-                    onPressed: _pickFiles,
-                    icon: const Icon(Icons.add),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                mode: switch ((modeChip(compact && !phone), history())) {
-                  (null, null) => null,
-                  (final mode, final past) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (mode != null) Flexible(child: mode),
-                      ?past,
-                    ],
-                  ),
-                },
-                model: chip(InfoChipPart.model, compact: compact),
-                end: [
-                  const SizedBox(width: 4),
-                  // Dictation is drawn but not built: where speech is recognised is
-                  // still to be decided.
-                  if (!phone)
+                  lead: [
                     IconButton(
-                      key: const ValueKey('mic-button'),
-                      tooltip: 'Dictation is not available yet',
+                      key: const ValueKey('attach-button'),
+                      tooltip: 'Attach a file or picture',
                       visualDensity: VisualDensity.compact,
                       iconSize: 20,
-                      color: p.dim,
-                      onPressed: null,
-                      icon: const Icon(Icons.mic_none),
+                      onPressed: _pickFiles,
+                      icon: const Icon(Icons.add),
                     ),
-                  const SizedBox(width: 4),
-                  // While a turn runs an empty box stops it; with something written
-                  // it sends, queued behind the turn.
-                  ListenableBuilder(
-                    listenable: _text,
-                    builder: (context, _) => chat.working && _composerEmpty
-                        ? TuiButton(
-                            key: const ValueKey('composer-stop'),
-                            label: 'Stop',
-                            logName: 'Agent stop',
-                            icon: Icons.stop,
-                            variant: TuiButtonVariant.ghost,
-                            onPressed: () => unawaited(_stop()),
-                          )
-                        : TuiButton(
-                            key: const ValueKey('composer-send'),
-                            label: 'Send',
-                            logName: 'Agent send',
-                            icon: Icons.arrow_upward,
-                            variant: _composerEmpty
-                                ? TuiButtonVariant.ghost
-                                : TuiButtonVariant.primary,
-                            onPressed: _send,
-                          ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                  ],
+                  mode: switch ((modeChip(compact && !phone), history())) {
+                    (null, null) => null,
+                    (final mode, final past) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (mode != null) Flexible(child: mode),
+                        ?past,
+                      ],
+                    ),
+                  },
+                  model: chip(InfoChipPart.model, compact: compact),
+                  middle: _dictation.busy ? DictationMeter(_dictation) : null,
+                  end: [
+                    const SizedBox(width: 4),
+                    DictationButton(_dictation),
+                    const SizedBox(width: 4),
+                    // While a turn runs an empty box stops it; with something written
+                    // it sends, queued behind the turn.
+                    ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) =>
+                          chat.working && (_composerEmpty || _dictation.busy)
+                          ? TuiButton(
+                              key: const ValueKey('composer-stop'),
+                              label: 'Stop',
+                              logName: 'Agent stop',
+                              icon: Icons.stop,
+                              variant: TuiButtonVariant.ghost,
+                              onPressed: () => unawaited(_stop()),
+                            )
+                          : TuiButton(
+                              key: const ValueKey('composer-send'),
+                              label: 'Send',
+                              logName: 'Agent send',
+                              icon: Icons.arrow_upward,
+                              variant: _composerEmpty || _dictation.busy
+                                  ? TuiButtonVariant.ghost
+                                  : TuiButtonVariant.primary,
+                              onPressed: _dictation.busy ? null : _send,
+                            ),
+                    ),
+                  ],
+                ),
               ),
             );
           },

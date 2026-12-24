@@ -5,6 +5,13 @@
     <!-- Android 13+ refuses to post any notification without this. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- Dictation, asked for the first time the mic is tapped. A device
+         with no microphone can still install the app. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false"/>
+
     <!-- App lock: unlock with a fingerprint or face. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
 
@@ -159,6 +166,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Dictation: Android 11 on hides the speech service otherwise. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

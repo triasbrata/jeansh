@@ -2,7 +2,7 @@
 
 **Tanggal berlaku:** 14 September 2026
 
-**Terakhir diperbarui:** 14 September 2026
+**Terakhir diperbarui:** 24 Desember 2026
 
 ## Ringkasan
 
@@ -142,6 +142,12 @@ notifikasi.
   oleh pustaka layanan latar depan untuk opsi mulai-ulang saat boot, yang
   dimatikan oleh Jeansh. Tidak ada yang berjalan saat ponsel dinyalakan.
 - **Getar:** dideklarasikan oleh pustaka notifikasi, untuk notifikasi.
+- **Mikrofon:** mendikte pesan, hanya setelah Anda mengetuk mikrofon dan
+  hanya selama ia mendengarkan. Audionya tidak pernah sampai ke kami. Anda
+  memilih siapa yang mengubahnya menjadi teks: pengenal suara milik perangkat,
+  sehingga audio tetap di perangkat, atau layanan suara sistem, yang bisa
+  mengirimnya ke Google atau Apple sesuai ketentuan mereka. Jeansh tidak
+  menyimpan rekaman.
 
 ## Anak-anak
 

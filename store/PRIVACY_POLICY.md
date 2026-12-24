@@ -2,7 +2,7 @@
 
 **Effective date:** September 14, 2026
 
-**Last updated:** September 14, 2026
+**Last updated:** December 24, 2026
 
 ## Summary
 
@@ -135,6 +135,11 @@ the relay) process it only to deliver notifications.
   foreground-service library for a restart-at-boot option that Jeansh leaves
   off. Nothing starts when the phone boots.
 - **Vibration:** declared by the notification library, for notifications.
+- **Microphone:** dictating a message, only after you tap the microphone and
+  only while it listens. The audio never reaches us. You choose who turns it
+  into text: your device's own recogniser, where the audio stays on the
+  device, or the system's speech service, which may send it to Google or
+  Apple under their terms. Jeansh keeps no recording.
 
 ## Children
 

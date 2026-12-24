@@ -46,6 +46,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
+import 'package:sshbox/src/dictation.dart';
 import 'package:sshbox/src/agent/agent_layout.dart'
     show AgentTerminalSize, agentLayout;
 import 'package:sshbox/src/ui/agent/agent_composer.dart' show AgentComposer;
@@ -157,6 +158,8 @@ import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
 import 'shell_finders.dart';
+
+import '../test/fake_dictation.dart';
 
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
 /// on CI, writes nothing.
@@ -7864,10 +7867,10 @@ touch '${done.path}'
       for (final k in ['attach-button', 'mode-chip', 'model-chip']) {
         expect(tester.getRect(find.byKey(ValueKey(k))).top, greaterThan(top));
       }
-      expect(
-        tester.widget<IconButton>(find.byKey(const ValueKey('mic-button'))),
-        isA<IconButton>().having((b) => b.onPressed, 'onPressed', isNull),
-      );
+      // A Linux desktop has no recogniser, and so no mic.
+      if (Platform.isLinux) {
+        expect(find.byKey(const ValueKey('mic-button')), findsNothing);
+      }
       final send = find.byKey(const ValueKey('composer-send'));
       final stop = find.byKey(const ValueKey('composer-stop'));
       expect(send, findsOneWidget);
@@ -10433,6 +10436,59 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(compact);
       await adeAnswer(tester, 'echo: /compact');
+    },
+  );
+
+  // Dictation with an engine standing in for the system's: the mic asks once
+  // where speech becomes text, the words go in at the cursor when it stops,
+  // and Esc stops it too.
+  _test(
+    'agent mode: dictation asks where once, puts the words in the box and '
+    'they are sent',
+    skip: adeSkip,
+    (tester) async {
+      // A Linux desktop has no recogniser, and so no mic.
+      if (Platform.isLinux) expect(dictationPlatform, isFalse);
+      final engine = FakeEngine(says: 'and push it');
+      dictationEnginesOverride = [engine];
+      dictationEngine.value = null;
+      addTearDown(() {
+        dictationEnginesOverride = null;
+        dictationEngine.value = null;
+      });
+      await adeStart(tester);
+      final mic = find.byKey(const ValueKey('mic-button'));
+      final stop = find.byKey(const ValueKey('dictation-stop'));
+      Finder button(String label) =>
+          find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+      final box = find.descendant(
+        of: find.byKey(const ValueKey('composer-box')),
+        matching: find.byType(EditableText),
+      );
+      await adeWait(tester, mic, 'the mic');
+      await tester.enterText(box, 'commit');
+      await tester.tap(mic);
+      await adeWait(tester, button('Continue'), 'where speech becomes text');
+      await tester.tap(button('Continue'));
+      await adeWait(tester, stop, 'listening');
+      expect(find.byKey(const ValueKey('dictation-meter')), findsOneWidget);
+      engine.session.heard.add(0.7);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await adeWait(tester, mic, 'the words read');
+      final written = tester.widget<EditableText>(box).controller;
+      expect(written.text, 'commit and push it');
+      expect(dictationEngine.value, 'device');
+
+      // The choice is kept: the next tap listens at once.
+      engine.says = 'now';
+      await tester.tap(mic);
+      await adeWait(tester, stop, 'listening again');
+      await tester.tap(stop);
+      await adeWait(tester, mic, 'the words read');
+      expect(written.text, 'commit and push it now');
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await adeAnswer(tester, 'echo: commit and push it now');
     },
   );
 

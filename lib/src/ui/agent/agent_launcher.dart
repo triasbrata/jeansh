@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
@@ -18,6 +19,7 @@ import '../composer_chips.dart'
         confirmBypass,
         modeIcon,
         showComposerPopup;
+import '../dictation_ui.dart';
 import '../slash_command_menu.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -195,6 +197,15 @@ class _AgentLauncherState extends State<AgentLauncher> {
   final _text = TextEditingController();
   final _focus = FocusNode();
 
+  /// Dictation into the box, the list's filter or the new agent's message.
+  late final _dictation = Dictation(
+    _text,
+    onProblem: (message) {
+      if (mounted) dictationProblem(context, message);
+    },
+    onInserted: () => _onTyped(_text.text),
+  );
+
   /// The row picked with the arrows; null is the one to begin with.
   int? _index;
   List<ImportSession>? _sessions;
@@ -246,6 +257,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   @override
   void dispose() {
     widget.search.removeListener(_changed);
+    _dictation.dispose();
     _text.dispose();
     _focus.dispose();
     _attachTick.dispose();
@@ -257,6 +269,28 @@ class _AgentLauncherState extends State<AgentLauncher> {
     setState(() {});
     _maybeWrite();
   }
+
+  void _onTyped(String v) {
+    if (v.trim() != _backFrom) _backFrom = null;
+    widget.search.query(v);
+    setState(() => _index = null);
+    _maybeWrite();
+  }
+
+  /// Escape ends dictation first; [then] is what it does with none.
+  void _escape(VoidCallback then) {
+    if (_dictation.busy) {
+      unawaited(_dictation.finish());
+    } else {
+      then();
+    }
+  }
+
+  String? get _listeningHint => switch (_dictation.state) {
+    DictationState.listening => 'Listening…',
+    DictationState.transcribing => 'Transcribing…',
+    DictationState.idle => null,
+  };
 
   String get _typed => _text.text.trim();
 
@@ -430,6 +464,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _images.isNotEmpty || (_typed.isNotEmpty && _typed != '/');
 
   void _send() {
+    if (_dictation.busy) return;
     if (!_sendable) return;
     final command = SlashCommand.named(_typed);
     if (_images.isEmpty &&
@@ -640,7 +675,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < 600;
-    final body = _writing ? _composer(context, narrow) : _palette(context);
+    final body = ListenableBuilder(
+      listenable: _dictation,
+      builder: (context, _) =>
+          _writing ? _composer(context, narrow) : _palette(context),
+    );
     // Back, and a tap outside, leave the composer before they close the panel.
     final guarded = PopScope(
       canPop: !_writing,
@@ -677,9 +716,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
-        const SingleActivator(LogicalKeyboardKey.enter): () => _run(),
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (!_dictation.busy) _run();
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.pop(context),
+            _escape(() => Navigator.pop(context)),
       },
       child: Column(
         mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
@@ -694,7 +735,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
               autofocus: true,
               style: Theme.of(context).textTheme.titleMedium,
               decoration: InputDecoration(
-                hintText: 'Start a new agent or find a session…',
+                hintText:
+                    _listeningHint ?? 'Start a new agent or find a session…',
                 // The panel is its frame, whatever the theme draws round a
                 // field.
                 border: InputBorder.none,
@@ -707,12 +749,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
                   size: 20,
                 ),
               ),
-              onChanged: (v) {
-                if (v.trim() != _backFrom) _backFrom = null;
-                widget.search.query(v);
-                setState(() => _index = null);
-                _maybeWrite();
-              },
+              onChanged: _onTyped,
             ),
           ),
           // On a phone the bar stays at the foot, over the keyboard.
@@ -767,7 +804,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
   Widget _composer(BuildContext context, bool narrow) {
     final p = TermulThemeData.of(context).palette;
     return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => _escape(_back),
+      },
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -850,7 +889,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               key: const ValueKey('launcher-field'),
                               framed: false,
                               prompt: '',
-                              hint: 'Message the new agent…',
+                              hint: _listeningHint ?? 'Message the new agent…',
                               controller: _text,
                               focusNode: _focus,
                               autofocus: true,
@@ -878,8 +917,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
                           ],
                           mode: _modeChip(),
                           model: _modelChip(),
+                          middle: _dictation.busy
+                              ? DictationMeter(_dictation)
+                              : null,
                           end: [
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
+                            DictationButton(_dictation, iconSize: 18),
+                            const SizedBox(width: 4),
                             ListenableBuilder(
                               listenable: _text,
                               builder: (context, _) => TuiButton(
@@ -887,10 +931,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
                                 label: 'Send',
                                 logName: 'Launcher send',
                                 icon: Icons.arrow_upward,
-                                variant: _sendable
+                                variant: _sendable && !_dictation.busy
                                     ? TuiButtonVariant.primary
                                     : TuiButtonVariant.ghost,
-                                onPressed: _sendable ? _send : null,
+                                onPressed: _sendable && !_dictation.busy
+                                    ? _send
+                                    : null,
                               ),
                             ),
                           ],
@@ -1003,42 +1049,47 @@ class _AgentLauncherState extends State<AgentLauncher> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Expanded(
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (importable)
+          if (_dictation.busy)
+            Expanded(child: DictationMeter(_dictation))
+          else
+            Expanded(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (importable)
+                    _Chip<String>(
+                      keyName: 'import',
+                      key: const ValueKey('launcher-import-several'),
+                      label: MediaQuery.sizeOf(context).width < 600
+                          ? 'Import'
+                          : 'Import several…',
+                      onTap: () =>
+                          Navigator.pop(context, const LaunchImportSeveral()),
+                    ),
                   _Chip<String>(
-                    keyName: 'import',
-                    key: const ValueKey('launcher-import-several'),
-                    label: MediaQuery.sizeOf(context).width < 600
-                        ? 'Import'
-                        : 'Import several…',
-                    onTap: () =>
-                        Navigator.pop(context, const LaunchImportSeveral()),
+                    keyName: 'sessions',
+                    key: const ValueKey('launcher-filter-sessions'),
+                    icon: Icons.history,
+                    label: 'Sessions',
+                    overridden: _sessionsOnly,
+                    onTap: () => setState(() {
+                      _sessionsOnly = !_sessionsOnly;
+                      _index = null;
+                    }),
                   ),
-                _Chip<String>(
-                  keyName: 'sessions',
-                  key: const ValueKey('launcher-filter-sessions'),
-                  icon: Icons.history,
-                  label: 'Sessions',
-                  overridden: _sessionsOnly,
-                  onTap: () => setState(() {
-                    _sessionsOnly = !_sessionsOnly;
-                    _index = null;
-                  }),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          const SizedBox(width: 8),
+          DictationButton(_dictation, iconSize: 18),
           const SizedBox(width: 8),
           TuiButton(
             key: const ValueKey('launcher-go'),
             label: 'Go',
             logName: 'Launcher go',
-            onPressed: items.isEmpty ? null : () => _run(),
+            onPressed: items.isEmpty || _dictation.busy ? null : () => _run(),
           ),
         ],
       ),

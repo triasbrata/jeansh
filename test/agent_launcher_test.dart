@@ -1,3 +1,7 @@
+import 'fake_dictation.dart';
+
+import 'package:sshbox/src/dictation.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -484,6 +488,105 @@ void main() {
         expect(odd.value.model, 'default');
       },
     );
+  });
+
+  group('dictating', () {
+    late FakeEngine engine;
+
+    setUp(() {
+      engine = FakeEngine(says: 'zzz nothing');
+      dictationEnginesOverride = [engine];
+      dictationEngine.value = 'device';
+    });
+    tearDown(() {
+      dictationEnginesOverride = null;
+      dictationEngine.value = null;
+    });
+
+    // The stop button pulses: nothing settles while it listens.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> mic(WidgetTester tester) async {
+      await tester.tap(_key('mic-button'));
+      await settle(tester);
+    }
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey k) async {
+      await tester.sendKeyEvent(k);
+      await settle(tester);
+    }
+
+    testWidgets('the list is filtered by what was said; the line stands for '
+        'the chips, and Esc ends it before it closes', (tester) async {
+      engine.says = 'db';
+      await open(tester);
+      await mic(tester);
+      expect(find.text('Listening…'), findsOneWidget);
+      expect(_key('dictation-meter'), findsOneWidget);
+      expect(_key('launcher-filter-sessions'), findsNothing);
+      expect(tester.widget<TuiButton>(_key('launcher-go')).onPressed, isNull);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(closed, isFalse);
+      engine.reading = Completer();
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.text('Transcribing…'), findsOneWidget);
+      engine.reading!.complete();
+      await searched(tester);
+      expect(closed, isFalse);
+      expect(written(tester), 'db');
+      expect(_key('launcher-back'), findsNothing);
+      expect(find.text('db migrate'), findsOneWidget);
+      expect(find.text('ui work'), findsNothing);
+      expect(_key('launcher-filter-sessions'), findsOneWidget);
+    });
+
+    testWidgets('words that match nothing open the new agent, as typing does; '
+        'there the box listens and nothing is sent', (tester) async {
+      await open(tester);
+      await mic(tester);
+      await tester.tap(_key('dictation-stop'));
+      await searched(tester);
+      expect(_key('launcher-back'), findsOneWidget);
+      expect(written(tester), 'zzz nothing');
+
+      await mic(tester);
+      expect(_key('dictation-meter'), findsOneWidget);
+      expect(tester.widget<TuiButton>(_key('launcher-send')).onPressed, isNull);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(closed, isFalse);
+      engine.says = 'more';
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(_key('launcher-back'), findsOneWidget);
+      expect(written(tester), 'zzz nothing more');
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(_key('launcher-back'), findsNothing);
+    });
+
+    testWidgets('a failure to listen is a toast over the panel', (
+      tester,
+    ) async {
+      engine.refuse = const DictationFailed('No microphone.');
+      await open(tester);
+      await mic(tester);
+      expect(find.text('No microphone.'), findsOneWidget);
+      // The toast's own timer.
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a panel closed while listening lets go of the microphone', (
+      tester,
+    ) async {
+      await open(tester);
+      await mic(tester);
+      await tester.tapAt(const Offset(5, 5));
+      await settle(tester);
+      expect(closed, isTrue);
+      expect(engine.session.cancelled, isTrue);
+    });
   });
 
   group("the new agent's box", () {

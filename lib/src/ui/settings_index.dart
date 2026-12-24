@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../dictation.dart';
 import '../platform.dart';
 import 'termul/termul_theme.dart';
 
@@ -101,6 +102,12 @@ final List<SettingsSection> settingsSections = [
     id: 'chat',
     title: 'Chat',
     summary: 'What sends a message',
+  ),
+  SettingsSection(
+    id: 'dictation',
+    title: 'Dictation',
+    summary: 'Where speech becomes text',
+    available: () => dictationPlatform,
   ),
   const SettingsSection(
     id: 'agents',
@@ -318,6 +325,13 @@ final List<SettingEntry> settingsIndex = [
     'chat',
     help: 'Enter or the chord sends, the other makes a new line',
     keywords: ['enter', 'ctrl', 'cmd', 'newline', 'shift', 'submit', 'claude'],
+  ),
+  const SettingEntry(
+    'dictation.engine',
+    'Speech engine',
+    'dictation',
+    help: 'where speech is turned into text',
+    keywords: ['voice', 'mic', 'microphone', 'speak', 'audio', 'dictate'],
   ),
   const SettingEntry(
     'agents.model',

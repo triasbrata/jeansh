@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'src/dictation.dart';
 import 'src/app.dart';
 import 'src/data/profile_store.dart';
 import 'src/security/app_lock.dart';
@@ -44,6 +45,7 @@ Future<void> main() async {
   await duplicateTab.load();
   await duplicateTrust.load();
   await chatEnterSends.load();
+  await dictationEngine.load();
   await localTmux.load();
   await agentDefaults.load();
   await showDotfiles.load();

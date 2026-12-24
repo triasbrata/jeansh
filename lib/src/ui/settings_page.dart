@@ -1,3 +1,4 @@
+import '../dictation.dart';
 import '../db/safety/safety_prefs.dart';
 import 'duplicate_tab.dart';
 import 'tab_order.dart';
@@ -27,6 +28,7 @@ import 'bug_report.dart';
 import 'composer_chips.dart' show composerModes, confirmBypass;
 import 'key_bar.dart';
 import 'settings_index.dart';
+import 'dictation_ui.dart';
 import 'termul/tui_side_list.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
@@ -999,6 +1001,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'git' => const _GitSection(),
     'database' => const _DatabaseSection(),
     'chat' => const _ChatSection(),
+    'dictation' => const _DictationSection(),
     'agents' => const _NewAgentsSection(),
     'local' => const _LocalShellSection(),
     'notifications' => _NotificationsSection(widget.notifyKeys),
@@ -3041,6 +3044,59 @@ class _ChatSection extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// Settings › Dictation: where speech is turned into text.
+class _DictationSection extends StatefulWidget {
+  const _DictationSection();
+
+  @override
+  State<_DictationSection> createState() => _DictationSectionState();
+}
+
+class _DictationSectionState extends State<_DictationSection> {
+  List<DictationEngine>? _engines;
+
+  @override
+  void initState() {
+    super.initState();
+    dictationEngines().then((engines) {
+      if (mounted) setState(() => _engines = engines);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final engines = _engines;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingAnchor(
+          id: 'dictation.engine',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Label('Where speech is turned into text'),
+              if (engines != null && engines.isEmpty)
+                const _Note('This device has no speech recognition.')
+              else if (engines != null)
+                ValueListenableBuilder(
+                  valueListenable: dictationEngine,
+                  builder: (context, chosen, _) => DictationOptions(
+                    engines: engines,
+                    // The one the mic would offer until one is chosen.
+                    chosen: engines.any((e) => e.id == chosen)
+                        ? chosen
+                        : engines.where((e) => !e.leavesDevice).firstOrNull?.id,
+                    onPick: (e) => dictationEngine.choose(e.id),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Settings › Agents: what the launcher's new agent starts with.

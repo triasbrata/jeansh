@@ -54,6 +54,7 @@ class MainActivity : FlutterFragmentActivity() {
     // Native to Dart: "save", when saveChord takes a Ctrl+S, and "rich" with
     // a chord's name when richChords takes one.
     private var keys: MethodChannel? = null
+    private var dictation: Dictation? = null
 
     // FlutterActivity's view goes into a frame of ours, the one place a key
     // can be seen before the IME: ViewRootImpl hands it down the focus path
@@ -163,8 +164,18 @@ class MainActivity : FlutterFragmentActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        dictation?.permission(requestCode, grantResults)
+    }
+
     override fun onDestroy() {
         if (live?.get() === this) live = null
+        dictation?.end()
         super.onDestroy()
     }
 
@@ -184,6 +195,7 @@ class MainActivity : FlutterFragmentActivity() {
         // running Jeansh may still be uploading shared files from.
         if (isFinishing) return
         keys = MethodChannel(engine.dartExecutor.binaryMessenger, "sshbox/keys")
+        dictation = Dictation(this, engine.dartExecutor.binaryMessenger)
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "takeShared") {
