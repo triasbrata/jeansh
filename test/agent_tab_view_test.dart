@@ -114,6 +114,7 @@ Future<(AgentChat, _Wire)> _chat({
 
 Widget _view(
   AgentChat chat, {
+  double? width,
   String? reveal,
   VoidCallback? onRevealed,
   FileBrowser? files,
@@ -131,30 +132,41 @@ Widget _view(
   return MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: Scaffold(
-      body: AgentTabView(
-        tabContext: AgentTabContext(
-          session: session,
-          workspace: const Workspace(
-            id: 'w',
-            name: 'w',
-            projects: [
-              AgentProject(id: 'p', name: 'svc', path: '/srv/svc', tabs: [tab]),
-            ],
+      body: Align(
+        alignment: Alignment.bottomLeft,
+        child: SizedBox(
+          width: width,
+          child: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: const Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [
+                  AgentProject(
+                    id: 'p',
+                    name: 'svc',
+                    path: '/srv/svc',
+                    tabs: [tab],
+                  ),
+                ],
+              ),
+              project: project,
+              tab: tab,
+              chat: chat,
+              revealUuid: reveal,
+              onRevealed: onRevealed,
+              files: files,
+              run: run,
+              pickFiles: pickFiles,
+              clipboardPicture: clipboardPicture,
+              onPeek: onPeek,
+              onUpdateNeeded: onUpdateNeeded,
+              databases: databases,
+            ),
+            terminal: terminal,
           ),
-          project: project,
-          tab: tab,
-          chat: chat,
-          revealUuid: reveal,
-          onRevealed: onRevealed,
-          files: files,
-          run: run,
-          pickFiles: pickFiles,
-          clipboardPicture: clipboardPicture,
-          onPeek: onPeek,
-          onUpdateNeeded: onUpdateNeeded,
-          databases: databases,
         ),
-        terminal: terminal,
       ),
     ),
   );
@@ -1098,8 +1110,9 @@ void main() {
       } else {
         await tap('model-chip');
       }
-      await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
-      await tester.tap(find.byKey(ValueKey('choice-$id')));
+      final key = find.byKey(ValueKey('${effort ? 'effort' : 'choice'}-$id'));
+      await tester.ensureVisible(key);
+      await tester.tap(key);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
     }
@@ -1122,6 +1135,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('high'), findsNothing);
     expect(chat.effort, isNull);
+    // Default is a model too: the account's own again.
+    await pick('default');
+    expect(wire.written.last['request'], {
+      'subtype': 'set_model',
+      'model': 'default',
+    });
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a column under 480 wide leaves the mode its icon and the model '
+      'its family', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    Future<void> at(double width) async {
+      await tester.pumpWidget(_view(chat, width: width));
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': 'claude-opus-5-5',
+        'permissionMode': 'auto',
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await at(700);
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('Opus 5.5'), findsOneWidget);
+    await at(470);
+    expect(find.text('Auto'), findsNothing);
+    expect(find.byKey(const ValueKey('mode-chip')), findsOneWidget);
+    expect(find.text('Opus 5.5'), findsNothing);
+    expect(find.text('Opus'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });

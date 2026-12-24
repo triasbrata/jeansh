@@ -53,6 +53,10 @@ import '../tui.dart';
 /// The most lines the message box grows to; past it the text scrolls inside.
 const composerMaxLines = 10;
 
+/// A message box narrower than this has no room for the mode's name or the
+/// model's version.
+const _composerCompactBelow = 480.0;
+
 /// How near the bottom (in logical pixels) the reader counts as being at it.
 const bottomSlack = 40.0;
 
@@ -2489,8 +2493,9 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
     }
 
-    InfoChip chip(InfoChipPart part) => InfoChip(
+    InfoChip chip(InfoChipPart part, {bool compact = false}) => InfoChip(
       part: part,
+      compact: compact,
       radius: 8,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
@@ -2505,135 +2510,143 @@ class _AgentTabViewState extends State<AgentTabView> {
       onKeyEvent: _onEnterKey,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: SlashCommandMenu(
-          card: true,
-          controller: _text,
-          commands: chat.slashCommands == null
-              ? const AsyncSnapshot.nothing()
-              : AsyncSnapshot.withData(
-                  ConnectionState.done,
-                  chat.slashCommands!,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // A split, an open panel or a small window: the mode is its icon,
+            // the model its family.
+            final compact = box.maxWidth < _composerCompactBelow;
+            return SlashCommandMenu(
+              card: true,
+              controller: _text,
+              commands: chat.slashCommands == null
+                  ? const AsyncSnapshot.nothing()
+                  : AsyncSnapshot.withData(
+                      ConnectionState.done,
+                      chat.slashCommands!,
+                    ),
+              child: AgentComposer(
+                boxKey: _composerKey,
+                focus: _focus,
+                folder: t.project.name,
+                folderPath: t.project.path,
+                machine: t.session.host.displayName,
+                ring: chip(InfoChipPart.ring),
+                attachments: AttachStrip(
+                  items: _composerItems,
+                  changes: _attachTick,
+                  tiles: true,
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                 ),
-          child: AgentComposer(
-            boxKey: _composerKey,
-            focus: _focus,
-            folder: t.project.name,
-            folderPath: t.project.path,
-            machine: t.session.host.displayName,
-            ring: chip(InfoChipPart.ring),
-            attachments: AttachStrip(
-              items: _composerItems,
-              changes: _attachTick,
-              tiles: true,
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-            ),
-            field: Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onKeyEvent: _onMentionKey,
-              child: Actions(
-                actions: {PasteTextIntent: _PasteImageOrText(_pasteImage)},
-                child: TuiInput(
-                  controller: _text,
-                  focusNode: _focus,
-                  framed: false,
-                  prompt: '',
-                  // A phone's one line has no room for the rest.
-                  hint: phone
-                      ? 'Message ${t.tab.name}…'
-                      : 'Message ${t.tab.name} — @ for files, / for commands',
-                  maxLines: composerMaxLines,
-                  onSubmitted: (_) => _send(),
-                ),
-              ),
-            ),
-            lead: [
-              IconButton(
-                key: const ValueKey('attach-button'),
-                tooltip: 'Attach a file or picture',
-                visualDensity: VisualDensity.compact,
-                iconSize: 20,
-                onPressed: _pickFiles,
-                icon: const Icon(Icons.add),
-              ),
-              // A phone has no ↑: its history, left of the shield.
-              if (phone && _prompts.isNotEmpty)
-                IconButton(
-                  key: const ValueKey('history-button'),
-                  tooltip: 'Prompt history',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 20,
-                  onPressed: () => unawaited(_historyList()),
-                  icon: const Icon(Icons.history),
-                ),
-              const SizedBox(width: 4),
-            ],
-            // Claude's mode, changed for every device: live, or for Bypass by
-            // the relay starting Claude again with --resume.
-            mode: chat.permission == null
-                ? null
-                : ModeChip(
-                    radius: 8,
-                    mode: chat.permission!,
-                    enabled: chat.canChange,
-                    disabledHint: 'Not attached to the agent.',
-                    onPick: (mode) async {
-                      if (mode == chat.permission) return;
-                      if (mode == ChatPermission.bypass &&
-                          !await confirmBypass(context, restarts: true)) {
-                        return;
-                      }
-                      if (!chat.setPermission(mode) && context.mounted) {
-                        showToast(
-                          context,
-                          'Not changed: not attached to the agent yet.',
-                          type: TuiToastType.warning,
-                        );
-                      }
-                    },
+                field: Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: _onMentionKey,
+                  child: Actions(
+                    actions: {PasteTextIntent: _PasteImageOrText(_pasteImage)},
+                    child: TuiInput(
+                      controller: _text,
+                      focusNode: _focus,
+                      framed: false,
+                      prompt: '',
+                      // A phone's one line has no room for the rest.
+                      hint: phone
+                          ? 'Message ${t.tab.name}…'
+                          : 'Message ${t.tab.name} — @ for files, / for commands',
+                      maxLines: composerMaxLines,
+                      onSubmitted: (_) => _send(),
+                    ),
                   ),
-            model: chip(InfoChipPart.model),
-            end: [
-              const SizedBox(width: 4),
-              // Dictation is drawn but not built: where speech is recognised is
-              // still to be decided.
-              if (!phone)
-                IconButton(
-                  key: const ValueKey('mic-button'),
-                  tooltip: 'Dictation is not available yet',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 20,
-                  color: p.dim,
-                  onPressed: null,
-                  icon: const Icon(Icons.mic_none),
                 ),
-              const SizedBox(width: 4),
-              // While a turn runs an empty box stops it; with something written
-              // it sends, queued behind the turn.
-              ListenableBuilder(
-                listenable: _text,
-                builder: (context, _) => chat.working && _composerEmpty
-                    ? TuiButton(
-                        key: const ValueKey('composer-stop'),
-                        label: 'Stop',
-                        logName: 'Agent stop',
-                        icon: Icons.stop,
-                        variant: TuiButtonVariant.ghost,
-                        onPressed: () => unawaited(_stop()),
-                      )
-                    : TuiButton(
-                        key: const ValueKey('composer-send'),
-                        label: 'Send',
-                        logName: 'Agent send',
-                        icon: Icons.arrow_upward,
-                        variant: _composerEmpty
-                            ? TuiButtonVariant.ghost
-                            : TuiButtonVariant.primary,
-                        onPressed: _send,
+                lead: [
+                  IconButton(
+                    key: const ValueKey('attach-button'),
+                    tooltip: 'Attach a file or picture',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 20,
+                    onPressed: _pickFiles,
+                    icon: const Icon(Icons.add),
+                  ),
+                  // A phone has no ↑: its history, left of the shield.
+                  if (phone && _prompts.isNotEmpty)
+                    IconButton(
+                      key: const ValueKey('history-button'),
+                      tooltip: 'Prompt history',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 20,
+                      onPressed: () => unawaited(_historyList()),
+                      icon: const Icon(Icons.history),
+                    ),
+                  const SizedBox(width: 4),
+                ],
+                // Claude's mode, changed for every device: live, or for Bypass by
+                // the relay starting Claude again with --resume.
+                mode: chat.permission == null
+                    ? null
+                    : ModeChip(
+                        radius: 8,
+                        compact: compact,
+                        mode: chat.permission!,
+                        enabled: chat.canChange,
+                        disabledHint: 'Not attached to the agent.',
+                        onPick: (mode) async {
+                          if (mode == chat.permission) return;
+                          if (mode == ChatPermission.bypass &&
+                              !await confirmBypass(context, restarts: true)) {
+                            return;
+                          }
+                          if (!chat.setPermission(mode) && context.mounted) {
+                            showToast(
+                              context,
+                              'Not changed: not attached to the agent yet.',
+                              type: TuiToastType.warning,
+                            );
+                          }
+                        },
                       ),
+                model: chip(InfoChipPart.model, compact: compact),
+                end: [
+                  const SizedBox(width: 4),
+                  // Dictation is drawn but not built: where speech is recognised is
+                  // still to be decided.
+                  if (!phone)
+                    IconButton(
+                      key: const ValueKey('mic-button'),
+                      tooltip: 'Dictation is not available yet',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 20,
+                      color: p.dim,
+                      onPressed: null,
+                      icon: const Icon(Icons.mic_none),
+                    ),
+                  const SizedBox(width: 4),
+                  // While a turn runs an empty box stops it; with something written
+                  // it sends, queued behind the turn.
+                  ListenableBuilder(
+                    listenable: _text,
+                    builder: (context, _) => chat.working && _composerEmpty
+                        ? TuiButton(
+                            key: const ValueKey('composer-stop'),
+                            label: 'Stop',
+                            logName: 'Agent stop',
+                            icon: Icons.stop,
+                            variant: TuiButtonVariant.ghost,
+                            onPressed: () => unawaited(_stop()),
+                          )
+                        : TuiButton(
+                            key: const ValueKey('composer-send'),
+                            label: 'Send',
+                            logName: 'Agent send',
+                            icon: Icons.arrow_upward,
+                            variant: _composerEmpty
+                                ? TuiButtonVariant.ghost
+                                : TuiButtonVariant.primary,
+                            onPressed: _send,
+                          ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

@@ -915,7 +915,7 @@ void main() {
     expect(chat.setEffort('xhigh'), isTrue);
     // Not a model this app offers, not a level it knows: nothing is sent.
     expect(chat.setModel('x; touch pwned'), isFalse);
-    expect(chat.setModel('default'), isFalse);
+    expect(chat.setModel('gpt'), isFalse);
     expect(chat.setEffort('turbo'), isFalse);
     expect(a.written.map((l) => l['request']), [
       {'subtype': 'set_permission_mode', 'mode': 'plan'},
