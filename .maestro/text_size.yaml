@@ -18,7 +18,7 @@ env:
 - takeScreenshot: text-size-home-default
 
 - tapOn: "Settings"
-- tapOn: "Terminal, .*"
+- tapOn: "Terminal"
 - scrollUntilVisible:
     element:
       text: "Set the UI text size"

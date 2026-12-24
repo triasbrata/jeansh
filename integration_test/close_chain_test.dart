@@ -256,9 +256,13 @@ Future<void> _settings(WidgetTester tester, String section) async {
 }
 
 Future<void> _backHome(WidgetTester tester) async {
+  // A Settings tab has no Back of its own: its ✕ closes it.
+  final close = find.byTooltip('Close Settings');
   final material = find.byTooltip('Back');
   await tester.tap(
-    material.evaluate().isNotEmpty
+    close.evaluate().isNotEmpty
+        ? close.last
+        : material.evaluate().isNotEmpty
         ? material.last
         : find.bySemanticsLabel('Back').last,
   );
@@ -392,6 +396,19 @@ Future<void> _k2(WidgetTester tester) async {
 Future<void> _k3(WidgetTester tester) async {
   await _shells(tester, 2);
   await tabPosition.choose(TabPosition.left);
+  // The side list is for a window without the sidebar, under 720 wide.
+  final window = (await _xdo([
+    'search',
+    '--onlyvisible',
+    '--name',
+    r'^Jeansh$',
+  ])).split('\n').first;
+  await _xdo(['windowsize', window, '700', '700']);
+  await _until(
+    tester,
+    () => tester.view.physicalSize.width / tester.view.devicePixelRatio < 720,
+    'the window to lose the sidebar',
+  );
   await tester.pump(const Duration(seconds: 1));
   await askBeforeClosing.choose(true);
   final closes = _closes();

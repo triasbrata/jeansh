@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -173,7 +174,12 @@ void main() {
       await _start(tester, _Shell());
       await _pressCmdComma(tester);
       await _settle(tester);
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^Keyboard,')));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TuiSideList),
+          matching: find.text('Keyboard'),
+        ),
+      );
       await _settle(tester);
       await tester.tap(find.bySemanticsLabel('Key bar'));
       await _settle(tester);

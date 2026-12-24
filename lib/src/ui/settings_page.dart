@@ -900,7 +900,6 @@ class _SettingsPageState extends State<SettingsPage> {
   final _anchors = SettingsAnchors();
   final _query = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'Settings search');
-  final _resultsFocus = FocusNode(debugLabel: 'Settings results');
   final _sectionsFocus = FocusNode(debugLabel: 'Settings sections');
 
   /// Where the page's own keys land while nothing in it has the focus.
@@ -914,6 +913,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool _wide = true;
 
+  /// What the field finds, best first.
+  List<SettingEntry> _results = const [];
+
+  bool get _searching => _query.text.trim().isNotEmpty;
+
   @override
   void initState() {
     super.initState();
@@ -923,7 +927,12 @@ class _SettingsPageState extends State<SettingsPage> {
     if (widget.initialSection != null && ids.contains(widget.initialSection)) {
       _open = widget.initialSection;
     }
-    _query.addListener(() => setState(() {}));
+    _query.addListener(() {
+      setState(() {
+        _results = searchSettings(_query.text);
+        _anchors.matches.value = {for (final e in _results) e.id};
+      });
+    });
   }
 
   @override
@@ -943,16 +952,17 @@ class _SettingsPageState extends State<SettingsPage> {
     _anchors.dispose();
     _query.dispose();
     _searchFocus.dispose();
-    _resultsFocus.dispose();
     _sectionsFocus.dispose();
     super.dispose();
   }
 
+  /// Opens a section. A search stays in the field, and the section scrolls
+  /// to the first setting it found there.
   void _pick(String sectionId, {String? reveal}) {
+    reveal ??= _results.where((e) => e.sectionId == sectionId).firstOrNull?.id;
     setState(() {
       _selected = sectionId;
       _open = sectionId;
-      _query.clear();
     });
     settingsSection.choose(sectionId);
     appLog.add('settings section $sectionId');
@@ -1012,119 +1022,161 @@ class _SettingsPageState extends State<SettingsPage> {
     _ => const SizedBox.shrink(),
   };
 
-  /// The heading, the search field and what it finds or the sections.
-  Widget _nav(BuildContext context, List<SettingsSection> sections) {
+  /// Back to where Settings was opened from: only where it is a page of its
+  /// own, a tab being closed by its ✕.
+  bool _isRoute(BuildContext context) =>
+      widget.onClose == null && Navigator.of(context).canPop();
+
+  Widget _back(BuildContext context, String label, VoidCallback? onTap) {
     final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    final searching = _query.text.trim().isNotEmpty;
-    final results = searchSettings(_query.text);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TermulTextAction(
+          label: 'Back',
+          text: '‹ $label',
+          color: p.accent,
+          onTap: onTap,
+        ),
+      ),
+    );
+  }
+
+  Widget _searchField(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      child: Focus(
+        canRequestFocus: false,
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.arrowDown) {
+            _sectionsFocus.requestFocus();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: ListenableBuilder(
+          listenable: _searchFocus,
+          builder: (context, child) => Container(
+            decoration: BoxDecoration(
+              color: p.panel,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: _searchFocus.hasFocus ? p.accent : p.border,
+              ),
+            ),
+            child: child,
+          ),
           child: Row(
             children: [
-              widget.onClose == null
-                  ? TermulTextAction.back(context)
-                  : TermulTextAction(
-                      label: 'Back',
-                      text: '← BACK',
-                      color: p.dim,
-                      onTap: widget.onClose,
-                    ),
-              const Spacer(),
-              Icon(Icons.settings_outlined, size: 18, color: p.accent),
+              Expanded(
+                child: TuiInput(
+                  controller: _query,
+                  focusNode: _searchFocus,
+                  framed: false,
+                  leading: Icon(Icons.search, size: 16, color: p.dim),
+                  hint: 'Search settings',
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) {
+                    if (_results.isNotEmpty) _pickResult(_results.first.id);
+                  },
+                ),
+              ),
+              if (_query.text.isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.close, size: 16),
+                  tooltip: 'Clear search',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _query.clear,
+                ),
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-          child: Semantics(
-            header: true,
-            child: Text(
-              'Settings',
-              style: text.displayMedium!.copyWith(
-                color: p.accent,
-                fontSize: _wide ? 28 : 36,
-              ),
+      ),
+    );
+  }
+
+  /// The search field and the sections, with what a search found in each.
+  Widget _nav(BuildContext context, List<SettingsSection> sections) {
+    final found = <String, int>{};
+    for (final e in _results) {
+      found[e.sectionId] = (found[e.sectionId] ?? 0) + 1;
+    }
+    final n = _results.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _searchField(context),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+            child: TuiText(
+              n == 0
+                  ? '0 matches'
+                  : '$n ${n == 1 ? 'match' : 'matches'} in ${found.length} '
+                        '${found.length == 1 ? 'section' : 'sections'}',
+              tone: TuiTextTone.dim,
+              size: 12,
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
-          child: Focus(
-            canRequestFocus: false,
-            onKeyEvent: (node, event) {
-              if (event is KeyDownEvent &&
-                  event.logicalKey == LogicalKeyboardKey.arrowDown &&
-                  searching &&
-                  results.isNotEmpty) {
-                _resultsFocus.requestFocus();
-                return KeyEventResult.handled;
-              }
-              return KeyEventResult.ignored;
-            },
-            child: TuiInput(
-              controller: _query,
-              focusNode: _searchFocus,
-              prompt: '/',
-              hint: 'Search settings',
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) {
-                if (results.isNotEmpty) _pickResult(results.first.id);
-              },
-            ),
-          ),
-        ),
         Expanded(
-          child: searching
-              ? (results.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 24),
-                        child: TuiText(
-                          'No settings match',
-                          tone: TuiTextTone.dim,
-                          size: 12,
-                        ),
-                      )
-                    : TuiSideList(
-                        semanticLabel: 'Search results',
-                        focusNode: _resultsFocus,
-                        items: [
-                          for (final e in results)
-                            TuiSideListItem(
-                              id: e.id,
-                              title: e.label,
-                              subtitle: settingsSectionById(e.sectionId)?.title,
-                            ),
-                        ],
-                        onSelect: _pickResult,
-                      ))
-              : TuiSideList(
-                  semanticLabel: 'Settings sections',
-                  focusNode: _sectionsFocus,
-                  selectedId: _selected,
-                  items: [
-                    for (final s in sections)
-                      TuiSideListItem(
-                        id: s.id,
-                        title: s.title,
-                        subtitle: s.summary,
-                      ),
-                  ],
-                  onSelect: _pick,
+          child: TuiSideList(
+            semanticLabel: 'Settings sections',
+            focusNode: _sectionsFocus,
+            chevrons: !_wide,
+            selectedId: _wide ? _selected : null,
+            items: [
+              for (final s in sections)
+                TuiSideListItem(
+                  id: s.id,
+                  title: s.title,
+                  icon: s.icon,
+                  count: found[s.id],
+                  dimmed: _searching && !found.containsKey(s.id),
                 ),
+            ],
+            onSelect: _pick,
+          ),
         ),
       ],
     );
   }
 
-  /// A section's name large and its settings under it, in a scroll of its own.
-  Widget _section(BuildContext context, String id, {Widget? top}) {
+  /// In a section's place, when the search finds nothing anywhere.
+  Widget _noMatch(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    final title = settingsSectionById(id)?.title ?? '';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.search, size: 28, color: p.dim),
+            const SizedBox(height: 14),
+            TuiText(
+              "No settings match '${_query.text.trim()}'",
+              bold: true,
+              size: 14,
+            ),
+            const SizedBox(height: 6),
+            const TuiText(
+              'Try "font", "theme" or "key"',
+              tone: TuiTextTone.dim,
+              size: 12,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A section's name, a line on what it holds, and its settings, in a scroll
+  /// of its own.
+  Widget _section(BuildContext context, String id, {Widget? top}) {
+    final section = settingsSectionById(id);
+    final side = _wide ? 48.0 : 20.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1132,25 +1184,29 @@ class _SettingsPageState extends State<SettingsPage> {
         Expanded(
           child: SingleChildScrollView(
             key: ValueKey('settings-scroll:$id'),
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+            padding: EdgeInsets.fromLTRB(side, _wide ? 32 : 8, side, 40),
             child: Align(
               alignment: Alignment.topLeft,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
+                constraints: const BoxConstraints(maxWidth: 804),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Semantics(
                       header: true,
-                      child: Text(
-                        title,
-                        style: text.displayMedium!.copyWith(
-                          color: p.accent,
-                          fontSize: _wide ? 28 : 36,
-                        ),
+                      child: TuiText(
+                        section?.title ?? '',
+                        bold: true,
+                        size: 20,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
+                    TuiText(
+                      section?.summary ?? '',
+                      tone: TuiTextTone.dim,
+                      size: 13,
+                    ),
+                    const SizedBox(height: 24),
                     _body(id),
                   ],
                 ),
@@ -1173,44 +1229,70 @@ class _SettingsPageState extends State<SettingsPage> {
         builder: (context, constraints) {
           _wide = constraints.maxWidth >= SettingsPage.wideFrom;
           final open = _wide ? null : _open;
+          final route = _isRoute(context);
           final Widget body;
           if (_wide) {
             body = Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  width: 264,
+                  width: 268,
                   decoration: BoxDecoration(
                     color: p.sidebar,
                     border: Border(right: BorderSide(color: p.border)),
                   ),
-                  child: _nav(context, sections),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (route)
+                        _back(
+                          context,
+                          'Back',
+                          () => Navigator.of(context).maybePop(),
+                        ),
+                      Expanded(child: _nav(context, sections)),
+                    ],
+                  ),
                 ),
-                Expanded(child: _section(context, selected)),
+                Expanded(
+                  child: _searching && _results.isEmpty
+                      ? _noMatch(context)
+                      : _section(context, selected),
+                ),
               ],
             );
           } else if (open != null) {
             body = _section(
               context,
               open,
-              top: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                child: Row(
-                  children: [
-                    TermulTextAction(
-                      label: 'Back',
-                      text: '← BACK',
-                      color: p.dim,
-                      onTap: () => setState(() => _open = null),
-                    ),
-                    const Spacer(),
-                    Icon(Icons.settings_outlined, size: 18, color: p.accent),
-                  ],
-                ),
+              top: _back(
+                context,
+                'Settings',
+                () => setState(() => _open = null),
               ),
             );
           } else {
-            body = _nav(context, sections);
+            body = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (route)
+                  _back(
+                    context,
+                    'Back',
+                    () => Navigator.of(context).maybePop(),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                  child: Semantics(
+                    header: true,
+                    child: const TuiText('Settings', bold: true, size: 20),
+                  ),
+                ),
+                Expanded(child: _nav(context, sections)),
+                if (_searching && _results.isEmpty)
+                  Expanded(child: _noMatch(context)),
+              ],
+            );
           }
           final tab = widget.onClose;
           return PopScope(
@@ -2693,10 +2775,13 @@ class _TabsSection extends StatelessWidget {
                 ),
               ),
               const _Note(
-                'Left and right list the tabs down the side, where a drag on '
-                'the divider sets the width. A narrow window, such as a '
-                'phone, keeps them on top. Drag a tab to put it where you '
-                'want it. An Agent mode window follows it too: Left or Right '
+                'With the sidebar showing, in a window 720 wide or more, the '
+                'tabs stay along the top and the sidebar lists the open ones, '
+                'whatever is picked here. In a narrower window, Left and '
+                'Right list the tabs down the side, where a drag on the '
+                'divider sets the width; under 600 wide they stay on top, or '
+                'in a phone’s bar. Drag a tab to put it where you want it. '
+                'An Agent mode window follows it at any width: Left or Right '
                 'puts its agents in the left column under the workspaces.',
               ),
             ],

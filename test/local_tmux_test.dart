@@ -458,7 +458,7 @@ void main() {
       await _pumpSettings(tester);
 
       expect(
-        find.bySemanticsLabel(RegExp(r'^Privacy,')),
+        find.bySemanticsLabel('Privacy'),
         findsOneWidget,
         reason: 'all built',
       );

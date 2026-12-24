@@ -1,22 +1,32 @@
 // Not from upstream: termul has a sidebar of workspaces and agents but no
-// plain list of rows to pick one from. This is that list, in the sidebar's
-// own look: its row, its selection colour, its mono text and hairline.
+// plain list of rows to pick one from. This is that list, as the v2 Settings
+// design (S19, S23p) draws it: an icon and a name, the picked row filled with
+// the accent, a count while searching, and on a phone a chevron.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_palette.dart';
 import 'termul_theme.dart';
-import 'tui_text.dart';
 
 class TuiSideListItem {
-  const TuiSideListItem({required this.id, required this.title, this.subtitle});
+  const TuiSideListItem({
+    required this.id,
+    required this.title,
+    this.icon,
+    this.count,
+    this.dimmed = false,
+  });
 
   final String id;
   final String title;
+  final IconData? icon;
 
-  /// A dim line under the title.
-  final String? subtitle;
+  /// How many settings a search found in this row; shown at its end.
+  final int? count;
+
+  /// Drawn faint: a search found nothing in it. It can still be picked.
+  final bool dimmed;
 }
 
 /// A list of rows, one of them selected, as termul's sidebar draws its rows.
@@ -31,7 +41,11 @@ class TuiSideList extends StatefulWidget {
     this.selectedId,
     this.focusNode,
     this.semanticLabel,
+    this.chevrons = false,
   });
+
+  /// A phone's list: each row ends in a chevron.
+  final bool chevrons;
 
   final List<TuiSideListItem> items;
   final String? selectedId;
@@ -138,7 +152,7 @@ class _TuiSideListState extends State<TuiSideList> {
         container: true,
         label: widget.semanticLabel,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -149,6 +163,7 @@ class _TuiSideListState extends State<TuiSideList> {
                   selected: widget.items[i].id == widget.selectedId,
                   cursor: _focused && i == _cursor,
                   palette: p,
+                  chevron: widget.chevrons,
                   onTap: () {
                     _focus.requestFocus();
                     setState(() => _cursor = i);
@@ -170,6 +185,7 @@ class _Row extends StatefulWidget {
     required this.selected,
     required this.cursor,
     required this.palette,
+    required this.chevron,
     required this.onTap,
   });
 
@@ -177,6 +193,7 @@ class _Row extends StatefulWidget {
   final bool selected;
   final bool cursor;
   final TermulPalette palette;
+  final bool chevron;
   final VoidCallback onTap;
 
   @override
@@ -189,9 +206,14 @@ class _RowState extends State<_Row> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final bg = widget.selected
-        ? p.selection
+    final item = widget.item;
+    final selected = widget.selected;
+    final bg = selected
+        ? p.accent
         : (_hover ? p.surface.withValues(alpha: 0.45) : Colors.transparent);
+    // What reads on the accent, and elsewhere.
+    final ink = selected ? (p.isLight ? p.panel : p.bg) : p.text;
+    final count = item.count;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -201,39 +223,67 @@ class _RowState extends State<_Row> {
         onTap: widget.onTap,
         child: Semantics(
           button: true,
-          selected: widget.selected,
-          label: widget.item.subtitle == null
-              ? widget.item.title
-              : '${widget.item.title}, ${widget.item.subtitle}',
+          selected: selected,
+          label: count == null
+              ? item.title
+              : '${item.title}, $count ${count == 1 ? 'match' : 'matches'}',
           excludeSemantics: true,
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 80),
-            margin: const EdgeInsets.symmetric(vertical: 1),
-            padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-            decoration: BoxDecoration(
-              color: bg,
-              border: Border(
-                left: BorderSide(
+          child: Opacity(
+            opacity: item.dimmed && !selected ? 0.4 : 1,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 80),
+              margin: const EdgeInsets.symmetric(vertical: 2),
+              constraints: const BoxConstraints(minHeight: 34),
+              padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
                   color: widget.cursor ? p.accent : Colors.transparent,
-                  width: 2,
                 ),
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TuiText(
-                  widget.item.title,
-                  bold: true,
-                  size: 12,
-                  tone: widget.selected
-                      ? TuiTextTone.accent
-                      : TuiTextTone.normal,
-                ),
-                if (widget.item.subtitle case final sub?)
-                  TuiText(sub, tone: TuiTextTone.dim, size: 10),
-              ],
+              child: Row(
+                children: [
+                  if (item.icon case final icon?) ...[
+                    Icon(icon, size: 16, color: ink),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: TermulFonts.mono,
+                      ),
+                    ),
+                  ),
+                  if (count != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: selected ? ink : p.surface,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: TextStyle(
+                          color: selected ? p.accent : p.text,
+                          fontSize: 11,
+                          fontFamily: TermulFonts.mono,
+                        ),
+                      ),
+                    ),
+                  if (widget.chevron) ...[
+                    const SizedBox(width: 6),
+                    Icon(Icons.chevron_right, size: 18, color: p.dim),
+                  ],
+                ],
+              ),
             ),
           ),
         ),

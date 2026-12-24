@@ -30,7 +30,7 @@ appId: cloud.brata.terminal
 
 # Settings' slider says the same.
 - tapOn: "Settings"
-- tapOn: "Terminal, .*"
+- tapOn: "Terminal"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
@@ -59,7 +59,7 @@ appId: cloud.brata.terminal
     timeout: 3000
 - tapOn: "(?i)done"
 - tapOn: "Settings"
-- tapOn: "Terminal, .*"
+- tapOn: "Terminal"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
