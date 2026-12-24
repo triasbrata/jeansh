@@ -2394,23 +2394,6 @@ class _AgentTabViewState extends State<AgentTabView> {
             onStop: t.onHoldStop,
           )
         else ...[
-          _column(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _StatusLine(chat: chat),
-                if (_mentionOpen)
-                  MentionList(
-                    matches: _mentionMatches,
-                    at: _mentionAt,
-                    onPick: _pickMention,
-                    truncated: _projectFiles?.truncated ?? false,
-                    loading: _filesLoading && _projectFiles == null,
-                    failed: _projectFiles == null ? _filesError : null,
-                  ),
-              ],
-            ),
-          ),
           if (chat.queued.isNotEmpty)
             _column(
               ConstrainedBox(
@@ -2434,6 +2417,20 @@ class _AgentTabViewState extends State<AgentTabView> {
                     ],
                   ),
                 ),
+              ),
+            ),
+          _column(_StatusLine(chat: chat)),
+          // Right over the strip, above what is queued.
+          if (_mentionOpen)
+            _column(
+              MentionList(
+                project: widget.tabContext.project.name,
+                matches: _mentionMatches,
+                at: _mentionAt,
+                onPick: _pickMention,
+                truncated: _projectFiles?.truncated ?? false,
+                loading: _filesLoading && _projectFiles == null,
+                failed: _projectFiles == null ? _filesError : null,
               ),
             ),
           _column(_composer(context, chat)),
@@ -2495,6 +2492,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: SlashCommandMenu(
+          card: true,
           controller: _text,
           commands: chat.slashCommands == null
               ? const AsyncSnapshot.nothing()

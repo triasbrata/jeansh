@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
 import '../../agent/message_time.dart';
-import '../composer_chips.dart' show showComposerPopup;
+import '../composer_chips.dart' show composerSheetBelow, showComposerPopup;
+import '../slash_command_menu.dart' show ListCard, ListCardHints;
 import '../tui.dart';
 
 /// One thing attached to the message being written: a picture that goes as an
@@ -539,6 +540,7 @@ class _Tile extends StatelessWidget {
 class MentionList extends StatelessWidget {
   const MentionList({
     super.key,
+    required this.project,
     required this.matches,
     required this.at,
     required this.onPick,
@@ -547,6 +549,8 @@ class MentionList extends StatelessWidget {
     this.failed,
   });
 
+  /// Whose files these are.
+  final String project;
   final List<String> matches;
   final int at;
   final ValueChanged<String> onPick;
@@ -556,7 +560,6 @@ class MentionList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final Widget body;
     if (failed != null) {
       body = Padding(
@@ -596,54 +599,114 @@ class MentionList extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: TuiText(
+              'Files in $project',
+              tone: TuiTextTone.dim,
+              size: 11,
+              bold: true,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           for (var i = 0; i < matches.length; i++)
-            Semantics(
-              button: true,
+            _MentionRow(
+              path: matches[i],
               selected: i == at,
-              label: '@${matches[i]}',
-              child: InkWell(
-                key: ValueKey('mention-${matches[i]}'),
-                onTap: () => onPick(matches[i]),
-                child: Container(
-                  color: i == at ? p.selection : null,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        matches[i].endsWith('/')
-                            ? Icons.folder_outlined
-                            : Icons.insert_drive_file_outlined,
-                        size: 14,
-                        color: p.dim,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: TuiText(
-                          matches[i],
-                          size: 12,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              onTap: () => onPick(matches[i]),
             ),
         ],
       );
     }
-    return Container(
+    return Padding(
       key: const ValueKey('mention-list'),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border.all(color: p.border),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: ListCard(
+        footer:
+            matches.isNotEmpty &&
+                MediaQuery.sizeOf(context).width >= composerSheetBelow
+            ? const Align(
+                alignment: Alignment.centerLeft,
+                child: ListCardHints(),
+              )
+            : null,
+        child: body,
       ),
-      child: Material(type: MaterialType.transparency, child: body),
+    );
+  }
+}
+
+/// A file or folder `@` offers: its name, and the folder it is in beside it.
+class _MentionRow extends StatelessWidget {
+  const _MentionRow({
+    required this.path,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String path;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final folder = path.endsWith('/');
+    final bare = folder ? path.substring(0, path.length - 1) : path;
+    final cut = bare.lastIndexOf('/') + 1;
+    final radius = BorderRadius.circular(8);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '@$path',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        key: ValueKey('mention-$path'),
+        borderRadius: radius,
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            color: selected ? p.selection : null,
+            borderRadius: radius,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              Icon(
+                folder
+                    ? Icons.folder_outlined
+                    : Icons.insert_drive_file_outlined,
+                size: 14,
+                color: selected ? p.accent : p.dim,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TuiText(
+                  path.substring(cut),
+                  size: 12,
+                  bold: true,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: TuiText(
+                  cut == 0 ? '' : bare.substring(0, cut - 1),
+                  tone: TuiTextTone.muted,
+                  size: 12,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
