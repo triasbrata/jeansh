@@ -10408,9 +10408,8 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      // Under 600 for the phone's composer, and room for the header, which
-      // the window buttons here make narrower than a phone's.
-      tester.view.physicalSize = const Size(560, 900);
+      // A phone's width; beside this window's buttons the header gives way.
+      tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
       final model = find.byKey(const ValueKey('model-chip'));
       final history = find.byKey(const ValueKey('history-button'));
