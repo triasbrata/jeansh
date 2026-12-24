@@ -7,17 +7,19 @@ import 'package:flutter/material.dart';
 import '../../chat/claude_chat.dart';
 import '../../data/host_repository.dart';
 import '../../data/known_host_store.dart';
+import '../../data/profile_store.dart';
 import '../../db/ai/ade_databases.dart';
 import '../../db/ai/db_bridge.dart';
 import '../../db/ai/db_identity.dart';
 import '../../db/ai/db_result.dart';
 import '../../db/db_session.dart';
 import '../../db/safety/safety_gate.dart';
+import '../../db/wire.dart' show DbException;
 import '../composer_chips.dart' show composerSheetBelow;
-import '../db_editor_page.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'db_access_cards.dart';
+import 'db_add_connection.dart';
 import 'db_result_cards.dart';
 
 /// Shows a statement in this device's Database tab: [run] for a read, a write
@@ -73,8 +75,7 @@ bool Function(DbLocal) _matches(DbAiResult result) =>
     ? l.fp?.startsWith(result.connection) ?? false
     : l.name == result.name;
 
-/// "Set up now": the connection editor filled from the grant, the password
-/// typed on this device.
+/// "Set up now": the "Add connection" form filled from the grant.
 Future<void> setUpDatabase(
   BuildContext context,
   AdeDatabases databases,
@@ -92,46 +93,74 @@ Future<void> setUpDatabase(
     for (final h in await HostRepository(databases.secrets).load())
       if (h.profile == databases.host.profile) h,
   ];
-  // The host it was allowed through, by its key; else the agents' own.
-  var via = databases.host.id;
+  // The host it was allowed through, by its key. An address that means the
+  // same from anywhere goes through the agents' own; else it is asked.
+  String? known;
   for (final h in hosts) {
     final pin = await KnownHostStore(h.profile).pinnedKey(h.host, h.port);
     if (pin != null && pin == grant.via) {
-      via = h.id;
+      known = h.id;
       break;
     }
   }
+  // The agents' own is no saved host when they run on this machine.
+  final mine = hosts.where((h) => h.id == databases.host.id).firstOrNull?.id;
+  final through = known ?? mine ?? hosts.firstOrNull?.id;
   if (!context.mounted) return;
+  if (through == null) {
+    showToast(context, 'Save the SSH host this database runs through first.');
+    return;
+  }
+  final ask = known == null && (grant.via.isNotEmpty || mine == null);
   var saved = false;
-  final answered = await databases.setUp(
-    setup.id,
-    () async => saved = await editDatabase(
-      context,
-      hosts: hosts,
-      secrets: databases.secrets,
-      prefill: DbConnection(
-        id: '',
-        kind: kind,
-        hostId: via,
-        name: grant.name,
-        address: grant.host.isEmpty ? 'localhost' : grant.host,
-        port: grant.port ?? kind.port,
-        user: grant.user,
-        database: grant.database,
-        safety: DbSafety.defaultsFor(grant.env),
-        maskedColumns: grant.mask.isEmpty ? defaultMaskedColumns : grant.mask,
-      ),
-      style: MediaQuery.sizeOf(context).width < composerSheetBelow
-          ? DbEditorStyle.phone
-          : DbEditorStyle.dialog,
-    ),
-  );
-  if (saved && !answered && setup.state != DbAskState.gone && context.mounted) {
-    showToast(
-      context,
-      'Saved, but it is not the database that was allowed: its engine, host, '
-      'port, database and user have to match.',
+  final answered = await databases.setUp(setup.id, () async {
+    final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    Widget form(BuildContext _) => DbAddConnection(
+      grant: grant,
+      kind: kind.label,
+      host: databases.host.displayName,
+      phone: phone,
+      through: ask ? hosts : const [],
+      initialThrough: through,
     );
+    final added = phone
+        ? await Navigator.of(
+            context,
+            rootNavigator: true,
+          ).push<DbAdded>(MaterialPageRoute(builder: form))
+        : await showDialog<DbAdded>(context: context, builder: form);
+    if (added == null) return false;
+    final db = DbConnection(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      profileId: profileStore.stamp,
+      kind: kind,
+      hostId: added.through!,
+      name: grant.name,
+      address: grant.host.isEmpty ? 'localhost' : grant.host,
+      port: grant.port ?? kind.port,
+      user: grant.user,
+      database: grant.database,
+      safety: DbSafety.defaultsFor(grant.env),
+      maskedColumns: grant.mask.isEmpty ? defaultMaskedColumns : grant.mask,
+    );
+    await databases.secrets.write(
+      DbConnection.passwordKey(db.id),
+      added.password,
+    );
+    await saveDatabases([...await loadDatabases(), db]);
+    saved = true;
+    // A host never connected to has no key to tell the database by.
+    if (ask) {
+      try {
+        await databases.session(db);
+      } on DbException catch (e) {
+        if (context.mounted) showToast(context, e.message);
+      }
+    }
+    return true;
+  });
+  if (saved && !answered && setup.state != DbAskState.gone && context.mounted) {
+    showToast(context, 'Saved, but it is not the database that was allowed.');
   }
 }
 
