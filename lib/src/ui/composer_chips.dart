@@ -406,8 +406,11 @@ class ModeChip extends StatelessWidget {
     this.enabled = true,
     this.disabledHint,
     this.radius = 4,
+    this.compact = false,
   });
 
+  /// A narrow column: the icon alone.
+  final bool compact;
   final double radius;
   final ChatPermission mode;
   final ValueChanged<ChatPermission> onPick;
@@ -420,8 +423,9 @@ class ModeChip extends StatelessWidget {
     final danger = mode == ChatPermission.bypass;
     final color = danger ? p.red : p.text;
     final showLabel =
-        composerPhoneModeLabel ||
-        MediaQuery.sizeOf(context).width >= composerSheetBelow;
+        !compact &&
+        (composerPhoneModeLabel ||
+            MediaQuery.sizeOf(context).width >= composerSheetBelow);
     return Builder(
       builder: (chipContext) => TuiTooltip(
         // The name is said here where the chip shows only its icon.
@@ -445,9 +449,7 @@ class ModeChip extends StatelessWidget {
                       context,
                       anchor: chipContext,
                       title: 'Mode',
-                      footer:
-                          'Shift+Tab cycles modes · Bypass asks you to '
-                          'confirm',
+                      footer: 'Shift+Tab cycles modes · Bypass asks to confirm',
                       choices: [
                         for (final m in composerModes)
                           ComposerChoice(
@@ -520,8 +522,11 @@ class InfoChip extends StatelessWidget {
     this.onOpen,
     this.part,
     this.radius = 4,
+    this.compact = false,
   });
 
+  /// A narrow column: the model's family alone.
+  final bool compact;
   final double radius;
 
   /// Redraws the chip and the popover it opens as the session reports.
@@ -553,8 +558,8 @@ class InfoChip extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < composerSheetBelow;
     final name = i.modelName == null
-        ? 'Model'
-        : narrow
+        ? 'Default'
+        : narrow || compact
         ? i.modelName!.split(' ').first
         : i.modelName!;
     final effort = i.effort == null
@@ -619,7 +624,9 @@ class InfoChip extends StatelessWidget {
         tip: canPick
             ? i.modelId ?? 'Model'
             : i.pickHint ?? 'Not attached to the agent.',
-        onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
+        onTap: canPick
+            ? (anchor) => _pickModelAndEffort(context, anchor)
+            : null,
         children: [
           TuiText(name, size: 12),
           if (effort != null) ...[
@@ -640,13 +647,12 @@ class InfoChip extends StatelessWidget {
       label:
           'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
           'Details',
-      tip: context_.isEmpty ? 'Session details' : context_,
+      tip: _ringTip(i),
       onTap: (anchor) => _open(context, anchor),
       children: [
         ContextGauge(
           fraction: fraction ?? 0,
           warn: fraction != null && fraction >= splitWarnFraction,
-          warnColor: p.red,
         ),
         if (dot != null) ...[
           const SizedBox(width: 6),
@@ -800,12 +806,134 @@ class InfoChip extends StatelessWidget {
     switch (action) {
       case 'compact':
         onCompact?.call();
+      case 'model' || 'effort' when part != null:
+        await _pickModelAndEffort(context, anchor);
       case 'model':
         await _pickModel(context, anchor);
       case 'effort':
         await _pickEffort(context, anchor);
     }
   }
+
+  /// The ring's words: how full, how many tokens, and where the rest is.
+  String _ringTip(ComposerInfo i) {
+    final fraction = i.fraction;
+    final tokens = i.contextTokens;
+    final window = i.contextWindow;
+    final limit = i.highestLimit;
+    return [
+      if (fraction != null) 'Context ${(fraction * 100).round()}% used',
+      if (fraction != null && tokens != null && window != null)
+        '${_count(tokens)} of ${_count(window)} tokens · '
+            '${_count(math.max(0, window - tokens))} left',
+      if (i.contextRecounting) 'Context compacted, counted at the next reply',
+      if (limit != null) 'Limit ${limit.round()}% used',
+      'Click for session details',
+    ].join('\n');
+  }
+
+  /// Agent mode's one menu: the models, then the efforts in a row.
+  Future<void> _pickModelAndEffort(
+    BuildContext context,
+    BuildContext anchor,
+  ) async {
+    final i = info();
+    final picked = await showComposerPopup<(bool effort, String value)>(
+      context,
+      anchor: anchor,
+      builder: (ctx, close) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ..._choiceList<String>(
+            ctx,
+            'Model',
+            _agentModelChoices(i),
+            (alias) => close((false, alias)),
+          ),
+          if (i.canPickEffort && onPickEffort != null) ...[
+            const Padding(
+              padding: EdgeInsets.only(top: 12, bottom: 8),
+              child: TuiText('EFFORT', size: 10, tone: TuiTextTone.dim),
+            ),
+            SegmentedButton<String>(
+              key: const ValueKey('effort-row'),
+              showSelectedIcon: false,
+              expandedInsets: EdgeInsets.zero,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                padding: WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
+              segments: [
+                for (final c in _effortChoices(i, withDefault: true))
+                  ButtonSegment(
+                    value: c.value,
+                    tooltip: [c.line, ?c.badge].join(' · '),
+                    label: Text(
+                      c.label,
+                      key: ValueKey('effort-${c.id}'),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+              ],
+              selected: {i.effort ?? ChatEffort.defaultLabel},
+              onSelectionChanged: (levels) => close((true, levels.single)),
+            ),
+          ],
+          const Padding(
+            padding: EdgeInsets.only(top: 8, left: 10),
+            child: TuiText(
+              'Applies to the next message · /model',
+              size: 11,
+              tone: TuiTextTone.dim,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    final (effort, value) = picked;
+    (effort ? onPickEffort : onPickModel)?.call(value);
+  }
+
+  /// Agent mode's models, with Default: no model of this app's choosing.
+  static List<ComposerChoice<String>> _agentModelChoices(ComposerInfo i) {
+    const lines = {
+      ChatModel.defaultAlias: 'What your account uses',
+      'opus': 'Deep work',
+      'sonnet': 'Everyday coding',
+      'fable': 'Hardest problems',
+      'haiku': 'Quick answers',
+    };
+    final current = _currentModel(i);
+    return [
+      for (final m in ChatModel.choices)
+        ComposerChoice(
+          id: m.alias,
+          value: m.alias,
+          // The version is known only for the model in use.
+          label:
+              m.alias == current &&
+                  m.alias != ChatModel.defaultAlias &&
+                  i.modelName != null
+              ? i.modelName!
+              : m.label,
+          line: lines[m.alias]!,
+          checked: m.alias == current,
+          badge: m.alias == current && (i.contextWindow ?? 0) >= 1000000
+              ? '1M context'
+              : null,
+        ),
+    ];
+  }
+
+  static String? _currentModel(ComposerInfo i) =>
+      ChatModel.known(i.modelAlias) ??
+      ChatModel.known(i.modelId) ??
+      _family(i.modelId) ??
+      ChatModel.known(i.modelName?.split(' ').first.toLowerCase());
 
   Future<void> _pickModel(BuildContext context, BuildContext anchor) async {
     final picked = await showComposerPicker<String>(
@@ -827,11 +955,7 @@ class InfoChip extends StatelessWidget {
       ('haiku', 'Fastest and cheapest; quick edits'),
       ('fable', 'Newest family member'),
     ];
-    final current =
-        ChatModel.known(i.modelAlias) ??
-        ChatModel.known(i.modelId) ??
-        _family(i.modelId) ??
-        ChatModel.known(i.modelName?.split(' ').first.toLowerCase());
+    final current = _currentModel(i);
     return [
       for (final (alias, line) in order)
         ComposerChoice(

@@ -956,7 +956,7 @@ class AgentChat extends ChangeNotifier {
 
   bool setModel(String alias) {
     final known = ChatModel.known(alias);
-    if (known == null || known == ChatModel.defaultAlias) return false;
+    if (known == null) return false;
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 

@@ -190,7 +190,6 @@ void main() {
       expect(find.byType(ContextGauge), findsOneWidget);
       await open(tester, 'model-chip');
       expect(find.text('5-hour limit'), findsNothing, reason: 'not the card');
-      expect(find.byKey(const ValueKey('choice-max')), findsNothing);
       expect(find.text('Applies to the next message · /model'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-haiku')));
       await tester.pumpAndSettle();
@@ -199,11 +198,91 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('detail-Effort')));
         await tester.pumpAndSettle();
         expect(find.text('Xhigh'), findsOneWidget);
-        await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
-        await tester.tap(find.byKey(ValueKey('choice-$id')));
+        await tester.ensureVisible(find.byKey(ValueKey('effort-$id')));
+        await tester.tap(find.byKey(ValueKey('effort-$id')));
         await tester.pumpAndSettle();
       }
       expect(picks, ['model haiku', 'effort max', 'effort Default']);
+    });
+
+    testWidgets("the model chip's menu offers Default and each family, marks "
+        'the one in use, and has the effort in a row', (tester) async {
+      await tester.pumpWidget(chip(info()));
+      await open(tester, 'model-chip');
+      for (final line in [
+        'What your account uses',
+        'Deep work',
+        'Everyday coding',
+        'Hardest problems',
+        'Quick answers',
+      ]) {
+        expect(find.text(line), findsOneWidget, reason: line);
+      }
+      // The version is known only for the one in use.
+      expect(find.text('Opus 5.5'), findsNWidgets(2));
+      expect(find.text('Sonnet'), findsOneWidget);
+      final row = tester.widget<SegmentedButton<String>>(
+        find.byKey(const ValueKey('effort-row')),
+      );
+      expect(row.selected, {'high'});
+      expect(
+        [for (final s in row.segments) s.value],
+        ['Default', 'low', 'medium', 'high', 'xhigh', 'max'],
+      );
+      expect(row.segments[3].tooltip, 'Thinks longer · slower · more tokens');
+      await tester.tap(find.byKey(const ValueKey('effort-low')));
+      await tester.pumpAndSettle();
+      await open(tester, 'model-chip');
+      await tester.tap(find.byKey(const ValueKey('choice-default')));
+      await tester.pumpAndSettle();
+      expect(picks, ['effort low', 'model default']);
+    });
+
+    testWidgets('a session on Default ticks Default, and one that reported no '
+        'model says Default on the chip', (tester) async {
+      await tester.pumpWidget(
+        chip(
+          const ComposerInfo(
+            modelName: 'Opus 5.5',
+            modelId: 'claude-opus-5-5',
+            modelAlias: 'default',
+            canPickModel: true,
+          ),
+        ),
+      );
+      await open(tester, 'model-chip');
+      // The row keeps its name: the version belongs to what it resolved to.
+      expect(find.text('Default'), findsOneWidget);
+      expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('choice-default')),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(chip(const ComposerInfo()));
+      expect(find.text('Default'), findsOneWidget);
+    });
+
+    testWidgets('the ring is yellow from 80% and says its figures on hover', (
+      tester,
+    ) async {
+      await tester.pumpWidget(chip(info(tokens: 174000, weekly: 12)));
+      final gauge = tester.widget<ContextGauge>(find.byType(ContextGauge));
+      expect(gauge.warn, true);
+      expect(gauge.warnColor, isNull, reason: "the gauge's own yellow");
+      expect(
+        tester
+            .widgetList<TuiTooltip>(find.byType(TuiTooltip))
+            .map((t) => t.message),
+        contains(
+          'Context 87% used\n174k of 200k tokens · 26k left\n'
+          'Limit 12% used\nClick for session details',
+        ),
+      );
     });
 
     testWidgets('the ring opens the SESSION card: the weekly limit says the '

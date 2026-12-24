@@ -7742,12 +7742,17 @@ touch '${done.path}'
           adeSh('cat $adeHome/.local/state/jeansh/agents/*/*/meta.json');
       Future<String> controls() =>
           adeSh('cat $adeState/controls.log 2>/dev/null; true');
-      Future<void> choose(Finder chip, String id) async {
+      // A row of a picker is choice-<id>, an effort effort-<level>.
+      Future<void> choose(
+        Finder chip,
+        String id, {
+        String row = 'choice',
+      }) async {
         await tester.tap(chip);
         await tester.pump(const Duration(milliseconds: 500));
-        await tester.ensureVisible(find.byKey(ValueKey('choice-$id')));
+        await tester.ensureVisible(find.byKey(ValueKey('$row-$id')));
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(find.byKey(ValueKey('choice-$id')));
+        await tester.tap(find.byKey(ValueKey('$row-$id')));
         await tester.pump(const Duration(milliseconds: 500));
       }
 
@@ -7777,7 +7782,11 @@ touch '${done.path}'
       await choose(modelChip, 'haiku');
       await tester.tap(ring);
       await tester.pump(const Duration(milliseconds: 500));
-      await choose(find.byKey(const ValueKey('detail-Effort')), 'high');
+      await choose(
+        find.byKey(const ValueKey('detail-Effort')),
+        'high',
+        row: 'effort',
+      );
       await _until(
         tester,
         () => find.text('high').evaluate().isNotEmpty,
