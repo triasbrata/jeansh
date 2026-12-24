@@ -12,7 +12,6 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 
-
 /// A database with one table, that answers any SQL with two rows and fails
 /// on `boom`.
 class _FakeSession extends DbSession {

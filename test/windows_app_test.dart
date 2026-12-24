@@ -258,7 +258,12 @@ void main() {
     // From outside the app, so it asks first.
     expect(shell.connected, isEmpty);
     await tester.tap(
-      find.descendant(of: find.byType(TuiDialog), matching: find.byWidgetPredicate((widget) => widget is TuiButton && widget.label == 'Connect')),
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
+      ),
     );
     await _settle(tester);
     expect(shell.connected, ['h1']);
@@ -273,7 +278,12 @@ void main() {
     final shell = _Shell();
     final runner = await _start(tester, shell, initialLink: 'sshbox://host/h1');
     await tester.tap(
-      find.descendant(of: find.byType(TuiDialog), matching: find.byWidgetPredicate((widget) => widget is TuiButton && widget.label == 'Connect')),
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
+      ),
     );
     await _settle(tester);
     expect(runner.opened, hasLength(1));
@@ -314,7 +324,12 @@ void main() {
       );
       await _settle(tester);
       await tester.tap(
-        find.descendant(of: find.byType(TuiDialog), matching: find.byWidgetPredicate((widget) => widget is TuiButton && widget.label == 'Connect')),
+        find.descendant(
+          of: find.byType(TuiDialog),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is TuiButton && widget.label == 'Connect',
+          ),
+        ),
       );
       await _settle(tester);
       runner.say.add(const WindowOpened(1, 1));
@@ -346,7 +361,12 @@ void main() {
     );
     await _settle(tester);
     await tester.tap(
-      find.descendant(of: find.byType(TuiDialog), matching: find.byWidgetPredicate((widget) => widget is TuiButton && widget.label == 'Connect')),
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
+      ),
     );
     await _settle(tester);
     expect(find.byType(AgentWindowPage), findsOneWidget);
@@ -597,11 +617,13 @@ void main() {
       await tester.tap(find.byTooltip('Hosts').first);
       await tester.pump();
       await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          // The card's, above its row in Recent sessions.
-          matching: find.text('box via tailnet'),
-        ).first,
+        find
+            .descendant(
+              of: find.byType(HostsPage),
+              // The card's, above its row in Recent sessions.
+              matching: find.text('box via tailnet'),
+            )
+            .first,
       );
       await _settle(tester);
       expect(find.text(_signInUrl), findsOneWidget);
