@@ -269,6 +269,34 @@ class _Live {
 /// The sidebar's Home: which host, workspace and project are picked, per
 /// profile, and the connections they are read over. One for the app, so that
 /// changing profile closes nothing.
+/// The hosts a sidebar mode has shown. One whose connection is down when the
+/// mode first shows it is connected by the mode; a connection that failed or
+/// dropped later is Retry's, not asked again at every build.
+class ShownHosts {
+  ShownHosts(this.store);
+
+  final HomeStore store;
+  final _shown = <String>{};
+
+  /// Connects [host], the one showing, the first time it is shown, as a
+  /// terminal's Git button does: after the frame, a connection tells its
+  /// listeners. True while that is to come or under way and nothing of the
+  /// host is known yet, so the mode says it is connecting and not that there
+  /// is no workspace.
+  bool connecting(BuildContext context, HostProfile? host) {
+    if (host == null) return false;
+    final first = _shown.add(host.id);
+    if (store.connected || !store.connectsUnasked) return false;
+    if (first) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) unawaited(store.ensureConnected(context));
+      });
+      return !store.known;
+    }
+    return store.connecting && !store.known;
+  }
+}
+
 class HomeStore extends ChangeNotifier {
   HomeStore({
     required this.connect,

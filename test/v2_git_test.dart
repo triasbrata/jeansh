@@ -568,9 +568,7 @@ void main() {
     Future<bool> ask(String project, String? file) async {
       bool? shown;
       unawaited(
-        rig.shell
-            .openGit('mine', 'shop', project, file)
-            .then((v) => shown = v),
+        rig.shell.openGit('mine', 'shop', project, file).then((v) => shown = v),
       );
       await _settle(tester);
       return shown!;
@@ -1446,7 +1444,10 @@ void main() {
       await press(tester);
 
       expect(
-        find.descendant(of: find.byType(Drawer), matching: find.byType(GitPage)),
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.byType(GitPage),
+        ),
         findsOneWidget,
       );
       expect(rig.sessions.activeKind, TabKind.terminal);
@@ -2202,6 +2203,28 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('waits for the host\'s first connection before it follows the '
+        'terminal', (tester) async {
+      // Git, shown first, could not reach the host.
+      final rig = await _open(
+        tester,
+        before: two,
+        connect: false,
+        reachable: false,
+      );
+      await shell(tester, rig, 'web');
+      expect(rig.connects, 1);
+
+      await tester.tap(_named('Files').first);
+      await tester.pump();
+      // Its workspaces may yet say the terminal is not what to show.
+      expect(find.byType(ShellFolder), findsNothing);
+      await _settle(tester);
+      expect(rig.connects, 2);
+      expect(_row('page.ts'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('is read again when another tab is shown, and goes with the '
         'last terminal, coming back with the next', (tester) async {
       final rig = await open(tester, two);
@@ -2476,6 +2499,11 @@ void main() {
       expect(rig.home.onMachine, isTrue);
       expect(rig.connects, before);
       expect(rig.home.otherHosts.map((h) => h.id), ['mine']);
+      // Nor by showing Files.
+      await _tap(tester, _named('Files'));
+      expect(rig.connects, before);
+      expect(_button('Create a workspace'), findsOneWidget);
+      await _tap(tester, _named('Home').first);
 
       // A shell opened on a saved host takes the sidebar back; after that,
       // another's does not move it.

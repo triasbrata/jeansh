@@ -84,6 +84,8 @@ class FilesModeBody extends SidebarModeBody {
   /// By `host/workspace`, or `follow/host` with no workspace.
   final Map<String, _Files> _files = {};
 
+  late final _shown = ShownHosts(store);
+
   /// Follow in terminal, by host: off until asked for, as in the v1 drawer.
   final Map<String, TerminalLink> _follows = {};
 
@@ -97,9 +99,10 @@ class FilesModeBody extends SidebarModeBody {
       _context = context;
       final host = noHosts() ? null : store.host;
       final workspace = store.workspace;
+      final waiting = _shown.connecting(context, host);
       // With no project, and so with no workspace either, Files is on the
       // open terminal's folder.
-      final shell = _shellFor(host);
+      final shell = waiting ? null : _shellFor(host);
       final files = host == null
           ? null
           : shell != null
@@ -128,7 +131,7 @@ class FilesModeBody extends SidebarModeBody {
               dropped: files?.controller.hostDropped,
               touch: touch,
             ),
-          if (host != null && files == null)
+          if (host != null && files == null && !waiting)
             touch
                 ? Expanded(child: NoWorkspace(store: store))
                 : NoWorkspace(store: store),
