@@ -15,7 +15,7 @@ env:
     timeout: 15000
 
 - tapOn: "Settings"
-- tapOn: "tmux sessions, .*"
+- tapOn: "tmux sessions"
 - scrollUntilVisible:
     element: "(?i)closing a tmux tab"
     direction: DOWN
@@ -61,7 +61,7 @@ env:
 
 # The limit back to 5, and the host as it was: tmux off.
 - tapOn: "Settings"
-- tapOn: "tmux sessions, .*"
+- tapOn: "tmux sessions"
 - scrollUntilVisible:
     element: "(?i)remind me when a computer has more than"
     direction: DOWN

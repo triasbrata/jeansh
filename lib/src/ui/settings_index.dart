@@ -16,14 +16,18 @@ class SettingsSection {
     required this.id,
     required this.title,
     required this.summary,
+    required this.icon,
     this.available = _always,
   });
 
   final String id;
   final String title;
 
-  /// A line under the name in the list: what is inside.
+  /// A line under the section's name on its page: what is inside.
   final String summary;
+
+  /// Beside its name in the list.
+  final IconData icon;
 
   /// Whether this platform has the section at all.
   final bool Function() available;
@@ -70,81 +74,105 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'theme',
     title: 'Theme',
-    summary: 'Light or dark, colours',
+    summary:
+        'How Jeansh looks. Applies to every window on this device. System '
+        'follows the device.',
+    icon: Icons.palette_outlined,
   ),
   const SettingsSection(
     id: 'terminal',
     title: 'Terminal',
-    summary: 'Font, text size, clipboard',
+    summary: 'Font, text size and clipboard for terminals.',
+    icon: Icons.terminal,
   ),
   const SettingsSection(
     id: 'keyboard',
     title: 'Keyboard',
-    summary: 'Key bar, links, closing',
+    summary: 'The key bar, links and closing.',
+    icon: Icons.keyboard_outlined,
   ),
   const SettingsSection(
     id: 'tmux',
     title: 'tmux sessions',
-    summary: 'Closing a tab, reminder',
+    summary: 'What closing a tmux tab does, and a reminder.',
+    icon: Icons.dynamic_feed_outlined,
   ),
   const SettingsSection(
     id: 'tabs',
     title: 'Tabs',
-    summary: 'Position, Duplicate tab',
+    summary: 'Where the tabs are, and what Duplicate tab does.',
+    icon: Icons.tab_outlined,
   ),
-  const SettingsSection(id: 'git', title: 'Git', summary: 'Tab or drawer'),
+  const SettingsSection(
+    id: 'git',
+    title: 'Git',
+    summary: 'Where the git panel opens.',
+    icon: Icons.account_tree_outlined,
+  ),
   const SettingsSection(
     id: 'database',
     title: 'Database',
-    summary: 'Safe mode, biometrics',
+    summary: 'Safe mode and biometrics.',
+    icon: Icons.storage_outlined,
   ),
   const SettingsSection(
     id: 'chat',
     title: 'Chat',
-    summary: 'What sends a message',
+    summary: 'What sends a message.',
+    icon: Icons.chat_bubble_outline,
   ),
   SettingsSection(
     id: 'dictation',
     title: 'Dictation',
-    summary: 'Where speech becomes text',
+    summary: 'Where speech becomes text.',
+    icon: Icons.mic_none,
     available: () => dictationPlatform,
   ),
   const SettingsSection(
     id: 'agents',
     title: 'Agents',
-    summary: 'Default model and permissions',
+    summary:
+        'Defaults for new agents. Each agent can still change them in its '
+        'own composer.',
+    icon: Icons.auto_awesome_outlined,
   ),
   SettingsSection(
     id: 'local',
     title: 'Local shell',
-    summary: 'tmux for local shells',
+    summary: 'tmux for local shells.',
+    icon: Icons.dns_outlined,
     available: _desktop,
   ),
   const SettingsSection(
     id: 'notifications',
     title: 'Notifications',
-    summary: 'Relay keys',
+    summary: 'The keys servers send notifications with.',
+    icon: Icons.notifications_none,
   ),
   const SettingsSection(
     id: 'security',
     title: 'Security',
-    summary: 'PIN, biometrics, idle lock',
+    summary: 'PIN, biometrics and the idle lock.',
+    icon: Icons.lock_outline,
   ),
   const SettingsSection(
     id: 'privacy',
     title: 'Privacy',
-    summary: 'Telemetry, report a bug',
+    summary: 'Telemetry and reporting a bug.',
+    icon: Icons.shield_outlined,
   ),
   SettingsSection(
     id: 'updates',
     title: 'Updates',
-    summary: 'Check for a newer build',
+    summary: 'Check for a newer build.',
+    icon: Icons.file_download_outlined,
     available: _desktop,
   ),
   const SettingsSection(
     id: 'about',
     title: 'About',
-    summary: 'Credits and licences',
+    summary: 'Credits and licences.',
+    icon: Icons.info_outline,
   ),
 ];
 
@@ -550,6 +578,9 @@ final settingsSection = SettingsSectionSetting();
 class SettingsAnchors {
   final Map<String, GlobalKey> _keys = {};
   final ValueNotifier<String?> highlighted = ValueNotifier(null);
+
+  /// The settings the search in the field found: lit while it is there.
+  final ValueNotifier<Set<String>> matches = ValueNotifier(const {});
   Timer? _timer;
   bool _disposed = false;
 
@@ -584,6 +615,7 @@ class SettingsAnchors {
     _disposed = true;
     _timer?.cancel();
     highlighted.dispose();
+    matches.dispose();
   }
 }
 
@@ -619,13 +651,18 @@ class SettingAnchor extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     return KeyedSubtree(
       key: anchors.keyFor(id),
-      child: ValueListenableBuilder<String?>(
-        valueListenable: anchors.highlighted,
-        builder: (context, lit, child) => AnimatedContainer(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([anchors.highlighted, anchors.matches]),
+        builder: (context, child) => AnimatedContainer(
           key: ValueKey('setting-highlight:$id'),
           duration: const Duration(milliseconds: 200),
           decoration: BoxDecoration(
-            color: lit == id ? p.selection : Colors.transparent,
+            color:
+                anchors.highlighted.value == id ||
+                    anchors.matches.value.contains(id)
+                ? p.selection
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
           ),
           child: child,
         ),

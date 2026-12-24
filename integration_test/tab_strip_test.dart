@@ -517,9 +517,13 @@ Future<void> _settings(WidgetTester tester, String section) async {
 }
 
 Future<void> _backHome(WidgetTester tester) async {
+  // A Settings tab has no Back of its own: its ✕ closes it.
+  final close = find.byTooltip('Close Settings');
   final material = find.byTooltip('Back');
   await tester.tap(
-    material.evaluate().isNotEmpty
+    close.evaluate().isNotEmpty
+        ? close.last
+        : material.evaluate().isNotEmpty
         ? material.last
         : find.bySemanticsLabel('Back').last,
   );
