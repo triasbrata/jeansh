@@ -955,6 +955,58 @@ void main() {
     expect(rig.sessions.dbTabs, hasLength(1));
   });
 
+  testWidgets("the browser's side list shows when the card has room", (
+    tester,
+  ) async {
+    // v1's own threshold window.
+    final rig = await _open(tester, size: const Size(720, 900));
+    rig.server.listed = const {
+      'public': [
+        (name: 'orders', type: 'BASE TABLE'),
+        (name: 'customers', type: 'BASE TABLE'),
+      ],
+    };
+    if (find.byTooltip('Hide sidebar').evaluate().isNotEmpty) {
+      await _tap(tester, find.byTooltip('Hide sidebar'));
+    }
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+
+    final page = find.byType(DbBrowserPage);
+    Finder inPage(Finder of) => find.descendant(of: page, matching: of);
+    final filter = inPage(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Filter') ?? false),
+      ),
+    );
+    // A phone's one-panel flow, in place of the list beside the workspace.
+    final phone = inPage(find.byKey(const ValueKey('phone-engine')));
+
+    // Collapsed: the list and the grid side by side.
+    expect(phone, findsNothing);
+    expect(filter.hitTestable(), findsOneWidget);
+    expect(inPage(find.byType(SqlWorkspace)).hitTestable(), findsOneWidget);
+    await tester.enterText(filter, 'cust');
+    await _tap(tester, inPage(find.text('SQL')));
+    await _type(tester, 'SELECT 42');
+
+    // Open: the card is too narrow, and the SQL box stays with its text.
+    await _tap(tester, find.byTooltip('Show sidebar'));
+    expect(inPage(find.byTooltip('Back')).hitTestable(), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+    await _tap(tester, inPage(find.byTooltip('Back')));
+    expect(phone, findsOneWidget);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('customers')), findsOneWidget);
+
+    await _tap(tester, find.byTooltip('Hide sidebar'));
+    expect(phone, findsNothing);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('the sidebar keeps its connection across modes', (tester) async {
     final rig = await _open(tester);
     await _tap(tester, _row('orders · postgres'));

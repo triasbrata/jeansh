@@ -581,6 +581,16 @@ const _host = HostProfile(
 );
 
 void main() {
+  // The tests that name no size are a narrow chat's, its sessions in a drawer:
+  // the widest page without the sidebar, at the test view's density of 3.
+  setUp(() {
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .implicitView!;
+    view.physicalSize = const Size(759 * 3, 600 * 3);
+    addTearDown(view.resetPhysicalSize);
+  });
+
   // "tab di session chat ketika di click kanan ada menu untuk merge dengan
   // tab lain": a session in the sidebar is no tab, so a right-click on it
   // must not reach the tab's menu, while the message area's still does.
@@ -1899,6 +1909,68 @@ void main() {
     expect(find.text('the nightly build'), findsOneWidget);
     // In a drawer, which closes by its scrim: no « to fold.
     expect(find.bySemanticsLabel('Collapse the sessions'), findsNothing);
+  });
+
+  testWidgets("the sessions panel follows the page's width, not the window's", (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(1400, 800)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final shell = _Shell()
+      ..listing = jsonEncode([
+        {
+          'pid': 4079548,
+          'id': '81badf4a',
+          'cwd': '/srv/app',
+          'kind': 'background',
+          'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+          'name': 'the nightly build',
+          'status': 'idle',
+          'state': 'done',
+        },
+      ]);
+    final session = LiveSession(host: _host, transport: (_, _) => shell);
+    addTearDown(session.dispose);
+    await session.connect(secrets: _NoSecrets());
+    // What the v2 card leaves of an 840 window with the sidebar collapsed, on
+    // a Mac: its rail by the window's buttons, and the card's margin.
+    final page = ValueNotifier<double>(840 - 70 - 8);
+    addTearDown(page.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: page,
+            builder: (context, width, child) => Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: width, child: child),
+            ),
+            child: ChatPage(session: session),
+          ),
+        ),
+      ),
+    );
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'half a thought');
+
+    // The same window with the sidebar open: no room, though the window has.
+    page.value = 840 - 256 - 8;
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsNothing);
+    expect(find.text('half a thought'), findsOneWidget);
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sessions on this host'), findsOneWidget);
+    await tester.tapAt(const Offset(1300, 20));
+    await tester.pumpAndSettle();
+
+    page.value = 1000;
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsOneWidget);
+    expect(find.text('half a thought'), findsOneWidget);
   });
 
   testWidgets('on a wide screen the ⋮ has no sessions entry: the sidebar and '

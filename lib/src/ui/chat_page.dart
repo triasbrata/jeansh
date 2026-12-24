@@ -1463,11 +1463,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  /// From this width the sessions stay in view beside the conversation, as a
-  /// sidebar; below it they slide in over it, as the files drawer does beside
-  /// a terminal. Material's expanded breakpoint: a tablet held either way,
-  /// and not a phone.
-  static const _wideFrom = 840.0;
+  /// From this page width the sessions stay in view beside the conversation, as
+  /// a sidebar; below it they slide in over it, as the files drawer does beside
+  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
+  /// with the sidebar collapsed, leaves the page a little more than this.
+  static const _wideFrom = 760.0;
 
   /// Whether the sidebar is showing on a wide screen. It starts showing —
   /// that is where the sessions were asked to be — and the button beside the
