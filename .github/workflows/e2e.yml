@@ -637,9 +637,15 @@ jobs:
         if: ${{ always() && matrix.shard == 0 }}
         timeout-minutes: 15
         continue-on-error: true
+        # Impeller off: on the runner's software GL it takes ~580 ms a frame
+        # to present the file page, against 2.7 ms without (run 51365546461),
+        # which buries what a key costs.
         run: |
+          note='perf: measured with Impeller off (--no-enable-impeller)'
+          echo "$note"
+          echo "$note" >>"$GITHUB_STEP_SUMMARY"
           xvfb-run -a --server-args="-screen 0 1280x900x24" \
-            flutter drive --profile -d linux \
+            flutter drive --profile -d linux --no-enable-impeller \
               --driver=test_driver/integration_test.dart \
               --target=integration_test/rich_text_perf_test.dart
 
