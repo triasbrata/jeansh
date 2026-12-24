@@ -267,6 +267,23 @@ func TestAnAskCutShortIsSaid(t *testing.T) {
 	}
 }
 
+// Stop during the turn that asks leaves the rest, and says it was stopped.
+func TestStopEndsTheAsk(t *testing.T) {
+	sideBySide(t)
+	r, install := restoreRig(t, "FAKE_CLAUDE_RESTORE=ask")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("BG 3600 build")
+	a.mustWait("shell", resultText("started build"))
+	install("2.0.0 (fake)")
+	a.mustWait("permission ask", isType("control_request"))
+	a.send(ctl("s1", "interrupt", nil))
+	done := a.mustWait("done", card("done"))
+	if states(done) != "shell=not_restarted" || item(done, 0)["reason"] != "Stopped" {
+		t.Error(states(done), item(done, 0)["reason"])
+	}
+}
+
 // What the log and the schedules say a restart would stop.
 func TestWhatARestartStops(t *testing.T) {
 	dir := t.TempDir()

@@ -61,11 +61,20 @@ func handleRestore(text string, askFor func(string, map[string]any) (string, cha
 			call := uniqueID("toolu_bg")
 			useCall(call, "Bash", in, nil)
 			if mode == "ask" {
-				if _, ch := askFor("Bash", in); <-ch != "allow" {
-					emit(map[string]any{"type": "user", "session_id": sid, "message": map[string]any{
-						"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": call,
-							"content": "The user denied this.", "is_error": true}}}})
-					continue
+				id, ch := askFor("Bash", in)
+				turn := interruptible(id)
+				select {
+				case got := <-ch:
+					answered(turn)
+					if got != "allow" {
+						emit(map[string]any{"type": "user", "session_id": sid, "message": map[string]any{
+							"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": call,
+								"content": "The user denied this.", "is_error": true}}}})
+						continue
+					}
+				case <-turn.abort:
+					interrupted(call, " for tool use")
+					return true
 				}
 			}
 			name, _ := in["description"].(string)

@@ -334,7 +334,7 @@ func (it *restoreItem) matches(b toolBlock) bool {
 
 // observe reads one line of claude's turn for the restore, and says whether
 // an item changed.
-func (r *restoreRun) observe(line []byte, listCalls map[string]bool) (changed bool) {
+func (r *restoreRun) observe(line []byte, listCalls map[string]bool, stopping bool) (changed bool) {
 	var ev claudeLine
 	if json.Unmarshal(line, &ev) != nil || ev.ParentToolUseID != "" {
 		return false
@@ -356,6 +356,7 @@ func (r *restoreRun) observe(line []byte, listCalls map[string]bool) (changed bo
 			for _, it := range r.Items {
 				switch {
 				case it.State != "starting":
+				case b.IsError && stopping: // the Stop's refusal, not a failure: the turn's end says it
 				case it.call == b.ToolUseID && b.IsError:
 					it.State, it.Reason, changed = "failed", clip(text, restoreReason), true
 				case it.call == b.ToolUseID:
@@ -513,7 +514,7 @@ func (s *server) restoreSeenLocked(line []byte, typ string) {
 		r.Phase = "done"
 		s.restoreChangedLocked()
 	case "assistant", "user":
-		if r.observe(line, s.restoreList) {
+		if r.observe(line, s.restoreList, s.intr != nil) {
 			s.restoreChangedLocked()
 		}
 	}
