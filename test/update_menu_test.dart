@@ -109,7 +109,7 @@ Future<void> _clickMenu(WidgetTester tester) =>
       (_) {},
     );
 
-final _dialog = find.text('Jeansh 1.0.63 is out');
+final _dialog = find.text('Wren 1.0.63 is out');
 // By the widget, not its semantics: under the dialog, Home's are blocked.
 final _marker = findTuiButton('Update 1.0.63');
 
@@ -159,7 +159,7 @@ void main() {
     await _start(tester, _Feed('1.0.62+66'));
     await _clickMenu(tester);
     await _settle(tester);
-    expect(find.text('Jeansh is up to date'), findsOneWidget);
+    expect(find.text('Wren is up to date'), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
   }, variant: linux);
 

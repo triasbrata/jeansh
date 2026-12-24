@@ -72,6 +72,9 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 #define VERSION_AS_STRING "1.0.0"
 #endif
 
+// ProductName stays Jeansh, the name before 2.0: with CompanyName it is the
+// folder under %APPDATA% that path_provider and the secure storage keep
+// everything in.
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION VERSION_AS_NUMBER
  PRODUCTVERSION VERSION_AS_NUMBER
@@ -90,11 +93,11 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "cloud.brata" "\0"
-            VALUE "FileDescription", "Jeansh" "\0"
+            VALUE "FileDescription", "Wren" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "Jeansh" "\0"
+            VALUE "InternalName", "Wren" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 cloud.brata. All rights reserved." "\0"
-            VALUE "OriginalFilename", "Jeansh.exe" "\0"
+            VALUE "OriginalFilename", "Wren.exe" "\0"
             VALUE "ProductName", "Jeansh" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

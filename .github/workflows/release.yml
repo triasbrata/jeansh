@@ -251,7 +251,7 @@ jobs:
               [ -z "${JEANSH_SENTRY_DSN:-}" ] ||
                 defines+=(--dart-define "JEANSH_SENTRY_DSN=$JEANSH_SENTRY_DSN")
               flutter build windows --release "${defines[@]}"
-              name="Jeansh-$LABEL"
+              name="Wren-$LABEL"
               cp -r build/windows/x64/runner/Release "$RUNNER_TEMP/$name"
               mkdir -p "dist/$LABEL"
               (cd "$RUNNER_TEMP" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/dist/$LABEL/$name-windows-x64.zip" "$name")
@@ -378,8 +378,8 @@ jobs:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jeansh $NAME" \
-              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json, which the app reads to find them." \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Wren $NAME" \
+              --notes "Wren $NAME. The builds are served from Wren's own host; this release carries only latest.json, which the app reads to find them." \
               --latest
           gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
 

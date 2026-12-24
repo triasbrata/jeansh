@@ -1,11 +1,11 @@
-# Play Console checklist for Jeansh
+# Play Console checklist for Wren
 
 The package is `cloud.brata.terminal`. It can't change after the first upload.
 
 ## 1. Create the app
 
 - **Play Console → Create app:**
-  - name: Jeansh;
+  - name: Wren;
   - default language: English (United States);
   - type: App;
   - price: Free.
@@ -47,7 +47,7 @@ Releases go out from your own machine, not from CI.
      `~/keys/jeansh-play-service-account.json` (`chmod 600`), or anywhere
      `$PLAY_SERVICE_ACCOUNT_JSON` names.
 2. **In the Play Console → Users and permissions:** invite the service
-   account's email, and give it, for Jeansh, **Release apps to testing
+   account's email, and give it, for Wren, **Release apps to testing
    tracks**. It takes a few minutes before the API agrees.
 3. **Closed testing:** under **Test and release → Testing → Closed testing**,
    the track Play makes for you has the id `alpha`; a track you add yourself
@@ -74,7 +74,7 @@ No.
 
 ### App access
 
-Choose **All or some functionality is restricted**. Jeansh shows nothing past
+Choose **All or some functionality is restricted**. Wren shows nothing past
 the host list without an SSH server, so a reviewer who can't connect may
 reject it as broken.
 
@@ -143,7 +143,7 @@ to children", which keeps the app out of the Families policy.
 
 **What to write:**
 
-> Jeansh is an SSH client. While at least one SSH session or port forward is
+> Wren is an SSH client. While at least one SSH session or port forward is
 > open, it runs a foreground service with an ongoing "Active sessions"
 > notification. Without it, Android freezes the process in the background
 > and the user's open SSH connections drop, even while the user only picks a

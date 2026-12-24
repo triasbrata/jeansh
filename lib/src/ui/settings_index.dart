@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_name.dart';
 import '../dictation.dart';
 import '../platform.dart';
 import 'termul/termul_theme.dart';
@@ -75,7 +76,7 @@ final List<SettingsSection> settingsSections = [
     id: 'theme',
     title: 'Theme',
     summary:
-        'How Jeansh looks. Applies to every window on this device. System '
+        'How $appName looks. Applies to every window on this device. System '
         'follows the device.',
     icon: Icons.palette_outlined,
   ),
@@ -417,7 +418,7 @@ final List<SettingEntry> settingsIndex = [
     'security.app_lock',
     'App lock',
     'security',
-    help: 'ask for a PIN or password to open Jeansh',
+    help: 'ask for a PIN or password to open $appName',
     keywords: [
       'lock',
       'biometric',
@@ -471,7 +472,7 @@ final List<SettingEntry> settingsIndex = [
     'about.licences',
     'Open-source licences',
     'about',
-    help: 'the licence of every package and font Jeansh ships',
+    help: 'the licence of every package and font $appName ships',
     keywords: ['license', 'licenses', 'legal', 'packages', 'oss'],
   ),
 ];

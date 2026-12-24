@@ -1733,7 +1733,7 @@ single_instance() {
   echo "The second launch, as am start answers it:"
   adb shell am start -W -n "$main" -f 0x18000000 || return 1
   sleep 5
-  echo "Tasks and activities holding Jeansh:"
+  echo "Tasks and activities holding Wren:"
   adb shell dumpsys activity activities |
     grep -E "\* Task\{|Hist #|ActivityRecord\{" | grep -E "brata|Task\{" | head -30
   records=$(adb shell dumpsys activity activities |
@@ -3355,8 +3355,8 @@ EOS
   jo2_expect "1: and printed nothing" "$(jo2_cat jo1.err)" ""
   jo2_expect "1: without its key file it exited 1" "$(jo2_cat jo1n.rc)" 1
   case $(jo2_cat jo1n.err) in
-    *"not running in a Jeansh terminal"*) echo "ok: 1: and said it is not in a Jeansh terminal" ;;
-    *) jo2_fail "1: without its key file it did not say it is not in a Jeansh terminal: [$(jo2_cat jo1n.err)]" ;;
+    *"not running in a Wren terminal"*) echo "ok: 1: and said it is not in a Wren terminal" ;;
+    *) jo2_fail "1: without its key file it did not say it is not in a Wren terminal: [$(jo2_cat jo1n.err)]" ;;
   esac
   jo2_expect "2: seven files exit 1" "$(jo2_cat jo2.rc)" 1
   case $(jo2_cat jo2.err) in

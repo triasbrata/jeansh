@@ -19,7 +19,7 @@ env:
     clearState: false
 
 # The title and its tagline may read as one node, like the ListTile below.
-- assertVisible: "(?s)Jeansh.*"
+- assertVisible: "(?s)Wren.*"
 
 # Flutter merges a card's texts into one accessibility node, and Maestro
 # regex-matches the WHOLE of it. Anchored at the name, a selector breaks once a

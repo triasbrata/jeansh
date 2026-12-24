@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_name.dart';
 import '../data/host_repository.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
@@ -1088,7 +1089,7 @@ class _TabsShellState extends State<TabsShell> {
     if (foreign) {
       showToast(
         context,
-        'Left $name running on $host: Jeansh did not start it, so closing '
+        'Left $name running on $host: $appName did not start it, so closing '
         'its tab does not end it.',
       );
     } else if (kept) {

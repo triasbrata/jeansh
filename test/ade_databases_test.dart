@@ -697,7 +697,7 @@ void main() {
     );
     expect(
       find.text(
-        'The permission is saved on dev-box (your server), not on a Jeansh '
+        'The permission is saved on dev-box (your server), not on a Wren '
         'server.',
       ),
       findsOneWidget,
@@ -749,7 +749,7 @@ void main() {
     await open();
     await allow();
     expect(shownToasts, [
-      'Jeansh could not connect to this database on this device.',
+      'Wren could not connect to this database on this device.',
       'Saved, but it is not the database that was allowed.',
     ]);
     expect(find.bySemanticsLabel('Set up now'), findsOneWidget);
@@ -884,7 +884,7 @@ void main() {
     expect(find.text('A closed agent'), findsOneWidget);
     expect(
       find.text(
-        'This list is saved on dev-box (your server), not on a Jeansh server.',
+        'This list is saved on dev-box (your server), not on a Wren server.',
       ),
       findsOneWidget,
     );

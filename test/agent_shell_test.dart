@@ -809,7 +809,7 @@ void main() {
       find.textContaining('3. Open it from the other device'),
       findsOneWidget,
     );
-    expect(find.textContaining('Jeansh does not turn it on'), findsOneWidget);
+    expect(find.textContaining('Wren does not turn it on'), findsOneWidget);
     await _end(tester);
   });
 
@@ -969,7 +969,7 @@ void main() {
     final h = _Harness();
     final header = find.byKey(const ValueKey('agent-header'));
     Finder inHeader(Finder what) => find.descendant(of: header, matching: what);
-    final name = inHeader(find.text('Jeansh'));
+    final name = inHeader(find.text('Wren'));
     final more = find.byKey(const ValueKey('agent-header-more'));
     // An overflow of the row fails the test by itself.
     _size(tester, const Size(420, 800));
@@ -1027,7 +1027,7 @@ void main() {
     expect(header.top, 0, reason: 'in the title row, not under it');
     expect(header.height, lessThanOrEqualTo(40));
     expect(
-      tester.getRect(find.text('Jeansh')).left,
+      tester.getRect(find.text('Wren')).left,
       greaterThanOrEqualTo(78),
       reason: 'past the traffic lights',
     );

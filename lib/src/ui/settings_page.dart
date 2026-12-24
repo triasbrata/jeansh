@@ -1,3 +1,4 @@
+import '../app_name.dart';
 import '../dictation.dart';
 import '../db/safety/safety_prefs.dart';
 import 'duplicate_tab.dart';
@@ -1844,7 +1845,7 @@ class _TerminalSectionState extends State<_TerminalSection> {
                           _installedFont(context, style, fonts),
                     ),
                   const _Note(
-                    'The fonts listed first ship inside Jeansh, so they work '
+                    'The fonts listed first ship inside $appName, so they work '
                     'offline. A glyph a font lacks comes from '
                     '$nerdFontFamily (a prompt\'s powerline arrows) or from '
                     '$symbolFontFamily, for symbols like ⏵⏵ that no code '
@@ -3408,7 +3409,7 @@ class _PrivacySection extends StatelessWidget {
       // Nothing more is sent either way — see `scrubEvent`.
       showToast(
         context,
-        'Telemetry off\nNothing more is sent. Restart Jeansh to unload the '
+        'Telemetry off\nNothing more is sent. Restart $appName to unload the '
         'crash handler as well.',
         duration: const Duration(seconds: 5),
       );
@@ -3452,7 +3453,7 @@ class _PrivacySection extends StatelessWidget {
           prefix: '!',
           note:
               'Opens an issue on GitHub under your own name, or sends it '
-              'anonymously through Jeansh. You read what goes before it '
+              'anonymously through $appName. You read what goes before it '
               'goes.',
           onTap: () => showBugReport(context),
         ),
@@ -3496,9 +3497,9 @@ class _AboutSection extends StatelessWidget {
         child: _Action(
           label: 'Open-source licences',
           prefix: '→',
-          note: 'The licence of every package and font Jeansh ships.',
+          note: 'The licence of every package and font $appName ships.',
           onTap: () =>
-              showLicensePage(context: context, applicationName: 'Jeansh'),
+              showLicensePage(context: context, applicationName: appName),
         ),
       ),
     ],
@@ -3534,7 +3535,7 @@ class _NotificationsSection extends StatelessWidget {
         showToast(
           context,
           'Some old keys are not revoked yet\nNo host gets them again, and '
-          'Jeansh tries again when it next starts.',
+          '$appName tries again when it next starts.',
           type: TuiToastType.warning,
           duration: const Duration(seconds: 3),
         );

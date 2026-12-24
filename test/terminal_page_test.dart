@@ -2421,7 +2421,7 @@ void main() {
         message:
             'com.android.chrome.FileProvider would not hand over the '
             'picture on the clipboard. Try copying it again, or share it into '
-            'Jeansh.',
+            'Wren.',
       );
 
       await pressCtrlV(tester);
@@ -2430,7 +2430,7 @@ void main() {
       expect(
         _toast(
           'com.android.chrome.FileProvider would not hand over the picture on '
-          'the clipboard. Try copying it again, or share it into Jeansh.',
+          'the clipboard. Try copying it again, or share it into Wren.',
           TuiToastType.warning,
         ),
         findsOneWidget,

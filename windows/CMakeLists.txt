@@ -18,7 +18,7 @@ set(ENV{SENTRY_NATIVE_BACKEND} "none")
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "Jeansh")
+set(BINARY_NAME "Wren")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -95,6 +95,13 @@ set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+
+# The same program as Jeansh.exe, the name before 2.0: an updater from then
+# only puts in place a build that holds it, and starts the new copy by it, and
+# a shortcut made then points at it.
+install(FILES "$<TARGET_FILE:${BINARY_NAME}>"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" RENAME "Jeansh.exe"
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

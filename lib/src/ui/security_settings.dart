@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../security/app_lock.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
@@ -90,7 +91,7 @@ class _SecuritySettingsState extends State<SecuritySettings> {
             if (!on) ...[
               const SizedBox(height: 8),
               const TuiText(
-                'Ask for a PIN or password to open Jeansh. Sessions stay '
+                'Ask for a PIN or password to open $appName. Sessions stay '
                 'connected while it is locked.',
                 tone: TuiTextTone.muted,
                 size: 12,

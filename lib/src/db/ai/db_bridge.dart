@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app_name.dart';
 import '../../security/app_lock.dart';
 import '../db_session.dart';
 import '../safety/safety_gate.dart';
@@ -416,10 +417,10 @@ class DbBridge extends ChangeNotifier {
       return "Not available: this database's settings aren't on this device.";
     }
     if (local.never) {
-      return 'Jeansh refused: ${local.name} is hidden from agents';
+      return '$appName refused: ${local.name} is hidden from agents';
     }
     if (write && local.db.safety.readOnly) {
-      return 'Jeansh refused: ${local.name} is read-only';
+      return '$appName refused: ${local.name} is read-only';
     }
     return '';
   }
@@ -517,7 +518,7 @@ class DbBridge extends ChangeNotifier {
   /// go to Anthropic.
   static String _said(Object error) => error is DbException
       ? error.message
-      : 'Jeansh could not run it on this device.';
+      : '$appName could not run it on this device.';
 
   void _ok(String id, DbAiResult result) =>
       _send({'t': 'result', 'id': id, 'ok': true, 'result': result.toJson()});
