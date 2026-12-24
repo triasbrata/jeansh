@@ -29,6 +29,7 @@ import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../windows/windows.dart' show WindowKey;
 import 'agent_terminal.dart' show AgentTerminalView;
+import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
@@ -3067,22 +3068,31 @@ class _StatusLine extends StatelessWidget {
           text = 'Stopping…';
           tone = TuiTextTone.yellow;
         } else if (chat.working) {
-          text = 'Working…';
-          tone = TuiTextTone.yellow;
+          return _padded(
+            AgentWorkingLine(
+              started: chat.turnStarted,
+              tokensIn: chat.turnTokensIn,
+              tokensOut: chat.turnTokensOut,
+            ),
+          );
         } else {
           text = null;
         }
     }
     if (text == null) return const SizedBox.shrink();
-    return Padding(
-      key: const ValueKey('agent-status'),
-      padding: const EdgeInsets.only(top: 4),
-      child: Align(
+    return _padded(
+      Align(
         alignment: Alignment.centerLeft,
         child: TuiText(text, tone: tone, size: 12),
       ),
     );
   }
+
+  Widget _padded(Widget child) => Padding(
+    key: const ValueKey('agent-status'),
+    padding: const EdgeInsets.only(top: 4),
+    child: child,
+  );
 }
 
 /// Claude asks to use a tool: Allow or Deny, and nothing else, answered from
