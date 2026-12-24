@@ -64,28 +64,7 @@ class GitModeBody extends SidebarModeBody {
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
 
-  /// The hosts this mode has shown. One whose connection is down when it is
-  /// first shown is connected by the mode; a connection that failed or
-  /// dropped later is Retry's, not asked again at every build.
-  final Set<String> _shown = {};
-
-  /// Connects [host] the first time the mode shows it, as a terminal's Git
-  /// button does: after the frame, a connection tells its listeners. True
-  /// while that is to come or under way and nothing of the host is known
-  /// yet, so the mode says it is connecting and not that there is no
-  /// workspace.
-  bool _connecting(BuildContext context, HostProfile? host) {
-    if (host == null) return false;
-    final first = _shown.add(host.id);
-    if (store.connected || !store.connectsUnasked) return false;
-    if (first) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) unawaited(store.ensureConnected(context));
-      });
-      return !store.known;
-    }
-    return store.connecting && !store.known;
-  }
+  late final _shown = ShownHosts(store);
 
   GitModeController _controller(HostProfile host, String key, String path) =>
       _controllers.putIfAbsent(
@@ -130,7 +109,7 @@ class GitModeBody extends SidebarModeBody {
       final workspace = store.workspace;
       final project = store.project;
       final touch = ShellScope.phone(context);
-      final waiting = _connecting(context, host);
+      final waiting = _shown.connecting(context, host);
       // With no project, and so with no workspace either, the open terminal's
       // folder is what Git looks at.
       final shell = host == null || project != null || waiting

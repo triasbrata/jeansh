@@ -70,7 +70,10 @@ statements stay with the app, which runs them on its own connection.
   `id` to `check`, `run`, `ask`, `pick` and `setup`.
 - **A write runs only after a tap, once.** Anything the device does not call a read is a
   write and is asked on every device; the first answer wins, that one alone gets `go`,
-  the others `answered`. A read runs on the device used last that has the fingerprint,
+  the others `answered`, and when it has ended `{"t":"outcome","id":I,"allowed":bool}`,
+  with `ms` (from the Allow to the result), `affected` (rows changed, when the result
+  says) and `error` (why it failed, or that the device went before its result). A denial's
+  follows `answered` at once. A read runs on the device used last that has the fingerprint,
   unless the device asks for a tap (`checked.ask`, `needs_ask`).
 - **What may be used** is in `~/.local/share/jeansh/db/<ws>.json`, by fingerprint, with no
   secret: the workspace's and each agent's (`db grants|grant|revoke --ws W [--tab T]`).

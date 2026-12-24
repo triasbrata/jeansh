@@ -283,6 +283,8 @@ type question struct {
 	eligible func(*dbLink) bool
 	accept   func(*dbLink, *appMsg) bool
 	here     func() *dbLink
+	// told is given each device told that another one answered.
+	told func(*dbLink)
 }
 
 func (c *dbCall) ask(q question) (winner *dbLink, reply *appMsg, err error) {
@@ -295,6 +297,9 @@ func (c *dbCall) ask(q question) (winner *dbLink, reply *appMsg, err error) {
 		for l := range sent {
 			if l != by && !l.gone {
 				l.send(map[string]any{"t": tell, "id": id})
+				if by != nil && q.told != nil {
+					q.told(l)
+				}
 			}
 		}
 		ev := map[string]any{"relay": "answered", "request_id": reqID}
@@ -681,7 +686,19 @@ func (c *dbCall) askThenRun(g dbConn, op, statement, table, session string, writ
 		}
 	}
 	id := randomID()
+	var others []*dbLink
+	// outcome tells the devices that did not answer how it ended, so their
+	// card can say so.
+	outcome := func(msg map[string]any) {
+		msg["t"], msg["id"] = "outcome", id
+		for _, o := range others {
+			if !o.gone {
+				o.send(msg)
+			}
+		}
+	}
 	l, m, err := c.ask(question{
+		told: func(o *dbLink) { others = append(others, o) },
 		msg: map[string]any{"t": "ask", "id": id, "ws": c.ws, "tab": c.tab, "session": session,
 			"kind": kind, "fp": g.FP, "name": g.Name, "op": op, "statement": statement, "table": table,
 			"impact": checked.Impact, "safe": checked.Safe, "danger": checked.Danger,
@@ -705,16 +722,35 @@ func (c *dbCall) askThenRun(g dbConn, op, statement, table, session string, writ
 	}
 	if !m.Allow {
 		l.done(id)
+		outcome(map[string]any{"allowed": false})
 		return "", errDenied
 	}
+	allowed := time.Now()
 	l.send(map[string]any{"t": "go", "id": id})
 	res, err := c.await(l, id, 0, "result")
 	if errors.Is(err, errNotConnected) {
+		gone := "The device that allowed it disconnected before reporting a result"
 		if write {
-			return "", dbError("The device that allowed it disconnected before reporting a result. The write may or may not have run: check before running it again.")
+			gone += ". The write may or may not have run: check before running it again."
 		}
-		return "", dbError("The device that allowed it disconnected before reporting a result")
+		err = dbError(gone)
 	}
+	end := map[string]any{"allowed": true, "ms": time.Since(allowed).Milliseconds()}
+	switch {
+	case err != nil:
+		end["error"] = cutText(err.Error(), maxDBString)
+	case !res.OK:
+		_, failed := dbResult(res)
+		end["error"] = failed.Error()
+	default:
+		var r struct {
+			Affected *int64 `json:"affected"`
+		}
+		if json.Unmarshal(res.Result, &r) == nil && r.Affected != nil {
+			end["affected"] = *r.Affected
+		}
+	}
+	outcome(end)
 	if err != nil {
 		return "", err
 	}

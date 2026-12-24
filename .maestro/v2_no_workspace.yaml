@@ -1,0 +1,51 @@
+# The v2 phone's modes on a host with no workspace (#686, board S12): Files
+# and Git ask for one, Database does not need one, and making one from Git
+# clears both (S13p's last screen on Home).
+appId: cloud.brata.terminal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Home mode"
+    timeout: 15000
+- tapOn: "Files mode"
+# Files comes first: it must ask a host never read by itself (#771). The
+# host's key may not be trusted yet.
+- extendedWaitUntil:
+    visible: "Trust|No workspace yet"
+    timeout: 60000
+- tapOn:
+    text: "Trust"
+    optional: true
+- extendedWaitUntil:
+    visible: "No workspace yet"
+    timeout: 60000
+- assertVisible: "(?s)Create a workspace on .*"
+- takeScreenshot: v2-no-workspace-files
+- tapOn: "Database mode"
+- extendedWaitUntil:
+    notVisible: "No workspace yet"
+    timeout: 20000
+- tapOn: "Git mode"
+- extendedWaitUntil:
+    visible: "No workspace yet"
+    timeout: 60000
+- assertVisible: "(?s)Create a workspace on .*"
+- takeScreenshot: v2-no-workspace-git
+- runFlow:
+    file: v2_new_workspace.yaml
+    env:
+      WS: e2enw
+- assertNotVisible: "No workspace yet"
+- tapOn: "Files mode"
+- extendedWaitUntil:
+    visible: "(?s)e2enw .*"
+    timeout: 30000
+- assertNotVisible: "No workspace yet"
+- tapOn: "Home mode"
+- extendedWaitUntil:
+    visible: "(?s)New agent.*"
+    timeout: 30000
+- assertVisible: "(?s).*default.*"
+- takeScreenshot: v2-no-workspace-made
