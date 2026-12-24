@@ -1353,6 +1353,57 @@ void main() {
       );
     });
 
+    testWidgets('Stop ends a running search and keeps results and query', (
+      tester,
+    ) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rate');
+      // The first project has answered, the other two are still walking.
+      host.held[0].add('./internal/limiter.go:40:rate := 1');
+      host.held[0].add('JEND 1');
+      unawaited(host.held[0].close());
+      await _frames(tester);
+      // More is typed, and its search not yet begun.
+      await _type(tester, 'rateL');
+
+      fixture.controller.stopSearch();
+      await _frames(tester);
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+
+      expect(fixture.controller.searching, isFalse);
+      expect(find.textContaining('Searching'), findsNothing);
+      expect(host.held, hasLength(3));
+      expect(fixture.controller.total, 1);
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+      expect(fixture.controller.contentText.text, 'rateL');
+      expect(fixture.controller.searched, 'rate');
+      expect(find.text('Search stopped'), findsNothing);
+    });
+
+    testWidgets('a stopped search leaves no process (the fake host sees the '
+        'kill)', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(
+        tester,
+        host: host,
+        projects: [
+          for (var i = 0; i < 6; i++)
+            AgentProject(id: 'p$i', name: 'p$i', path: '/p$i'),
+        ],
+      );
+      await _search(tester, 'x');
+      expect(host.cancelled, 0);
+
+      fixture.controller.stopSearch();
+      await _frames(tester);
+
+      // Every command running is ended, and those waiting never start.
+      expect(host.cancelled, FilesModeController.parallel);
+      expect(host.held, hasLength(FilesModeController.parallel));
+    });
+
     testWidgets('a host that drops stops the search; retry runs it again', (
       tester,
     ) async {

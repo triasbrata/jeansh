@@ -1005,6 +1005,14 @@ class FilesModeController extends ChangeNotifier {
     _running.clear();
   }
 
+  /// Ends the search under way, on the host too, and any about to start. What
+  /// was found stays listed, and the words stay in the box.
+  void stopSearch() {
+    _wait?.cancel();
+    _stop();
+    _changed();
+  }
+
   /// Searches every project of the workspace for what is in the box, each
   /// one's matches shown as they come.
   Future<void> search() async {
