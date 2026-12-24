@@ -672,7 +672,7 @@ void main() {
       browser.hold!.complete();
       await _frames(tester);
 
-      expect(shownToasts, ['Uploaded report.csv']);
+      expect(shownToasts, ['Uploaded report.csv to $_root/dev']);
       await tester.pump(const Duration(seconds: 6));
     });
 
@@ -686,7 +686,7 @@ void main() {
 
       await _pick(tester, 'dev', 'Upload here…');
 
-      expect(shownToasts, ['Uploaded 3 files']);
+      expect(shownToasts, ['Uploaded 3 files to $_root/dev']);
       await tester.pump(const Duration(seconds: 6));
     });
 
@@ -704,7 +704,7 @@ void main() {
       browser.failWriteWith = null;
       await _tap(tester, findTuiButton('Retry'));
 
-      expect(shownToasts, ['Uploaded a.bin']);
+      expect(shownToasts, ['Uploaded a.bin to $_root/dev']);
       await tester.pump(const Duration(seconds: 6));
     });
 

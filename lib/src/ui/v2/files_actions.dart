@@ -153,7 +153,7 @@ Future<void> pickAndUpload(
   for (final job in jobs) {
     if (await files.upload(job)) sent.add(job.name);
   }
-  if (app.mounted) _sayUploaded(app, sent);
+  if (app.mounted) _sayUploaded(app, sent, folder);
 }
 
 /// Sends [job] again, after its row's Retry.
@@ -164,17 +164,17 @@ Future<void> retryUpload(
 ) async {
   final app = Navigator.of(context, rootNavigator: true).context;
   final arrived = await files.upload(job);
-  if (arrived && app.mounted) _sayUploaded(app, [job.name]);
+  if (arrived && app.mounted) _sayUploaded(app, [job.name], job.anchor);
 }
 
-/// One word for all that arrived; nothing when nothing did.
-void _sayUploaded(BuildContext app, List<String> sent) {
+/// One word for all that arrived in [folder]; nothing when nothing did.
+void _sayUploaded(BuildContext app, List<String> sent, String folder) {
   if (sent.isEmpty) return;
   _sayDone(
     app,
     sent.length == 1
-        ? 'Uploaded ${sent.single}'
-        : 'Uploaded ${sent.length} files',
+        ? 'Uploaded ${sent.single} to $folder'
+        : 'Uploaded ${sent.length} files to $folder',
   );
 }
 
