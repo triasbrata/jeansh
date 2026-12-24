@@ -91,6 +91,7 @@ class _Wire {
 Future<(AgentChat, _Wire)> _chat({
   AgentPictures? pictures,
   Future<List<String>> Function(String ws, String tab)? prompts,
+  Duration reconnectDelay = const Duration(days: 1),
 }) async {
   final wire = _Wire();
   final chat = AgentChat(
@@ -98,7 +99,7 @@ Future<(AgentChat, _Wire)> _chat({
     ws: 'w',
     tab: 'p-main',
     device: 'mac',
-    reconnectDelay: const Duration(days: 1),
+    reconnectDelay: reconnectDelay,
     pictures: pictures,
     prompts: prompts,
   );
@@ -3416,9 +3417,9 @@ void main() {
         sent(['gone', 'old']);
         await tester.pump(const Duration(milliseconds: 200));
         await tester.pump(const Duration(milliseconds: 200));
-        expect(find.text('picture no longer available'), findsNWidgets(2));
+        expect(find.text('no longer kept'), findsNWidgets(2));
         expect(updates, 0);
-        await tester.tap(find.text('picture no longer available').last);
+        await tester.tap(find.text('no longer kept').last);
         await tester.pump(const Duration(milliseconds: 200));
         expect(updates, 1, reason: 'an older helper offers the reload');
         chat.dispose();
@@ -3430,6 +3431,83 @@ void main() {
         TargetPlatform.android,
       }),
     );
+
+    // A connection out of channels refuses the read; the host has the file.
+    testWidgets('a picture whose read is refused is asked for again, and is '
+        'never called gone: a tap loads and opens it', (tester) async {
+      _big(tester);
+      var asked = 0, refused = 2;
+      final (chat, wire) = await _chat(
+        reconnectDelay: const Duration(seconds: 1),
+        pictures: (ref) async {
+          asked++;
+          if (refused-- > 0) throw StateError('open failed');
+          return base64Decode(_px);
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      void sent(String ref) => wire.logged('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'image',
+                'source': {'data': '', 'omitted': true, 'ref': ref},
+              },
+              {'type': 'text', 'text': 'look'},
+            ],
+          },
+        },
+      });
+      Future<void> wait([int seconds = 1]) async {
+        for (var i = 0; i < seconds * 4; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      }
+
+      // Refused twice, got the third time, with no tap.
+      sent('one');
+      await wait(5);
+      expect(asked, 3);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.byType(Image),
+        ),
+        findsOneWidget,
+      );
+
+      // Refused every time: said as not loaded, and not asked for on its own.
+      asked = 0;
+      refused = 100;
+      sent('two');
+      await wait(5);
+      expect(asked, 3);
+      expect(find.text('tap to load again'), findsOneWidget);
+      expect(find.text('no longer kept'), findsNothing);
+
+      await tester.tap(find.text('tap to load again'));
+      await wait(5);
+      expect(asked, 6);
+      expect(
+        find.text('Picture not loaded from the host. Tap it to try again.'),
+        findsOneWidget,
+      );
+      expect(find.byType(PictureView), findsNothing);
+      await wait(8);
+
+      refused = 0;
+      await tester.tap(find.text('tap to load again'));
+      await wait(2);
+      expect(asked, 7);
+      expect(find.byType(PictureView), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 10));
+    });
 
     testWidgets('a sent message shows its pictures as tiles in its bubble, '
         'above the words, and its files above the bubble', (tester) async {

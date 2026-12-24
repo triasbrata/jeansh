@@ -1949,29 +1949,25 @@ class _AgentTabViewState extends State<AgentTabView> {
         : null;
     final bytes = pic.bytes ?? kept?.bytes;
     final gone = bytes == null && (kept == null || kept.gone);
+    final unread = bytes == null && (kept?.unread ?? false);
     return AttachItem(
       name: name,
       subtitle: bytes != null
           ? humanSize(bytes.length)
           : gone
-          ? 'picture no longer available'
+          ? 'no longer kept'
+          : unread
+          ? 'tap to load again'
           : 'loading…',
       thumb: bytes,
-      loading: bytes == null && !gone,
+      loading: bytes == null && !gone && !unread,
       onOpen: () {
         if (bytes != null && all.length > 1) {
           _openGallery(all, i);
         } else if (bytes != null) {
-          unawaited(
-            showAttachmentPreview(
-              context,
-              AttachmentSource(
-                name: name,
-                size: bytes.length,
-                imageBytes: bytes,
-              ),
-            ),
-          );
+          _openPicture(name, bytes);
+        } else if (unread) {
+          unawaited(_loadAndOpen(name, ref!));
         } else if (gone) {
           final update = widget.tabContext.onUpdateNeeded;
           final old =
@@ -1981,15 +1977,39 @@ class _AgentTabViewState extends State<AgentTabView> {
             update();
             return;
           }
-          if (ref != null) widget.tabContext.chat?.retryPicture(ref);
+          if (ref != null) unawaited(widget.tabContext.chat?.retryPicture(ref));
           showToast(
             context,
-            'Picture no longer available.',
+            'The host no longer keeps this picture.',
             type: TuiToastType.warning,
           );
         }
       },
     );
+  }
+
+  void _openPicture(String name, Uint8List bytes) => unawaited(
+    showAttachmentPreview(
+      context,
+      AttachmentSource(name: name, size: bytes.length, imageBytes: bytes),
+    ),
+  );
+
+  /// A tap on a picture that was not got: asked for again, and opened when it
+  /// comes.
+  Future<void> _loadAndOpen(String name, String ref) async {
+    final bytes = await widget.tabContext.chat?.retryPicture(ref);
+    if (!mounted) return;
+    if (bytes != null) {
+      _openPicture(name, bytes);
+    } else {
+      showToast(
+        context,
+        'Picture not loaded from the host. Tap it to try again.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    }
   }
 
   /// One message's pictures, opened at its [first]; the ones still on the
