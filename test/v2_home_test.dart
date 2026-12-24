@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -1042,11 +1043,16 @@ void main() {
     testWidgets('with no host saved, offers to add one', (tester) async {
       final rig = await _open(tester, hosts: const []);
       await _tap(tester, _named('Files'));
-      expect(find.text('ADD HOST'), findsOneWidget);
+      // The mode's own, not the Hosts page's beside it.
+      final add = find.descendant(
+        of: find.byType(NoWorkspace),
+        matching: find.text('ADD HOST'),
+      );
+      expect(add, findsOneWidget);
       expect(find.byType(FilesMode), findsNothing);
       expect(rig.controller.searchFiles(), isTrue);
       expect(rig.connects, isEmpty);
-      await _tap(tester, find.text('ADD HOST'));
+      await _tap(tester, add);
       expect(find.byType(FilesMode), findsNothing);
       await rig.end(tester);
     });
@@ -1090,7 +1096,10 @@ void main() {
       double height(String button) => tester
           .getSize(
             find.ancestor(
-              of: find.text(button),
+              of: find.descendant(
+                of: find.byType(NoWorkspace),
+                matching: find.text(button),
+              ),
               matching: find.byType(TuiButton),
             ),
           )

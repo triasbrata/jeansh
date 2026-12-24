@@ -449,12 +449,13 @@ class _HostsPageState extends State<HostsPage> {
     );
 
     // Rows of rows, so every card in a line is as tall as the tallest.
-    Widget grid(List<Widget> cards, {required double min}) {
+    // [snug] keeps a lone card from stretching across a wide page.
+    Widget grid(List<Widget> cards, {required double min, bool snug = true}) {
       final columns = compact ? 1 : ((inner + 20) / (min + 20)).floor();
       final count = columns < 1 ? 1 : columns;
       final each = compact ? inner : (inner - 20 * (count - 1)) / count;
       // Not stretched across the page when there are only a few.
-      final cardWidth = compact || each < min + 40 ? each : min + 40;
+      final cardWidth = compact || !snug || each < min + 40 ? each : min + 40;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -515,7 +516,13 @@ class _HostsPageState extends State<HostsPage> {
     final databaseSection = [
       if (databases.isNotEmpty) ...[
         heading('Databases'),
-        grid([for (final db in databases) _databaseRow(db, hosts)], min: 300),
+        // A database's name, environment and verb share a line: all the
+        // width there is.
+        grid(
+          [for (final db in databases) _databaseRow(db, hosts)],
+          min: 360,
+          snug: false,
+        ),
       ],
     ];
 
