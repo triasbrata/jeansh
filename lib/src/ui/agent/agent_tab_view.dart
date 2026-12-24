@@ -30,6 +30,7 @@ import 'agent_terminal.dart' show AgentTerminalView;
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
+import '../anchored_scroll_view.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../chat_page.dart' show drawAgentEntry;
@@ -170,6 +171,7 @@ class AgentTabView extends StatefulWidget {
 class _AgentTabViewState extends State<AgentTabView> {
   late final _scroll = _EndController(
     reading: () => !_pinned && _anchorId != null,
+    following: () => _pinned && !_held && _restoreDone && _target == null,
   );
   final _text = TextEditingController();
   final _focus = FocusNode();
@@ -2332,7 +2334,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                         return false;
                       },
                       child: LayoutBuilder(
-                        builder: (context, box) => CustomScrollView(
+                        builder: (context, box) => AnchoredScrollView(
                           key: const ValueKey('conversation'),
                           controller: _scroll,
                           center: _newer,
@@ -3326,15 +3328,18 @@ class _RenderItemProbe extends RenderProxyBox {
 }
 
 /// While [toEnd] is set, the list is put at its end as it is laid out, before
-/// anything is painted, where a jump after the frame would be seen.
+/// anything is painted, where a jump after the frame would be seen. So is one
+/// that was at its end while [following]: what grows there, a card being
+/// written in, grows upwards and no frame shows it moved.
 ///
 /// Anchored, the list hangs from the foot of the view, so a view made shorter
 /// or taller would take what a reader scrolled up is reading with it: while
 /// [reading], the offset moves with it, also before anything is painted.
 class _EndController extends ScrollController {
-  _EndController({required this.reading});
+  _EndController({required this.reading, required this.following});
 
   final bool Function() reading;
+  final bool Function() following;
   bool toEnd = false;
 
   @override
@@ -3376,6 +3381,16 @@ class _EndPosition extends ScrollPositionWithSingleContext {
     if (_controller.reading() &&
         pixels - max > 0.5 &&
         activity is IdleScrollActivity) {
+      correctPixels(max);
+      return false;
+    }
+    // Staying at the end, also before super: a card made shorter would spring.
+    if (hasContentDimensions &&
+        hasPixels &&
+        (maxScrollExtent - pixels).abs() < 0.5 &&
+        (max - pixels).abs() >= 0.5 &&
+        activity is IdleScrollActivity &&
+        _controller.following()) {
       correctPixels(max);
       return false;
     }
