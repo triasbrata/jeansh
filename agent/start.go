@@ -310,6 +310,7 @@ func cmdStop(args []string) int {
 	fs := newFlags("stop")
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")
+	reload := fs.Bool("reload", false, "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "stop: %v", err)
 	}
@@ -321,11 +322,17 @@ func cmdStop(args []string) int {
 		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
 	}
+	if *reload {
+		stopForReload(dir)
+	}
 	killed, err := stopDaemon(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)
 	}
-	stopAgentJobs(dir)
+	if !*reload {
+		os.Remove(filepath.Join(dir, restoreFile))
+		stopAgentJobs(dir)
+	}
 	r := map[string]any{"stopped": true, "was_alive": true}
 	if killed {
 		r["killed"] = true
