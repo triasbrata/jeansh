@@ -1,26 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_attach.dart' show ProjectFiles;
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/slash_commands.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
+    show agentPickFilesOverride;
 import 'package:sshbox/src/ui/composer_chips.dart' show ContextGauge;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_file_picker.dart';
 
 const _projects = [
   AgentProject(id: 'dev', name: 'dev', path: '/srv/dev'),
@@ -62,6 +68,11 @@ AgentSearch _search() => AgentSearch((command) async {
 
 Finder _key(String k) => find.byKey(ValueKey(k));
 
+/// A 1×1 PNG.
+const _png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwAD'
+    'hgGAWjR9awAAAABJRU5ErkJggg==';
+
 void main() {
   late AgentDefaults defaults;
   setUp(() {
@@ -80,6 +91,8 @@ void main() {
     List<LauncherAgent> agents = _agents,
     (String, String)? current,
     Size size = const Size(1000, 900),
+    Future<List<SlashCommand>> Function(String cwd)? loadCommands,
+    Future<ProjectFiles> Function(String cwd)? loadFiles,
   }) async {
     tester.view
       ..physicalSize = size
@@ -103,6 +116,8 @@ void main() {
                 sessionsOnly: sessionsOnly,
                 machine: 'dev-box',
                 current: current,
+                loadCommands: loadCommands,
+                loadFiles: loadFiles,
               );
               closed = true;
             },
@@ -188,10 +203,6 @@ void main() {
       expect(
         tester.getRect(_key('launcher-chip-machine')).bottom,
         lessThanOrEqualTo(tester.getRect(_key('composer-box')).top),
-      );
-      expect(
-        tester.widget<IconButton>(_key('launcher-attach')).onPressed,
-        isNull,
       );
       await key(tester, LogicalKeyboardKey.escape);
       expect(composer, findsNothing);
@@ -475,7 +486,306 @@ void main() {
     );
   });
 
+  group("the new agent's box", () {
+    final asked = <String>[];
+    setUp(asked.clear);
+
+    SlashCommand command(String name, [SlashGroup? group]) => SlashCommand(
+      name: name,
+      description: 'does $name',
+      group: group ?? SlashGroup.builtIn,
+    );
+    Future<List<SlashCommand>> commands(String cwd) async {
+      asked.add(cwd);
+      return [
+        for (final n in ['clear', 'compact', 'context', 'code-review'])
+          command(n),
+        command('agents', SlashGroup.skills),
+        command('deploy-notes', SlashGroup.skills),
+      ];
+    }
+
+    /// The composer with [text] in its box.
+    Future<void> compose(
+      WidgetTester tester, {
+      String text = 'x',
+      Size size = const Size(1000, 900),
+      Future<ProjectFiles> Function(String cwd)? files,
+    }) async {
+      await open(tester, size: size, loadCommands: commands, loadFiles: files);
+      await type(tester, 'zz');
+      await searched(tester);
+      await type(tester, text);
+    }
+
+    /// + and Photo…, then the reading and shrinking, which is real work.
+    Future<void> photo(WidgetTester tester) async {
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('attach-photo'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    Finder row(String name) => find.text('/$name');
+    bool sendable(WidgetTester tester) =>
+        tester.widget<TuiButton>(_key('launcher-send')).onPressed != null;
+
+    testWidgets('/ lists what the folder offers under the box, without the '
+        'commands that need a session; a bare / is not sent', (tester) async {
+      await compose(tester, text: '/');
+      expect(asked, ['/srv/dev']);
+      expect(row('code-review'), findsOneWidget);
+      expect(row('deploy-notes'), findsOneWidget);
+      // Each group says where it is from.
+      expect(find.text('Commands · dev-box'), findsOneWidget);
+      expect(find.text('Skills · dev'), findsOneWidget);
+      for (final name in ['clear', 'compact', 'context', 'agents']) {
+        expect(row(name), findsNothing, reason: name);
+      }
+      // Under the box: the title and the chips stay in view.
+      expect(
+        tester.getRect(row('code-review')).top,
+        greaterThan(tester.getRect(_key('launcher-send')).bottom),
+      );
+      expect(sendable(tester), isFalse);
+      // Enter takes the picked command into the box and sends nothing.
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(written(tester), '/code-review ');
+      expect(closed, isFalse);
+      expect(sendable(tester), isTrue);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchNew).text, '/code-review');
+    });
+
+    testWidgets('a / typed in the list with nothing matching opens the '
+        'composer with its list open', (tester) async {
+      await open(tester, loadCommands: commands);
+      await type(tester, '/deploy');
+      await searched(tester);
+      expect(row('deploy-notes'), findsOneWidget);
+    });
+
+    testWidgets("a photo picked from the system's own picker is a card too", (
+      tester,
+    ) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('launcher'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final shot = File('${dir.path}/system.png');
+      await tester.runAsync(() => shot.writeAsBytes(base64Decode(_png)));
+      useFakePicker().next = [PickedFile(shot)];
+      await compose(tester, text: '');
+      await photo(tester);
+      expect(find.text('system.png'), findsOneWidget);
+    });
+
+    testWidgets('a name nothing matches says so, and is sent as it is', (
+      tester,
+    ) async {
+      await compose(tester, text: '/deploy-now');
+      expect(find.text('No matching commands'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchNew).text, '/deploy-now');
+    });
+
+    testWidgets(
+      'a command that opens a dialog is refused, and the panel stays',
+      (tester) async {
+        await compose(tester, text: '/model opus');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.textContaining('/model is not available here'),
+          findsOneWidget,
+        );
+        expect(closed, isFalse);
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets('the list shuts with Escape, its ✕ or a tap outside it, the '
+        'panel staying; the folder picked has a list of its own', (
+      tester,
+    ) async {
+      await compose(tester, text: '/', size: const Size(390, 800));
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(row('code-review'), findsNothing);
+      expect(_key('launcher-send'), findsOneWidget);
+      for (final shut in [
+        () => tester.tap(_key('slash-close')),
+        () => tester.tap(find.text('New agent')),
+      ]) {
+        await type(tester, '');
+        await type(tester, '/');
+        expect(row('code-review'), findsOneWidget);
+        await shut();
+        await tester.pumpAndSettle();
+        expect(row('code-review'), findsNothing);
+        expect(_key('launcher-send'), findsOneWidget);
+      }
+      // On a phone + is a sheet with its own heading.
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add to message'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await type(tester, '');
+      await tester.tap(_key('launcher-chip-project'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ops').last);
+      await tester.pumpAndSettle();
+      await type(tester, '/');
+      expect(asked, ['/srv/dev', '/srv/ops']);
+    });
+
+    testWidgets('+ adds a photo as a card, which can be sent with no text', (
+      tester,
+    ) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('launcher'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final shot = File('${dir.path}/shot.png');
+      final notes = File('${dir.path}/notes.txt');
+      await tester.runAsync(() async {
+        await shot.writeAsBytes(base64Decode(_png));
+        await notes.writeAsString('no picture');
+      });
+      agentPickFilesOverride = () async => [
+        (path: shot.path, name: 'shot.png'),
+        (path: notes.path, name: 'notes.txt'),
+        (path: '${dir.path}/gone.png', name: 'gone.png'),
+      ];
+      addTearDown(() => agentPickFilesOverride = null);
+      await compose(tester, text: '');
+      expect(sendable(tester), isFalse);
+      await photo(tester);
+      expect(find.text('shot.png'), findsOneWidget);
+      expect(
+        find.textContaining('Not a picture Claude can read: notes.txt'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('gone.png could not be read'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      // The card opens the picture.
+      await tester.tap(find.text('shot.png'));
+      await tester.pumpAndSettle();
+      expect(_key('picture-viewer'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.escape);
+      // Taken out again with its ✕.
+      await tester.tap(find.byTooltip('Remove shot.png'));
+      await tester.pumpAndSettle();
+      expect(find.text('shot.png'), findsNothing);
+      expect(sendable(tester), isFalse);
+      await photo(tester);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(sendable(tester), isTrue);
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      final made = got! as LaunchNew;
+      expect(made.text, '');
+      expect(made.images, hasLength(1));
+    });
+
+    testWidgets("+ Mention a file puts an @ in the box and offers the folder's "
+        'files', (tester) async {
+      final read = <String>[];
+      await compose(
+        tester,
+        text: 'look at',
+        files: (cwd) async {
+          read.add(cwd);
+          return const ProjectFiles(['README.md', 'main.go']);
+        },
+      );
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('attach-mention'));
+      await tester.pumpAndSettle();
+      expect(written(tester), 'look at @');
+      expect(read, ['/srv/dev']);
+      expect(find.text('main.go'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(find.text('main.go'), findsNothing);
+      expect(_key('launcher-send'), findsOneWidget);
+      await type(tester, 'look at @');
+      await type(tester, 'look at @m');
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(written(tester), matches(RegExp(r'^look at @\S+ $')));
+      expect(closed, isFalse);
+      await type(tester, '@R');
+      await key(tester, LogicalKeyboardKey.tab);
+      expect(written(tester), '@README.md ');
+      // The keyboard's own send, as a phone's has.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect((got! as LaunchNew).text, '@README.md');
+    });
+  });
+
   group('in the window', () {
+    testWidgets("/, @ and + in the new agent's box read the folder on the "
+        'host, and a photo goes with the first message', (tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('launcher'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final shot = File('${dir.path}/shot.png');
+      await tester.runAsync(() => shot.writeAsBytes(base64Decode(_png)));
+      agentPickFilesOverride = () async => [(path: shot.path, name: 'a.png')];
+      addTearDown(() => agentPickFilesOverride = null);
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.tap(_key('agent-new'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('launcher-field'), 'zz');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('launcher-field'), '/');
+      await tester.pumpAndSettle();
+      expect(
+        h.host.commands.where((c) => c.contains('"initialize"')),
+        hasLength(1),
+      );
+      await tester.enterText(_key('launcher-field'), 'see @');
+      await tester.pumpAndSettle();
+      expect(
+        h.host.commands.where((c) => c.contains('files') && c.contains('/srv')),
+        isNotEmpty,
+      );
+      // A photo alone: no words are needed.
+      await tester.enterText(_key('launcher-field'), '');
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('attach-photo'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      h.attach.banner('attached');
+      h.attach.banner('live');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.writes, hasLength(1));
+      expect(h.writes.single, contains('"type":"image"'));
+      await _end(tester);
+    });
+
     testWidgets('a new agent is started with the first message, sent once its '
         'chat is live', (tester) async {
       final h = _Harness();
@@ -696,6 +1006,7 @@ class _Harness {
       onClose: () {},
       workspaces: ws,
       pollEvery: const Duration(days: 1),
+      gitRun: host.run,
       searchOpen: (command) async => _Attach(<String>[]).channelDone(),
       chatFor: (wsId, tab, sid) {
         attached.add('$wsId/${tab.id}');

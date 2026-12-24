@@ -173,6 +173,8 @@ Future<T?> showComposerPopup<T>(
   double width = 380,
   // A card over [anchor] on a phone too, not a sheet.
   bool card = false,
+  // For a button at the left: the popup's left edge on its own.
+  bool fromLeft = false,
 }) {
   final screen = MediaQuery.sizeOf(context);
   if (!card && screen.width < composerSheetBelow) {
@@ -206,10 +208,15 @@ Future<T?> showComposerPopup<T>(
         children: [
           Positioned(
             // Never off the left edge, as under a button near it.
-            right: math.max(
-              8,
-              math.min(screen.width - right, screen.width - w - 8),
-            ),
+            left: fromLeft
+                ? math.max(8, math.min(top.dx, screen.width - w - 8))
+                : null,
+            right: fromLeft
+                ? null
+                : math.max(
+                    8,
+                    math.min(screen.width - right, screen.width - w - 8),
+                  ),
             bottom: screen.height - top.dy + 6,
             width: w,
             child: ConstrainedBox(

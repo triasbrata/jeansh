@@ -65,6 +65,10 @@ const bottomSlack = 40.0;
 @visibleForTesting
 Future<List<({String path, String name})>> Function()? agentPickFilesOverride;
 
+/// The same, for the new agent's composer.
+Future<List<({String path, String name})>> Function()? get agentPickOverride =>
+    agentPickFilesOverride;
+
 /// What a tab view is told about the tab it shows.
 class AgentTabContext {
   const AgentTabContext({

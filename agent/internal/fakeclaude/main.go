@@ -200,6 +200,13 @@ func main() {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
 					"subtype": "error", "request_id": c.RequestID, "error": "No running task found with ID: " + c.Request.TaskID}})
 			}
+		case "initialize":
+			// The slash commands, as the app asks for them before a session.
+			ok(map[string]any{"commands": []map[string]any{
+				{"name": "compact", "description": "Keep a summary", "builtin": true},
+				{"name": "code-review", "description": "Review the diff", "builtin": true},
+				{"name": "deploy-check", "description": "Check a deploy"},
+			}})
 		case "get_settings":
 			ok(map[string]any{"applied": map[string]any{"model": "fake", "effort": effort}})
 		default:

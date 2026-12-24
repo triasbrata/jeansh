@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,34 +32,6 @@ class _Pty {
   );
 
   String get text => typed.join();
-}
-
-final class _Picked extends PlatformFile {
-  _Picked(this.file);
-
-  final File file;
-
-  @override
-  String get name => file.uri.pathSegments.last;
-
-  @override
-  Uri get uri => file.uri;
-
-  @override
-  get xFile => throw UnimplementedError();
-
-  @override
-  int? lengthSync() => file.lengthSync();
-
-  @override
-  Future<int> length() => file.length();
-
-  @override
-  Future<Uint8List> readAsBytes() => file.readAsBytes();
-
-  @override
-  Stream<Uint8List> readAsByteStream() =>
-      file.openRead().map(Uint8List.fromList);
 }
 
 Finder _toast(String message, TuiToastType type) => find.ancestor(
@@ -242,7 +213,7 @@ void main() {
         'picked, their paths on one line', (tester) async {
       useFakePicker().next = [
         for (final name in ['shot.png', 'build.log'])
-          _Picked(File('${temp.path}/$name')..writeAsBytesSync([1])),
+          PickedFile(File('${temp.path}/$name')..writeAsBytesSync([1])),
       ];
       await pumpView(tester, sends: upload);
 

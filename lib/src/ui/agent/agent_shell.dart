@@ -8,11 +8,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_attach.dart' show AttachedImage, ProjectFiles;
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
-import '../../chat/claude_chat.dart' show ChatSaid;
+import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
+import '../../chat/slash_commands.dart';
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
@@ -1382,7 +1384,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Future<void> _newAgent() => _launcher();
 
   /// First messages waiting for their agent's chat to be live, by `ws/tab`.
-  final _firstMessages = <String, String>{};
+  final _firstMessages = <String, (String, List<AttachedImage>)>{};
 
   Future<void> _launcher({bool sessionsOnly = false}) async {
     if (_launcherOpen) return;
@@ -1414,8 +1416,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             return rank(a).compareTo(rank(b));
           });
       if (!mounted) return;
+      final run = widget.gitRun ?? LiveAgentRemote(widget.session).exec;
       final choice = await showAgentLauncher(
         context,
+        loadCommands: (cwd) async {
+          final said = await run(ClaudeChat.slashCommandsCommand(cwd: cwd))
+              .timeout(const Duration(seconds: 30));
+          return SlashCommand.parse(said) ??
+              (throw const FormatException('The host listed no commands.'));
+        },
+        loadFiles: (cwd) async =>
+            ProjectFiles.parse(await run(AgentCommands.files(cwd))),
         projects: ws.projects,
         project: _ws.selectedProject,
         agents: agents,
@@ -1460,8 +1471,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         permissionMode: made.permission == 'default' ? null : made.permission,
       ),
     );
-    if (tab is! AgentTab || made.text.isEmpty) return;
-    _firstMessages['${ws.id}/${tab.id}'] = made.text;
+    if (tab is! AgentTab || (made.text.isEmpty && made.images.isEmpty)) return;
+    _firstMessages['${ws.id}/${tab.id}'] = (made.text, made.images);
     _sendFirst('${ws.id}/${tab.id}');
   }
 
@@ -1479,7 +1490,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     void tryNow() {
       final pending = _firstMessages[key];
       if (pending == null || !chat.caughtUp) return;
-      if (chat.send(pending)) {
+      if (chat.sendWith(pending.$1, pending.$2)) {
         _firstMessages.remove(key);
         chat.removeListener(tryNow);
       }
