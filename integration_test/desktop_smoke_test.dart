@@ -5038,22 +5038,29 @@ touch '${done.path}'
     timeout: Duration(seconds: seconds),
   );
 
-  /// ⌘T or the +: the launcher, with [text] as the first message (none: an
-  /// empty agent named Agent N), and Enter on its first row, "New agent".
-  Future<void> adeNewAgent(WidgetTester tester, [String text = '']) async {
+  /// The launcher's composer, for what is typed: already there where nothing
+  /// matched it, else from the "New agent" row.
+  Future<void> adeWrite(WidgetTester tester) async {
+    final send = find.byKey(const ValueKey('launcher-send'));
+    if (send.evaluate().isEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    }
+    await adeWait(tester, send, 'the new agent\'s composer');
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  /// ⌘T or the +: the launcher, [text] typed, "New agent" and then Enter in
+  /// the composer it opens: a new agent with [text] as its first message.
+  Future<void> adeNewAgent(WidgetTester tester, [String text = 'ping']) async {
     await tester.tap(find.byKey(const ValueKey('agent-new')));
     await adeWait(
       tester,
       find.byKey(const ValueKey('launcher-field')),
       'the launcher',
     );
-    if (text.isNotEmpty) {
-      await tester.enterText(
-        find.byKey(const ValueKey('launcher-field')),
-        text,
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-    }
+    await tester.enterText(find.byKey(const ValueKey('launcher-field')), text);
+    await tester.pump(const Duration(milliseconds: 300));
+    await adeWrite(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump(const Duration(milliseconds: 400));
   }
@@ -5162,16 +5169,16 @@ touch '${done.path}'
       await tester.tap(adeKeyed('project-').first);
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('main'), findsWidgets);
-      expect(find.text('Agent 1'), findsNothing);
+      expect(find.text('Ping'), findsNothing);
       await tester.tap(adeKeyed('project-').last);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Agent 1'), findsWidgets);
+      expect(find.text('Ping'), findsWidgets);
       expect(find.text('main'), findsNothing);
       // The workspace picked: every agent, labelled project · agent.
       await tester.tap(adeKeyed('workspace-'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('alpha · main'), findsWidgets);
-      expect(find.text('beta · Agent 1'), findsWidgets);
+      expect(find.text('beta · Ping'), findsWidgets);
     },
   );
 
@@ -6249,7 +6256,9 @@ touch '${done.path}'
         find.byKey(const ValueKey('launcher-field')),
         'the launcher',
       );
-      expect(find.text('New agent'), findsOneWidget);
+      // Nothing typed: Go, and no new-agent row.
+      expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
+      expect(find.textContaining('New agent'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
     },
@@ -6396,13 +6405,12 @@ touch '${done.path}'
       ]);
 
       // A second agent that is stopped by its own exit.
-      await adeNewAgent(tester);
+      await adeNewAgent(tester, 'EXIT3 giraffe');
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
         'the second agent',
       );
-      await adeSend(tester, 'EXIT3 giraffe');
       try {
         await _until(
           tester,
@@ -6556,13 +6564,12 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await adeNewAgent(tester);
+      await adeNewAgent(tester, 'EXIT3 giraffe');
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
         'the second agent',
       );
-      await adeSend(tester, 'EXIT3 giraffe');
       await _until(
         tester,
         () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
@@ -7105,23 +7112,18 @@ touch '${done.path}'
   // An agent made with no name is "Agent N" and takes a short title from its
   // first prompt, once, kept in the workspace file for every device.
   _test(
-    'agent mode: an agent added with no name is Agent N, then titled from its '
-    'first prompt, once',
+    'agent mode: an agent added with no name is titled from its first prompt, '
+    'once',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      // Nothing typed: an empty agent, named by the app.
-      await adeNewAgent(tester);
+      // The launcher gives no name: the app's own, until the prompt is sent.
+      await adeNewAgent(tester, 'fix the login bug now please and run tests');
       await _until(
         tester,
         () => adeTabs().evaluate().length == 2,
         'the second agent',
       );
-      expect(
-        adeAgents(await adeWsFile()).any((a) => a['name'] == 'Agent 1'),
-        isTrue,
-      );
-      await adeSend(tester, 'fix the login bug now please and run tests');
       await adeAnswer(
         tester,
         'echo: fix the login bug now please and run tests',
@@ -7170,8 +7172,20 @@ touch '${done.path}'
         find.byKey(const ValueKey('launcher-field')),
         'second thought',
       );
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text("Start a new agent: 'second thought'"), findsOneWidget);
+      await tester.pump();
+      expect(find.text('New agent · second thought'), findsOneWidget);
+      // Into the composer, which names where the agent will work, and Escape
+      // back to the list with the text kept.
+      await adeWrite(tester);
+      expect(
+        find.byKey(const ValueKey('launcher-chip-machine')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('launcher-send')), findsNothing);
+      expect(find.text('New agent · second thought'), findsOneWidget);
+      await adeWrite(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _until(
         tester,
@@ -7641,13 +7655,19 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      // The launcher's chip, for this agent only.
+      // The new agent's chip, for this agent only.
       await tester.tap(find.byKey(const ValueKey('agent-new')));
       await adeWait(
         tester,
         find.byKey(const ValueKey('launcher-field')),
         'the launcher',
       );
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'ping',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await adeWrite(tester);
       await tester.tap(find.byKey(const ValueKey('launcher-chip-permission')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(_label('Accept edits').last);
@@ -7659,7 +7679,7 @@ touch '${done.path}'
         'the second agent',
       );
       final made = adeAgents(await adeWsFile())
-          .firstWhere((a) => a['name'] == 'Agent 1');
+          .firstWhere((a) => a['name'] == 'Ping');
       expect(made['permission'], 'acceptEdits');
       // Neither agent has the flag by default: main's file has none.
       final plain = adeAgents(await adeWsFile())
@@ -9925,9 +9945,9 @@ touch '${done.path}'
       await _until(
         tester,
         () =>
-            adeChip('Agent 1, sleeping').evaluate().isNotEmpty ||
-            adeChip('Agent 1, running').evaluate().isNotEmpty ||
-            adeChip('Agent 1, not started').evaluate().isNotEmpty,
+            adeChip('Ping, sleeping').evaluate().isNotEmpty ||
+            adeChip('Ping, running').evaluate().isNotEmpty ||
+            adeChip('Ping, not started').evaluate().isNotEmpty,
         'the plain folder\'s agent',
       );
       await adeWait(

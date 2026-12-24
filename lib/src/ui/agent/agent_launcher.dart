@@ -5,8 +5,9 @@ import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ChatModel;
-import '../composer_chips.dart' show composerModes, confirmBypass;
+import '../composer_chips.dart' show composerModes, confirmBypass, modeIcon;
 import '../tui.dart';
+import 'agent_composer.dart';
 import 'agent_defaults.dart';
 
 /// What the launcher returns.
@@ -14,8 +15,8 @@ sealed class LauncherChoice {
   const LauncherChoice();
 }
 
-/// A new agent in [projectId], [text] its first message (empty: an empty
-/// agent). [model] and [permission] are what applies to this one.
+/// A new agent in [projectId], [text] its first message. [model] and
+/// [permission] are what applies to this one.
 class LaunchNew extends LauncherChoice {
   const LaunchNew({
     required this.projectId,
@@ -70,6 +71,12 @@ class LauncherAgent {
 /// ⌘T / Ctrl+T and +: a bar in the middle of the window, as a browser's
 /// address bar, to start an agent with a first message or to find one that
 /// exists, an agent of this host or a Claude Code session of this machine.
+///
+/// Picking "New agent", or typing what nothing matches, turns the panel into
+/// the new agent's composer; Escape there goes back to the list.
+///
+/// [machine] names the window's host, [current] the agent on show, which is
+/// not the row picked to begin with.
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
@@ -79,6 +86,8 @@ Future<LauncherChoice?> showAgentLauncher(
   required Future<List<ImportSession>> Function() loadSessions,
   AgentDefaults? defaults,
   bool sessionsOnly = false,
+  String machine = '',
+  (String ws, String tab)? current,
 }) => showDialog<LauncherChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
@@ -91,27 +100,27 @@ Future<LauncherChoice?> showAgentLauncher(
     loadSessions: loadSessions,
     defaults: defaults ?? agentDefaults,
     sessionsOnly: sessionsOnly,
+    machine: machine,
+    current: current,
   ),
 );
-
-enum _Kind { newAgent, agent, session }
 
 class _Item {
   const _Item(
     this.id,
-    this.kind,
     this.icon,
     this.title,
-    this.subtitle,
+    this.detail,
     this.action,
     this.choice,
   );
   final String id;
-  final _Kind kind;
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String detail;
   final String action;
+
+  /// Null: the row that opens the new agent's composer.
   final LauncherChoice? choice;
 }
 
@@ -125,8 +134,12 @@ class AgentLauncher extends StatefulWidget {
     required this.defaults,
     this.project,
     this.sessionsOnly = false,
+    this.machine = '',
+    this.current,
   });
 
+  final String machine;
+  final (String ws, String tab)? current;
   final List<AgentProject> projects;
   final AgentProject? project;
   final List<LauncherAgent> agents;
@@ -142,9 +155,18 @@ class AgentLauncher extends StatefulWidget {
 class _AgentLauncherState extends State<AgentLauncher> {
   final _text = TextEditingController();
   final _focus = FocusNode();
-  int _index = 0;
+
+  /// The row picked with the arrows; null is the one to begin with.
+  int? _index;
   List<ImportSession>? _sessions;
   late bool _sessionsOnly = widget.sessionsOnly;
+
+  /// The panel is the new agent's composer rather than the list.
+  bool _writing = false;
+
+  /// What was written when Escape left the composer: nothing matching it does
+  /// not open the composer again until it changes.
+  String? _backFrom;
 
   // The overrides for this agent only: null is "what Settings says".
   String? _project;
@@ -157,10 +179,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
     widget.search.addListener(_changed);
     widget.loadSessions().then(
       (s) {
-        if (mounted) setState(() => _sessions = s);
+        if (!mounted) return;
+        setState(() => _sessions = s);
+        _maybeWrite();
       },
       onError: (_) {
-        if (mounted) setState(() => _sessions = const []);
+        if (!mounted) return;
+        setState(() => _sessions = const []);
+        _maybeWrite();
       },
     );
   }
@@ -174,7 +200,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _maybeWrite();
   }
 
   String get _typed => _text.text.trim();
@@ -197,38 +225,30 @@ class _AgentLauncherState extends State<AgentLauncher> {
     final q = _typed;
     final items = <_Item>[];
     if (!_sessionsOnly) {
-      items.add(
-        _Item(
-          'new',
-          _Kind.newAgent,
-          Icons.add,
-          q.isEmpty ? 'New agent' : "Start a new agent: '$q'",
-          q.isEmpty
-              ? 'An empty agent in ${_projectName()}'
-              : 'in ${_projectName()}',
-          'Start',
-          LaunchNew(
-            projectId: _projectId,
-            text: q,
-            model: _modelAlias,
-            permission: _permissionFlag,
+      if (q.isNotEmpty) {
+        items.add(
+          _Item(
+            'new',
+            Icons.add,
+            'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
+            'in ${_projectName()}',
+            'Write prompt',
+            null,
           ),
-        ),
-      );
+        );
+      }
       final seen = <String>{};
-      void agent(LauncherAgent a, [String extra = '']) {
+      void agent(LauncherAgent a, [String said = '']) {
         if (!seen.add('${a.ws}/${a.tab}')) return;
         items.add(
           _Item(
             'agent-${a.ws}-${a.tab}',
-            _Kind.agent,
-            Icons.smart_toy_outlined,
+            Icons.auto_awesome_outlined,
             a.name,
-            [
-              a.where,
-              if (a.status.isNotEmpty) a.status,
-              if (extra.isNotEmpty) extra,
-            ].join(' · '),
+            // What was said that matched, else where the agent is.
+            said.isNotEmpty
+                ? said
+                : [a.where, if (a.status.isNotEmpty) a.status].join(' · '),
             'Switch to agent',
             LaunchSwitch(a.ws, a.tab),
           ),
@@ -267,7 +287,6 @@ class _AgentLauncherState extends State<AgentLauncher> {
       items.add(
         _Item(
           'session-${s.sessionId}',
-          _Kind.session,
           Icons.history,
           s.title,
           [
@@ -280,45 +299,128 @@ class _AgentLauncherState extends State<AgentLauncher> {
         ),
       );
     }
-    if (items.any((i) => i.kind == _Kind.session) || _sessionsOnly) {
-      items.add(
-        const _Item(
-          'import-several',
-          _Kind.session,
-          Icons.library_add_outlined,
-          'Import several sessions…',
-          'Pick sessions and the workspace they go into',
-          'Open',
-          LaunchImportSeveral(),
-        ),
-      );
-    }
     return items;
   }
 
   String _projectName() =>
       widget.projects.firstWhere((p) => p.id == _projectId).name;
 
-  void _move(int by) {
-    final count = _items().length;
-    if (count == 0) return;
-    setState(() => _index = (_index + by).clamp(0, count - 1));
+  /// The row Enter runs: the one moved to, else the first that is not the
+  /// agent already on show.
+  int _at(List<_Item> items) {
+    if (items.isEmpty) return 0;
+    if (_index case final i?) return i.clamp(0, items.length - 1);
+    if (_typed.isNotEmpty) return 0;
+    final shown = switch (widget.current) {
+      (final ws, final tab) => 'agent-$ws-$tab',
+      null => null,
+    };
+    final i = items.indexWhere((it) => it.id != shown);
+    return i < 0 ? 0 : i;
   }
 
-  void _run() {
+  void _move(int by) {
     final items = _items();
-    if (_index < 0 || _index >= items.length) return;
-    final c = items[_index].choice;
-    if (c != null) Navigator.pop(context, c);
+    if (items.isEmpty) return;
+    setState(() => _index = (_at(items) + by).clamp(0, items.length - 1));
+  }
+
+  void _run([int? row]) {
+    final items = _items();
+    if (items.isEmpty) return;
+    final c = items[row ?? _at(items)].choice;
+    if (c == null) return _write();
+    Navigator.pop(context, c);
+  }
+
+  /// Nothing to switch to or import for what is written, and the search has
+  /// said so: it is a new agent's first message.
+  void _maybeWrite() {
+    final q = _typed;
+    final s = widget.search.state;
+    if (_writing || _sessionsOnly || q.isEmpty || q == _backFrom) return;
+    if (_sessions == null || s.searching || s.query != q || s.error != null) {
+      return;
+    }
+    if (_items().every((i) => i.id == 'new')) _write();
+  }
+
+  void _write() {
+    setState(() => _writing = true);
+    _refocus();
+  }
+
+  void _back() {
+    setState(() {
+      _writing = false;
+      _backFrom = _typed;
+      _index = null;
+    });
+    widget.search.query(_text.text);
+    _refocus();
+  }
+
+  /// The field is another widget in the list and in the composer: it takes the
+  /// focus again once it is there, the caret after what is written.
+  void _refocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focus.requestFocus();
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+    });
+  }
+
+  void _send() {
+    if (_typed.isEmpty) return;
+    Navigator.pop(
+      context,
+      LaunchNew(
+        projectId: _projectId,
+        text: _typed,
+        model: _modelAlias,
+        permission: _permissionFlag,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final body = _writing ? _composer(context, narrow) : _palette(context);
+    // Back, and a tap outside, leave the composer before they close the panel.
+    final guarded = PopScope(
+      canPop: !_writing,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _back();
+      },
+      child: body,
+    );
+    if (narrow) {
+      return Dialog.fullscreen(
+        backgroundColor: p.panel,
+        child: SafeArea(child: guarded),
+      );
+    }
+    return Dialog(
+      alignment: Alignment.topCenter,
+      insetPadding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
+      backgroundColor: p.panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: p.border),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800, maxHeight: 560),
+        child: guarded,
+      ),
+    );
+  }
+
+  Widget _palette(BuildContext context) {
     final items = _items();
-    if (_index >= items.length) _index = items.isEmpty ? 0 : items.length - 1;
-    final body = CallbackShortcuts(
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
@@ -338,123 +440,282 @@ class _AgentLauncherState extends State<AgentLauncher> {
               focusNode: _focus,
               autofocus: true,
               style: Theme.of(context).textTheme.titleMedium,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'Start a new agent or find a session…',
+                // The panel is its frame, whatever the theme draws round a
+                // field.
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
                 isDense: true,
-                prefixIcon: Icon(Icons.search, size: 20),
+                prefixIcon: Icon(
+                  _typed.isEmpty || _sessionsOnly ? Icons.search : Icons.add,
+                  size: 20,
+                ),
               ),
               onChanged: (v) {
+                if (v.trim() != _backFrom) _backFrom = null;
                 widget.search.query(v);
-                setState(() => _index = 0);
+                setState(() => _index = null);
+                _maybeWrite();
               },
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: _chips(context),
-          ),
-          Divider(height: 1, color: p.border),
-          Flexible(child: _list(context, items)),
+          // On a phone the bar stays at the foot, over the keyboard.
+          if (narrow)
+            Expanded(child: _list(context, items))
+          else
+            Flexible(child: _list(context, items)),
+          _bar(context, items),
         ],
-      ),
-    );
-    if (narrow) {
-      return Dialog.fullscreen(
-        backgroundColor: p.panel,
-        child: SafeArea(child: body),
-      );
-    }
-    return Dialog(
-      alignment: Alignment.topCenter,
-      insetPadding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
-      backgroundColor: p.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: p.border),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 560),
-        child: body,
       ),
     );
   }
 
-  Widget _chips(BuildContext context) {
-    final modelLabel = ChatModel.choices
+  /// The new agent, before it exists: where it works, then the box.
+  Widget _composer(BuildContext context, bool narrow) {
+    final p = TermulThemeData.of(context).palette;
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const SizedBox(width: 6),
+                Icon(Icons.add, size: 16, color: p.accent),
+                const SizedBox(width: 8),
+                const Expanded(child: TuiText('New agent', bold: true)),
+                InkWell(
+                  key: const ValueKey('launcher-back'),
+                  onTap: _back,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: TuiText(
+                      narrow ? '‹ Back' : 'Esc back',
+                      size: 12,
+                      tone: narrow ? TuiTextTone.accent : TuiTextTone.dim,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: SingleChildScrollView(
+                child: AgentComposer(
+                  places: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _projectChip(),
+                      _Chip<String>(
+                        keyName: 'machine',
+                        icon: Icons.dns_outlined,
+                        label: widget.machine,
+                        tip: 'This window works on one machine',
+                      ),
+                    ],
+                  ),
+                  attachments: const SizedBox.shrink(),
+                  focus: _focus,
+                  field: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onWriteKey,
+                    child: TuiInput(
+                      key: const ValueKey('launcher-field'),
+                      framed: false,
+                      prompt: '',
+                      hint: 'Message the new agent…',
+                      controller: _text,
+                      focusNode: _focus,
+                      autofocus: true,
+                      minLines: 2,
+                      maxLines: 8,
+                      onSubmitted: (_) => _send(),
+                    ),
+                  ),
+                  lead: [
+                    const IconButton(
+                      key: ValueKey('launcher-attach'),
+                      tooltip: 'Attach files once the agent has started',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 18,
+                      onPressed: null,
+                      icon: Icon(Icons.add),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  mode: _modeChip(),
+                  model: _modelChip(),
+                  end: [
+                    const SizedBox(width: 8),
+                    ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) => TuiButton(
+                        key: const ValueKey('launcher-send'),
+                        label: 'Send',
+                        logName: 'Launcher send',
+                        icon: Icons.arrow_upward,
+                        variant: _typed.isEmpty
+                            ? TuiButtonVariant.ghost
+                            : TuiButtonVariant.primary,
+                        onPressed: _typed.isEmpty ? null : _send,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Enter sends and Shift+Enter is a new line, as in a running agent's box.
+  KeyEventResult _onWriteKey(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is KeyUpEvent ||
+        (key != LogicalKeyboardKey.enter &&
+            key != LogicalKeyboardKey.numpadEnter)) {
+      return KeyEventResult.ignored;
+    }
+    // A word being composed (an IME) is finished by Enter, not sent.
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      final at = _text.selection.isValid
+          ? _text.selection
+          : TextSelection.collapsed(offset: _text.text.length);
+      _text.value = TextEditingValue(
+        text: _text.text.replaceRange(at.start, at.end, '\n'),
+        selection: TextSelection.collapsed(offset: at.start + 1),
+      );
+    } else if (event is KeyDownEvent) {
+      _send();
+    }
+    return KeyEventResult.handled;
+  }
+
+  Widget _projectChip() => _Chip<String>(
+    keyName: 'project',
+    icon: Icons.folder_outlined,
+    label: _projectName(),
+    overridden: _project != null,
+    options: widget.projects.length > 1
+        ? [for (final p in widget.projects) (p.id, p.name)]
+        : const [],
+    onPicked: (v) {
+      setState(() => _project = v);
+      _focus.requestFocus();
+    },
+  );
+
+  Widget _modelChip() {
+    final label = ChatModel.choices
         .firstWhere(
           (m) => m.alias == _modelAlias,
           orElse: () => ChatModel.choices.first,
         )
         .label;
-    final modeLabel = composerModes
-        .firstWhere(
-          (m) => m.flag == _permissionFlag,
-          orElse: () => composerModes.first,
-        )
-        .label;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (!_sessionsOnly && widget.projects.length > 1)
-          _Chip<String>(
-            keyName: 'project',
-            label: _projectName(),
-            overridden: _project != null,
-            options: [for (final p in widget.projects) (p.id, p.name)],
-            onPicked: (v) {
-              setState(() => _project = v);
-              _focus.requestFocus();
-            },
-          )
-        else if (!_sessionsOnly)
-          _Chip<String>(
-            keyName: 'project',
-            label: _projectName(),
-            overridden: false,
-            options: const [],
-            onPicked: (_) {},
+    return _Chip<String>(
+      keyName: 'model',
+      icon: Icons.auto_awesome_outlined,
+      // The icon says what it is where there is no room for the word.
+      label: MediaQuery.sizeOf(context).width < 600 ? label : '$label model',
+      overridden: _model != null,
+      options: [for (final m in ChatModel.choices) (m.alias, m.label)],
+      onPicked: (v) {
+        setState(() => _model = v);
+        _focus.requestFocus();
+      },
+    );
+  }
+
+  Widget _modeChip() {
+    final mode = composerModes.firstWhere(
+      (m) => m.flag == _permissionFlag,
+      orElse: () => composerModes.first,
+    );
+    return _Chip<String>(
+      keyName: 'permission',
+      icon: modeIcon(mode),
+      label: mode.label,
+      overridden: _permission != null,
+      options: [for (final m in composerModes) (m.flag, m.label)],
+      onPicked: (v) async {
+        if (v == 'bypassPermissions' &&
+            !await confirmBypass(context, restarts: false)) {
+          return;
+        }
+        if (!mounted) return;
+        setState(() => _permission = v);
+        _focus.requestFocus();
+      },
+    );
+  }
+
+  /// Under the list: import, the sessions filter and Go. What a new agent
+  /// gets is chosen in its composer.
+  Widget _bar(BuildContext context, List<_Item> items) {
+    final importable =
+        _sessionsOnly || items.any((i) => i.choice is LaunchImport);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (importable)
+                  _Chip<String>(
+                    keyName: 'import',
+                    key: const ValueKey('launcher-import-several'),
+                    label: MediaQuery.sizeOf(context).width < 600
+                        ? 'Import'
+                        : 'Import several…',
+                    onTap: () =>
+                        Navigator.pop(context, const LaunchImportSeveral()),
+                  ),
+                _Chip<String>(
+                  keyName: 'sessions',
+                  key: const ValueKey('launcher-filter-sessions'),
+                  icon: Icons.history,
+                  label: 'Sessions',
+                  overridden: _sessionsOnly,
+                  onTap: () => setState(() {
+                    _sessionsOnly = !_sessionsOnly;
+                    _index = null;
+                  }),
+                ),
+              ],
+            ),
           ),
-        if (!_sessionsOnly) ...[
-          _Chip<String>(
-            keyName: 'model',
-            label: '$modelLabel model',
-            overridden: _model != null,
-            options: [for (final m in ChatModel.choices) (m.alias, m.label)],
-            onPicked: (v) {
-              setState(() => _model = v);
-              _focus.requestFocus();
-            },
-          ),
-          _Chip<String>(
-            keyName: 'permission',
-            label: modeLabel,
-            overridden: _permission != null,
-            options: [for (final m in composerModes) (m.flag, m.label)],
-            onPicked: (v) async {
-              if (v == 'bypassPermissions' &&
-                  !await confirmBypass(context, restarts: false)) {
-                return;
-              }
-              if (!mounted) return;
-              setState(() => _permission = v);
-              _focus.requestFocus();
-            },
+          const SizedBox(width: 8),
+          TuiButton(
+            key: const ValueKey('launcher-go'),
+            label: 'Go',
+            logName: 'Launcher go',
+            onPressed: items.isEmpty ? null : () => _run(),
           ),
         ],
-        FilterChip(
-          key: const ValueKey('launcher-filter-sessions'),
-          label: const Text('Sessions'),
-          selected: _sessionsOnly,
-          visualDensity: VisualDensity.compact,
-          onSelected: (v) => setState(() {
-            _sessionsOnly = v;
-            _index = 0;
-          }),
-        ),
-      ],
+      ),
     );
   }
 
@@ -468,57 +729,93 @@ class _AgentLauncherState extends State<AgentLauncher> {
         ),
       );
     }
+    final at = _at(items);
     return ListView(
       shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       children: [
         for (final (i, it) in items.indexed)
           _LauncherRow(
             key: ValueKey('launcher-row-$i'),
-            selected: i == _index,
+            selected: i == at,
             item: it,
-            onTap: () {
-              setState(() => _index = i);
-              _run();
-            },
+            onTap: () => _run(i),
+            twoLines: MediaQuery.sizeOf(context).width < 600,
           ),
       ],
     );
   }
 }
 
+/// A chip of the palette: a choice with [options], a button with [onTap], or
+/// only a label.
 class _Chip<T> extends StatelessWidget {
   const _Chip({
+    super.key,
     required this.keyName,
     required this.label,
-    required this.overridden,
-    required this.options,
-    required this.onPicked,
+    this.icon,
+    this.tip,
+    this.overridden = false,
+    this.options = const [],
+    this.onPicked,
+    this.onTap,
   });
   final String keyName;
   final String label;
+  final IconData? icon;
+  final String? tip;
+
+  /// Set for this agent, or on: drawn in the accent.
   final bool overridden;
   final List<(T, String)> options;
-  final void Function(T) onPicked;
+  final void Function(T)? onPicked;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final color = overridden ? p.accent : p.muted;
-    final chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    final color = overridden ? p.accent : p.text;
+    Widget chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: overridden ? p.accent : p.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: TextStyle(fontSize: 11, color: color)),
-          if (options.isNotEmpty)
-            Icon(Icons.arrow_drop_down, size: 14, color: color),
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: color),
+            ),
+          ),
+          if (options.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more, size: 14, color: p.muted),
+          ],
         ],
       ),
     );
+    if (tip != null) chip = TuiTooltip(message: tip!, child: chip);
+    if (onTap != null) {
+      return Semantics(
+        button: true,
+        toggled: keyName == 'sessions' ? overridden : null,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: chip,
+        ),
+      );
+    }
     if (options.isEmpty) {
       return KeyedSubtree(key: ValueKey('launcher-chip-$keyName'), child: chip);
     }
@@ -542,48 +839,82 @@ class _LauncherRow extends StatelessWidget {
     required this.selected,
     required this.item,
     required this.onTap,
+    this.twoLines = false,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
 
+  /// A phone: what the row does and where it is go under its title.
+  final bool twoLines;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final fg = selected ? p.bg : p.text;
-    final sub = selected ? p.bg.withValues(alpha: 0.75) : p.muted;
+    final radius = BorderRadius.circular(10);
+    Widget line(
+      String text, {
+      Color? color,
+      double size = 13,
+      bool bold = false,
+    }) => Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: color ?? p.text,
+        fontSize: size,
+        fontWeight: bold ? FontWeight.w600 : null,
+      ),
+    );
     return InkWell(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
+      borderRadius: radius,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        color: selected ? p.accent : null,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? p.selection : null,
+          borderRadius: radius,
+        ),
         child: Row(
           children: [
-            Icon(item.icon, size: 16, color: sub),
+            Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
             const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: fg),
-                  ),
-                  if (item.subtitle.isNotEmpty)
-                    Text(
-                      item.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: sub),
+            if (twoLines)
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    line(item.title, bold: true),
+                    line(
+                      '${item.action} · ${item.detail}',
+                      color: p.muted,
+                      size: 11,
                     ),
-                ],
+                  ],
+                ),
+              )
+            else ...[
+              Expanded(
+                flex: 3,
+                child: Row(
+                  children: [
+                    Flexible(flex: 2, child: line(item.title, bold: true)),
+                    line(' — ', color: p.muted),
+                    Flexible(child: line(item.action, color: p.muted)),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Text(item.action, style: TextStyle(fontSize: 11, color: sub)),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: line(item.detail, color: p.muted, size: 11),
+                ),
+              ),
+            ],
           ],
         ),
       ),
