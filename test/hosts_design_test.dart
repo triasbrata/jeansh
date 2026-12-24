@@ -22,7 +22,6 @@ import 'package:sshbox/src/ui/known_hosts_page.dart';
 import 'package:sshbox/src/ui/logs_page.dart';
 import 'package:sshbox/src/ui/port_forwarding_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
-import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/profile_bar.dart' show ProfileColourLook;
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
