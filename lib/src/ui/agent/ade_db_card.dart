@@ -5,6 +5,8 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../chat/claude_chat.dart';
+import '../../data/host_repository.dart';
+import '../../data/known_host_store.dart';
 import '../../db/ai/ade_databases.dart';
 import '../../db/ai/db_bridge.dart';
 import '../../db/ai/db_identity.dart';
@@ -12,6 +14,7 @@ import '../../db/ai/db_result.dart';
 import '../../db/db_session.dart';
 import '../../db/safety/safety_gate.dart';
 import '../composer_chips.dart' show composerSheetBelow;
+import '../db_editor_page.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
 import 'db_access_cards.dart';
@@ -70,6 +73,68 @@ bool Function(DbLocal) _matches(DbAiResult result) =>
     ? l.fp?.startsWith(result.connection) ?? false
     : l.name == result.name;
 
+/// "Set up now": the connection editor filled from the grant, the password
+/// typed on this device.
+Future<void> setUpDatabase(
+  BuildContext context,
+  AdeDatabases databases,
+  DbSetup setup,
+) async {
+  final grant = setup.descriptor;
+  final kind = DbKind.values
+      .where((k) => engineName(k) == grant.engine)
+      .firstOrNull;
+  if (kind == null) {
+    showToast(context, 'This Jeansh cannot connect to ${grant.engine}.');
+    return;
+  }
+  final hosts = [
+    for (final h in await HostRepository(databases.secrets).load())
+      if (h.profile == databases.host.profile) h,
+  ];
+  // The host it was allowed through, by its key; else the agents' own.
+  var via = databases.host.id;
+  for (final h in hosts) {
+    final pin = await KnownHostStore(h.profile).pinnedKey(h.host, h.port);
+    if (pin != null && pin == grant.via) {
+      via = h.id;
+      break;
+    }
+  }
+  if (!context.mounted) return;
+  var saved = false;
+  final answered = await databases.setUp(
+    setup.id,
+    () async => saved = await editDatabase(
+      context,
+      hosts: hosts,
+      secrets: databases.secrets,
+      prefill: DbConnection(
+        id: '',
+        kind: kind,
+        hostId: via,
+        name: grant.name,
+        address: grant.host.isEmpty ? 'localhost' : grant.host,
+        port: grant.port ?? kind.port,
+        user: grant.user,
+        database: grant.database,
+        safety: DbSafety.defaultsFor(grant.env),
+        maskedColumns: grant.mask.isEmpty ? defaultMaskedColumns : grant.mask,
+      ),
+      style: MediaQuery.sizeOf(context).width < composerSheetBelow
+          ? DbEditorStyle.phone
+          : DbEditorStyle.dialog,
+    ),
+  );
+  if (saved && !answered && setup.state != DbAskState.gone && context.mounted) {
+    showToast(
+      context,
+      'Saved, but it is not the database that was allowed: its engine, host, '
+      'port, database and user have to match.',
+    );
+  }
+}
+
 /// The question at [entry]'s place.
 class AdeDbCard extends StatelessWidget {
   const AdeDbCard({
@@ -80,7 +145,6 @@ class AdeDbCard extends StatelessWidget {
     required this.workspace,
     required this.tab,
     this.onOpen,
-    this.onSetUp,
   });
 
   final ChatDbRequest entry;
@@ -91,9 +155,6 @@ class AdeDbCard extends StatelessWidget {
   final String workspace;
   final String tab;
   final OpenInDatabase? onOpen;
-
-  /// Set up now: the connection editor, filled in from the grant.
-  final void Function(DbSetup setup)? onSetUp;
 
   @override
   Widget build(BuildContext context) {
@@ -224,7 +285,7 @@ class AdeDbCard extends StatelessWidget {
     }
     return DbNoticeCard.notHere(
       granted: setup.descriptor,
-      onSetUp: () => onSetUp?.call(setup),
+      onSetUp: () => setUpDatabase(context, databases!, setup),
       onNotNow: () => bridge.deny(setup.id),
     );
   }

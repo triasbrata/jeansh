@@ -20,6 +20,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/ade_db_card.dart';
 import 'package:sshbox/src/ui/agent/db_access_cards.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
+import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 
 const _box = HostProfile(
   id: 'mine',
@@ -438,7 +439,6 @@ void main() {
   testWidgets('a pick, a changed connection and a setup card answer over the '
       'bridge', (tester) async {
     final rig = _Rig();
-    final setUps = <DbSetup>[];
     await rig.save([_db('orders'), _db('other')]);
     await rig.hub.start();
     await tester.pumpAndSettle();
@@ -453,7 +453,6 @@ void main() {
               agent: 'main',
               workspace: 'edot',
               tab: 't',
-              onSetUp: setUps.add,
             ),
           ),
         ),
@@ -531,16 +530,6 @@ void main() {
         name: 'late',
       ).toJson(),
     };
-    await show('s');
-    rig.channel.say(setup('s'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Set up now'));
-    expect(setUps.single.descriptor.name, 'late');
-    await saveDatabases([_db('orders'), _db('late')]);
-    await tester.pumpAndSettle();
-    await rig.hub.bridge!.setUp('s');
-    await tester.pumpAndSettle();
-    expect(find.text('Database: late set up'), findsOneWidget);
     await show('n');
     rig.channel.say(setup('n'));
     await tester.pumpAndSettle();
@@ -554,6 +543,146 @@ void main() {
     expect(find.text('Database: answered on another device'), findsOneWidget);
     rig.hub.dispose();
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('set up now: the editor filled from the grant, through the SSH '
+      'host it was allowed on, and the helper hears after the grant', (
+    tester,
+  ) async {
+    const other = HostProfile(
+      id: 'other',
+      label: 'db-box',
+      host: '10.0.0.9',
+      username: 'me',
+    );
+    final rig = _Rig();
+    await rig.save([_db('orders')]);
+    await HostRepository(rig.secrets).upsert(other);
+    await (await SharedPreferences.getInstance()).setString(
+      'sshbox.knownhosts.v2',
+      jsonEncode({
+        '10.0.0.5:22': {'ssh-ed25519': 'SHA256:pin'},
+        '10.0.0.9:22': {'ssh-ed25519': 'SHA256:db'},
+      }),
+    );
+    await rig.hub.start();
+    await tester.pumpAndSettle();
+    final wanted = _db('late', address: 'localhost', host: 'other');
+    final fp = dbFingerprint(wanted, hostPin: 'SHA256:db')!;
+    Map<String, dynamic> setup(String id, {String engine = 'postgres'}) => {
+      't': 'setup',
+      'id': id,
+      'ws': 'w',
+      'tab': 't',
+      'descriptor': {
+        ...DbGrant.of(
+          wanted,
+          fp: fp,
+          name: 'late',
+          hostPin: 'SHA256:db',
+        ).toJson(),
+        'engine': engine,
+        'env': 'PRODUCTION',
+      },
+    };
+    Future<void> show(String id, {String engine = 'postgres'}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AdeDbCard(
+                key: ValueKey(id),
+                entry: ChatDbRequest(id, const {}),
+                databases: rig.hub,
+                agent: 'main',
+                workspace: 'edot',
+                tab: 't',
+              ),
+            ),
+          ),
+        ),
+      );
+      rig.channel.say(setup(id, engine: engine));
+      await tester.pumpAndSettle();
+    }
+
+    Finder holding(String text) => find.byWidgetPredicate(
+      (w) => w is TextField && w.controller?.text == text,
+    );
+    Finder words(String text) =>
+        find.textContaining(RegExp(text, caseSensitive: false));
+    Future<void> open() async {
+      await tester.tap(find.bySemanticsLabel('Set up now'));
+      await tester.pumpAndSettle();
+      expect(words('add database'), findsWidgets);
+    }
+
+    Future<void> save() async {
+      final button = find.bySemanticsLabel('Save').last;
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    }
+
+    List<String> sent() => [
+      for (final l in rig.channel.written) l['t'] as String,
+    ];
+
+    shownToasts.clear();
+    // Closed without saving: the card still asks.
+    await show('s');
+    await open();
+    Navigator.of(tester.element(words('add database').first)).pop();
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Set up now'), findsOneWidget);
+    expect(sent(), isNot(contains('ready')));
+
+    await open();
+    for (final filled in ['late', 'localhost', '5432', 'shop']) {
+      expect(holding(filled), findsOneWidget, reason: filled);
+    }
+    final before = sent().length;
+    await save();
+    final added = (await loadDatabases()).last;
+    expect(added.hostId, 'other');
+    expect(added.name, 'late');
+    expect(added.maskedColumns, defaultMaskedColumns);
+    expect(added.safety.env, DbEnvironment.production);
+    expect(added.safety.readOnly, true);
+    // The grant first, then the connection, then the answer.
+    expect(sent().sublist(before, before + 2), ['connections', 'ready']);
+    expect(await const DbOwnGrants().has('mine', 'w', 't', fp), true);
+    expect(find.text('Database: late set up'), findsOneWidget);
+    expect(shownToasts, isEmpty);
+
+    // Other settings than the ones allowed: saved, and said.
+    await saveDatabases([_db('orders')]);
+    await tester.pumpAndSettle();
+    await show('x');
+    await open();
+    await tester.enterText(holding('shop'), 'other');
+    await save();
+    expect(shownToasts.single, contains('not the database that was allowed'));
+    expect(find.bySemanticsLabel('Set up now'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 8));
+
+    await show('o', engine: 'oracle');
+    await tester.tap(find.bySemanticsLabel('Set up now'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(shownToasts.last, contains('cannot connect to oracle'));
+    await tester.pump(const Duration(seconds: 8));
+
+    // A phone's editor is a page of its own.
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await saveDatabases([_db('orders')]);
+    await show('p');
+    await open();
+    expect(find.byType(Dialog), findsNothing);
+    rig.hub.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 8));
   });
 
   testWidgets('a result under its tool row: the panel on a desktop, the card '

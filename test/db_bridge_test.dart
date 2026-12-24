@@ -114,7 +114,11 @@ class _Rig {
     bridge = DbBridge(
       host: 'h1',
       device: 'me',
-      send: (line) => sent.add(jsonDecode(line) as Map<String, dynamic>),
+      send: (line) {
+        final json = jsonDecode(line) as Map<String, dynamic>;
+        onSend?.call(json);
+        sent.add(json);
+      },
       connections: () async => locals,
       runner: DbRunner((_) async => _Session(engine)),
       grants: (ws) async {
@@ -137,6 +141,7 @@ class _Rig {
     _local('unpinned', pinned: false),
   ];
   late final DbBridge bridge;
+  void Function(Map<String, dynamic> line)? onSend;
   final engine = _Engine();
   final sent = <Map<String, dynamic>>[];
   final confirmed = <String>[];
@@ -598,8 +603,21 @@ void main() {
       });
       expect((rig.bridge.request('s')! as DbSetup).descriptor.database, 'late');
       expect(await rig.bridge.setUp('s'), false);
+      // Another window saw it first: this one's own setting up still stands.
+      await rig.line({'t': 'answered', 'id': 's'});
       rig.locals = [...rig.locals, _local('late')];
+      final prefs = await SharedPreferences.getInstance();
+      final keptWhenTold = <bool>[];
+      rig.onSend = (line) {
+        if (line['t'] == 'connections') {
+          keptWhenTold.add(
+            (prefs.getStringList(DbOwnGrants.key) ?? const []).isNotEmpty,
+          );
+        }
+      };
       expect(await rig.bridge.setUp('s'), true);
+      expect(keptWhenTold, [true]);
+      rig.onSend = null;
       expect(rig.last, {'t': 'ready', 'id': 's'});
       expect(rig.sent[rig.sent.length - 2]['t'], 'connections');
       expect(await const DbOwnGrants().has('h1', 'w', 't', _fp('late')), true);

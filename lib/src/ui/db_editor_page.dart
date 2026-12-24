@@ -92,6 +92,7 @@ Future<bool> editDatabase(
   required List<HostProfile> hosts,
   required SecretStore secrets,
   DbConnection? existing,
+  DbConnection? prefill,
   HostConnector? connect,
   DbEditorStyle style = DbEditorStyle.page,
 }) async {
@@ -99,6 +100,7 @@ Future<bool> editDatabase(
     hosts: hosts,
     secrets: secrets,
     existing: existing,
+    prefill: prefill,
     connect: connect,
     style: style,
   );
@@ -175,6 +177,7 @@ class _DbEditor extends StatefulWidget {
     required this.hosts,
     required this.secrets,
     this.existing,
+    this.prefill,
     this.connect,
     this.style = DbEditorStyle.page,
   });
@@ -189,36 +192,37 @@ class _DbEditor extends StatefulWidget {
   /// Null when adding one.
   final DbConnection? existing;
 
+  /// What a new database's fields start with; its password is typed here.
+  final DbConnection? prefill;
+
   @override
   State<_DbEditor> createState() => _DbEditorState();
 }
 
 class _DbEditorState extends State<_DbEditor> {
   final _form = GlobalKey<FormState>();
-  late var _kind = widget.existing?.kind ?? DbKind.postgres;
+  late final _from = widget.existing ?? widget.prefill;
+  late var _kind = _from?.kind ?? DbKind.postgres;
 
   /// A host deleted since is no host at all; the only one is picked.
   late String? _hostId =
-      widget.hosts
-          .where((host) => host.id == widget.existing?.hostId)
-          .firstOrNull
-          ?.id ??
+      widget.hosts.where((host) => host.id == _from?.hostId).firstOrNull?.id ??
       (widget.hosts.length == 1 ? widget.hosts.single.id : null);
-  late final _name = TextEditingController(text: widget.existing?.name);
+  late final _name = TextEditingController(text: _from?.name);
   late final _address = TextEditingController(
-    text: widget.existing?.address ?? 'localhost',
+    text: _from?.address ?? 'localhost',
   );
   late final _port = TextEditingController(
-    text: '${widget.existing?.port ?? _kind.port}',
+    text: '${_from?.port ?? _kind.port}',
   );
-  late final _user = TextEditingController(text: widget.existing?.user);
+  late final _user = TextEditingController(text: _from?.user);
   final _password = TextEditingController();
-  late final _database = TextEditingController(text: widget.existing?.database);
+  late final _database = TextEditingController(text: _from?.database);
   var _showPassword = false;
-  late var _safety = widget.existing?.safety ?? const DbSafety();
-  late var _createIfMissing = widget.existing?.createIfMissing ?? false;
-  late var _ai = widget.existing?.aiAccess ?? DbAiAccess.ask;
-  late var _masked = widget.existing?.maskedColumns ?? defaultMaskedColumns;
+  late var _safety = _from?.safety ?? const DbSafety();
+  late var _createIfMissing = _from?.createIfMissing ?? false;
+  late var _ai = _from?.aiAccess ?? DbAiAccess.ask;
+  late var _masked = _from?.maskedColumns ?? defaultMaskedColumns;
   var _browsing = false;
 
   /// Opens the picked host's files to choose the SQLite file in: one
