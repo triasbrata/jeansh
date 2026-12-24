@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -46,8 +47,9 @@ void main() {
     required double width,
     String diff = _diff,
     bool phone = false,
+    double height = 1000,
   }) async {
-    await tester.binding.setSurfaceSize(Size(width, 1000));
+    await tester.binding.setSurfaceSize(Size(width, height));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final page = GitDiffPage(
       diff: GitDiff(
@@ -70,50 +72,78 @@ void main() {
   final long = 'val long = ${'x' * 120} needle';
   final longDiff = _diff.replaceFirst('+new two', '+$long');
 
-  testWidgets('on a phone a long line is not wrapped but scrolled to, the '
-      'headers staying put', (tester) async {
-    await pump(tester, width: 400, diff: longDiff, phone: true);
-
-    double height(String text) => tester.getSize(_code(text)).height;
-    expect(height(long), height('new one'));
-    expect(find.textContaining('+3 −1  src/A.kt · repo'), findsOneWidget);
-
-    final header = find.text('src/A.kt');
-    final hunk = find.text('@@ -10,3 +10,5 @@ class A {');
-    final at = (tester.getTopLeft(header), tester.getTopLeft(hunk));
-    final line = tester.getTopLeft(_code('new one')).dx;
-    // From a point on the screen: the line's own middle is off it.
-    await tester.dragFrom(
-      Offset(300, tester.getCenter(_code('new one')).dy),
-      const Offset(-200, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(_code('new one')).dx, lessThan(line - 100));
-    expect((tester.getTopLeft(header), tester.getTopLeft(hunk)), at);
-  });
-
-  testWidgets('on a phone Find goes sideways to a match off the page', (
+  testWidgets('a long line wraps and the page does not scroll sideways', (
     tester,
   ) async {
-    await pump(tester, width: 400, diff: longDiff, phone: true);
-    // The page's own, not the find field's.
-    double across() => tester
-        .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
-        .firstWhere((v) => v.scrollDirection == Axis.horizontal)
-        .controller!
-        .offset;
+    // Nowhere to break it but in the middle.
+    final unbroken = 'y' * 200;
+    await pump(
+      tester,
+      width: 390,
+      height: 844,
+      phone: true,
+      diff: longDiff.replaceFirst('+val running = null', '+$unbroken'),
+    );
+
+    double height(String text) => tester.getSize(_code(text)).height;
+    for (final line in [long, unbroken]) {
+      expect(height(line), greaterThan(height('new one') * 2));
+      expect(tester.getTopRight(_code(line)).dx, lessThanOrEqualTo(390));
+    }
+    // Both numbers stay at the left, the old side's empty on an added line.
+    expect(find.text('10'), findsNWidgets(2));
+    expect(tester.getTopRight(find.text('10').last).dx, lessThan(120));
+    expect(
+      tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .where(
+            (s) => axisDirectionToAxis(s.axisDirection) == Axis.horizontal,
+          ),
+      isEmpty,
+    );
+    expect(find.textContaining('+3 −1  src/A.kt · repo'), findsOneWidget);
+  });
+
+  testWidgets('find scrolls to a wrapped row', (tester) async {
+    // Lines that wrap to several rows each, and one taller than the page with
+    // its match at the far end.
+    final filler = [
+      for (var n = 0; n < 60; n++) '+val a$n = "${'word ' * (n % 7 * 20)}"',
+    ].join('\n');
+    final tall = '+${'code ' * 600}needle';
+    await pump(
+      tester,
+      width: 390,
+      height: 844,
+      phone: true,
+      // The hunk's new side, 5 lines, grows by the lines put in it.
+      diff: _diff
+          .replaceFirst('+10,5', '+10,65')
+          .replaceFirst('+new two', '$filler\n$tall'),
+    );
+    expect(_code(tall.substring(1)), findsNothing);
 
     await tester.tap(find.byTooltip('Find'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'new one');
-    await tester.pumpAndSettle();
-    expect(across(), 0);
     await tester.enterText(find.byType(TextField), 'needle');
     await tester.pumpAndSettle();
-    expect(across(), greaterThan(500));
+
+    expect(find.text('1/1'), findsOneWidget);
+    final row = tester.renderObject<RenderParagraph>(_code(tall.substring(1)));
+    expect(row.size.height, greaterThan(844));
+    final at = tall.indexOf('needle') - 1;
+    final match = row
+        .getBoxesForSelection(
+          TextSelection(baseOffset: at, extentOffset: at + 6),
+        )
+        .first
+        .toRect();
+    final top = row.localToGlobal(match.topLeft).dy;
+    expect(top, greaterThan(tester.getBottomLeft(find.byType(TextField)).dy));
+    expect(row.localToGlobal(match.bottomLeft).dy, lessThan(844));
   });
 
-  testWidgets('a page not on a phone wraps as before', (tester) async {
+  testWidgets('a page not on a phone wraps too', (tester) async {
     await pump(tester, width: 400, diff: longDiff);
 
     expect(
