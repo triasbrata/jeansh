@@ -7127,10 +7127,11 @@ touch '${done.path}'
         final names = adeAgents(await adeWsFile()).map((a) => a['name']);
         return names.contains('Fix the login bug now please');
       }, 'the agent to be titled from its first prompt');
-      expect(
+      // The window reads the file a moment after it is written.
+      await adeWait(
+        tester,
         find.text('Fix the login bug now please'),
-        findsWidgets,
-        reason: 'the tab shows it',
+        'the tab to show the title',
       );
       // Never again, and the typed name of main is not touched.
       await adeSend(tester, 'something else entirely now');
