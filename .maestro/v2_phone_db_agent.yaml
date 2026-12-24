@@ -57,6 +57,16 @@ env:
     commands:
       - tapOn: "New agent"
       - tapOn: "(?s).*An empty agent in .*"
+# The first agent of a host asks once to add the hook that wakes sleeping ones.
+- extendedWaitUntil:
+    visible: "(?si).*sleeping agent.*"
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      visible: "(?si).*sleeping agent.*"
+    commands:
+      - tapOn: "(?i)not now"
 - extendedWaitUntil:
     visible: "(?s)Message .*"
     timeout: 40000
