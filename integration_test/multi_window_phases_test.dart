@@ -361,7 +361,11 @@ Future<void> _clickAction(
   final holder = await _first(tester, _actionHolder(action), view, action);
   await _click(tester, window, view, holder);
   if ((holder.widget as Tooltip).message == action) return;
-  await tester.pump(const Duration(milliseconds: 600));
+  await _first(tester, find.text(action), view, '$action in the menu');
+  // It is still fading in.
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   await _click(
     tester,
     window,

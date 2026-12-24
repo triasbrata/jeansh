@@ -37,7 +37,20 @@ Future<void> tapShellAction(WidgetTester tester, String action) async {
     return;
   }
   await tester.tap(terminalMenu.first);
-  await tester.pump(const Duration(milliseconds: 600));
-  await tester.tap(find.text(action).last);
-  await tester.pump(const Duration(milliseconds: 600));
+  // The menu is pushed after the frame in hand and then fades in, and a pump
+  // on the real app draws one frame: so frame by frame until its entry can be
+  // hit, and a few more for it to stop moving.
+  Future<void> frames(int count) async {
+    for (var i = 0; i < count; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  final entry = find.text(action).hitTestable();
+  for (var i = 0; i < 50 && entry.evaluate().isEmpty; i++) {
+    await frames(1);
+  }
+  await frames(3);
+  await tester.tap(entry.last);
+  await frames(6);
 }
