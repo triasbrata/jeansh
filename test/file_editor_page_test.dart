@@ -507,7 +507,7 @@ void main() {
       ),
       '2',
     );
-    await tester.tap(find.bySemanticsLabel('go'));
+    await tester.tap(find.bySemanticsLabel('Go'));
     await tester.pumpAndSettle();
 
     expect(_editor(tester).selection.extentIndex, 1);
@@ -811,7 +811,7 @@ void main() {
       final browser = SudoFakeFileBrowser()..failReadWith = denied;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       expect(find.bySemanticsLabel('sudo password'), findsOneWidget);
       await tester.enterText(passwordField, 'hunter2');
@@ -847,7 +847,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
@@ -868,7 +868,7 @@ void main() {
         ..sudoPassword = null;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await tester.pumpAndSettle();
 
       expect(find.bySemanticsLabel('sudo password'), findsNothing);
@@ -881,14 +881,14 @@ void main() {
       final browser = SudoFakeFileBrowser()..failReadWith = denied;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'wrong');
       await tester.tap(find.bySemanticsLabel('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('sudo did not accept that password.'), findsOneWidget);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
@@ -941,7 +941,7 @@ void main() {
       await _pumpEditor(tester, browser);
 
       expect(find.text('Could not open: permission denied.'), findsOneWidget);
-      expect(find.text('OPEN WITH SUDO'), findsNothing);
+      expect(find.text('Open with sudo'), findsNothing);
     });
   });
 
@@ -1174,7 +1174,7 @@ void main() {
 
       expect(find.byType(MarkdownRichEditor), findsOneWidget);
       await expectOnMenu();
-      await tester.tap(find.bySemanticsLabel('source'));
+      await tester.tap(find.bySemanticsLabel('Source'));
       await tester.pumpAndSettle();
       expect(find.byType(MarkdownRichEditor), findsNothing);
       await expectOnMenu();
@@ -1237,7 +1237,7 @@ void main() {
         )
         ..sudoPassword = null;
       await _pumpEditor(tester, browser);
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await tester.pumpAndSettle();
 
       await _download(tester);
@@ -1319,8 +1319,8 @@ void main() {
       tester,
     ) async {
       await _pumpEditor(tester, FakeFileBrowser());
-      expect(find.bySemanticsLabel('rich text'), findsNothing);
-      expect(find.bySemanticsLabel('source'), findsNothing);
+      expect(find.bySemanticsLabel('Rich text'), findsNothing);
+      expect(find.bySemanticsLabel('Source'), findsNothing);
       expect(find.byType(MarkdownRichEditor), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
@@ -1334,7 +1334,7 @@ void main() {
       expect(find.byType(MarkdownRichBar), findsOneWidget);
       expect(find.byType(EditorKeyBar), findsNothing);
 
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       expect(find.byType(MarkdownRichEditor), findsNothing);
       expect(find.byType(EditorKeyBar), findsOneWidget);
     });
@@ -1373,18 +1373,18 @@ void main() {
       tester,
     ) async {
       await pumpReadme(tester, '# Title\n\nfirst paragraph\n');
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       final editor = tester.state(find.byType(CodeEditor));
       _editor(tester)
         ..text = '# Edited\n\nsecond paragraph\n'
         ..selection = const CodeLineSelection.collapsed(index: 2, offset: 3);
       await tester.pumpAndSettle();
 
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Rich text');
       expect(_rich(tester).text, '# Edited\n\nsecond paragraph\n');
       expect(_canSave(tester), isTrue);
 
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       expect(_editor(tester).text, '# Edited\n\nsecond paragraph\n');
       expect(_editor(tester).selection.extentIndex, 2);
       expect(_editor(tester).selection.extentOffset, 3);
@@ -1413,8 +1413,8 @@ void main() {
       expect(at(), left);
 
       // Source throws the rich text away as surely as a reload does.
-      await toggle(tester, 'source');
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Source');
+      await toggle(tester, 'Rich text');
       expect(at(), left);
     });
 
@@ -1925,7 +1925,7 @@ Run `make` first.
         expect(rendered(find.textContaining('A --> B')), findsNothing);
         expect(find.text('echo hello'), findsOneWidget);
 
-        await toggle(tester, 'source');
+        await toggle(tester, 'Source');
         expect(find.byType(MermaidBlock), findsNothing);
         expect(_editor(tester).text, contains('```mermaid\nflowchart LR\n'));
       },
@@ -2097,7 +2097,7 @@ After it.
       );
       await tester.pumpAndSettle();
       // Asked for again, it stays in Source.
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Rich text');
       expect(find.byType(MarkdownRichEditor), findsNothing);
       await tester.pumpAndSettle();
     });
@@ -2441,10 +2441,10 @@ After it.
       expect(browser.writes, 1);
       expect(browser.contents[readme], '# Edited\n');
 
-      await tester.tap(find.bySemanticsLabel('source'));
+      await tester.tap(find.bySemanticsLabel('Source'));
       await tester.pumpAndSettle();
       _editor(tester).text = '# Again\n';
-      await tester.tap(find.bySemanticsLabel('rich text'));
+      await tester.tap(find.bySemanticsLabel('Rich text'));
       await tester.pumpAndSettle();
       await chord(tester, LogicalKeyboardKey.keyS, command());
       expect(browser.writes, 2);

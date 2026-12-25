@@ -73,7 +73,7 @@ Future<void> openHtmlOutside(
         TuiButton(
           label: 'Open again',
           logName: 'Open again',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => unawaited(openUrl(context, site.url)),
         ),
         TuiButton(

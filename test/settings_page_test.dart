@@ -185,7 +185,12 @@ void main() {
     await profileStore.load();
     await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
 
-    expect(find.text('Spaces'), findsOneWidget);
+    // By the card's whole label: the colour theme of the same name says
+    // 'Spaces' too.
+    expect(
+      find.bySemanticsLabel('Spaces, Arc-like spaces, floating card'),
+      findsOneWidget,
+    );
     expect(find.text('Coming later'), findsNWidgets(2));
     // The font and size of terminals are Terminal's alone.
     expect(find.text('Terminal text size'), findsNothing);

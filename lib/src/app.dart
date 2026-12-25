@@ -640,6 +640,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           await window.sessions.close(session.id);
         }
       }
+      for (final tab in window.sessions.agentTabs) {
+        if (isLocalHostId(tab.hostId) && tab.host.profile == id) {
+          window.sessions.closeAgent(tab);
+        }
+      }
     }
     await deleteProfile(
       id,
@@ -1854,6 +1859,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     repository: _repository,
                     secrets: _secrets,
                     sessions: window.sessions,
+                    agents: _home,
                     onCloseWindow: () => _windowSet.closeWindow(window),
                     groups: window.groups,
                     // Only where the runner can open a second window.

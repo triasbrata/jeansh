@@ -946,7 +946,7 @@ void main() {
       await tester.tap(find.text('Wake sleeping agents…'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Add a hook'), findsOneWidget);
-      await tester.tap(find.text('NOT NOW'));
+      await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Search agents and conversations'));
       await tester.pumpAndSettle();
@@ -1941,7 +1941,7 @@ void main() {
         expect(find.text(line), findsOneWidget, reason: line);
       }
       expect(find.text('• npm test'), findsNothing);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _frames(tester);
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
       await _end(tester);
@@ -2031,7 +2031,7 @@ void main() {
       expect(find.text('BACKGROUND'), findsNothing);
       expect(find.text('SCHEDULES'), findsNothing);
       expect(find.byTooltip('Stage'), findsNothing);
-      expect(find.text('COMMIT'), findsNothing);
+      expect(find.text('Commit'), findsNothing);
 
       await pick(tester, _k('file-row-/srv/svc/b.go'));
       await _frames(tester, 12);
@@ -2140,7 +2140,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_k('git-src/a.go'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OPEN IN GIT'));
+      await tester.tap(find.text('Open in Git'));
       await tester.pumpAndSettle();
       expect(asked, ['blur svc null', 'blur svc src/a.go']);
       await _end(tester);
@@ -2154,7 +2154,7 @@ void main() {
       expect(_k('git-open'), findsNothing);
       await tester.tap(_k('git-src/a.go'));
       await tester.pumpAndSettle();
-      expect(find.text('OPEN IN GIT'), findsNothing);
+      expect(find.text('Open in Git'), findsNothing);
       await _end(tester);
     });
   });

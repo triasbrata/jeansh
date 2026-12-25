@@ -1114,13 +1114,13 @@ class _TextFileTabState extends State<_TextFileTab> {
           TuiButton(
             label: 'Cancel',
             logName: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(),
           ),
           TuiButton(
             label: 'Reload',
             logName: 'Reload',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(_Conflict.reload),
           ),
           TuiButton(
@@ -1388,7 +1388,7 @@ class _TextFileTabState extends State<_TextFileTab> {
           TuiButton(
             label: 'Discard',
             logName: 'Discard',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: _discardStoredDraft,
           ),
           const SizedBox(width: 8),
@@ -2692,7 +2692,7 @@ class _TextPromptState extends State<_TextPrompt> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(label: widget.action, onPressed: _submit),

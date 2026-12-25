@@ -249,7 +249,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.enterText(find.byType(EditableText), typed);
-      await tester.tap(find.text('USE THIS FOLDER'));
+      await tester.tap(find.text('Use this folder'));
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
       await tester.pump();
@@ -376,7 +376,7 @@ void main() {
         ),
       );
       await tester.pump();
-      final use = tester.getRect(find.text('USE THIS FOLDER'));
+      final use = tester.getRect(find.text('Use this folder'));
       final row = tester.getRect(last);
       expect(
         row.bottom,

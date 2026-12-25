@@ -136,7 +136,7 @@ class _DbLinkGateState extends State<DbLinkGate> {
                   TuiButton(
                     label: 'Reconnect',
                     logName: 'Reconnect database',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _connect,
                   ),
               ],
@@ -698,7 +698,7 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                   TuiButton(
                     label: 'Save',
                     logName: 'Save query',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _save,
                   ),
                   touch: phone,

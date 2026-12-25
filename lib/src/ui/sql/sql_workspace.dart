@@ -509,7 +509,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Copy',
             logName: 'Copy',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: sql)));
               showToast(context, 'Copied');
@@ -794,7 +794,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             logName: 'Filter',
             variant: (_filterOpen && !_isPhone) || (_isPhone && view.filtered)
                 ? TuiButtonVariant.primary
-                : TuiButtonVariant.ghost,
+                : TuiButtonVariant.secondary,
             onPressed: () {
               if (_isPhone) {
                 unawaited(_filterSheet());
@@ -806,7 +806,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Export',
             logName: 'Export',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: _result == null || _result!.rows.isEmpty
                 ? null
                 : () => unawaited(
@@ -828,7 +828,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             logName: 'Detail',
             variant: _detail
                 ? TuiButtonVariant.primary
-                : TuiButtonVariant.ghost,
+                : TuiButtonVariant.secondary,
             onPressed: () => setState(() {
               _detail = !_detail;
               // Nothing picked yet: the first row.
@@ -844,7 +844,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               label: 'Row',
               logName: 'Add row',
               prefix: '+',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _running ? null : _addRow,
             ),
         ],
@@ -979,34 +979,40 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 child: _condition(i, c, columns, mono, stacked),
               ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TuiButton(
-                label: 'Apply',
-                logName: 'Apply',
-                onPressed: _running ? null : _applyFilter,
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TuiButton(
+                      label: 'Apply',
+                      logName: 'Apply',
+                      onPressed: _running ? null : _applyFilter,
+                    ),
+                    if (!_raw)
+                      TuiButton(
+                        label: 'Condition',
+                        logName: 'Add condition',
+                        prefix: '+',
+                        variant: TuiButtonVariant.secondary,
+                        onPressed: () => _upd(() => _conds.add(_Cond())),
+                      ),
+                    if (!_raw && _conds.length > 1)
+                      TuiSelect<bool>(
+                        options: const [(false, 'AND'), (true, 'OR')],
+                        value: _any,
+                        onChanged: (any) => _upd(() => _any = any),
+                      ),
+                  ],
+                ),
               ),
               const SizedBox(width: 8),
-              if (!_raw)
-                TuiButton(
-                  label: 'Condition',
-                  logName: 'Add condition',
-                  prefix: '+',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: () => _upd(() => _conds.add(_Cond())),
-                ),
-              if (!_raw && _conds.length > 1) ...[
-                const SizedBox(width: 8),
-                TuiSelect<bool>(
-                  options: const [(false, 'AND'), (true, 'OR')],
-                  value: _any,
-                  onChanged: (any) => _upd(() => _any = any),
-                ),
-              ],
-              const Spacer(),
               TuiButton(
                 label: 'Clear',
                 logName: 'Clear',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _running ? null : _clearFilters,
               ),
             ],
@@ -1078,7 +1084,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     key: ValueKey('raw-hint-$h'),
                     label: h,
                     logName: 'Complete',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => accept(h),
                   ),
                 ),
@@ -1316,7 +1322,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             key: ValueKey('fk-jump-$name'),
             label: value,
             logName: 'Open referenced row',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => unawaited(
               openTable(
                 fk.refSchema,
@@ -1429,21 +1435,21 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   TuiButton(
                     label: 'DDL',
                     logName: 'DDL',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _showDdl(info),
                   ),
                   TuiButton(
                     label: 'Column',
                     prefix: '+',
                     logName: 'Add column',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _addColumn,
                   ),
                   TuiButton(
                     label: 'Index',
                     prefix: '+',
                     logName: 'Add index',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _addIndex,
                   ),
                 ],
@@ -1729,7 +1735,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Copy',
             logName: 'Copy',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: ddl)));
               showToast(context, 'Copied');
@@ -1948,7 +1954,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   TuiButton(
                     label: 'Count',
                     logName: 'Count',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _countExact,
                   ),
                 TuiSelect<int>(

@@ -149,7 +149,7 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
             TuiButton(
               key: const ValueKey('import-cancel'),
               label: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
@@ -173,7 +173,7 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
             TuiButton(
               key: const ValueKey('import-back'),
               label: 'Back',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => setState(() => _step = _Step.pick),
             ),
             const SizedBox(width: 8),

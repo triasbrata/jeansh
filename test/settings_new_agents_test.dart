@@ -108,7 +108,7 @@ void main() {
     await tester.tap(find.text('Bypass'));
     await tester.pumpAndSettle();
     expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('cancel'));
+    await tester.tap(find.bySemanticsLabel('Cancel'));
     await tester.pumpAndSettle();
     expect(agentDefaults.value.permission, 'default');
     await tester.tap(find.text('Bypass'));

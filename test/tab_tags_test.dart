@@ -745,7 +745,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'build');
       await tester.tap(find.bySemanticsLabel('Colour red'));
       await tester.pump();
-      await tester.tap(find.text('CREATE'));
+      await tester.tap(find.text('Create'));
       await tester.pumpAndSettle();
       expect(log, ['new build red ${_id(a)}']);
       expect(find.text('build'), findsOneWidget, reason: 'the label');
@@ -761,25 +761,25 @@ void main() {
       await tester.pumpWidget(_Harness(tabs: [_tab(a!), _tab(b!)], log: log));
       await tester.tap(find.text('aa'));
       await tester.pumpAndSettle();
-      expect(find.text('RENAME'), findsNothing);
+      expect(find.text('Rename'), findsNothing);
       // Two clicks a long while apart are two single clicks.
       await tester.tap(find.text('aa'));
       await tester.pumpAndSettle();
-      expect(find.text('RENAME'), findsNothing);
+      expect(find.text('Rename'), findsNothing);
       // Two clicks on different chips are not a double-click.
       await tester.tap(find.text('aa'));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text('bb'));
       await tester.pumpAndSettle();
-      expect(find.text('RENAME'), findsNothing);
+      expect(find.text('Rename'), findsNothing);
 
       await tester.tap(find.text('aa'));
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tap(find.text('aa'));
       await tester.pumpAndSettle();
-      expect(find.text('RENAME'), findsOneWidget);
+      expect(find.text('Rename'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'dbl');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(find.text('dbl'), findsOneWidget);
       await tester.runAsync(m.closeAll);
@@ -793,7 +793,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tap(find.text('aa'));
       await tester.pumpAndSettle();
-      expect(find.text('RENAME'), findsNothing);
+      expect(find.text('Rename'), findsNothing);
       await tester.runAsync(m.closeAll);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -805,10 +805,10 @@ void main() {
       await _menu(tester, 'aa', 'Add to tag…');
       await tester.tap(find.text('New tag…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('CREATE'));
+      await tester.tap(find.text('Create'));
       await tester.pumpAndSettle();
       expect(log, isEmpty);
-      expect(find.text('CREATE'), findsOneWidget, reason: 'still asking');
+      expect(find.text('Create'), findsOneWidget, reason: 'still asking');
       await tester.runAsync(m.closeAll);
     });
 
@@ -874,7 +874,7 @@ void main() {
       await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: log));
       await _menu(tester, 'aa', 'Rename tab…');
       await tester.enterText(find.byType(TextField), '  prod db ');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(log, ['title ${_id(a)}   prod db ']);
       expect(find.text('prod db'), findsOneWidget);
@@ -882,7 +882,7 @@ void main() {
 
       await _menu(tester, 'prod db', 'Rename tab…');
       await tester.enterText(find.byType(TextField), '');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(find.text('aa'), findsOneWidget);
       expect(find.text('prod db'), findsNothing);
@@ -896,7 +896,7 @@ void main() {
       await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: log));
       await _menu(tester, 'aa', 'Rename tab…');
       await tester.enterText(find.byType(TextField), 'zzz');
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(log, isEmpty);
       expect(find.text('aa'), findsOneWidget);
@@ -920,7 +920,7 @@ void main() {
       );
       await _menu(tester, 'Work', 'Rename tag…');
       await tester.enterText(find.byType(TextField), 'Ops');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(log, ['rename g Ops']);
       expect(find.text('Ops'), findsOneWidget);
@@ -929,7 +929,7 @@ void main() {
       await _menu(tester, 'Ops', 'Colour…');
       await tester.tap(find.bySemanticsLabel('Colour magenta'));
       await tester.pump();
-      await tester.tap(find.text('COLOUR'));
+      await tester.tap(find.text('Colour'));
       await tester.pumpAndSettle();
       expect(log, ['colour g magenta']);
 
@@ -1026,12 +1026,12 @@ void main() {
       final log = <String>[];
       await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: log));
       await _menu(tester, 'aa', 'Add to tag…');
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await _menu(tester, 'aa', 'Add to tag…');
       await tester.tap(find.text('New tag…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(log, isEmpty);
       await tester.runAsync(m.closeAll);
@@ -1146,14 +1146,14 @@ void main() {
       await tester.tap(find.text('New tag…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Work');
-      await tester.tap(find.text('CREATE'));
+      await tester.tap(find.text('Create'));
       await tester.pumpAndSettle();
       expect(m.tabTags, {_key(a): m.tags.single.id});
       expect(find.text('Work'), findsOneWidget);
 
       await _menu(tester, 'aa', 'Rename tab…');
       await tester.enterText(find.byType(TextField), 'prod');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(m.tabTitles, {_key(a): 'prod'});
       expect(activeTabName(m), 'prod');
@@ -1212,12 +1212,12 @@ void main() {
       await tester.pumpAndSettle();
       await _menu(tester, 'Work', 'Close all tabs in tag');
       expect(find.text('Close 2 tabs?'), findsOneWidget);
-      await tester.tap(find.text('KEEP THEM'));
+      await tester.tap(find.text('Keep them'));
       await tester.pumpAndSettle();
       expect(m.sessions, hasLength(3));
       expect(m.tags, hasLength(1));
       await _menu(tester, 'Work', 'Close all tabs in tag');
-      await tester.tap(find.text('CLOSE TABS').last);
+      await tester.tap(find.text('Close tabs').last);
       await tester.pumpAndSettle();
       expect(m.sessions, [c]);
       expect(m.tags, isEmpty);
@@ -1251,7 +1251,7 @@ void main() {
       await tester.tap(find.text('Rename tab…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'from pane');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(m.tabTitles, {_key(a): 'from pane'});
 
@@ -1259,7 +1259,7 @@ void main() {
       await tester.tap(find.text('Add to tag…'));
       await tester.pumpAndSettle();
       expect(find.text('New tag…'), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await tester.runAsync(m.closeAll);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
@@ -1274,7 +1274,7 @@ void main() {
       expect(activeTabName(m), 'Transfers');
       await _menu(tester, 'Transfers', 'Rename tab…');
       await tester.enterText(find.byType(TextField), 'Downloads');
-      await tester.tap(find.text('RENAME'));
+      await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       expect(m.tabTitles, {'transfers': 'Downloads'});
       expect(activeTabName(m), 'Downloads');

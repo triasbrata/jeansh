@@ -1493,7 +1493,7 @@ class _Action extends StatelessWidget {
     required this.note,
     required this.onTap,
     this.prefix,
-    this.variant = TuiButtonVariant.ghost,
+    this.variant = TuiButtonVariant.secondary,
   });
 
   final String label;
@@ -2407,7 +2407,7 @@ class _InstalledFontPickerState extends State<_InstalledFontPicker> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         if (fonts == null)
@@ -2631,7 +2631,7 @@ class _KeyBarSettingsPageState extends State<KeyBarSettingsPage> {
                       label: 'Divider',
                       logName: 'Divider',
                       prefix: '│',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => pick(keyBarDivider),
                     ),
                     TuiButton(
@@ -3095,14 +3095,14 @@ class _CustomKeyDialogState extends State<_CustomKeyDialog> {
                     TuiButton(
                       label: 'Clear',
                       logName: 'Clear',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: _clear,
                     ),
                     const Spacer(),
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 8),
@@ -3287,7 +3287,7 @@ class _TrustRow extends StatelessWidget {
         const SizedBox(width: 8),
         TuiButton(
           label: 'Remove',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: onRemove,
         ),
       ],
