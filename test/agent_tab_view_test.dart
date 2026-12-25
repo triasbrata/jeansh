@@ -36,6 +36,8 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/ui/code_languages.dart' show codeColoursFor;
+import 'package:sshbox/src/ui/markdown_input.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart'
     show ListCard, ListCardHints;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
@@ -6059,6 +6061,182 @@ void main() {
     expect(find.text('Nothing restarted'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     chat.dispose();
+  });
+
+  group('quoting a reply', () {
+    const reply =
+        'The limiter lives in `internal/limiter.go`, and **all** calls '
+        'go there.';
+    const quoted =
+        '> The limiter lives in `internal/limiter.go`, and **all** '
+        'calls go there.\n\n';
+    final box = find.byKey(const ValueKey('quote-button'));
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      _turn(wire);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': reply},
+          ],
+        },
+      });
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      return (chat, wire);
+    }
+
+    TextEditingController composer(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!;
+
+    Finder said() => find.descendant(
+      of: find.byKey(const ValueKey('conversation')),
+      matching: find.textContaining('The limiter', findRichText: true),
+    );
+
+    /// A mouse drag over the whole of the reply, wrapped as it is.
+    Future<void> select(WidgetTester tester) async {
+      final line = tester.getRect(said());
+      final drag = await tester.startGesture(
+        line.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await drag.moveTo(line.bottomRight - const Offset(1, 4));
+      await tester.pump();
+      await drag.up();
+      await _settle(tester);
+    }
+
+    Future<void> quote(WidgetTester tester) async {
+      // Held a moment, as a hand does: it must still be there when let go.
+      final press = await tester.startGesture(
+        tester.getCenter(box),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await press.up();
+      await _settle(tester);
+    }
+
+    testWidgets('Quote puts the selection in the box as Markdown, the caret on '
+        'the line under a blank one', (tester) async {
+      final (chat, _) = await open(tester);
+      expect(box, findsNothing);
+      await select(tester);
+      // Just above what is selected, its right end short of the line's.
+      final line = tester.getRect(said());
+      expect(
+        tester.getRect(box).bottom,
+        moreOrLessEquals(line.top - 4, epsilon: 4),
+      );
+      expect(tester.getRect(box).right, lessThanOrEqualTo(line.right - 19));
+
+      await quote(tester);
+      final text = composer(tester);
+      expect(text.text, quoted);
+      expect(text.selection, TextSelection.collapsed(offset: quoted.length));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+      // The selection went with the focus, and the control with it.
+      expect(box, findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets('a second Quote goes after what is written, one blank line '
+        'between', (tester) async {
+      final (chat, wire) = await open(tester);
+      await select(tester);
+      await quote(tester);
+      await tester.enterText(find.byType(TextField), '${quoted}Move it.');
+      await _settle(tester);
+      await select(tester);
+      await quote(tester);
+      expect(composer(tester).text, '${quoted}Move it.\n\n$quoted');
+
+      // What is sent is what is in the box.
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await _settle(tester);
+      expect(
+        jsonEncode(wire.written),
+        contains(
+          jsonEncode('${quoted}Move it.\n\n$quoted'.trimRight())
+              .replaceAll('"', ''),
+        ),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the box draws a bar beside quote lines and colours a go '
+        'block', (tester) async {
+      final (chat, _) = await open(tester);
+      final colors = TermulThemeData.of(
+        tester.element(find.byType(AgentTabView)),
+      ).palette;
+      const typed =
+          '> one\n> two\n\nanswer\n\n> three\n\n```go\n'
+          'func main() {}\n> not a quote\n```';
+      await tester.enterText(find.byType(TextField), typed);
+      await _settle(tester);
+
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(QuoteBars),
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.foregroundPainter is QuoteBarsPainter,
+          ),
+        ),
+      );
+      final bars = (paint.foregroundPainter! as QuoteBarsPainter).bars();
+      // One for the two lines together, one for the third; none in the code.
+      expect(bars, hasLength(2));
+      expect(bars.first.width, 3);
+      expect(bars.first.height, greaterThan(bars.last.height * 1.5));
+      final words =
+          tester.getRect(find.byType(EditableText)).left -
+          tester.getRect(find.byType(QuoteBars)).left;
+      expect(bars.first.left, moreOrLessEquals(words - 11));
+      expect(
+        find.byType(QuoteBars),
+        paints
+          ..rrect()
+          ..rrect(color: colors.dim),
+      );
+
+      final field = tester.element(find.byType(EditableText));
+      final span = composer(tester)
+          .buildTextSpan(context: field, withComposing: false);
+      final runs = <String, TextStyle?>{};
+      span.visitChildren((s) {
+        if (s is TextSpan && s.text != null) runs[s.text!] = s.style;
+        return true;
+      });
+      expect(span.toPlainText(), typed);
+      final code = codeColoursFor(Theme.of(field).brightness);
+      expect(runs['func']!.color, code['keyword']!.color);
+      expect(runs['go']!.color, colors.green);
+      expect(runs['one']!.color, colors.dim);
+      expect(runs['one']!.fontStyle, isNot(FontStyle.italic));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a phone has no Quote and a plain box', (tester) async {
+      final (chat, _) = await open(tester);
+      await select(tester);
+      expect(box, findsNothing);
+      expect(composer(tester), isNot(isA<MarkdownEditingController>()));
+      expect(find.byType(QuoteBars), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
 

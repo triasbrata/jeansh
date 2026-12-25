@@ -155,6 +155,11 @@ Future<NewHostEnd> connectNewHost(
   return NewHostEnd.up;
 }
 
+/// Opens the saved [host] in its editor: what "Edit host" does on a phone's
+/// failed connect. The app's, since the lists listen to its repository and the
+/// open sessions follow an edit. Null offers no button.
+Future<void> Function(BuildContext context, HostProfile host)? editSavedHost;
+
 /// Connects [session] in a bottom sheet over [context]: a new one, or one
 /// whose tab has ended. The sheet names the host and shows how the connect
 /// is going — a host key to rule on, a sign-in to finish, or why it failed,
@@ -165,7 +170,8 @@ Future<NewHostEnd> connectNewHost(
 /// closes itself once the session is through — see [LiveSession.openWeb].
 ///
 /// True once connected, or carrying on at a sign-in. Closed before that —
-/// swiped away, Close, or Cancel on a host key — the connect is given up: see
+/// swiped away, Close, Cancel on a host key, or Edit host, which opens the
+/// editor ([editSavedHost]) — the connect is given up: see
 /// [LiveSession.abandon].
 ///
 /// [taken] are the tmux sessions not to offer, when the session asks which
@@ -178,12 +184,18 @@ Future<bool> connectInSheet(
   Set<String> taken = const {},
   WakeHooks wake = const WakeHooks(),
 }) async {
+  // Outlives [context], which a page that closes on a failed connect takes
+  // with it: what the editor is opened over.
+  final navigator = Navigator.of(context);
   final kept = await _present<Object>(
     context,
     _ConnectSheet(session: session, secrets: secrets, taken: taken, wake: wake),
   );
   if (kept != true) {
     session.abandon();
+    if (kept == NewHostEnd.edit && navigator.mounted) {
+      unawaited(editSavedHost?.call(navigator.context, session.host));
+    }
     return false;
   }
   // Closed by Open link, with the connect still going: its sign-in.
@@ -599,6 +611,40 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     final url = _session.connecting ? _session.authUrl : null;
     final added = widget.keep != null;
 
+    // A phone's failure is drawn as the design draws it (S20p). The two tmux
+    // ones are not a failed connect and stay as they were.
+    if (error != null &&
+        found == null &&
+        !_waking &&
+        !_session.tmuxGone &&
+        !_session.tmuxNone &&
+        _narrow(context)) {
+      final who = isLocalHostId(host.id)
+          ? localShellDetail(host)
+          : '${host.username}@${host.host}'
+                '${host.port == 22 ? '' : ':${host.port}'}';
+      return SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: _ConnectFailure(
+            message: '$who · $error',
+            onRetry: () => unawaited(_connect()),
+            onWake: host.canWake && _onLan && isWakeableFailure(error)
+                ? () => unawaited(_wakeAndRetry())
+                : null,
+            onEdit: added || (editSavedHost != null && !isLocalHostId(host.id))
+                ? () => Navigator.of(context).pop(NewHostEnd.edit)
+                : null,
+            onSave: added && !_kept
+                ? () => Navigator.of(context).pop(NewHostEnd.save)
+                : null,
+            discards: added && !_kept,
+            onClose: () => Navigator.of(context).pop(false),
+          ),
+        ),
+      );
+    }
+
     // The question is the whole of what shows: it has a title of its own.
     if (check != null) {
       return SingleChildScrollView(
@@ -690,9 +736,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                 onSave: added && !_kept
                     ? () => Navigator.of(context).pop(NewHostEnd.save)
                     : null,
-                note: added && !_kept
-                    ? 'Cancel discards the host. Nothing is saved.'
-                    : null,
+                note: added && !_kept ? _discards : null,
               )
             else if (url != null)
               // Closed with a yes: the connect carries on, and the link opens
@@ -706,6 +750,100 @@ class _ConnectSheetState extends State<_ConnectSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+const _discards = 'Cancel discards the host. Nothing is saved.';
+
+/// Why a connect failed on a phone: the login and the reason in one box, and
+/// the ways on stacked under it, Retry first.
+class _ConnectFailure extends StatelessWidget {
+  const _ConnectFailure({
+    required this.message,
+    required this.onRetry,
+    required this.onClose,
+    required this.discards,
+    this.onWake,
+    this.onEdit,
+    this.onSave,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onClose;
+
+  /// Closing throws a just added host away: said on the button and under it.
+  final bool discards;
+  final VoidCallback? onWake;
+  final VoidCallback? onEdit;
+  final VoidCallback? onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = TermulThemeData.of(context).palette;
+    final error = theme.colorScheme.error;
+    Widget button(
+      String label,
+      VoidCallback? onPressed, {
+      Key? key,
+      TuiButtonVariant variant = TuiButtonVariant.secondary,
+    }) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TuiButton(
+        key: key,
+        label: label,
+        logName: label,
+        variant: variant,
+        centered: true,
+        onPressed: onPressed,
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            "Couldn't connect",
+            style: theme.textTheme.headlineMedium!.copyWith(
+              color: p.text,
+              fontSize: 18,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          color: error.withValues(alpha: 0.16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber, size: 18, color: error),
+              const SizedBox(width: 10),
+              Expanded(child: Text(message)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        button('Retry', onRetry, variant: TuiButtonVariant.primary),
+        if (onWake != null)
+          button('Wake and retry', onWake, key: const ValueKey('wake-retry')),
+        if (onEdit != null) button('Edit host', onEdit),
+        if (onSave != null) button('Save without connecting', onSave),
+        button(discards ? 'Cancel' : 'Close', onClose),
+        if (discards) ...[
+          const SizedBox(height: 12),
+          Text(
+            _discards,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall!.copyWith(color: p.muted),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -856,15 +994,19 @@ class _HostKeyPrompt extends StatelessWidget {
           pinned == null ? '${_kind(check.keyType)}key fingerprint' : 'Now',
           check.fingerprint,
         ),
-        if (added) ...[
+        if (added && !narrow) ...[
           const SizedBox(height: 12),
-          Text('Cancel discards the host. Nothing is saved.', style: muted),
+          Text(_discards, style: muted),
         ],
         const SizedBox(height: 16),
         if (narrow) ...[
           trust,
           const SizedBox(height: 8),
           cancel,
+          if (added) ...[
+            const SizedBox(height: 12),
+            Text(_discards, textAlign: TextAlign.center, style: muted),
+          ],
         ] else
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
