@@ -300,24 +300,49 @@ void main() {
     expect(tester.getTopLeft(find.byType(TabsShell)).dx, greaterThan(0));
   });
 
-  testWidgets('side tabs hold in a window the sidebar leaves narrow, and '
-      'their column gives way to the page', (tester) async {
+  testWidgets('with the sidebar beside them, Left and Right add no second '
+      'list: the tabs stay on top', (tester) async {
+    addTearDown(() => tabPosition.value = TabPosition.top);
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    for (final width in const [1200.0, 720.0]) {
+      for (final side in const [TabPosition.left, TabPosition.right]) {
+        tester.view.physicalSize = Size(width, 800);
+        tabPosition.value = side;
+        await _settle(tester);
+        final why = '$side at $width';
+        final panel = tester.getRect(find.byType(TabsShell));
+        final strip = tester.getRect(find.byType(TabStrip));
+        expect(
+          find.byKey(const ValueKey('tab-strip-handle')),
+          findsNothing,
+          reason: why,
+        );
+        expect((strip.top, strip.width), (panel.top, panel.width), reason: why);
+        expect(strip.height, lessThan(60), reason: why);
+      }
+    }
+  });
+
+  testWidgets('a window too narrow for the sidebar keeps the side chosen, and '
+      'the column gives way to the page', (tester) async {
     tabPosition.value = TabPosition.left;
     addTearDown(() => tabPosition.value = TabPosition.top);
-    final rig = await _open(tester, size: const Size(720, 800));
-    // The rail this width starts with, opened by one of its modes.
-    await _tap(tester, _named('Home'));
+    final rig = await _open(tester);
     await rig.shell(mine);
+    await _settle(tester);
+    tester.view.physicalSize = const Size(719, 800);
     await _settle(tester);
     final handle = find.byKey(const ValueKey('tab-strip-handle'));
     final panel = tester.getRect(find.byType(TabsShell));
-    expect(panel.width, lessThan(TabPositionSetting.narrowBelow));
+    expect(panel.width, 719);
     double column() =>
         tester.getRect(find.byType(TabStrip)).width +
         tester.getRect(handle).width;
-    expect(handle, findsOneWidget, reason: 'still a side column');
+    expect(handle, findsOneWidget, reason: 'a side column');
 
-    // Wider than the panel has room for: held down, and kept as it was set.
+    // Wider than the window has room for: held down, and kept as it was set.
     rig.sessions.setSideWidth(480);
     await _settle(tester);
     final held = column();

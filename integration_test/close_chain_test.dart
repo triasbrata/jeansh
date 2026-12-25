@@ -267,6 +267,9 @@ Future<void> _backHome(WidgetTester tester) async {
         : find.bySemanticsLabel('Back').last,
   );
   await tester.pump(const Duration(milliseconds: 800));
+  // Settings holds nothing to lose: Ask before closing leaves its ✕ alone.
+  expect(_asking, isFalse, reason: 'closing Settings asked');
+  expect(close, findsNothing, reason: 'the ✕ left Settings open');
 }
 
 /// Settings' Ask before closing, set to [on] by its switch.
@@ -396,6 +399,19 @@ Future<void> _k2(WidgetTester tester) async {
 Future<void> _k3(WidgetTester tester) async {
   await _shells(tester, 2);
   await tabPosition.choose(TabPosition.left);
+  // The side list is for a window without the sidebar, under 720 wide.
+  final window = (await _xdo([
+    'search',
+    '--onlyvisible',
+    '--name',
+    r'^Jeansh$',
+  ])).split('\n').first;
+  await _xdo(['windowsize', window, '700', '700']);
+  await _until(
+    tester,
+    () => tester.view.physicalSize.width / tester.view.devicePixelRatio < 720,
+    'the window to lose the sidebar',
+  );
   await tester.pump(const Duration(seconds: 1));
   await askBeforeClosing.choose(true);
   final closes = _closes();

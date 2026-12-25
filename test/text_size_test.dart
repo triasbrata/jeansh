@@ -11,6 +11,7 @@ import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/v2/terminal_bars.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
@@ -341,7 +342,15 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await _open(tester);
       }
-      expect(find.byType(TerminalKeyBar), findsOneWidget);
+      // Beside the sidebar there is a header, and a desktop has it alone.
+      expect(
+        find.byType(TerminalKeyBar),
+        platform == TargetPlatform.linux ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byType(TerminalHeader),
+        name == 'phone' ? findsNothing : findsOneWidget,
+      );
 
       // A phone's strip is its bar, and the list its count opens.
       final count = find.bySemanticsLabel('Open tabs, 4');
