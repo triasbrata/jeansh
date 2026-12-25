@@ -20,16 +20,15 @@ env:
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "(Skip|Add)"
+    visible: "(Skip|Add host)"
     timeout: 15000
 - tapOn:
     text: "Skip"
     optional: true
 - extendedWaitUntil:
-    visible: "Add"
+    visible: "Add host"
     timeout: 15000
-- tapOn: "Add"
-- tapOn: "Host"
+- tapOn: "Add host"
 
 - waitForAnimationToEnd
 - retry:

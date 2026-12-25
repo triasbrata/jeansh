@@ -162,7 +162,7 @@ class _TuiIconButtonState extends State<TuiIconButton> {
                         : Text(
                             widget.icon,
                             style: TextStyle(
-                              fontFamily: TermulFonts.mono,
+                              fontFamily: TermulFonts.ui,
                               fontSize: widget.iconSize,
                               height: 1,
                               color: ink,
@@ -211,7 +211,7 @@ class _TuiTooltipLook {
         border: Border.all(color: p.isLight ? p.deep : p.border),
       ),
       textStyle: TextStyle(
-        fontFamily: TermulFonts.mono,
+        fontFamily: TermulFonts.ui,
         fontSize: 11,
         fontWeight: FontWeight.w500,
         letterSpacing: 0.2,

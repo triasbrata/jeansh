@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
-import '../../app_name.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
+import '../../app_name.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;

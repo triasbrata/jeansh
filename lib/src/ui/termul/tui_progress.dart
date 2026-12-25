@@ -224,7 +224,7 @@ class _TuiSpinnerState extends State<TuiSpinner>
           return Text(
             frames[i],
             style: TextStyle(
-              fontFamily: TermulFonts.mono,
+              fontFamily: TermulFonts.ui,
               fontSize: widget.size,
               height: 1,
               color: color,
@@ -386,7 +386,7 @@ class _BannerSpinnerState extends State<_BannerSpinner>
         return Text(
           _frames[i],
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 12,
             height: 1,
             color: widget.color,

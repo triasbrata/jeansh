@@ -44,6 +44,7 @@ const _themeAnchors = {
   'theme.mode',
   'theme.space_colour',
   'theme.colours',
+  'theme.uiFont',
   'theme.ui_size',
   'theme.text_size',
   'theme.reduce_transparency',
