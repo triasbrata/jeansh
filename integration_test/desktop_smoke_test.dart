@@ -9569,7 +9569,7 @@ touch '${done.path}'
       expect(view().terminal, same(shell), reason: 'not the tab it opened');
 
       // A window as narrow as a phone: Git is a screen of its own, and a diff
-      // goes sideways rather than wrapping.
+      // wraps its long lines rather than going sideways.
       if (!Platform.isLinux) return;
       await adeSh("cd $adeAlpha && echo '${'x' * 200}' > wide.txt");
       final window = await _window();
@@ -9609,16 +9609,22 @@ touch '${done.path}'
       final long = find.textContaining('x' * 200, findRichText: true);
       await _until(tester, () => long.evaluate().isNotEmpty, 'the new file');
       expect(find.textContaining('+1 −0', findRichText: true), findsOneWidget);
-      expect(tester.getSize(long).height, lessThan(30), reason: 'wrapped');
+      expect(
+        tester.getSize(long).height,
+        greaterThan(30),
+        reason: 'not wrapped',
+      );
       expect(
         tester
-            .widgetList<SingleChildScrollView>(
-              find.byType(SingleChildScrollView),
+            .stateList<ScrollableState>(
+              find.descendant(
+                of: find.byType(GitDiffPage),
+                matching: find.byType(Scrollable),
+              ),
             )
-            .where((v) => v.scrollDirection == Axis.horizontal)
-            .map((v) => v.controller?.position.maxScrollExtent ?? 0),
-        anyElement(greaterThan(500)),
-        reason: 'nothing to scroll sideways to',
+            .map((s) => axisDirectionToAxis(s.axisDirection)),
+        isNot(contains(Axis.horizontal)),
+        reason: 'the diff goes sideways',
       );
     },
   );
