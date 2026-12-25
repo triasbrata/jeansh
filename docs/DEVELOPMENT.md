@@ -1166,6 +1166,9 @@ why search is stated as a separate capability rather than folded into
 users see, and the build number, N, which is Android's `versionCode` and
 iOS's `CFBundleVersion`.
 
+CI releases Android to Play's **internal testing** track
+(`--track internal`), not closed testing, until further notice.
+
 CI numbers every release, and nothing on this machine does: each push to
 `main` that changes the app gets the next patch and build number as a
 `vX.Y.Z` tag, and each build writes that number into its own copy of
@@ -1232,7 +1235,7 @@ safe to paste anywhere.
 | --- | --- |
 | `--publish` | upload and release. Without it nothing is ever uploaded, and no plain `flutter build` can publish by accident |
 | `--dry-run` | open the edit, upload the bundle, set the track — then drop the edit instead of committing, so no tester sees anything |
-| `--track <id>` | the track to release on. The default, `alpha`, is what Play calls Closed testing. A custom closed track's id is the last part of its address in the Play Console; `production` is refused, and rolls out from the Console by hand |
+| `--track <id>` | the track to release on. CI passes `internal`, Play's internal testing; the default, `alpha`, is what Play calls Closed testing. A custom closed track's id is the last part of its address in the Play Console; `production` is refused, and rolls out from the Console by hand |
 | `--draft` | leave the release a draft rather than rolling it out. Play takes nothing else until the app has been published once |
 
 The service account's JSON key is read from `$PLAY_SERVICE_ACCOUNT_JSON`, or

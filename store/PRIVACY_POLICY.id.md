@@ -2,7 +2,7 @@
 
 **Tanggal berlaku:** 14 September 2026
 
-**Terakhir diperbarui:** 24 Desember 2026
+**Terakhir diperbarui:** 25 Desember 2026
 
 ## Ringkasan
 
@@ -14,6 +14,9 @@ Hanya token notifikasi push perangkat Anda yang sampai ke kami, beserta
 bagian publik dari sebuah kunci untuk setiap server yang Anda sambungkan:
 aplikasi mendaftarkannya ke relay notifikasi kami, supaya server Anda bisa
 mengirim notifikasi. Tidak ada akun, iklan, analitik, maupun laporan crash.
+
+Dikte bersifat opsional. Wren memakai mikrofon hanya selama ia mendengarkan
+pesan yang Anda diktekan, dan kami tidak pernah menerima audionya.
 
 ## Yang tetap di perangkat Anda
 
@@ -44,6 +47,13 @@ Anda:
 Aplikasi mematikan cadangan cloud Google dan transfer antarperangkat, jadi
 tidak ada data di atas yang keluar lewat jalur itu. Menghapus penyimpanan
 aplikasi, atau mencopot aplikasinya, menghapus semuanya.
+
+**Dikte.** Dengan pengenal suara milik perangkat (**On this device** di
+aplikasi), ucapan Anda diubah menjadi teks di perangkat dan audionya tidak
+keluar dari sana. Tidak semua perangkat memilikinya. Wren tidak menyimpan
+rekaman: kata-katanya masuk ke kotak pesan, untuk dikirim seperti apa pun yang
+Anda ketik. Dari dikte itu sendiri, Wren hanya menyimpan mana dari keduanya
+yang Anda pilih.
 
 ## Yang dikirim ke server Anda
 
@@ -127,6 +137,12 @@ Anda buka di tab web.
 Kami tidak menjual atau membagikan data Anda. Google (untuk FCM) dan
 Cloudflare (yang menjalankan relay) memprosesnya hanya untuk mengantarkan
 notifikasi.
+
+Dikte berbeda jika Anda memilih **System service**: layanan suara milik sistem
+Anda menerima audionya. Layanan itu bisa mengirimnya ke Apple atau Google (di
+Android, ke pembuat layanan suara yang dipakai perangkat Anda), yang
+menanganinya menurut ketentuan mereka sendiri. Wren memakai layanan itu hanya
+setelah Anda memilihnya.
 
 ## Izin Android
 
