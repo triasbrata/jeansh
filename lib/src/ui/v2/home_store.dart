@@ -78,7 +78,6 @@ HomeConnect homeConnect(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) {
@@ -98,7 +97,6 @@ HomeConnectUi homeConnectUi(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) => _connector(
@@ -728,6 +726,12 @@ class HomeStore extends ChangeNotifier {
   }
 
   // ---- the host -------------------------------------------------------------
+
+  /// Picks another host, connecting nothing.
+  void reveal(String id) {
+    _picked[_profile] = id;
+    _changed();
+  }
 
   /// Picks another host and connects it.
   Future<void> pickHost(BuildContext context, String id) async {

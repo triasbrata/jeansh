@@ -109,6 +109,8 @@ class AgentWorkspaceView extends StatefulWidget {
     this.focus,
     this.chrome = AgentChrome.window,
     this.active = true,
+    this.onShowAgent,
+    this.onAgentRemoved,
     this.databases,
     this.onOpenDatabase,
     @visibleForTesting this.workspaces,
@@ -154,6 +156,13 @@ class AgentWorkspaceView extends StatefulWidget {
   /// False while the view is kept but not on show, so its chords are left to
   /// whatever is.
   final bool active;
+
+  /// The view shows another agent than before, whatever picked it: the card's
+  /// tabs follow.
+  final void Function(String workspaceId, AgentTab tab)? onShowAgent;
+
+  /// An agent was removed from here.
+  final void Function(String workspaceId, String tabId)? onAgentRemoved;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -884,6 +893,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The last one whose agent is picked: [_focused] is set on the way there.
   AgentFocus? _picked;
 
+  /// A sidebar menu's action is under way: what it selects behind its dialog
+  /// is no agent the user went to.
+  bool _acting = false;
+
   /// In the card the focus says which agent shows, so none is started on the
   /// way to it: not the one the first read of the host picks, nor the one a
   /// project picks before its tab is.
@@ -927,7 +940,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final action = asked.action;
     if (action != null) {
       _picked = asked;
-      await _act(action, asked);
+      _acting = true;
+      try {
+        await _act(action, asked);
+      } finally {
+        _acting = false;
+      }
       asked.done?.call();
       return;
     }
@@ -1066,6 +1084,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_touched != key) {
       _touched = key;
       unawaited(_recent.touch(ws.id, sel.tab.id));
+      if (!_acting) widget.onShowAgent?.call(ws.id, sel.tab);
     }
     if (_chats.containsKey(key) || _starting.containsKey(key)) return;
     if (_noWake.contains(key)) {
@@ -2335,6 +2354,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
     await _guard(() => _ws.removeTab(w.id, t.id));
+    final left = _ws.workspaces.where((x) => x.id == w.id).firstOrNull;
+    if (left != null && left.allTabs.every((x) => x.id != t.id)) {
+      widget.onAgentRemoved?.call(w.id, t.id);
+    }
   }
 
   void _dropChat(String wsId, String tabId) {

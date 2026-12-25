@@ -12,6 +12,7 @@ import 'package:re_editor/re_editor.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
@@ -25,6 +26,8 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart';
+import 'package:sshbox/src/ui/agent/agent_palette.dart';
+import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
@@ -36,11 +39,14 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
 
@@ -124,6 +130,91 @@ class _Noting extends _FilesShell {
   }
 }
 
+/// [_Shell] whose host has a jeansh-agent with one workspace: [FakeAgentHost]
+/// answers what the agent view runs, and an attach just stays open.
+class _AgentShell extends _Shell implements ChannelCapable {
+  final host = FakeAgentHost()..files['shop'] = _shop();
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final output = StreamController<Uint8List>();
+    final answer = host.run(command);
+    if (!command.contains(' attach ')) {
+      unawaited(
+        answer.then((out) {
+          output.add(utf8.encode(out));
+          return output.close();
+        }),
+      );
+    }
+    return (output: output.stream, write: (_) {}, close: () {});
+  }
+}
+
+/// A workspace with the agents `one` and `two` in one project.
+Map<String, dynamic> _shop() => {
+  'v': 2,
+  'id': 'shop',
+  'name': 'shop',
+  'projects': [
+    {
+      'id': 'api',
+      'name': 'api',
+      'path': '/srv/api',
+      'tabs': [
+        {'id': 'one', 'name': 'one', 'session': 'a'},
+        {'id': 'two', 'name': 'two', 'session': 'b'},
+      ],
+    },
+  ],
+  'updated': 'u0',
+  'by': 'x',
+};
+
+/// The app with [theirs] in Agent mode, its workspace as last read, so the
+/// sidebar lists the agents without connecting.
+Future<_AgentShell> _startAgents(WidgetTester tester) async {
+  FlutterSecureStorage.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    ..._prefs(active: work),
+    'sshbox.hosts.v1': jsonEncode([theirs.copyWith(agentMode: true).toJson()]),
+    HomeStore.key: jsonEncode({
+      'picked': <String, String>{},
+      'hosts': {
+        theirs.id: {
+          'ws': 'shop',
+          'open': <String, String>{},
+          'cache': [_shop()],
+        },
+      },
+    }),
+  });
+  final shell = _AgentShell();
+  await _start(
+    tester,
+    shell,
+    ensure: (_, _) async =>
+        const AgentInstall.installed(path: '/h/jeansh-agent', version: '1.0.1'),
+  );
+  // An agent's rows are drawn over the sidebar's own connection.
+  final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+  unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
+  await _settle(tester);
+  return shell;
+}
+
+Finder _agentRow(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+);
+
+Future<void> _openRow(WidgetTester tester, String name) async {
+  await tester.tap(_agentRow(name));
+  await _settle(tester);
+}
+
+AgentWorkspaceView _view(WidgetTester tester) =>
+    tester.widget(find.byType(AgentWorkspaceView, skipOffstage: false));
+
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 const work = 'work';
@@ -155,7 +246,11 @@ Map<String, Object> _prefs({String active = defaultProfileId}) => {
   }),
 };
 
-Future<void> _start(WidgetTester tester, _Shell shell) async {
+Future<void> _start(
+  WidgetTester tester,
+  _Shell shell, {
+  AgentEnsure? ensure,
+}) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -175,6 +270,7 @@ Future<void> _start(WidgetTester tester, _Shell shell) async {
   await tester.pumpWidget(
     SshboxApp(
       key: UniqueKey(),
+      agentEnsure: ensure,
       transport: (_, banner) {
         if (shell is _Noting) shell.banner = banner;
         return shell;
@@ -1734,4 +1830,136 @@ void main() {
     expect(saved['sessions'], isEmpty);
     expect(saved['databases'], isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  group('an agent on a desktop', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('an agent row opens a tab in the card', (tester) async {
+      await _startAgents(tester);
+      expect(find.byType(AgentWorkspaceView), findsNothing);
+      await _openRow(tester, 'one');
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'one');
+      expect(_view(tester).chrome, AgentChrome.card);
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
+      expect(tester.widget<SidebarRow>(_agentRow('two')).selected, isFalse);
+      expect(_listed(tester), ['one']);
+      // Negative: no page over the window, the tabs stay where they were.
+      expect(_navigator(tester).canPop(), isFalse);
+      expect(find.byType(TabStrip), findsOneWidget);
+
+      // The tab's menu still opens the agent beside, as the second window did.
+      final id = shellTabs(_sessions(tester)).single.id;
+      final strip = tester.widget<TabsShell>(find.byType(TabsShell));
+      strip.controller!
+          .menuOf(id)
+          .firstWhere((e) => e.$1 == 'Open in new window')
+          .$2();
+      await _settle(tester);
+      expect(_navigator(tester).canPop(), isTrue);
+      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+      expect(page.chrome, AgentChrome.window);
+      expect(page.focus!.value!.tab, 'one');
+    }, variant: linux);
+
+    testWidgets('two agents of a host share one view and both stay alive', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'one');
+      final first = tester.state(find.byType(AgentWorkspaceView));
+      await _openRow(tester, 'two');
+
+      expect(_sessions(tester).agentTabs, hasLength(2));
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(first));
+      expect(_view(tester).focus!.value!.tab, 'two');
+      for (final tab in ['one', 'two']) {
+        expect(
+          shell.host.commands.where(
+            (c) => c.contains(' attach ') && c.contains("--tab '$tab'"),
+          ),
+          hasLength(1),
+        );
+      }
+
+      // Away from them the view is kept, and leaves the keys alone.
+      _sessions(tester).select(null);
+      await _settle(tester);
+      expect(_view(tester).active, isFalse);
+
+      // The strip's way back says which agent to the same view.
+      _sessions(tester).select(null, agent: _sessions(tester).agentTabs.first);
+      await _settle(tester);
+      expect(_view(tester).active, isTrue);
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(first));
+    }, variant: linux);
+
+    testWidgets('✕ leaves the agent running', (tester) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'one');
+      final ran = shell.host.commands.length;
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close one'),
+        ),
+      );
+      await _settle(tester);
+
+      expect(_sessions(tester).agentTabs, isEmpty);
+      expect(
+        find.byType(AgentWorkspaceView, skipOffstage: false),
+        findsNothing,
+      );
+      // Nothing was asked of the host: not to stop it, nor to drop it.
+      expect(
+        shell.host.commands.skip(ran).where((c) => !c.endsWith(' list')),
+        isEmpty,
+      );
+      expect((shell.host.files['shop']!['projects'] as List), hasLength(1));
+    }, variant: linux);
+
+    testWidgets(
+      '⌘P on an agent tab searches the conversation, elsewhere opens the '
+      'palette',
+      (tester) async {
+        await _startAgents(tester);
+        await _openRow(tester, 'one');
+
+        await _chord(tester, LogicalKeyboardKey.keyP);
+        expect(find.byType(AgentPalette), findsOneWidget);
+        expect(_palette, findsNothing);
+        await _escape(tester);
+
+        _sessions(tester).select(null);
+        await _settle(tester);
+        await _chord(tester, LogicalKeyboardKey.keyP);
+        expect(_palette, findsOneWidget);
+        expect(find.byType(AgentPalette), findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets('a narrow device still opens the agent page', (tester) async {
+      await _startAgents(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell))
+          .onOpenAgent(theirs, AgentFocus(workspace: 'shop', tab: 'one'));
+      await _settle(tester);
+
+      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+      expect(page.chrome, AgentChrome.window);
+      expect(_navigator(tester).canPop(), isTrue);
+      expect(
+        tester
+            .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+            .sessions
+            .agentTabs,
+        isEmpty,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 }

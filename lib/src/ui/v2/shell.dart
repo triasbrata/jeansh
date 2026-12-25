@@ -59,6 +59,18 @@ class V2ShellController {
 
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
+
+  /// Home in the sidebar, where one stands beside the tabs.
+  void showHome() {
+    final state = _state;
+    if (state != null && state._beside) state._show(SidebarMode.home);
+  }
+
+  /// Whether a narrow window has a mode screen over its tabs.
+  bool get tabsCovered {
+    final state = _state;
+    return state != null && !state._beside && !state._tabsShown;
+  }
 }
 
 /// The v2 window: the sidebar, and the tabs in a panel beside it. A narrow
