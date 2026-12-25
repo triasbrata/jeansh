@@ -268,10 +268,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       confirmHostKey: confirmHostKey,
                       onSignIn: onSignIn,
                     ),
-            // A connection is made through a saved host, so this computer
-            // does not stand in for one here.
+            // This computer's header stands for no saved host here: a
+            // connection to it is listed under its own heading.
             noHosts: () => _hosts?.isEmpty ?? false,
-            onAddHost: _addHost,
           ),
           _ => PlaceholderModeBody(mode),
         },
@@ -707,12 +706,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         title: 'Database',
         entries: [
           for (final db in databases)
-            if (hosts[db.hostId] case final h?)
+            if (db.direct || hosts.containsKey(db.hostId))
               (
-                label: db.displayName(h),
-                detail: h.displayName,
+                label: db.displayName(hosts[db.hostId]),
+                detail: db.hostName(hosts[db.hostId]),
                 icon: Icons.storage,
-                run: () => widget.sessions.openDb(db, db.displayName(h)),
+                run: () => widget.sessions.openDb(
+                  db,
+                  db.displayName(hosts[db.hostId]),
+                ),
               ),
         ],
       ),

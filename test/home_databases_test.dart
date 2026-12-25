@@ -158,6 +158,11 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Import'));
       await tester.pumpAndSettle();
       expect(uriField, findsNothing);
+      // Host starts empty; this one goes through the saved host.
+      await tester.tap(find.byType(TuiDropdown<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('db box').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Save'));
       await tester.pumpAndSettle();
 

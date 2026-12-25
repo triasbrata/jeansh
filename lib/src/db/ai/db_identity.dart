@@ -77,10 +77,13 @@ bool needsHostPin(DbConnection db) =>
 /// [db]'s fingerprint, the same on every device that has the same database,
 /// and holding no secret. [hostPin] is the pinned key fingerprint of the SSH
 /// host's primary address; null when that host was never connected, and then a
-/// connection that [needsHostPin] has no fingerprint yet.
+/// connection that [needsHostPin] has no fingerprint yet. With no host, an
+/// address or file that means something only here is this connection's own:
+/// no other device's is taken for it.
 String? dbFingerprint(DbConnection db, {required String? hostPin}) {
   final relative = needsHostPin(db);
-  if (relative && (hostPin == null || hostPin.isEmpty)) return null;
+  final pin = db.direct ? 'direct:${db.id}' : hostPin;
+  if (relative && (pin == null || pin.isEmpty)) return null;
   final file = db.kind == DbKind.sqlite;
   final database = db.database.trim();
   final lines = [
@@ -89,7 +92,7 @@ String? dbFingerprint(DbConnection db, {required String? hostPin}) {
     file ? '' : '${db.port}',
     db.kind == DbKind.redis && database.isEmpty ? '0' : database,
     db.user,
-    relative ? hostPin! : '',
+    relative ? pin! : '',
   ];
   return sha256.convert(utf8.encode(lines.join('\n'))).toString();
 }

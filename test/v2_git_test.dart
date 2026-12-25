@@ -2550,9 +2550,10 @@ void main() {
       expect(noWorkspace, findsNothing);
       await _tap(tester, _named('Git').first);
       expect(_in('Git · api'), findsOneWidget);
-      // A database is reached through a saved host, and there is none.
+      // A database needs no saved host: one with none is dialled from here.
       await _tap(tester, _named('Database').first);
-      expect(_button('Add host'), findsOneWidget);
+      expect(_button('Add connection'), findsOneWidget);
+      expect(_button('Add host'), findsNothing);
       expect(rig.connects, 0);
 
       // Closed from its row, there is nothing left to follow.
