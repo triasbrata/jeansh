@@ -8,9 +8,13 @@
 // finder can each reach it by that word.
 // A TuiIconButton's glyph is not selectable, so a drag over the text beside
 // it in a SelectionArea does not copy the glyph along.
+// A TuiIconButton is drawn as the v2 design draws it (TermulButtons): a muted
+// icon in a 32 square with rounded corners, washed under the pointer and held
+// down, faded when disabled; a phone keeps the 36 it had.
 
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 
@@ -89,14 +93,14 @@ class TuiTooltip extends StatelessWidget {
 ///
 /// Use for app-bar actions, tab close, key-bar icons — anything that would
 /// otherwise be a bare glyph with no visible label.
-class TuiIconButton extends StatelessWidget {
+class TuiIconButton extends StatefulWidget {
   const TuiIconButton({
     super.key,
     required this.icon,
     required this.tooltip,
     this.onPressed,
-    this.size = 36,
-    this.iconSize = 16,
+    this.size,
+    this.iconSize = TermulButtons.icon,
     this.data,
     this.color,
   });
@@ -109,47 +113,62 @@ class TuiIconButton extends StatelessWidget {
   final Color? color;
   final String tooltip;
   final VoidCallback? onPressed;
-  final double size;
+
+  /// The side of its square, where not the design's.
+  final double? size;
   final double iconSize;
+
+  @override
+  State<TuiIconButton> createState() => _TuiIconButtonState();
+}
+
+class _TuiIconButtonState extends State<TuiIconButton> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final enabled = onPressed != null;
+    final enabled = widget.onPressed != null;
+    final side =
+        widget.size ??
+        (isDesktop ? TermulButtons.square : TermulButtons.phoneSquare);
+    final ink = widget.color ?? (enabled && _hover ? p.text : p.muted);
 
     return TuiTooltip(
-      message: tooltip,
+      message: widget.tooltip,
       child: Semantics(
         container: true,
         button: true,
         enabled: enabled,
-        label: tooltip,
+        label: widget.tooltip,
         child: InkWell(
-          onTap: onPressed,
-          hoverColor: p.selection,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Center(
-              // A glyph, not words: a drag over the text beside it never
-              // takes it along.
-              child: ExcludeSemantics(
-                child: SelectionContainer.disabled(
-                  child: data != null
-                      ? Icon(
-                          data,
-                          size: iconSize,
-                          color: enabled ? color ?? p.text : p.dim,
-                        )
-                      : Text(
-                          icon,
-                          style: TextStyle(
-                            fontFamily: TermulFonts.mono,
-                            fontSize: iconSize,
-                            height: 1,
-                            color: enabled ? p.text : p.dim,
+          onTap: widget.onPressed,
+          onHover: (hover) => setState(() => _hover = hover),
+          hoverColor: TermulButtons.iconHover(p),
+          highlightColor: TermulButtons.iconPressed(p),
+          borderRadius: TermulButtons.radius,
+          child: Opacity(
+            opacity: enabled ? 1 : TermulButtons.disabled,
+            child: SizedBox(
+              width: side,
+              height: side,
+              child: Center(
+                // A glyph, not words: a drag over the text beside it never
+                // takes it along.
+                child: ExcludeSemantics(
+                  child: SelectionContainer.disabled(
+                    child: widget.data != null
+                        ? Icon(widget.data, size: widget.iconSize, color: ink)
+                        : Text(
+                            widget.icon,
+                            style: TextStyle(
+                              fontFamily: TermulFonts.mono,
+                              fontSize: widget.iconSize,
+                              height: 1,
+                              color: ink,
+                            ),
                           ),
-                        ),
+                  ),
                 ),
               ),
             ),

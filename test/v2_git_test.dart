@@ -530,7 +530,7 @@ Future<_Rig> _open(
   await _settle(tester, 5);
   if (connect) {
     // Home's button connects and reads the workspace.
-    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    await _tap(tester, find.text('Create a workspace'));
   }
   await _tap(tester, _named('Git').first);
   await _settle(tester);

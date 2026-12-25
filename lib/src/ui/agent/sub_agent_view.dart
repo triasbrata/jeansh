@@ -192,7 +192,7 @@ class _SubAgentViewState extends State<SubAgentView> {
                         child: TuiButton(
                           key: ValueKey('sub-open-${e.id}'),
                           label: 'Open sub-agent',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           logName: 'Agent open nested sub-agent',
                           onPressed: () => widget.onOpenSub(e.id),
                         ),

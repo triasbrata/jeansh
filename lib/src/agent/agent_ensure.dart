@@ -489,7 +489,7 @@ Future<bool?> askAgentInstall(
     actions: [
       TuiButton(
         label: 'Not now',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         logName: 'Agent install not now',
         onPressed: () => Navigator.pop(ctx, false),
       ),
@@ -541,7 +541,7 @@ Future<bool> removeAgentFromServer(
         actions: [
           TuiButton(
             label: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent remove cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -627,7 +627,7 @@ class AgentHostRow extends StatelessWidget {
               ),
               TuiButton(
                 label: 'Remove from server',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent remove from server',
                 onPressed: () {
                   final live = session;

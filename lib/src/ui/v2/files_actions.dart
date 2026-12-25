@@ -213,13 +213,13 @@ Future<bool?> _askClash(
     TuiButton(
       label: 'Cancel',
       logName: 'Cancel',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(),
     ),
     TuiButton(
       label: 'Keep both',
       logName: 'Keep both',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(false),
     ),
     TuiButton(

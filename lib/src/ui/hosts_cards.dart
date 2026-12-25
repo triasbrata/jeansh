@@ -542,7 +542,7 @@ class HomeRow extends StatelessWidget {
                             key: const ValueKey('host-agent'),
                             label: 'Agent mode',
                             logName: 'Agent mode',
-                            variant: TuiButtonVariant.ghost,
+                            variant: TuiButtonVariant.secondary,
                             centered: true,
                             onPressed: onAgentMode,
                           ),
@@ -705,7 +705,7 @@ class HostsEmpty extends StatelessWidget {
                 child: TuiButton(
                   label: 'Add database',
                   logName: 'Add database',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: onDatabase,
                 ),
               ),

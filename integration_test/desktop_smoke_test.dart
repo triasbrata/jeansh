@@ -3863,7 +3863,7 @@ touch '${done.path}'
         '✅ terminal: graph TD selected, Show as diagram drew it natively',
       );
       await _grab(tester, 'desktop-mermaid-terminal-flowchart');
-      await tester.tap(find.text('CLOSE'));
+      await tester.tap(find.text('Close'));
       await _until(
         tester,
         () => find.byType(MermaidBlock).evaluate().isEmpty,
@@ -3895,7 +3895,7 @@ touch '${done.path}'
           '✅ terminal: a pie shows its source and Open in Mermaid, no canvas',
         );
         await _grab(tester, 'desktop-mermaid-terminal-pie');
-        await tester.tap(find.text('CLOSE'));
+        await tester.tap(find.text('Close'));
         await tester.pump(const Duration(milliseconds: 600));
       }
       await _closeTabs(tester);
@@ -6018,7 +6018,7 @@ touch '${done.path}'
       final ask = find.textContaining('Add a hook to ~/.claude/settings.json');
       await adeWait(tester, ask, 'the question about the wake hooks');
       expect(await settingsNow(), isNot(contains('hook presend')));
-      await tester.tap(_label('INSTALL'));
+      await tester.tap(_label('Install'));
       await _until(
         tester,
         () async => (await settingsNow()).contains('hook presend'),
@@ -6046,8 +6046,8 @@ touch '${done.path}'
       expect(ask, findsNothing);
       // The top bar takes only ours out.
       await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
-      await adeWait(tester, _label('REMOVE'), 'the question to remove them');
-      await tester.tap(_label('REMOVE'));
+      await adeWait(tester, _label('Remove'), 'the question to remove them');
+      await tester.tap(_label('Remove'));
       await _until(
         tester,
         () async => !(await settingsNow()).contains('hook presend'),
@@ -7887,7 +7887,7 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
       await adeWait(tester, find.text('TURN ON BYPASS?'), 'the Bypass confirm');
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
       expect((await controls()).trim().split('\n').length, before);
@@ -7899,7 +7899,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.text('TURN ON BYPASS'));
+      await tester.tap(find.text('Turn on Bypass'));
       await _until(tester, () => mode() == 'Bypass', 'the chip to say Bypass');
       await _until(
         tester,
@@ -8340,8 +8340,8 @@ touch '${done.path}'
       await choose(row('sub'), 'Set as root');
       await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
       await choose(path, 'Save root to host config', menu: false);
-      await adeWait(tester, find.text('UPDATE'), 'the question before saving');
-      await tester.tap(find.text('UPDATE'));
+      await adeWait(tester, find.text('Update'), 'the question before saving');
+      await tester.tap(find.text('Update'));
       final hosts = HostRepository(KeystoreSecretStore());
       await _until(
         tester,
@@ -9210,7 +9210,7 @@ touch '${done.path}'
         () => envBar.evaluate().isNotEmpty,
         'the query tab with its environment bar',
       );
-      expect(inBar('PRODUCTION'), findsNothing);
+      expect(inBar('Production'), findsNothing);
       expect(inBar('WRITABLE'), findsOneWidget);
 
       // Edit: Production, and the second file.
@@ -9247,7 +9247,7 @@ touch '${done.path}'
       // The open tab took it: its bar is Production and read-only now.
       await _until(
         tester,
-        () => inBar('PRODUCTION').evaluate().isNotEmpty,
+        () => inBar('Production').evaluate().isNotEmpty,
         "the open tab's environment bar following the edit",
       );
       expect(inBar('READ-ONLY'), findsOneWidget);
@@ -16968,7 +16968,7 @@ touch '${done.path}'
         () => find.text('TURN ON BYPASS?').evaluate().isNotEmpty,
         'the Bypass confirm',
       );
-      await click(find.text('CANCEL'));
+      await click(find.text('Cancel'));
       await _until(
         tester,
         () => find.text('TURN ON BYPASS?').evaluate().isEmpty,
@@ -16988,10 +16988,10 @@ touch '${done.path}'
       await click(find.byKey(const ValueKey('choice-bypass')));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS').evaluate().isNotEmpty,
+        () => find.text('Turn on Bypass').evaluate().isNotEmpty,
         'the Bypass confirm again',
       );
-      await click(find.text('TURN ON BYPASS'));
+      await click(find.text('Turn on Bypass'));
       await _until(
         tester,
         () => mode() == 'Bypass',
@@ -17090,7 +17090,7 @@ touch '${done.path}'
         'the details to close',
       );
       // Compact sends /compact to Claude.
-      await click(find.text('COMPACT'));
+      await click(find.text('Compact'));
       await _until(
         tester,
         () => log().contains('/compact'),
@@ -17248,7 +17248,7 @@ touch '${done.path}'
           'the root',
         );
         expect(find.byKey(const ValueKey('folder-up')), findsNothing);
-        await tester.tap(find.text('CANCEL'));
+        await tester.tap(find.text('Cancel'));
         await _closeTabs(tester);
       },
     );
@@ -24000,7 +24000,7 @@ touch '${done.path}'
     (tester) async {
       final k = await _EditorSave.start(tester, 'notes.md');
       expect(
-        _label('rich text'),
+        _label('Rich text'),
         findsOneWidget,
         reason: 'no Rich text toggle',
       );
@@ -24009,7 +24009,7 @@ touch '${done.path}'
         '$save+S in unedited Rich text',
         text: _EditorSave.original,
       );
-      await tester.tap(_label('source'));
+      await tester.tap(_label('Source'));
       // Source by a click hands the text the focus (_setRich), so typing
       // after it lands there, as after opening a plain file.
       try {
@@ -24024,7 +24024,7 @@ touch '${done.path}'
         rethrow;
       }
       await k.edit();
-      await tester.tap(_label('rich text'));
+      await tester.tap(_label('Rich text'));
       await tester.pump(const Duration(milliseconds: 600));
       expect(
         k.code().focusNode?.hasFocus,
@@ -24076,7 +24076,7 @@ touch '${done.path}'
       final expected = bolded.replaceFirst('- [ ] a task', '- [x] a task');
       final k = await _EditorSave.start(tester, 'rich.md', text: original);
       expect(
-        _label('rich text'),
+        _label('Rich text'),
         findsOneWidget,
         reason: 'no Rich text toggle',
       );
@@ -24537,7 +24537,7 @@ touch '${done.path}'
       expect(rich, findsNothing, reason: '250 KB opened in Rich text');
       // The toast is up for a second from the open; asked again, it says so
       // again and Source stays.
-      await tester.tap(_label('rich text'));
+      await tester.tap(_label('Rich text'));
       await _until(
         tester,
         () => find
@@ -24825,7 +24825,7 @@ sequenceDiagram
             () => find.byType(MermaidView).evaluate().isNotEmpty,
             'Open in Mermaid to open its dialog',
           );
-          expect(find.text('COPY SOURCE'), findsOneWidget);
+          expect(find.text('Copy source'), findsOneWidget);
           expect(
             tester.widget<MermaidView>(find.byType(MermaidView)).source,
             startsWith('pie title E2E pets'),
@@ -24833,7 +24833,7 @@ sequenceDiagram
           debugPrint(
             '✅ rich text: a click on Open in Mermaid opens its dialog',
           );
-          await tester.tap(find.text('CLOSE'));
+          await tester.tap(find.text('Close'));
           await _until(
             tester,
             () => find.byType(MermaidView).evaluate().isEmpty,

@@ -199,6 +199,9 @@ enum HomeAgentStatus {
   final String label;
 }
 
+/// What an agent's tab shows of its agent: see [HomeStore.agentOn].
+typedef HomeAgent = ({String? name, HomeAgentStatus? status, bool lost});
+
 /// What is kept of one host between runs: what was picked on it, and its
 /// workspaces as last read, shown dimmed while it is not connected.
 class _Memo {
@@ -622,7 +625,31 @@ class HomeStore extends ChangeNotifier {
 
   HomeAgentStatus statusOf(AgentTab tab) {
     final ws = workspace?.id;
-    final info = ws == null ? null : _here?.model.infoOf(ws, tab.id);
+    return _statusOf(ws == null ? null : _here?.model.infoOf(ws, tab.id));
+  }
+
+  /// What an agent's tab shows of the agent [tabId] in [workspaceId] of
+  /// [hostId], by what was last read of it: nothing is asked of the host for
+  /// it. [name] is null where the agent is not among what was read, [status]
+  /// where the host was not connected in this run or its connection is gone,
+  /// which [lost] says.
+  HomeAgent agentOn(String hostId, String workspaceId, String tabId) {
+    final live = _live[hostId];
+    final up = live?.link.isConnected() ?? false;
+    return (
+      name: _memos[hostId]?.cache
+          ?.where((w) => w.id == workspaceId)
+          .firstOrNull
+          ?.allTabs
+          .where((t) => t.id == tabId)
+          .firstOrNull
+          ?.name,
+      status: up ? _statusOf(live!.model.infoOf(workspaceId, tabId)) : null,
+      lost: live != null && !up,
+    );
+  }
+
+  static HomeAgentStatus _statusOf(AgentInfo? info) {
     if (info == null) return HomeAgentStatus.notStarted;
     return switch (info.state) {
       'sleeping' => HomeAgentStatus.sleeping,

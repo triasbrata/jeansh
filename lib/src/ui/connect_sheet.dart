@@ -239,7 +239,7 @@ class _AuthPromptFormState extends State<AuthPromptForm> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => widget.onAnswer(null),
             ),
             const SizedBox(width: 8),
@@ -520,7 +520,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                 child: TuiButton(
                   label: 'Cancel',
                   logName: 'Cancel',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => Navigator.of(context).pop(false),
                 ),
               ),
@@ -542,7 +542,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel wake',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () {
                         _wakeCancelled = true;
                         setState(() => _waking = false);
@@ -690,7 +690,7 @@ class _HostKeyPrompt extends StatelessWidget {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => onAnswer(false),
             ),
             const SizedBox(width: 8),

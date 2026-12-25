@@ -676,7 +676,7 @@ class _HostsPageState extends State<HostsPage> {
             child: TuiButton(
               label: 'Add database',
               logName: 'Add database',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => _editDatabase(),
             ),
           ),

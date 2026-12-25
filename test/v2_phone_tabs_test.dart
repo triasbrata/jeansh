@@ -673,7 +673,7 @@ void main() {
     final waiting = rig.sessions.open(mine, transport: (_, _) => _Shell());
     rig.sessions.openFile(waiting.id, '/srv/notes.txt');
     await _settle(tester);
-    expect(find.text('CONNECT'), findsOneWidget);
+    expect(find.text('Connect'), findsOneWidget);
     // Over the mode screen back is not the tab's.
     await _tap(tester, _named('Back to modes'));
     await _back(tester);

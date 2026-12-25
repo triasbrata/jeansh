@@ -132,7 +132,7 @@ class _SchedulesViewState extends State<SchedulesView> {
                   TuiButton(
                     key: ValueKey('schedule-cancel-${job.id}'),
                     label: 'Ask agent to cancel',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     logName: 'Agent cancel schedule',
                     onPressed: () => all.onCancel(job.id),
                   ),

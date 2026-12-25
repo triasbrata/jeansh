@@ -519,7 +519,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
-    await tester.tap(_dialogButton('cancel'));
+    await tester.tap(_dialogButton('Cancel'));
     await _settle(tester);
     expect(_connectQuestion, findsNothing);
     expect(box.connected, isEmpty);
