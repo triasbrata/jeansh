@@ -703,6 +703,37 @@ void main() {
       expect(find.text('No terminal is open.'), findsNothing);
     });
 
+    testWidgets('ticking Follow in terminal with no shell open says so, from '
+        "a phone's sheet", (tester) async {
+      final follow = TerminalLink(
+        typePath: (_) {},
+        changeDirectory: (_) {},
+        missing: () => 'No terminal is open.',
+      );
+      addTearDown(follow.dispose);
+      // A phone's height, for the whole sheet.
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fixture = await _pump(tester);
+      fixture
+        ..follow = follow
+        ..phone = true
+        ..width = 400;
+      await _show(tester, fixture);
+
+      await _tap(tester, find.byKey(const ValueKey('files-path')));
+      // The sheet slides up.
+      await tester.pump(const Duration(milliseconds: 400));
+      await _tap(tester, find.text('Follow in terminal'));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(follow.follow, isTrue);
+      expect(find.text('No terminal is open.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester);
+    });
+
     testWidgets('a folder that cannot be read takes no shell with it', (
       tester,
     ) async {
@@ -1043,6 +1074,26 @@ void main() {
       await _tap(tester, _rowNamed('node_modules'));
       await _type(tester, 'index');
       expect(_rowNamed('index.js'), findsNothing);
+    });
+
+    testWidgets('the name filter also matches folders', (tester) async {
+      final host = _Host()
+        ..files = [
+          './',
+          'internal/',
+          'internal/limits/',
+          'internal/limits/rate.go',
+          'JEND',
+        ];
+      await _pump(tester, host: host);
+
+      await _type(tester, 'LIMIT');
+
+      // The folder itself, under the ones leading to it, not its files.
+      expect(_row(tester, 'limits').depth, 1);
+      expect(_row(tester, 'limits').icon, Icons.folder_outlined);
+      expect(_rowNamed('rate.go'), findsNothing);
+      expect(find.text("1 folder matches 'LIMIT' in svc-auth"), findsOneWidget);
     });
 
     testWidgets('says when nothing matches', (tester) async {
