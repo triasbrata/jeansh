@@ -635,7 +635,7 @@ void main() {
     expect(_row('inv'), findsOneWidget);
 
     await _tap(tester, _named('New project'));
-    expect(find.text('NEW PROJECT'), findsOneWidget);
+    expect(find.text('New project'), findsOneWidget);
     await _fill(tester, 'tax', '/srv/tax', 'Add project');
     expect(_row('tax'), findsOneWidget);
     expect(_in('AGENTS · TAX'), findsOneWidget);

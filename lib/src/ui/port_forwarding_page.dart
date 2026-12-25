@@ -471,7 +471,7 @@ class _ForwardEditorState extends State<_ForwardEditor> {
   Future<void> _delete() async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'delete port forward',
+      title: 'Delete port forward',
       message: 'Delete this port forward?',
       detail: 'If it is on, its ports close now.',
       confirmLabel: 'Delete',

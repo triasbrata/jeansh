@@ -512,7 +512,7 @@ void main() {
       await tester.tap(find.text('Reload agent'));
       await tester.pumpAndSettle();
       // What the reload stops is listed before anything is stopped.
-      expect(find.text('RELOAD TESTS?'), findsOneWidget);
+      expect(find.text('Reload tests?'), findsOneWidget);
       expect(find.textContaining('These stop.'), findsOneWidget);
       expect(find.text('1 running job keeps running.'), findsOneWidget);
       expect(find.text('• 2 background tasks'), findsOneWidget);
@@ -622,7 +622,7 @@ void main() {
       expect(find.byTooltip(oldHelperNote), findsWidgets);
       expect(find.text('sleeping'), findsWidgets);
       await pickNever(tester);
-      expect(find.text('TAKES EFFECT AFTER A RELOAD'), findsOneWidget);
+      expect(find.text('Takes effect after a reload'), findsOneWidget);
       expect(
         find.textContaining('Saved. This agent runs an older helper'),
         findsOneWidget,
@@ -1833,7 +1833,7 @@ void main() {
       await tester.pumpAndSettle();
       await palette(tester);
       expect(find.byKey(const ValueKey('palette-field')), findsNothing);
-      expect(find.text('NEW WORKSPACE'), findsOneWidget);
+      expect(find.text('New workspace'), findsOneWidget);
       await _end(tester);
     });
 
@@ -1999,7 +1999,7 @@ void main() {
       );
       await tester.tap(item('Reload agent…'));
       await tester.pumpAndSettle();
-      expect(find.text('RELOAD UI?'), findsOneWidget);
+      expect(find.text('Reload ui?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await _end(tester);

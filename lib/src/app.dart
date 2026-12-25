@@ -226,7 +226,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (live == 0 && !askBeforeClosing.value) return true;
     return showTuiConfirmDialog(
       context,
-      title: 'close window',
+      title: 'Close window',
       message: 'Close this window?',
       detail: live == 0
           ? null

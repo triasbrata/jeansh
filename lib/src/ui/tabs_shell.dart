@@ -714,7 +714,7 @@ class _TabsShellState extends State<TabsShell> {
     if (always || running) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'close tabs',
+        title: 'Close tabs',
         message: ids.length == 1
             ? 'Close this tab?'
             : 'Close ${ids.length} tabs?',

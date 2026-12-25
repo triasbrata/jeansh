@@ -262,7 +262,7 @@ void main() {
     expect(find.text('Saved renamed'), findsOneWidget);
     expect(rig.saves.single.label, 'renamed');
 
-    await tester.tap(find.text('UNDO'));
+    await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     saved = await rig.only;
     expect(saved.label, 'box');

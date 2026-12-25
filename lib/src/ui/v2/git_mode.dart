@@ -470,7 +470,7 @@ class _GitModeState extends State<GitMode> {
   Future<void> _confirmSwitch(GitBranch target) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'switch branch',
+      title: 'Switch branch',
       message: 'Switch from ${_git.branch} to ${target.name}?',
       detail:
           'The files in ${_git.repo?.name ?? widget.title} change to that '

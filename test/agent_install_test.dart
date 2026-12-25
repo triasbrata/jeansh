@@ -807,7 +807,7 @@ void main() {
       final result = ensure(ctx, remote);
       await settle(tester);
       expect(
-        find.textContaining('INSTALL JEANSH-AGENT ON BOX', findRichText: true),
+        find.textContaining('Install jeansh-agent on box', findRichText: true),
         findsOneWidget,
       );
       expect(
@@ -996,7 +996,7 @@ void main() {
       await settle(tester);
       expect(
         find.textContaining(
-          'INSTALL JEANSH-AGENT ON THIS MACHINE',
+          'Install jeansh-agent on this machine',
           findRichText: true,
         ),
         findsOneWidget,
