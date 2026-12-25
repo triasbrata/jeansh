@@ -1998,7 +1998,7 @@ void main() {
       );
       await tester.tap(item('Reload agent…'));
       await tester.pumpAndSettle();
-      expect(find.text('Reload UI?'), findsOneWidget);
+      expect(find.text('Reload ui?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await _end(tester);

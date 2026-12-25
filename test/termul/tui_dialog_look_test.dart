@@ -78,9 +78,10 @@ void main() {
       type: TuiToastType.error,
       action: TuiToastAction(label: 'Show them', onPressed: () {}),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.text('Show them'), findsOneWidget);
     expect(find.text('SHOW THEM'), findsNothing);
+    await tester.pumpAndSettle(); // the toast runs out
   });
 
   testWidgets("a confirm dialog takes the design's card", (tester) async {
@@ -99,8 +100,10 @@ void main() {
     expect(rect.height, closeTo(196, 1));
     expect(shape.borderRadius, BorderRadius.circular(12));
     expect(shape.side.color, palette.border);
-    expect(tester.getTopLeft(find.text('Delete host')) - rect.topLeft,
-        const Offset(24, 22));
+    expect(
+      tester.getTopLeft(find.text('Delete host')) - rect.topLeft,
+      const Offset(24, 22),
+    );
 
     // Both at the right, ten apart, 24 from the card's edges.
     final cancel = button(tester, 'Cancel');
@@ -130,7 +133,7 @@ void main() {
     expect(rect.height, lessThanOrEqualTo(300 - 48));
     final line = find.textContaining('Line 0.');
     final before = tester.getTopLeft(line).dy;
-    await tester.drag(line, const Offset(0, -80), warnIfMissed: false);
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -80));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(line).dy, lessThan(before));
 
@@ -197,6 +200,20 @@ void main() {
       const BorderRadius.vertical(top: Radius.circular(24)),
     );
     expect(rect.bottom, 800);
+    // Nothing square is painted behind the card's corners.
+    expect(
+      tester
+          .widget<Material>(
+            find
+                .descendant(
+                  of: find.byType(BottomSheet),
+                  matching: find.byType(Material),
+                )
+                .first,
+          )
+          .color,
+      Colors.transparent,
+    );
     final handle = tester.getRect(
       find.descendant(
         of: find.byType(TuiSheetHandle),
@@ -205,8 +222,10 @@ void main() {
     );
     expect(handle.size, const Size(36, 5));
     expect(handle.top - rect.top, 8);
-    expect(tester.getTopLeft(find.text('Host key')), rect.topLeft +
-        const Offset(20, 26));
+    expect(
+      tester.getTopLeft(find.text('Host key')),
+      rect.topLeft + const Offset(20, 26),
+    );
   }, variant: phone);
 
   testWidgets('a tooltip is a rounded card in the ink of the text', (

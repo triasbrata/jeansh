@@ -118,11 +118,7 @@ abstract final class TermulButtons {
 /// shapes and spacing are the design's, their colours the theme's own.
 abstract final class TermulCards {
   static const shadow = [
-    BoxShadow(
-      offset: Offset(0, 12),
-      blurRadius: 32,
-      color: Color(0x29000000),
-    ),
+    BoxShadow(offset: Offset(0, 12), blurRadius: 32, color: Color(0x29000000)),
   ];
 
   static const dialogRadius = BorderRadius.all(Radius.circular(12));

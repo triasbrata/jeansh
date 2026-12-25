@@ -299,10 +299,7 @@ class _ToastEntry {
 }
 
 class _ToastListItem extends StatelessWidget {
-  const _ToastListItem({
-    required this.entry,
-    required this.onDismiss,
-  });
+  const _ToastListItem({required this.entry, required this.onDismiss});
 
   final _ToastEntry entry;
   final VoidCallback onDismiss;

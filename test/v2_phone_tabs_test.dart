@@ -31,6 +31,7 @@ import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/termul/tui_sheet.dart';
 
 import 'fake_file_browser.dart';
 
@@ -896,7 +897,14 @@ void main() {
     await rig.shell(other);
     await _settle(tester);
     await _hold(tester, _inBar('db box'));
-    expect(find.text('db box'), findsOneWidget, reason: 'named by its tab');
+    expect(
+      find.descendant(
+        of: find.byType(TuiSheet),
+        matching: find.text('db box'),
+      ),
+      findsOneWidget,
+      reason: 'named by its tab',
+    );
     double top(String label) => tester.getTopLeft(find.text(label)).dy;
     expect(top('Rename tab…'), lessThan(top('Duplicate session')));
     expect(top('Duplicate session'), lessThan(top('Add to tag…')));
