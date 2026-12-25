@@ -309,6 +309,10 @@ void main() {
           _host.copyWith(agentMode: true).toJson(),
         ]),
       });
+      // A desktop opens agents in the card: this is the window's page, which
+      // a tab's "Open in new window" still makes.
+      debugAgentWindows = true;
+      addTearDown(() => debugAgentWindows = false);
       _quiet(tester, initialLink: 'sshbox://host/h1');
       final runner = _Runner();
       final extra = _ExtraView(tester.view, viewId: 1);
