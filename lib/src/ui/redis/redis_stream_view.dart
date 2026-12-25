@@ -548,7 +548,9 @@ class _RedisStreamViewState extends State<RedisStreamView> {
           Padding(
             key: ValueKey('stream-consumer-${c.name}'),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Row(
+            // Wraps in the key's narrowest pane beside the list.
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 SizedBox(width: 160, child: Text(c.name, style: mono)),
                 SizedBox(

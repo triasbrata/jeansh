@@ -60,6 +60,15 @@ class MongoWorkspace extends StatefulWidget {
 }
 
 class MongoWorkspaceState extends State<MongoWorkspace> {
+  /// From this width the tree stays beside the collection: the same as the
+  /// database browser's side list, so a v2 card shows it where v1 did.
+  static const _wideFrom = 640.0;
+
+  /// The tree and the collection move between the wide and narrow layouts
+  /// with what was typed and scrolled in them.
+  final _treeKey = GlobalKey();
+  final _contentKey = GlobalKey();
+
   Map<String, List<MongoCollection>>? _tree;
   String? _treeError;
   final _counts = <String, int?>{};
@@ -671,7 +680,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
-      final wide = c.maxWidth >= 720;
+      final wide = c.maxWidth >= _wideFrom;
       if (wide) {
         return Row(
           children: [
@@ -690,6 +699,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     final tree = _tree;
     final q = _find.text.trim().toLowerCase();
     return Column(
+      key: _treeKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -833,6 +843,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       );
     }
     return Column(
+      key: _contentKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(wide),

@@ -1269,4 +1269,75 @@ void main() {
     expect(copied, hasLength(1));
     expect(jsonDecode(copied.single), isA<Map>());
   });
+
+  testWidgets('Mongo page stacks in a narrow card inside a wide window', (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(1300, 1100));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final card = ValueNotifier<double>(639);
+    addTearDown(card.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: card,
+            builder: (context, width, child) => Center(
+              child: SizedBox(width: width, child: child),
+            ),
+            child: MongoWorkspace(
+              engine: MongoEngine(seeded().run, authSource: 'admin'),
+              prefsKey: 'c1',
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final tree = find.byKey(const ValueKey('mongo-refresh-tree'));
+    final back = find.byKey(const ValueKey('mongo-back'));
+    Future<void> widen(double width) async {
+      card.value = width;
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }
+
+    // Stacked: the collections alone. Widening with none opened keeps the
+    // filter box being typed in.
+    await t.tap(find.byType(TextField));
+    await widen(640);
+    expect(find.text('Pick a collection'), findsOneWidget);
+    expect(
+      t
+          .state<EditableTextState>(find.byType(EditableText))
+          .widget
+          .focusNode
+          .hasFocus,
+      isTrue,
+    );
+    await widen(639);
+    expect(find.text('Pick a collection'), findsNothing);
+
+    // Then the one opened alone.
+    await t.tap(find.byKey(const ValueKey('mongo-coll-shop.orders')));
+    await t.pumpAndSettle();
+    expect(tree, findsNothing);
+    expect(back, findsOneWidget);
+    await t.tap(find.widgetWithText(TuiButton, 'AGGREGATE').first);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TuiButton, 'COMMAND'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '{ "ping": 1 }');
+
+    // Room for both: the tree beside it, what was typed still there.
+    await widen(640);
+    expect(tree, findsOneWidget);
+    expect(back, findsNothing);
+    expect(find.text('{ "ping": 1 }'), findsOneWidget);
+
+    await widen(639);
+    expect(tree, findsNothing);
+    expect(back, findsOneWidget);
+    expect(find.text('{ "ping": 1 }'), findsOneWidget);
+  });
 }
