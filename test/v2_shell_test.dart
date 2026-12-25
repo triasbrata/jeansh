@@ -17,6 +17,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
+import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
@@ -293,7 +294,7 @@ void main() {
       expect(_named('New tab'), findsNothing, reason: '$tabs tabs');
       expect(_named('Report a bug'), findsNothing, reason: '$tabs tabs');
     }
-  }, variant: TargetPlatformVariant.desktop());
+  }, variant: TargetPlatformVariant.all());
 
   testWidgets('a narrow desktop window still draws both', (tester) async {
     final rig = await _open(tester, size: const Size(600, 450));
@@ -303,14 +304,50 @@ void main() {
     expect(_named('Report a bug'), findsOneWidget);
   }, variant: TargetPlatformVariant.desktop());
 
-  testWidgets('a tablet keeps both beside its sidebar', (tester) async {
+  testWidgets('a tablet with the sidebar reports a bug from Settings', (
+    tester,
+  ) async {
+    // The sidebar at its full width, and as the rail.
+    for (final size in const [Size(1200, 800), Size(720, 450)]) {
+      await _open(tester, size: size);
+      await settingsSection.choose('privacy');
+      await _tap(tester, find.byTooltip('Settings'));
+      final report = find.descendant(
+        of: find.byType(SettingsPage),
+        matching: find.text('REPORT A BUG'),
+      );
+      await tester.ensureVisible(report);
+      await _settle(tester);
+      await _tap(tester, report);
+      expect(find.byType(TuiDialog), findsOneWidget, reason: '$size');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a lone tab keeps its own width beside the sidebar, and '
+      'stretches without one', (tester) async {
     final rig = await _open(tester);
     await rig.shell(mine);
     await _settle(tester);
-    expect(find.byType(HomeMode), findsOneWidget);
-    expect(_named('New tab'), findsOneWidget);
-    expect(_named('Report a bug'), findsOneWidget);
-  });
+    final strip = find.byType(TabStrip);
+    final close = find.descendant(
+      of: strip,
+      matching: find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      ),
+    );
+    expect(
+      tester.getRect(close).right,
+      lessThan(tester.getRect(strip).center.dx),
+    );
+
+    tester.view.physicalSize = const Size(600, 450);
+    await _settle(tester);
+    expect(
+      tester.getRect(close).right,
+      greaterThan(tester.getRect(strip).center.dx),
+    );
+  }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('a window of 600 is the phone layout, 720 has the sidebar', (
     tester,

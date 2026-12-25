@@ -3251,10 +3251,10 @@ class _TabStripState extends State<TabStrip> {
     final single =
         ids.length == 1 && (tagging == null || tagging.tagOf.isEmpty);
 
+    // Beside the sidebar the top row is tabs alone, each at its own width:
+    // the sidebar has Hosts, and Settings reports a bug.
     final beside = ShellScope.besideSidebar(context);
-    // Beside a desktop's sidebar the top row is tabs alone: the sidebar has
-    // Hosts, and Settings reports a bug. A tablet keeps both.
-    final quiet = beside && isDesktop;
+    final stretched = single && !beside;
     // + and then the bug button, both at the strip's left, as one unit.
     final addTab = Row(
       mainAxisSize: MainAxisSize.min,
@@ -3302,7 +3302,7 @@ class _TabStripState extends State<TabStrip> {
             : null,
         selected: id == active,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
         onReconnect: _lost(tab) ? () => widget.onReconnect(tab.session) : null,
@@ -3362,7 +3362,7 @@ class _TabStripState extends State<TabStrip> {
         mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
         selected: id == active,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
         onClose: () => widget.onCloseDatabase?.call(tab),
         menu: menus[id] = [
@@ -3401,7 +3401,7 @@ class _TabStripState extends State<TabStrip> {
         label: name,
         selected: id == active,
         connected: connected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, page.label),
         onClose: () => widget.onClosePage?.call(page),
         menu: menu,
@@ -3516,7 +3516,7 @@ class _TabStripState extends State<TabStrip> {
                 onTap: () => widget.onSelect(null),
               ),
               Expanded(
-                child: single
+                child: stretched
                     ? strip.single
                     // The room the tabs are shown in, so that no chip is
                     // wider than it: a phone's strip is narrower than a
@@ -3535,14 +3535,14 @@ class _TabStripState extends State<TabStrip> {
                             child: Row(
                               children: [
                                 ...strip,
-                                if (followsTabs && !quiet) addTab,
+                                if (followsTabs && !beside) addTab,
                               ],
                             ),
                           ),
                         ),
                       ),
               ),
-              if (!followsTabs && !quiet) addTab,
+              if (!followsTabs && !beside) addTab,
             ],
           );
         },
