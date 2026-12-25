@@ -818,14 +818,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             child: _backdrop(p, row),
           ),
         );
-        // The sidebar and the strip are the title bar's own.
-        return beside && drawsInTitleBar
-            ? MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                child: shell,
-              )
-            : shell;
+        // The sidebar and the strip are the title bar's own. Always wrapped:
+        // a wrapper that came and went with the width would build the tabs
+        // anew, and every page would lose what was open in it.
+        return MediaQuery.removePadding(
+          context: context,
+          removeTop: beside && drawsInTitleBar,
+          child: shell,
+        );
       },
     );
   }
