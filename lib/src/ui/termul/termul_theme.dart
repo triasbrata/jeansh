@@ -11,18 +11,28 @@
 
 import 'package:flutter/material.dart';
 
-import '../settings_page.dart' show terminalSettings;
+import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
 
-/// The font families: in Jeansh, both are the one the user picked in
-/// Settings, a bundled font or one installed on the machine.
+/// The font families. Code is in the one the user picked for the terminal in
+/// Settings, a bundled font or one installed on the machine; the app around
+/// it in [ui], which Settings' UI font picks.
 ///
 /// - Display: termul's Space Grotesk
 /// - Mono: termul's JetBrains Mono
 abstract final class TermulFonts {
-  static String get display => terminalSettings.value.fontFamily;
   static String get mono => terminalSettings.value.fontFamily;
+
+  /// Menus, tabs, buttons, labels and chat's words: Inter, or the terminal's
+  /// font as Jeansh had it.
+  static String get ui => uiFont.value == UiFont.inter ? 'Inter' : mono;
+
+  static String get display => ui;
+
+  /// termul's tracking is a monospace's; Inter wants none.
+  static double tracking(double mono) =>
+      uiFont.value == UiFont.inter ? 0 : mono;
 }
 
 /// The colours of one kind of button, at rest, under the pointer and held
@@ -124,11 +134,11 @@ class TermulTheme {
       double tracking = 0.2,
       Color? color,
     }) => TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       fontSize: size,
       fontWeight: weight,
       height: height,
-      letterSpacing: tracking,
+      letterSpacing: TermulFonts.tracking(tracking),
       color: color ?? palette.text,
     );
 
@@ -163,7 +173,7 @@ class TermulTheme {
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: palette.bg,
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: palette.accent,
@@ -200,7 +210,7 @@ class TermulTheme {
           ),
         ),
         textStyle: TextStyle(
-          fontFamily: TermulFonts.mono,
+          fontFamily: TermulFonts.ui,
           fontSize: 11,
           fontWeight: FontWeight.w500,
           letterSpacing: 0.2,

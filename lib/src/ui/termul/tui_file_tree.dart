@@ -182,7 +182,7 @@ class TuiFileTree extends StatelessWidget {
                 errorMessage!,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 12,
                   color: p.red,
                   height: 1.45,
@@ -195,7 +195,7 @@ class TuiFileTree extends StatelessWidget {
                   child: Text(
                     'retry',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 12,
                       color: p.accent,
                     ),
@@ -213,7 +213,7 @@ class TuiFileTree extends StatelessWidget {
         child: Text(
           'loading…',
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 12,
             color: p.dim,
           ),
@@ -226,7 +226,7 @@ class TuiFileTree extends StatelessWidget {
         child: Text(
           emptyMessage,
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 12,
             color: p.dim,
           ),
@@ -282,7 +282,7 @@ class _ExplorerBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final mono = TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       fontSize: 12,
       color: p.text,
     );
@@ -322,7 +322,7 @@ class _ExplorerBar extends StatelessWidget {
                         TextSpan(
                           text: 'EXPLORER',
                           style: TextStyle(
-                            fontFamily: TermulFonts.mono,
+                            fontFamily: TermulFonts.ui,
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 1.1,
@@ -428,7 +428,7 @@ class _RootHeader extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontFamily: TermulFonts.mono,
+                            fontFamily: TermulFonts.ui,
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.6,
@@ -440,7 +440,7 @@ class _RootHeader extends StatelessWidget {
                         Text(
                           ' ▾',
                           style: TextStyle(
-                            fontFamily: TermulFonts.mono,
+                            fontFamily: TermulFonts.ui,
                             fontSize: 11,
                             color: p.dim,
                           ),
@@ -528,7 +528,7 @@ class _GlyphBtn extends StatelessWidget {
                 child: Text(
                   mark,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 13,
                     color: !enabled
                         ? p.dim
@@ -620,7 +620,7 @@ class _FileRow extends StatelessWidget {
                   child: Text(
                     _lead,
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 13,
                       color: node.error
                           ? p.red
@@ -645,7 +645,7 @@ class _FileRow extends StatelessWidget {
                   child: Text(
                     'link',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 10,
                       color: p.dim,
                     ),

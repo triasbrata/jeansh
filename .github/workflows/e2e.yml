@@ -536,6 +536,10 @@ jobs:
   # file took 31 min 50 s of its 32 minute step in one run (run
   # 45952998535, 93 tests), so each shard is about a quarter of an hour. The
   # profile measure, the keychain and the no-portal download run in shard 0.
+  #
+  # The drive step has 40 minutes: shard 0, with the window phases on top of
+  # its third of the tests, runs about 27, and a slow runner took it past the
+  # 32 it had with every test passing (run 51790066668).
   desktop:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
     # The release's Linux build runs on 22.04 (release.yml), so this does too.
@@ -611,7 +615,7 @@ jobs:
       # to offer. The feed override is read by debug builds alone, never a
       # release.
       - name: Drive the desktop build
-        timeout-minutes: 32
+        timeout-minutes: 40
         env:
           # The several-windows phases are the job desktop-mw.
           E2E_NO_MW: "1"
