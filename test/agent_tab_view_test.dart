@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
@@ -32,6 +33,7 @@ import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
+import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_drop.dart';
@@ -534,7 +536,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1597,7 +1599,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1606,7 +1608,7 @@ void main() {
 
     // The first message whose top is on show: its text and where it is.
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
@@ -1785,7 +1787,7 @@ void main() {
       }
       final card = chat.entries.whereType<ChatPermissionRequest>().single;
       // Up to the card, then until it is just above the top of the list.
-      final lt = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final lt = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       for (
         var k = 0;
         k < 80 && find.byType(PermissionCard).evaluate().isEmpty;
@@ -1816,6 +1818,223 @@ void main() {
       final after = first(tester);
       expect(after.text, before.text);
       expect(after.dy, closeTo(before.dy, 2));
+      await end(tester, chat);
+    });
+
+    // A question of Claude's at the end of [n] messages: already there when
+    // they are first drawn, or, [live], asked after. The list hangs from the
+    // newest message it was first drawn with, so the card is above where it
+    // hangs from in the one, and below it in the other.
+    Future<(AgentChat, _Wire)> asked(
+      WidgetTester tester,
+      int n, {
+      bool live = true,
+    }) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      const input = {
+        'questions': [
+          {
+            'question': 'Which of these are wanted now?',
+            'header': 'Features',
+            'multiSelect': true,
+            'options': [
+              {'label': 'Notify', 'description': 'tell me when it waits'},
+              {
+                'label': 'Effort',
+                'description': 'a default for new agents',
+                'preview': 'low\nmedium\nhigh',
+              },
+              {'label': 'Hooks', 'description': 'install them per host'},
+              {'label': 'Later', 'description': 'none of them yet'},
+            ],
+          },
+        ],
+      };
+      void ask() {
+        wire.ev({
+          'type': 'assistant',
+          'uuid': 'ask-message',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'ask-1',
+                'name': 'AskUserQuestion',
+                'input': input,
+              },
+            ],
+          },
+        });
+        wire.ev({
+          'type': 'control_request',
+          'request_id': 'q1',
+          'request': {
+            'subtype': 'can_use_tool',
+            'tool_name': 'AskUserQuestion',
+            'input': input,
+            'tool_use_id': 'ask-1',
+          },
+        });
+      }
+
+      fill(wire, 0, n);
+      _turn(wire);
+      if (!live) ask();
+      await settle(tester);
+      if (live) {
+        ask();
+        await settle(tester);
+      }
+      expect(find.byType(ChatAskCard), findsOneWidget);
+      return (chat, wire);
+    }
+
+    final field = find.descendant(
+      of: find.descendant(
+        of: find.byType(ChatAskCard),
+        matching: find.byType(TextField),
+      ),
+      matching: find.byType(EditableText),
+    );
+
+    // [act], then every frame of the next moment: the list stays at its offset
+    // (unless what it holds [moves] it), no pill shows, and the foot of the
+    // card's own field stays put.
+    Future<void> still(
+      WidgetTester tester,
+      Future<void> Function() act, {
+      String? what,
+      bool moves = false,
+    }) async {
+      final offset = list(tester).pixels;
+      final dy = tester.getBottomLeft(field).dy;
+      await act();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        if (!moves) {
+          expect(list(tester).pixels, closeTo(offset, 1), reason: what);
+        }
+        expect(tester.getBottomLeft(field).dy, closeTo(dy, 1), reason: what);
+        expect(find.text('↓ Jump to latest'), findsNothing, reason: what);
+      }
+    }
+
+    for (final (n, live) in [(3, true), (200, true), (200, false)]) {
+      final where = '$n messages, ${live ? 'asked live' : 'already asked'}';
+
+      testWidgets('typing and ticking in a question\'s card ($where) leaves '
+          'the view still', (tester) async {
+        final (chat, _) = await asked(tester, n, live: live);
+        await still(tester, () => tester.tap(field), what: 'focus');
+        var said = '';
+        for (final c in 'keep the ligatures'.split('')) {
+          said += c;
+          await still(
+            tester,
+            () => tester.enterText(field, said),
+            what: 'typed "$said"',
+          );
+        }
+        for (final label in ['Notify', 'Hooks', 'Notify']) {
+          await still(
+            tester,
+            () => tester.tap(find.text(label)),
+            what: 'ticked $label',
+          );
+        }
+        await end(tester, chat);
+      });
+
+      testWidgets('a question\'s card that grows ($where) grows upwards: its '
+          'field stays where it was in every frame', (tester) async {
+        final (chat, _) = await asked(tester, n, live: live);
+        await tester.tap(field);
+        await settle(tester);
+        final height = tester.getSize(field).height;
+        final card = tester.getSize(find.byType(ChatAskCard)).height;
+        var said = 'one';
+        for (var k = 0; k < 4; k++) {
+          said += '\nmore';
+          // A short conversation hangs from the top: nothing to move.
+          if (n > 100) {
+            await still(
+              tester,
+              () => tester.enterText(field, said),
+              what: 'line $k',
+              moves: true,
+            );
+          } else {
+            await tester.enterText(field, said);
+            await settle(tester);
+          }
+        }
+        expect(tester.getSize(field).height, greaterThan(height + 40));
+        // Lines taken out again.
+        if (n > 100) {
+          await still(
+            tester,
+            () => tester.enterText(field, 'one'),
+            what: 'back to one line',
+            moves: true,
+          );
+          expect(tester.getSize(field).height, closeTo(height, 1));
+        }
+        // An option that shows more once ticked.
+        if (n > 100) {
+          await still(
+            tester,
+            () => tester.tap(find.text('Effort')),
+            what: 'ticked, with a preview',
+            moves: true,
+          );
+          expect(
+            tester.getSize(find.byType(ChatAskCard)).height,
+            greaterThan(card + 40),
+          );
+        }
+        expect(find.text('↓ Jump to latest'), findsNothing);
+        await end(tester, chat);
+      });
+    }
+
+    testWidgets('a reader a little way up is not taken to the end by a card '
+        'that grows', (tester) async {
+      final (chat, _) = await asked(tester, 200);
+      list(tester).jumpTo(list(tester).pixels - 150);
+      await settle(tester);
+      final offset = list(tester).pixels;
+      final top = tester.getTopLeft(find.byType(ChatAskCard)).dy;
+      await tester.tap(find.text('Effort'));
+      await settle(tester);
+      expect(list(tester).pixels, closeTo(offset, 1));
+      expect(tester.getTopLeft(find.byType(ChatAskCard)).dy, closeTo(top, 1));
+      expect(find.text('↓ Jump to latest'), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('typing into a field half under the view\'s foot brings the '
+        'caret into view once, and no further', (tester) async {
+      final (chat, _) = await asked(tester, 200);
+      await tester.tap(field);
+      await settle(tester);
+      final view = tester.getBottomLeft(find.byType(AnchoredScrollView)).dy;
+      // Up, until the field is below the foot of the view.
+      list(
+        tester,
+      ).jumpTo(list(tester).pixels - (view - tester.getTopLeft(field).dy) - 10);
+      await settle(tester);
+      expect(tester.getTopLeft(field).dy, greaterThan(view));
+      await tester.enterText(field, 'a');
+      await settle(tester);
+      final after = list(tester).pixels;
+      expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(view));
+      // Only as far as the caret's own margin, not to somewhere else.
+      expect(tester.getBottomLeft(field).dy, greaterThan(view - 40));
+      await tester.enterText(field, 'ab');
+      await settle(tester);
+      expect(list(tester).pixels, closeTo(after, 1));
       await end(tester, chat);
     });
   });
@@ -1855,7 +2074,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1863,7 +2082,7 @@ void main() {
         .position;
 
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
