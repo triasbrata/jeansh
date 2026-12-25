@@ -5964,7 +5964,7 @@ touch '${done.path}'
     'out what was called off and starts the rest again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'BG 3600 build');
       await adeAnswer(tester, 'started build');
       await adeSend(tester, 'CRON tick');
