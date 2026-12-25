@@ -11278,62 +11278,6 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: tapping an Agent mode host opens a second window, and a '
-    'host with the switch off does not',
-    skip: adeSkip,
-    (tester) async {
-      final files = agentFiles();
-      final server = await files.server;
-      addTearDown(() => server.close(force: true));
-      await adeReset();
-      addTearDown(adeReset);
-      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
-      await adeForgetConsent(host);
-      // No mock here: the runner answers whether it opens windows.
-      debugAgentWindows = true;
-      addTearDown(() => debugAgentWindows = false);
-      await _launch(tester);
-      await _closeTabs(tester);
-      final before = ui.PlatformDispatcher.instance.views.length;
-      // The new window opens under the X pointer, which reports into it at
-      // once, before the test binding has a render view for it: its live
-      // binding looked that view up with firstWhere and threw "Bad state: No
-      // element" (run 49772678579). Real pointer events go straight to the
-      // gesture binding here, which ignores a view it does not know.
-      final binding = IntegrationTestWidgetsFlutterBinding.instance;
-      binding.shouldPropagateDevicePointerEvents = true;
-      try {
-        await tester.ensureVisible(_homeCard(adeLabel));
-        await tester.pump();
-        await tester.tap(_homeCard(adeLabel));
-        await _until(
-          tester,
-          () => ui.PlatformDispatcher.instance.views.length == before + 1,
-          'a second window for the Agent mode host',
-          timeout: const Duration(seconds: 30),
-        );
-      } finally {
-        // Unset before the test ends: the framework checks it.
-        binding.shouldPropagateDevicePointerEvents = false;
-      }
-      // The window is closed again. Left open it stays on top of the first
-      // one, with no window manager to move it: the real clicks of the
-      // flows after this one went into it, under a view the test binding
-      // does not know, and hit nothing (runs 51000101214, 51006871564).
-      // Window ids start at 1, and an id no window has is ignored.
-      for (var id = 1; id <= 4; id++) {
-        await const MethodChannel('sshbox/windows')
-            .invokeMethod<void>('close', id);
-      }
-      await _until(
-        tester,
-        () => ui.PlatformDispatcher.instance.views.length == before,
-        'the second window to close',
-      );
-    },
-  );
-
-  _test(
     'agent mode: an agent opens as a tab in the card and answers',
     skip: adeSkip,
     (tester) async {
@@ -11493,6 +11437,22 @@ touch '${done.path}'
       'the terminal to show a prompt',
       timeout: const Duration(seconds: 40),
     );
+    // And to have stopped moving. The dock is still settling when a fast host
+    // has its prompt up at once, and a point read from it then is off the
+    // window: the real clicks and drops of a Namespace runner went nowhere.
+    final finder = find.byType(TerminalView).first;
+    Rect? last;
+    var steady = 0;
+    for (var i = 0; i < 50 && steady < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+      final rect = tester.getRect(finder);
+      if (last != null && rect != last) {
+        debugPrint('ade terminal moved: $last to $rect');
+      }
+      steady = rect == last ? steady + 1 : 0;
+      last = rect;
+    }
+    expect(steady, 3, reason: 'the terminal never stopped moving: $last');
     return view;
   }
 
@@ -12138,6 +12098,64 @@ touch '${done.path}'
         reason: 'typing meant for the composer reached the pty',
       );
     }, real: true),
+  );
+
+  // Last of the Agent mode tests: closing the second window can take the whole
+  // app down on Linux (#779), and every test left then never runs.
+  _test(
+    'agent mode: tapping an Agent mode host opens a second window, and a '
+    'host with the switch off does not',
+    skip: adeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await adeReset();
+      addTearDown(adeReset);
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      // No mock here: the runner answers whether it opens windows.
+      debugAgentWindows = true;
+      addTearDown(() => debugAgentWindows = false);
+      await _launch(tester);
+      await _closeTabs(tester);
+      final before = ui.PlatformDispatcher.instance.views.length;
+      // The new window opens under the X pointer, which reports into it at
+      // once, before the test binding has a render view for it: its live
+      // binding looked that view up with firstWhere and threw "Bad state: No
+      // element" (run 49772678579). Real pointer events go straight to the
+      // gesture binding here, which ignores a view it does not know.
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      try {
+        await tester.ensureVisible(_homeCard(adeLabel));
+        await tester.pump();
+        await tester.tap(_homeCard(adeLabel));
+        await _until(
+          tester,
+          () => ui.PlatformDispatcher.instance.views.length == before + 1,
+          'a second window for the Agent mode host',
+          timeout: const Duration(seconds: 30),
+        );
+      } finally {
+        // Unset before the test ends: the framework checks it.
+        binding.shouldPropagateDevicePointerEvents = false;
+      }
+      // The window is closed again. Left open it stays on top of the first
+      // one, with no window manager to move it: the real clicks of the
+      // flows after this one went into it, under a view the test binding
+      // does not know, and hit nothing (runs 51000101214, 51006871564).
+      // Window ids start at 1, and an id no window has is ignored.
+      for (var id = 1; id <= 4; id++) {
+        await const MethodChannel('sshbox/windows')
+            .invokeMethod<void>('close', id);
+      }
+      await _until(
+        tester,
+        () => ui.PlatformDispatcher.instance.views.length == before,
+        'the second window to close',
+      );
+    },
   );
 
   // ---- #516: Agent mode on This machine ---------------------------------------
