@@ -22659,75 +22659,8 @@ touch '${done.path}'
         await settle();
       }
 
-      // TEMPORARY, to be removed: where the first press goes when step 0
-      // fails (#832). What the engine sends, what the app routes, what is
-      // under the pointer for X and for Flutter, and who holds focus.
-      final diag = <String>[];
-      final dispatcher = ui.PlatformDispatcher.instance;
-      final onPacket = dispatcher.onPointerDataPacket;
-      Zone.root.run(() {
-        dispatcher.onPointerDataPacket = (packet) {
-          for (final d in packet.data) {
-            diag.add(
-              'engine ${d.change.name} b${d.buttons} '
-              '${d.physicalX.round()},${d.physicalY.round()}'
-              '${d.synthesized ? ' synth' : ''}',
-            );
-          }
-          onPacket?.call(packet);
-        };
-      });
-      void routed(PointerEvent e) {
-        if (e is PointerDownEvent || e is PointerUpEvent) {
-          diag.add('routed ${e.runtimeType} ${e.position} b${e.buttons}');
-        }
-      }
-
-      GestureBinding.instance.pointerRouter.addGlobalRoute(routed);
-      Future<String> x(List<String> args) async {
-        final r = await Process.run('xdotool', args);
-        return '${r.stdout}${r.stderr}'.trim().replaceAll('\n', ' ');
-      }
-
-      Future<void> snapshot(String when) async {
-        final at = tester.getCenter(_named('Help'));
-        final hit = HitTestResult();
-        tester.binding.hitTestInView(hit, at, tester.view.viewId);
-        final focus = FocusManager.instance.primaryFocus;
-        debugPrint(
-          'one-menu diag $when: Help at $at, lifecycle '
-          '${WidgetsBinding.instance.lifecycleState}, focus '
-          '${focus?.debugLabel} ${focus?.context?.widget.runtimeType}, '
-          'barriers ${find.byType(ModalBarrier).evaluate().length}, '
-          'Zoom in ${shown(helpMenu)}, tab menu ${shown(tabMenu)}',
-        );
-        debugPrint(
-          'one-menu diag $when: hit '
-          '${hit.path.take(14).map((e) => e.target.runtimeType).join(' < ')}',
-        );
-        if (Platform.isLinux) {
-          final mouse = await x(['getmouselocation']);
-          final under = mouse.split('window:').last;
-          debugPrint(
-            'one-menu diag $when: X pointer $mouse '
-            '(${await x(['getwindowname', under])}), focused window '
-            '${await x(['getwindowfocus'])}, Wren ${await _window()}',
-          );
-        }
-      }
-
-      await snapshot('before');
-      final watch = Stopwatch()..start();
-
       // 0. Help on its own opens only its menu; Escape closes it.
       await help();
-      debugPrint('one-menu diag press took ${watch.elapsedMilliseconds} ms');
-      for (final line in diag) {
-        debugPrint('one-menu diag $line');
-      }
-      await snapshot('after');
-      GestureBinding.instance.pointerRouter.removeGlobalRoute(routed);
-      Zone.root.run(() => dispatcher.onPointerDataPacket = onPacket);
       check(
         '0',
         shown(helpMenu) && !shown(tabMenu),
