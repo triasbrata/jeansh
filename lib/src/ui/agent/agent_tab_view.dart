@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app_name.dart';
 import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
@@ -3171,7 +3172,7 @@ class _InstallCard extends StatelessWidget {
         const SizedBox(height: 6),
         TuiText(
           'The agent runs the claude your own shell runs, and finds none. '
-          'Jeansh does not bring one.',
+          '$appName does not bring one.',
           tone: TuiTextTone.muted,
           size: 12,
         ),

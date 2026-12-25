@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
+import '../../app_name.dart';
 import '../../data/host_repository.dart';
 import '../../data/known_host_store.dart';
 import '../../data/secret_store.dart';
@@ -167,7 +168,7 @@ class AdeDatabases extends ChangeNotifier {
     } catch (error) {
       appLog.add('agent database: could not connect (${error.runtimeType})');
       throw const DbException(
-        'Jeansh could not connect to this database on this device.',
+        '$appName could not connect to this database on this device.',
       );
     }
     if (_disposed) {

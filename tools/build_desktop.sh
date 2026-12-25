@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Jeansh for Linux and Windows and packages each build under
+# Builds Wren for Linux and Windows and packages each build under
 # dist/<version>/, as tools/build_apple.sh does for macOS and iOS. Run
 # tools/build_desktop.sh --help for the options.
 #
@@ -8,7 +8,7 @@
 # run on Windows itself, since Flutter cannot cross-compile to it.
 set -euo pipefail
 
-APP_NAME=Jeansh
+APP_NAME=Wren
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -142,7 +142,7 @@ mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/jeansh-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-step "Jeansh $label ($mode):$targets"
+step "Wren $label ($mode):$targets"
 printf 'Flutter: %s\n' "$(flutter --version 2>/dev/null | head -1)"
 printf 'Output:  %s\n' "$out"
 
@@ -174,9 +174,9 @@ build_linux() {
   flutter build linux --"$mode" "${version_args[@]}"
 
   # One folder to unpack, named for the build, holding the bundle as Flutter
-  # laid it out: jeansh beside data/ and lib/, which it finds relative to
+  # laid it out: wren beside data/ and lib/, which it finds relative to
   # itself.
-  local name="jeansh-$label"
+  local name="wren-$label"
   rm -rf "${work:?}/$name"
   cp -a "build/linux/$arch/$mode/bundle" "$work/$name"
   tar -C "$work" -czf "$out/$APP_NAME-$label-linux-$arch.tar.gz" "$name"
@@ -249,7 +249,7 @@ exit \$LASTEXITCODE"
 
   local built="$src/build/windows/x64/runner/$config"
   [ -f "$built/$APP_NAME.exe" ] || die "no $APP_NAME.exe in $built"
-  local name="Jeansh-$label"
+  local name="Wren-$label"
   rm -rf "${work:?}/$name"
   cp -a "$built" "$work/$name"
   (cd "$work" && zip -qr "$out/$APP_NAME-$label-windows-x64.zip" "$name")

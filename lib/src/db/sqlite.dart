@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../app_name.dart';
 import 'sql_engine.dart';
 import 'wire.dart';
 
@@ -79,7 +80,7 @@ class SqliteEngine implements SqlEngine {
       throw const DbException(
         'sqlite3 is not installed on the host. Install it there, as '
         '`sudo apt install sqlite3`, `sudo dnf install sqlite`, '
-        '`sudo apk add sqlite` or `brew install sqlite`. Jeansh installs '
+        '`sudo apk add sqlite` or `brew install sqlite`. $appName installs '
         'nothing on a host by itself.',
       );
     }

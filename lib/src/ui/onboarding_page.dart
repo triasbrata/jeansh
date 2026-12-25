@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_name.dart';
 import 'tui.dart';
 
 /// Whether a fresh install's first-run slides have been seen, saved as
@@ -73,7 +74,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     (
       title: 'Terminal\nbuddy',
       body:
-          'Jeansh is an SSH terminal for your phone, tablet and desktop. Each '
+          '$appName is an SSH terminal for your phone, tablet and desktop. Each '
           'shell opens in its own tab and stays there while you switch '
           'between them.',
       label: '01  TERMINAL',
@@ -89,7 +90,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       title: 'Tabs, panes,\nfiles',
       body:
           'Split tmux panes, edit files on the host, forward ports and chat '
-          'with Claude Code without leaving Jeansh.',
+          'with Claude Code without leaving $appName.',
       label: '03  WORK',
     ),
   ];
@@ -141,11 +142,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   const SizedBox(width: 10),
                   Semantics(
                     container: true,
-                    label: 'Jeansh',
+                    label: appName,
                     header: true,
                     excludeSemantics: true,
                     child: Text(
-                      'JEANSH',
+                      appName.toUpperCase(),
                       style: Theme.of(context).textTheme.labelSmall!.copyWith(
                         color: p.deep,
                         fontWeight: FontWeight.w500,

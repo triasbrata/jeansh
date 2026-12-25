@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../dictation.dart';
 import 'composer_chips.dart';
 import 'settings_index.dart';
@@ -107,7 +108,7 @@ class _DictationButtonState extends State<DictationButton> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const TuiText('Microphone is off for Jeansh', bold: true),
+          const TuiText('Microphone is off for $appName', bold: true),
           const SizedBox(height: 8),
           const TuiText(
             'Turn on microphone access in system settings to dictate. You can '

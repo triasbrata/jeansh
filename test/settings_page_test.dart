@@ -150,7 +150,7 @@ void main() {
           find.byType(TuiSelect<TerminalScheme>),
         )
         .value;
-    expect(picked().name, 'Jeansh');
+    expect(picked().name, 'Wren');
 
     await tester.ensureVisible(find.bySemanticsLabel('Light'));
     await tester.pumpAndSettle();

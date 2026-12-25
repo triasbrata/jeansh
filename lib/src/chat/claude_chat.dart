@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart' show Terminal;
 
+import '../app_name.dart';
 import '../session/terminal_session.dart';
 import '../session/tmux.dart';
 import 'chat_ask.dart';
@@ -6252,7 +6253,7 @@ class ClaudeChat extends ChangeNotifier {
     }
     final steps = askKeys(ask, flat);
     if (steps == null || steps.isEmpty) {
-      return fail('Jeansh cannot type this answer into Claude Code\'s '
+      return fail('$appName cannot type this answer into Claude Code\'s '
           'question dialog — words of your own beside several choices — so '
           'nothing was typed. Answer it at $where.');
     }

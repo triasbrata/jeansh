@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/known_host_store.dart';
 import '../files/file_browser.dart' show formatBytes;
 import '../models/host_profile.dart';
@@ -475,7 +476,7 @@ Future<bool?> askAgentInstall(
     maxWidth: 440,
     child: Text(
       'Chat and Agent mode keep Claude Code running on '
-      '${local ? 'this machine, even when Jeansh is closed,' : 'the server'} '
+      '${local ? 'this machine, even when $appName is closed,' : 'the server'} '
       'with a small helper, jeansh-agent.\n\n'
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '

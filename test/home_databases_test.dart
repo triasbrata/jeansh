@@ -144,7 +144,7 @@ void main() {
       Rect fab(String label) => tester.getRect(findTuiButton(label));
       expect(fab('Host').bottom, lessThanOrEqualTo(fab('Add').top));
       expect(fab('Database').bottom, lessThanOrEqualTo(fab('Host').top));
-      await tester.tap(find.bySemanticsLabel('Jeansh'));
+      await tester.tap(find.bySemanticsLabel('Wren'));
       await tester.pumpAndSettle();
       expect(findTuiButton('Host'), findsNothing);
 

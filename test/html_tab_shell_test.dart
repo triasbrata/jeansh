@@ -184,7 +184,7 @@ void main() {
     await settleSockets(tester);
 
     expect(manager.sessions.single.webTabs, isEmpty);
-    expect(find.text('OPENS OUTSIDE JEANSH'), findsOneWidget);
+    expect(find.text('OPENS OUTSIDE WREN'), findsOneWidget);
     expect(
       find.textContaining('page.html is shown in your browser'),
       findsOneWidget,
@@ -198,7 +198,7 @@ void main() {
 
     await tester.tap(_button('Done'));
     await settleSockets(tester);
-    expect(find.text('OPENS OUTSIDE JEANSH'), findsNothing);
+    expect(find.text('OPENS OUTSIDE WREN'), findsNothing);
     await leave(tester);
   });
 }

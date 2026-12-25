@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../app_name.dart';
 import '../session/terminal_session.dart';
 
 /// A server's way to notify the phone straight down one SSH connection, with
@@ -146,7 +147,7 @@ class DirectNotify {
     return (
       status: 200,
       error: null,
-      title: title.isEmpty ? 'Jeansh' : title,
+      title: title.isEmpty ? appName : title,
       body: body,
     );
   }

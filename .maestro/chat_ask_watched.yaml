@@ -112,7 +112,7 @@ env:
           retryTapIfNoChange: false
       - assertNotVisible: "No photos or videos"
       - extendedWaitUntil:
-          visible: "(?s).*Jeansh cannot type this answer.*"
+          visible: "(?s).*Wren cannot type this answer.*"
           timeout: 30000
       - assertNotVisible: "Continuing after your answer\\."
       - assertVisible: "Send answers"

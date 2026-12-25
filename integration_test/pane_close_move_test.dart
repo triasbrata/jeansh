@@ -331,7 +331,7 @@ Future<String> _xdo(List<String> args) async {
 }
 
 Future<String> _window() async =>
-    (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+    (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
         .split('\n')
         .first;
 

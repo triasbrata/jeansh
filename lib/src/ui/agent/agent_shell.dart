@@ -13,6 +13,7 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
+import '../../app_name.dart';
 import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
 import '../../chat/slash_commands.dart';
 import '../../agent/agent_cli.dart';
@@ -2821,7 +2822,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               if (tight)
                 Expanded(child: host)
               else ...[
-                const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
+                const TuiText(appName, tone: TuiTextTone.green, bold: true),
                 const SizedBox(width: 12),
                 Flexible(child: host),
                 const SizedBox(width: 10),
@@ -2956,8 +2957,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     // The name, enough of the host to tell it by and the badge.
-    final name =
-        text('Jeansh', 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
+    final name = text(appName, 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
     if (!wide) {
       // Workspaces, Files and Search, each an icon.
       const icons = 3 * 40.0;

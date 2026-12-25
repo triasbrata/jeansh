@@ -385,7 +385,7 @@ static GtkWindow* new_app_window(GApplication* application) {
   // Not on an X display with no window manager at all, as under a bare
   // Xvfb: there nothing decorates the window anyway, and GTK's own frame
   // never lays out its content without one, leaving the view a pixel wide.
-  gtk_window_set_title(window, "Jeansh");
+  gtk_window_set_title(window, "Wren");
   gboolean frame = TRUE;
 #ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);

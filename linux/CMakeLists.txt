@@ -21,7 +21,7 @@ set(SENTRY_TRANSPORT "none" CACHE STRING "sentry-native's HTTP transport" FORCE)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "jeansh")
+set(BINARY_NAME "wren")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 # The Play package name, so the Linux build and the Android one are the same
@@ -112,6 +112,12 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
+
+# `jeansh`, the name before 2.0, starts it too: an updater from then only puts
+# in place a build that holds it, and starts the new copy by it, and so does a
+# launcher made then.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/jeansh"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)

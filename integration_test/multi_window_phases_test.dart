@@ -241,7 +241,7 @@ Future<List<String>> _windows() async {
     'search',
     '--onlyvisible',
     '--name',
-    r'^Jeansh$',
+    r'^Wren$',
   ]);
   if (found.exitCode != 0) return [];
   return [
@@ -990,11 +990,11 @@ Future<void> _last(WidgetTester tester) async {
       ? await macWindows()
       : Platform.isWindows
       ? winWindows()
-      : '${(await Process.run('xdotool', ['search', '--name', r'^Jeansh'])).stdout}'
+      : '${(await Process.run('xdotool', ['search', '--name', r'^Wren'])).stdout}'
             .trim()
             .split('\n')
             .where((x) => x.isNotEmpty);
-  _trace('windows named Jeansh*, mapped or not: ${named.length}');
+  _trace('windows named Wren*, mapped or not: ${named.length}');
   if (strict) {
     expect(named, hasLength(1), reason: 'a window is left over: $named');
   }
@@ -1397,7 +1397,7 @@ Future<void> _t1(WidgetTester tester) async {
   await _closeSecond(tester);
 }
 
-/// #463, macOS only: ⌘` and ⌘⇧` cycle through Jeansh's windows. Where a key
+/// #463, macOS only: ⌘` and ⌘⇧` cycle through Wren's windows. Where a key
 /// lands is read from what is typed: `cat -v` in each window's shell, a letter
 /// and Return pressed with real events, the line found in the window that was
 /// key. A single window swallows ⌘` (no backtick typed); a plain ` still types.
@@ -2106,7 +2106,7 @@ Future<void> _mcAsks(WidgetTester tester) async {
 /// session that appends a turn to its transcript every 200 ms, `agents` lists
 /// each one working with its pid, as a real one does while it runs.
 const _wfClaude = r"""#!/bin/sh
-# Jeansh e2e stand-in for Claude Code: sessions that keep streaming (#394).
+# Wren e2e stand-in for Claude Code: sessions that keep streaming (#394).
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$1" in
   --version) echo "2.1.300 (Claude Code)" ;;
@@ -3165,7 +3165,7 @@ Future<void> _mButtons(WidgetTester tester) async {
 // ---- Windows (#377 1.6, #102): a file dragged from Explorer onto the second
 // window goes to that window's shell. The drag is a real OLE drag: a small
 // WinForms window offers the file (DoDragDrop), and the pointer, moved with
-// real mouse events, takes it onto Jeansh's second window and lets go.
+// real mouse events, takes it onto Wren's second window and lets go.
 
 const _winDragSource = r"""
 param([string]$path)
@@ -3209,7 +3209,7 @@ Future<void> _wDragOnto(
   ]);
   try {
     // The window is up when the screen has something at its centre that is not
-    // Jeansh: given time, as a form takes a moment to show.
+    // Wren: given time, as a form takes a moment to show.
     await Future<void>.delayed(const Duration(seconds: 6));
     await winDrag(160, 620, to.dx.round(), to.dy.round());
     await tester.pump(const Duration(seconds: 2));
