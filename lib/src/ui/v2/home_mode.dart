@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
+import '../../app_name.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
@@ -288,7 +289,7 @@ class HomeMode extends StatelessWidget {
       message: [
         for (var i = 0; i < OtherDevicesInfo.steps.length; i++)
           '${i + 1}. ${OtherDevicesInfo.steps[i]}',
-        'Jeansh does not turn it on.',
+        '$appName does not turn it on.',
       ].join('\n'),
       actions: [
         TuiButton(
