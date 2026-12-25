@@ -14175,7 +14175,9 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 600));
     expect(logged('tap Add host (home)'), adds + 1);
     // Out of the editor it opened.
-    Navigator.of(tester.element(_label('Save'))).pop();
+    Navigator.of(
+      tester.element(_kind('HostEditPage', 'HostEditPage')),
+    ).pop();
     await tester.pump(const Duration(milliseconds: 600));
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
