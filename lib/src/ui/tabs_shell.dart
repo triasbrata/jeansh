@@ -3251,6 +3251,10 @@ class _TabStripState extends State<TabStrip> {
     final single =
         ids.length == 1 && (tagging == null || tagging.tagOf.isEmpty);
 
+    final beside = ShellScope.besideSidebar(context);
+    // Beside a desktop's sidebar the top row is tabs alone: the sidebar has
+    // Hosts, and Settings reports a bug. A tablet keeps both.
+    final quiet = beside && isDesktop;
     // + and then the bug button, both at the strip's left, as one unit.
     final addTab = Row(
       mainAxisSize: MainAxisSize.min,
@@ -3467,7 +3471,6 @@ class _TabStripState extends State<TabStrip> {
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
     // Beside the sidebar the window's buttons are over that, not the strip.
-    final beside = ShellScope.besideSidebar(context);
     // Under the narrow window's header, its buttons are not over the strip.
     final headed = ShellScope.underHeader(context);
     final inset = drawsInTitleBar && !beside && !headed
@@ -3530,13 +3533,16 @@ class _TabStripState extends State<TabStrip> {
                             // the title bar behind the strip on a Mac.
                             hitTestBehavior: HitTestBehavior.translucent,
                             child: Row(
-                              children: [...strip, if (followsTabs) addTab],
+                              children: [
+                                ...strip,
+                                if (followsTabs && !quiet) addTab,
+                              ],
                             ),
                           ),
                         ),
                       ),
               ),
-              if (!followsTabs) addTab,
+              if (!followsTabs && !quiet) addTab,
             ],
           );
         },

@@ -279,6 +279,39 @@ void main() {
     expect(find.byKey(paletteKey), findsOneWidget);
   });
 
+  testWidgets('beside the sidebar the strip draws no + and no bug button', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    // No tab, one and two: the strip places the two buttons differently.
+    for (var tabs = 0; tabs <= 2; tabs++) {
+      if (tabs > 0) {
+        await rig.shell(mine);
+        await _settle(tester);
+      }
+      expect(find.byType(TabStrip), findsOneWidget);
+      expect(_named('New tab'), findsNothing, reason: '$tabs tabs');
+      expect(_named('Report a bug'), findsNothing, reason: '$tabs tabs');
+    }
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('a narrow desktop window still draws both', (tester) async {
+    final rig = await _open(tester, size: const Size(600, 450));
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(_named('New tab'), findsOneWidget);
+    expect(_named('Report a bug'), findsOneWidget);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('a tablet keeps both beside its sidebar', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(find.byType(HomeMode), findsOneWidget);
+    expect(_named('New tab'), findsOneWidget);
+    expect(_named('Report a bug'), findsOneWidget);
+  });
+
   testWidgets('a window of 600 is the phone layout, 720 has the sidebar', (
     tester,
   ) async {
