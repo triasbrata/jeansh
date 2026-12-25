@@ -13605,9 +13605,20 @@ touch '${done.path}'
         );
         await tester.pump(const Duration(milliseconds: 600));
         await tester.tap(_label('Save without connecting'));
+        // On Hosts, not in the connect sheet, which names the host too: a
+        // page not yet drawn with it still shows the empty state, and the
+        // next Add host would be scrolled to where that state had its own.
         await _until(
           tester,
-          () => _label(label).evaluate().isNotEmpty,
+          () =>
+              _label('Save without connecting').evaluate().isEmpty &&
+              find
+                  .descendant(
+                    of: _kind('HostsPage', 'HostsPage'),
+                    matching: _label(label),
+                  )
+                  .evaluate()
+                  .isNotEmpty,
           'the saved host to be on Home',
         );
       }
