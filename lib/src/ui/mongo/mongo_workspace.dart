@@ -194,7 +194,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     if (_pending.isEmpty || !mounted) return true;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_n(_pending.count)}?',
       detail:
           'They were never saved to the database, and there is no way back '
@@ -598,7 +598,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     if (!mounted) return;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_n(_pending.count)}?',
       confirmLabel: 'Discard',
       cancelLabel: 'Keep editing',

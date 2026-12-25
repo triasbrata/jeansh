@@ -7,10 +7,12 @@
 // display alike, rather than naming bundled families: the user chose that
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
-// TermulButtons holds the shapes and colours of the v2 design's buttons.
+// TermulButtons holds the shapes and colours of the v2 design's buttons, and
+// TermulCards those of its dialogs, sheets, toasts and tooltips.
 
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
@@ -121,6 +123,109 @@ abstract final class TermulButtons {
   }
 }
 
+/// The design's raised cards ("Spaces · Components", Dialogs, toasts &
+/// feedback): the dialog, the phone's sheet, the toast and the tooltip. Their
+/// shapes and spacing are the design's, their colours the theme's own.
+abstract final class TermulCards {
+  static const shadow = [
+    BoxShadow(offset: Offset(0, 12), blurRadius: 32, color: Color(0x29000000)),
+  ];
+
+  static const dialogRadius = BorderRadius.all(Radius.circular(12));
+  static const dialogWidth = 440.0;
+  static const dialogPadding = EdgeInsets.fromLTRB(24, 22, 24, 24);
+  static const dialogInset = EdgeInsets.all(24);
+
+  /// Under a title, above a dialog's buttons and a sheet's, and between two
+  /// buttons.
+  static const titleGap = 9.0;
+  static const actionsGap = 44.0;
+  static const sheetActionsGap = 24.0;
+  static const buttonGap = 10.0;
+
+  static const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
+  static const sheetPadding = EdgeInsets.fromLTRB(20, 13, 20, 20);
+
+  static const toastRadius = BorderRadius.all(Radius.circular(8));
+  static const phoneToastRadius = BorderRadius.all(Radius.circular(16));
+
+  /// A toast is this wide, and wider only for words that need it; a phone's
+  /// keeps [phoneToastInset] clear at each side and takes the rest.
+  static const toastWidth = 380.0;
+  static const phoneToastInset = 16.0;
+
+  static const tooltipWait = Duration(milliseconds: 500);
+  static const tooltipPadding = EdgeInsets.symmetric(
+    horizontal: 10,
+    vertical: 6,
+  );
+
+  /// A touch screen narrower than a tablet, either way up.
+  static bool phone(BuildContext context) =>
+      !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+
+  /// What dims the page under a dialog or a sheet.
+  static Color scrim(TermulPalette p) => p.isLight
+      ? p.text.withValues(alpha: .4)
+      : Colors.black.withValues(alpha: .64);
+
+  static TextStyle title(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.35,
+    color: p.text,
+  );
+
+  static TextStyle body(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 14,
+    height: 1.5,
+    color: p.muted,
+  );
+
+  static BoxDecoration tooltip(TermulPalette p) => BoxDecoration(
+    color: p.text,
+    borderRadius: const BorderRadius.all(Radius.circular(6)),
+  );
+
+  static TextStyle tooltipText(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+    height: 1.25,
+    color: p.bg,
+  );
+}
+
+/// A raised card: the theme's panel in a hairline, over the design's shadow.
+class TuiRaised extends StatelessWidget {
+  const TuiRaised({super.key, required this.radius, required this.child});
+
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: TermulCards.shadow,
+      ),
+      child: Material(
+        color: p.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: p.border),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 class TermulTheme {
   TermulTheme._();
 
@@ -197,26 +302,14 @@ class TermulTheme {
         radius: Radius.zero,
       ),
       tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 450),
+        waitDuration: TermulCards.tooltipWait,
         showDuration: const Duration(seconds: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: TermulCards.tooltipPadding,
         margin: const EdgeInsets.symmetric(horizontal: 8),
         verticalOffset: 12,
         triggerMode: TooltipTriggerMode.longPress,
-        decoration: BoxDecoration(
-          color: palette.isLight ? palette.deep : palette.surface,
-          border: Border.all(
-            color: palette.isLight ? palette.deep : palette.border,
-          ),
-        ),
-        textStyle: TextStyle(
-          fontFamily: TermulFonts.ui,
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          letterSpacing: 0.2,
-          height: 1.25,
-          color: palette.isLight ? palette.panel : palette.text,
-        ),
+        decoration: TermulCards.tooltip(palette),
+        textStyle: TermulCards.tooltipText(palette),
       ),
       extensions: [TermulThemeData(palette: palette)],
     );

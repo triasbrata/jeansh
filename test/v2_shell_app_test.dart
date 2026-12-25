@@ -31,6 +31,7 @@ import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
@@ -139,11 +140,16 @@ class _Noting extends _FilesShell {
 class _AgentShell extends _Shell implements ChannelCapable {
   final host = FakeAgentHost()..files['shop'] = _shop();
 
+  /// The attaches left open, newest last.
+  final attached = <StreamController<Uint8List>>[];
+
   @override
   Future<CommandChannel> open(String command) async {
     final output = StreamController<Uint8List>();
     final answer = host.run(command);
-    if (!command.contains(' attach ')) {
+    if (command.contains(' attach ')) {
+      attached.add(output);
+    } else {
       unawaited(
         answer.then((out) {
           output.add(utf8.encode(out));
@@ -153,6 +159,14 @@ class _AgentShell extends _Shell implements ChannelCapable {
     }
     return (output: output.stream, write: (_) {}, close: () {});
   }
+}
+
+/// [_AgentShell] with files to read, so the card has its panel.
+class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
+  final files = FakeFileBrowser();
+
+  @override
+  FileBrowser openFileBrowser() => files;
 }
 
 /// A workspace with the agents `one` and `two` in one project.
@@ -180,6 +194,7 @@ Map<String, dynamic> _shop() => {
 Future<_AgentShell> _startAgents(
   WidgetTester tester, {
   Map<String, dynamic>? workspace,
+  _AgentShell? as,
   bool connect = true,
   bool read = true,
 }) async {
@@ -198,7 +213,7 @@ Future<_AgentShell> _startAgents(
       },
     }),
   });
-  final shell = _AgentShell();
+  final shell = as ?? _AgentShell();
   if (workspace != null) shell.host.files['shop'] = workspace;
   await _start(
     tester,
@@ -2234,6 +2249,104 @@ void main() {
       );
       expect(_view(tester).focus!.value!.tab, 'two');
       expect(shell.host.files['shop'].toString(), isNot(contains('id: one')));
+    }, variant: linux);
+
+    testWidgets("a sub-agent and a file open as tabs of the window's strip", (
+      tester,
+    ) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      var seq = 0;
+      void say(Map<String, dynamic> line) =>
+          shell.attached.single.add(utf8.encode('${jsonEncode(line)}\n'));
+      void ev(Map<String, dynamic> e) => say({'seq': ++seq, 'ev': e});
+      for (final relay in ['attached', 'live']) {
+        say({
+          'seq': 0,
+          'ev': {'relay': relay},
+        });
+      }
+      ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'r1',
+              'name': 'Read',
+              'input': {'file_path': '/home/me/notes.txt'},
+            },
+            {
+              'type': 'tool_use',
+              'id': 'a1',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
+            },
+          ],
+        },
+      });
+      ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
+          ],
+        },
+      });
+      await _settle(tester);
+
+      await tester.tap(find.byKey(const ValueKey('sub-a1')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      await _settle(tester);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      // Its chip, on the strip beside its agent's; Open tabs leaves it out.
+      expect(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close Explore'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        [for (final t in shellTabs(_sessions(tester))) t.label],
+        ['one', 'Explore'],
+      );
+      expect(
+        [
+          for (final row in tester.widgetList<SidebarRow>(
+            find.byWidgetPredicate(
+              (w) => w is SidebarRow && w.logName == 'Open tab',
+            ),
+          ))
+            row.label,
+        ],
+        ['one'],
+      );
+      final menu = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .controller!
+          .menuOf(shellTabs(_sessions(tester)).last.id);
+      expect(menu.map((e) => e.$1), isNot(contains('Open in new window')));
+
+      // The agent's row is the agent again, and a file of its panel is the
+      // host's own file tab, on a connection of the window's.
+      await _openRow(tester, 'one');
+      expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
+      // The panel is as it was left, on the sub-agent: back to its list.
+      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      await _settle(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('file-row-/home/me/notes.txt')),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.bySemanticsLabel('Open full'));
+      await _settle(tester);
+      expect(_sessions(tester).activeAgent, isNull);
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(_sessions(tester).activePath, '/home/me/notes.txt');
+      expect(_sessions(tester).agentTabs, hasLength(2));
     }, variant: linux);
 
     testWidgets('a narrow device still opens the agent page', (tester) async {

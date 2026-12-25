@@ -60,6 +60,9 @@ class AgentWindowPage extends StatefulWidget {
     this.active = true,
     this.onShowAgent,
     this.onAgentRemoved,
+    this.subTabs,
+    this.onOpenSubTab,
+    this.onOpenFile,
     @visibleForTesting this.connect,
     this.ensure,
     @visibleForTesting this.body,
@@ -97,6 +100,11 @@ class AgentWindowPage extends StatefulWidget {
   final bool active;
   final void Function(String workspaceId, AgentTab tab)? onShowAgent;
   final void Function(String workspaceId, String tabId)? onAgentRemoved;
+
+  /// The card's: see [AgentWorkspaceView].
+  final AgentSubTabs? subTabs;
+  final OpenSubTab? onOpenSubTab;
+  final void Function(String path, int? line)? onOpenFile;
   final AgentConnect? connect;
   final AgentEnsure? ensure;
 
@@ -259,6 +267,9 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             chrome: widget.chrome,
             active: widget.active,
             onShowAgent: widget.onShowAgent,
+            subTabs: widget.subTabs,
+            onOpenSubTab: widget.onOpenSubTab,
+            onOpenFile: widget.onOpenFile,
             onAgentRemoved: widget.onAgentRemoved,
             onReconnect: () => connectInSheet(
               context,

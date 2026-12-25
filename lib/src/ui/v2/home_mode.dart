@@ -78,7 +78,10 @@ class HomeMode extends StatelessWidget {
     final listed = {for (final (tab, _) in shells) tab.id};
     final others = [
       for (final tab in all)
-        if ((listShells || !tab.terminal) && !listed.contains(tab.id)) tab,
+        if (tab.listed &&
+            (listShells || !tab.terminal) &&
+            !listed.contains(tab.id))
+          tab,
     ];
     final rows = [
       for (final (tab, session) in shells)

@@ -251,10 +251,7 @@ void main() {
       await tester.enterText(findTuiField('Host'), 'me@10.0.0.9');
       await _tap(tester, 'Add & connect');
 
-      expect(
-        find.text(narrow ? "Couldn't connect" : "COULDN'T CONNECT"),
-        findsOneWidget,
-      );
+      expect(find.text("Couldn't connect"), findsOneWidget);
       expect(find.textContaining('Connection refused.'), findsOneWidget);
       expect(find.textContaining('discards the host'), findsOneWidget);
       await _tap(tester, narrow ? 'Retry' : 'Try again');

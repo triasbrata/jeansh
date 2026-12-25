@@ -792,7 +792,7 @@ class _TextFileTabState extends State<_TextFileTab> {
   Future<String?> _askLink(String? current) => showDialog<String>(
     context: context,
     builder: (_) => _TextPrompt(
-      title: 'link',
+      title: 'Link',
       label: 'Address',
       helper: 'Leave it empty to take the link off.',
       action: 'Apply',
@@ -1017,7 +1017,7 @@ class _TextFileTabState extends State<_TextFileTab> {
     final password = await showDialog<String>(
       context: context,
       builder: (_) => const _TextPrompt(
-        title: 'sudo password',
+        title: 'Sudo password',
         label: 'Password',
         helper: 'Kept only while this file is open.',
         action: 'Continue',
@@ -1104,7 +1104,7 @@ class _TextFileTabState extends State<_TextFileTab> {
     final choice = await showDialog<_Conflict>(
       context: context,
       builder: (context) => TuiDialog(
-        title: 'save',
+        title: 'Save',
         message: 'Changed on the host',
         detail:
             '${RemotePath.basename(widget.path)} was saved on the host after '
@@ -1146,7 +1146,7 @@ class _TextFileTabState extends State<_TextFileTab> {
   Future<bool> _confirmDiscard() async {
     final discard = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard changes?',
       detail:
           'Your edits to ${RemotePath.basename(widget.path)} have not been '
@@ -1173,7 +1173,7 @@ class _TextFileTabState extends State<_TextFileTab> {
     if (_dirty) {
       final go = await showTuiConfirmDialog(
         context,
-        title: 'download',
+        title: 'Download',
         message:
             "The download is the version on the server; your unsaved "
             "edits aren't in it.",

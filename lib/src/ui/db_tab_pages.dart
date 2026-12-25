@@ -623,7 +623,7 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   @override
   Future<bool> mayDrop() async {
     if (!widget.tab.dirty || !mounted) return true;
-    const title = 'unsaved';
+    const title = 'Unsaved';
     const message = 'Discard the changes to this query?';
     const detail = 'They were never saved.';
     final go = ShellScope.phone(context)
