@@ -1608,7 +1608,7 @@ void main() {
       // Stop asks first; the tab says how it ended and stays readable.
       await tester.tap(_k('sub-tab-stop'));
       await _frames(tester, 8);
-      expect(find.text('STOP THE EXPLORE SUB-AGENT?'), findsOneWidget);
+      expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Stop').last);
       await _frames(tester, 8);
       expect(h.wire.written.join(), contains('"task_id":"t-a1"'));
