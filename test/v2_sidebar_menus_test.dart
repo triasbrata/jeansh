@@ -19,6 +19,7 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/termul/tui_sheet.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
@@ -308,7 +309,13 @@ void main() {
 
     await tester.longPress(_held(rig.shells.first));
     await _settle(tester);
-    expect(find.text('MY BOX'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TuiSheet),
+        matching: find.text('my box'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Ungroup'), findsOneWidget);
     expect(find.text('Close pane'), findsNothing);
     expect(find.textContaining('Move '), findsNothing);

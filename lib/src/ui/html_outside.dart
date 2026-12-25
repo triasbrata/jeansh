@@ -62,7 +62,7 @@ Future<void> openHtmlOutside(
   await showDialog<void>(
     context: context,
     builder: (context) => TuiDialog(
-      title: 'opens outside $appName',
+      title: 'Opens outside $appName',
       message: '${RemotePath.basename(path)} is shown in your browser',
       detail:
           'This build has no browser tab on this system. $appName serves the '

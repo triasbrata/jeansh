@@ -8083,7 +8083,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await adeWait(tester, find.text('TURN ON BYPASS?'), 'the Bypass confirm');
+      await adeWait(tester, find.text('Turn on Bypass?'), 'the Bypass confirm');
       await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
@@ -11366,6 +11366,56 @@ touch '${done.path}'
         hasLength(1),
         reason: 'the agent it already had, not a second one',
       );
+    },
+  );
+
+  _test(
+    'agent mode: a sub-agent opens as a tab in the card and follows live',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // Back at Home, with the app as a user has it from here on.
+      await adeRestart(tester);
+      debugAgentWindows = false;
+      await tester.tap(_homeCard(adeLabel));
+      await adeAnswer(tester, 'echo: hello');
+      // Long enough to be open in its tab while it still runs.
+      await adeSend(tester, 'SUB 20 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await adeWait(tester, inPanel('inner says hi'), 'the sub-agent row');
+      await tester.tap(inPanel('general-purpose'));
+      final open = find.byKey(const ValueKey('sub-open'));
+      await adeWait(tester, open, 'the sub-agent peek');
+      await tester.tap(open);
+      final crumbs = find.byKey(const ValueKey('sub-crumbs'));
+      await adeWait(tester, crumbs, 'the sub-agent tab');
+      final sessions = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions;
+      expect(sessions.agentTabs, hasLength(2));
+      expect(sessions.activeAgent!.isSubAgent, isTrue);
+
+      // The agent's tab is closed: the sub-agent's stays, and still follows.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close ${sessions.agentTabs.first.title}'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(sessions.agentTabs.single.isSubAgent, isTrue);
+      bool stands(String word) => find
+          .byKey(const ValueKey('sub-status'))
+          .evaluate()
+          .any((e) => (e.widget as TuiText).data.startsWith(word));
+      expect(stands('running'), isTrue);
+      await _until(
+        tester,
+        () => stands('done'),
+        'the sub-agent done, followed live',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(crumbs, findsOneWidget);
     },
   );
 
@@ -17226,13 +17276,13 @@ touch '${done.path}'
       await click(find.byKey(const ValueKey('choice-bypass')));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isNotEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isNotEmpty,
         'the Bypass confirm',
       );
       await click(find.text('Cancel'));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isEmpty,
         'the confirm to close',
       );
       expect(mode(), 'Plan');
