@@ -701,6 +701,15 @@ case "$target" in
         mkdir -p "$XDG_DATA_HOME/keyrings" && printf login >"$XDG_DATA_HOME/keyrings/default"
         printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
         dunst >/dev/null 2>&1 & notifier=$!
+        # Paused: it takes every notification and draws none. A popup sits at
+        # the top right, over the ⋯ button and the pane buttons, and takes the
+        # next click meant for the app, which only closes it: the app then saw
+        # the pointer leave and come back, and no press (run 51810517443).
+        for _ in $(seq 50); do
+          dunstctl set-paused true >/dev/null 2>&1 && break
+          sleep 0.1
+        done
+        [ "$(dunstctl is-paused)" = true ] || { echo "dunst did not pause" >&2; exit 1; }
         tests=$1 && shift
         # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases
