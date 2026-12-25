@@ -226,6 +226,11 @@ void main() {
     await tester.enterText(findTuiField('Host'), 'me@10.0.0.9');
     await _tap(tester, 'Add & connect');
     expect(find.text('First connection to me@10.0.0.9'), findsOneWidget);
+    // The phone's board says what Cancel does under the button, not above.
+    expect(
+      tester.getTopLeft(find.textContaining('discards the host')).dy,
+      greaterThan(tester.getBottomLeft(find.bySemanticsLabel('Cancel').last).dy),
+    );
 
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
@@ -246,10 +251,13 @@ void main() {
       await tester.enterText(findTuiField('Host'), 'me@10.0.0.9');
       await _tap(tester, 'Add & connect');
 
-      expect(find.text("COULDN'T CONNECT"), findsOneWidget);
-      expect(find.text('Connection refused.'), findsOneWidget);
+      expect(
+        find.text(narrow ? "Couldn't connect" : "COULDN'T CONNECT"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Connection refused.'), findsOneWidget);
       expect(find.textContaining('discards the host'), findsOneWidget);
-      await _tap(tester, 'Try again');
+      await _tap(tester, narrow ? 'Retry' : 'Try again');
       expect(sshd.hosts, hasLength(2));
       expect(await rig.saved, isEmpty);
 
