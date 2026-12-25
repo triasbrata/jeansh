@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/termul/tui_tooltip.dart';
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme, termulPaletteOf;
 
 void main() {
   Future<void> pump(WidgetTester tester, Widget child) => tester.pumpWidget(
@@ -92,6 +94,49 @@ void main() {
       find.ancestor(of: find.text('off'), matching: find.byType(Opacity)),
     );
     expect(faded.map((o) => o.opacity), contains(0.4));
+  });
+
+  testWidgets('Spaces dark writes white on its filled buttons', (tester) async {
+    TermulPalette dark(String id) => termulPaletteOf(
+      terminalSchemes.firstWhere((s) => s.id == id),
+      Brightness.dark,
+    );
+    Future<void> inTheme(TermulPalette p) => tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(p),
+        // A new one each time, so the theme does not fade from the last.
+        key: ValueKey(p),
+        home: Scaffold(
+          body: Column(
+            children: [
+              for (final variant in TuiButtonVariant.values)
+                TuiButton(
+                  label: variant.name,
+                  variant: variant,
+                  onPressed: () {},
+                ),
+              TuiButton(label: 'icon', icon: Icons.add, onPressed: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    Color ink(String label) =>
+        tester.widget<Text>(find.text(label)).style!.color!;
+
+    final spaces = dark('spaces');
+    await inTheme(spaces);
+    expect(ink('primary'), Colors.white);
+    expect(ink('danger'), Colors.white);
+    expect(tester.widget<Icon>(find.byIcon(Icons.add)).color, Colors.white);
+    expect(ink('secondary'), spaces.text);
+    expect(ink('ghost'), spaces.muted);
+
+    // A theme that names no ink keeps the page's colour on its fill.
+    final green = dark('clode');
+    await inTheme(green);
+    expect(ink('primary'), green.bg);
+    expect(ink('danger'), green.bg);
   });
 
   testWidgets(
