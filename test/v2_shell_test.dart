@@ -1580,11 +1580,42 @@ void main() {
 
     Finder inStrip(Finder finder) =>
         find.descendant(of: find.byType(TabStrip), matching: finder);
+    // The state is said, not drawn: the boards put no mark on the chip.
     Finder state(String label) =>
-        inStrip(find.byKey(ValueKey('agent-state-$label')));
+        find.bySemanticsLabel(RegExp('$label\n(backend|api worker)'));
+    final palette = TermulThemeData.of(tester.element(find.byType(TabStrip)))
+        .palette;
+    // The chip's icon, its name and the rectangle behind it.
+    void drawn(String name, {required bool picked}) {
+      final text = tester.widget<Text>(inStrip(find.text(name)));
+      expect(text.style!.fontSize, 13);
+      expect(
+        text.style!.fontWeight,
+        picked ? FontWeight.w600 : FontWeight.w500,
+      );
+      expect(text.style!.color, picked ? palette.text : palette.muted);
+      final icon = tester.widget<Icon>(
+        inStrip(find.byIcon(Icons.auto_awesome)),
+      );
+      expect(icon.size, 16);
+      expect(icon.color, picked ? palette.accent : palette.dim);
+      final box = inStrip(
+        find.ancestor(of: find.text(name), matching: find.byType(Material)),
+      ).first;
+      expect(tester.getSize(box).height, 32);
+      final material = tester.widget<Material>(box);
+      expect(material.color, picked ? palette.surface : Colors.transparent);
+      expect(material.borderRadius, BorderRadius.circular(8));
+      expect(material.shape, isNull);
+    }
+
     expect(inStrip(find.text('backend')), findsOneWidget);
     expect(state('Working'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp('Working\nbackend')), findsOneWidget);
+    drawn('backend', picked: true);
+    rig.sessions.select(null);
+    await _settle(tester);
+    drawn('backend', picked: false);
+    await _tap(tester, inStrip(find.text('backend')));
     // Listed in the sidebar's Open tabs as the one picked.
     expect(shellTabs(rig.sessions).single.label, 'backend');
     expect(shellTabs(rig.sessions).single.active, isTrue);

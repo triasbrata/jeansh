@@ -3536,15 +3536,15 @@ class _TabStripState extends State<TabStrip> {
         if (lost) ('Close tab', close),
         ..._tagMenu(id, tab.title),
       ];
-      final mark = _AgentMark(
-        status: status,
-        lost: lost,
-        selected: id == active,
-      );
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         icon: Icons.auto_awesome,
-        mark: mark,
+        agent: true,
+        state: lost
+            ? 'Disconnected'
+            : status == HomeAgentStatus.notStarted
+            ? null
+            : status?.label,
         label: name,
         selected: id == active,
         expand: stretched,
@@ -3553,9 +3553,7 @@ class _TabStripState extends State<TabStrip> {
         onReconnect: reconnect,
         menu: menu,
       );
-      final said = lost
-          ? 'disconnected'
-          : status?.label.toLowerCase();
+      final said = lost ? 'disconnected' : status?.label.toLowerCase();
       phoneTabs[id] = PhoneTab(
         icon: Icons.auto_awesome,
         name: () => name,
@@ -3829,7 +3827,18 @@ class _TabChip extends StatelessWidget {
     this.cutFirst,
     this.menu = const [],
     this.split = false,
+    this.agent = false,
+    this.state,
   });
+
+  /// An agent's tab. On the strip it is drawn as the boards draw it: a
+  /// rounded rectangle behind the one picked and nothing behind the rest, no
+  /// underline and no state mark.
+  final bool agent;
+
+  /// An agent's state, said to what reads the screen and drawn nowhere here:
+  /// the sidebar's row and the agent's own bar show it.
+  final String? state;
 
   /// Drawn as one part of a split's chip: icon and short title, no close
   /// button of its own until the pointer is over it.
@@ -3886,6 +3895,8 @@ class _TabChip extends StatelessWidget {
   static const double _height = 39;
   static const double _iconSize = 14;
   static const double _inset = 12;
+  static const double _agentIconSize = 16;
+  static const double _agentHeight = 32;
   static const double _closeSize = 32;
 
   /// How wide the close button comes out: its compact density takes from
@@ -3906,6 +3917,8 @@ class _TabChip extends StatelessWidget {
     final foreground = selected ? p.accent : p.muted;
     final side = _StripAxis.of(context);
     final vertical = side?.vertical ?? false;
+    final board = agent && !vertical;
+    final iconSize = board ? _agentIconSize : _iconSize;
     // Narrow, a list down the side keeps the icon alone, and the tab's name
     // moves to its tooltip, as the host list's does on a session.
     final icons = side?.iconsOnly ?? false;
@@ -3929,7 +3942,7 @@ class _TabChip extends StatelessWidget {
     final strip = _StripRoom.of(context);
     final rest =
         _inset +
-        _iconSize +
+        iconSize +
         6 +
         (onEnd == null ? _inset : 4 + _closeWidth(theme));
     final room = math.max(
@@ -3945,8 +3958,11 @@ class _TabChip extends StatelessWidget {
       maxLines: 1,
       softWrap: false,
       style: theme.textTheme.bodySmall!.copyWith(
-        color: foreground,
-        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        color: board ? (selected ? p.text : p.muted) : foreground,
+        fontSize: board ? 13 : null,
+        fontWeight: board
+            ? (selected ? FontWeight.w600 : FontWeight.w500)
+            : (selected ? FontWeight.w500 : FontWeight.w400),
       ),
     );
     final title = name == null
@@ -3967,23 +3983,41 @@ class _TabChip extends StatelessWidget {
             ],
           );
 
-    final chip = Material(
+    Widget glyph = Icon(
+      icon,
+      size: iconSize,
+      color: board
+          ? (selected ? p.accent : p.dim)
+          : (connected ? p.accent : foreground),
+    );
+    if (state != null) glyph = Semantics(label: state, child: glyph);
+    final radius = board ? BorderRadius.circular(8) : null;
+
+    Widget chip = Material(
       // termul's tab: the panel's colour and the accent under it mark where
       // you are; the rest sit on the bar with nothing under them.
-      color: selected ? p.panel : Colors.transparent,
-      shape: () {
-        final mark = BorderSide(
-          color: selected ? p.accent : Colors.transparent,
-          width: 2,
-        );
-        return vertical && !split
-            ? Border(
-                left: side!.right ? BorderSide.none : mark,
-                right: side.right ? mark : BorderSide.none,
-              )
-            : Border(bottom: mark);
-      }(),
+      color: !selected
+          ? Colors.transparent
+          : board
+          ? p.surface
+          : p.panel,
+      borderRadius: radius,
+      shape: board
+          ? null
+          : () {
+              final mark = BorderSide(
+                color: selected ? p.accent : Colors.transparent,
+                width: 2,
+              );
+              return vertical && !split
+                  ? Border(
+                      left: side!.right ? BorderSide.none : mark,
+                      right: side.right ? mark : BorderSide.none,
+                    )
+                  : Border(bottom: mark);
+            }(),
       child: InkWell(
+        borderRadius: radius,
         onTap: onTap,
         onSecondaryTapUp: rightClick(
           entries.isEmpty ? null : (at) => _showMenu(context, entries, at),
@@ -4000,12 +4034,7 @@ class _TabChip extends StatelessWidget {
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.start,
             children: [
-              mark ??
-                  Icon(
-                    icon,
-                    size: _iconSize,
-                    color: connected ? p.accent : foreground,
-                  ),
+              mark ?? glyph,
               if (title != null) ...[
                 const SizedBox(width: 6),
                 if (expand)
@@ -4037,6 +4066,15 @@ class _TabChip extends StatelessWidget {
         ),
       ),
     );
+
+    if (board) {
+      chip = Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: (_height - _agentHeight) / 2,
+        ),
+        child: chip,
+      );
+    }
 
     // Dropped to its icon — the host list while a session is showing — the chip
     // carries no text at all, so a screen reader announces an unnamed button
@@ -4099,70 +4137,6 @@ class _TabChip extends StatelessWidget {
       context,
       at ?? chip.localToGlobal(chip.size.bottomLeft(Offset.zero)),
       tabMenuEntries(entries),
-    );
-  }
-}
-
-/// An agent tab's icon with its state marked on the corner, and said to what
-/// reads the screen: a dot while it works (green), needs you (amber) or has
-/// stopped or lost its host (red), a check once done, a moon asleep.
-class _AgentMark extends StatelessWidget {
-  const _AgentMark({
-    required this.status,
-    required this.lost,
-    required this.selected,
-  });
-
-  /// Null where nothing is known of the agent, which draws no mark.
-  final HomeAgentStatus? status;
-  final bool lost;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final state = lost ? 'Disconnected' : status?.label;
-    Widget dot(Color colour) => Container(
-      width: 6,
-      height: 6,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: colour),
-    );
-    Widget icon(IconData data) => Icon(data, size: 8, color: p.muted);
-    final mark = lost
-        ? dot(p.red)
-        : switch (status) {
-            HomeAgentStatus.working || HomeAgentStatus.running => dot(p.green),
-            HomeAgentStatus.needsYou => dot(p.yellow),
-            HomeAgentStatus.stopped => dot(p.red),
-            HomeAgentStatus.done => icon(Icons.check),
-            HomeAgentStatus.sleeping => icon(Icons.bedtime),
-            HomeAgentStatus.notStarted || null => null,
-          };
-    return Semantics(
-      label: mark == null ? null : state,
-      child: SizedBox.square(
-        dimension: _TabChip._iconSize + 2,
-        child: Stack(
-          children: [
-            Center(
-              child: Icon(
-                Icons.auto_awesome,
-                size: _TabChip._iconSize,
-                color: selected ? p.accent : p.muted,
-              ),
-            ),
-            if (mark != null)
-              Positioned(
-                top: 0,
-                right: 0,
-                child: KeyedSubtree(
-                  key: ValueKey('agent-state-$state'),
-                  child: mark,
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
