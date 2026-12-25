@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import '../../app_name.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
@@ -22,6 +23,7 @@ import 'followed_shell.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
+import '../../session/local_transport.dart' show localHostId;
 import 'phone_tabs.dart' show showTabSheet;
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
