@@ -5138,7 +5138,10 @@ touch '${done.path}'
     await tester.enterText(cardField('Project name'), 'alpha');
     await tester.pump();
     expect(
-      tester.widget<TextField>(cardField('Folder on the host')).controller!.text,
+      tester
+          .widget<TextField>(cardField('Folder on the host'))
+          .controller!
+          .text,
       '$adeHome/work/alpha',
     );
     await tester.tap(cardIn(_label('Create project')).last);
