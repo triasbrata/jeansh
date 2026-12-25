@@ -236,6 +236,8 @@ void main() {
     expect(find.text('optional'), findsOneWidget);
     expect(find.text('Leave empty to connect from this computer.'), findsOne);
     expect(find.bySemanticsLabel('Clear host'), findsNothing);
+    expect(find.text('direct or via SSH host'), findsNWidgets(5));
+    expect(find.text('File on this computer'), findsOneWidget);
     expect(
       find.text('As this computer reaches it: localhost is this computer.'),
       findsOne,
@@ -270,7 +272,8 @@ void main() {
     await tester.pumpAndSettle();
     // On a phone it is "this device", for the file too.
     expect(find.text('This device'), findsOneWidget);
-    expect(_label('File on this device'), findsOneWidget);
+    // The field's label, and the SQLite tile's line.
+    expect(_label('File on this device'), findsNWidgets(2));
     expect(find.byTooltip('Browse this device'), findsOneWidget);
     expect(find.bySemanticsLabel('Clear host'), findsNothing);
     await tester.tap(find.text('SAVE'));

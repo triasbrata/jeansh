@@ -608,8 +608,8 @@ class _DbEditorState extends State<_DbEditor> {
         helper: _kind != DbKind.sqlite
             ? null
             : direct
-            ? 'The path on $thisMachine, or ~/ for your home. Read with '
-                  'the sqlite3 installed here. It opens read-only where the '
+            ? 'The path on $thisMachine, or ~/ for your home folder. Read '
+                  'with $thisMachine\'s sqlite3. It opens read-only where the '
                   'connection is.'
             : 'The path on the host, or ~/ for its home. '
                   'Read with the host\'s sqlite3. It opens '
@@ -646,12 +646,13 @@ class _DbEditorState extends State<_DbEditor> {
     DbEditorStyle.phone => _phonePage(context),
   };
 
-  static String _reached(DbKind kind) =>
-      kind == DbKind.sqlite ? 'local or host file' : 'direct or via SSH';
+  String _reached(DbKind kind) => kind != DbKind.sqlite
+      ? 'direct or via SSH host'
+      : _hostId == null
+      ? 'File on $thisMachine'
+      : 'file on a host';
 
-  static String get _about =>
-      'Direct from $thisMachine, or through a saved host as ssh -L does. '
-      'The name is optional.';
+  static const _about = 'Reached directly or through a saved host.';
 
   /// What the engine tiles in v2's layouts say apart from the page's.
   Widget _engine(DbKind kind, Color accent) => TuiEngineTile(

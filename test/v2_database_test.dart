@@ -385,7 +385,7 @@ void main() {
     expect(at(_row('dev · postgres')).dx, greaterThan(at(group).dx));
     expect(at(_row('orders · postgres')).dx, at(group).dx);
     // Its row says where it dials, no host, and connects with none.
-    expect(_said('localhost:5432 · Not connected'), findsOneWidget);
+    expect(_said('localhost:5432'), findsOneWidget);
     expect(_said('my box · Not connected'), findsOneWidget);
     // Closed, the group hides its own only.
     await _tap(tester, group);
@@ -2023,7 +2023,7 @@ void main() {
       expect(find.byType(Dialog), findsOneWidget);
       expect(inDialog(find.text('Add database')), findsOneWidget);
       expect(
-        inDialog(find.textContaining('Direct from this device')),
+        inDialog(find.text('Reached directly or through a saved host.')),
         findsOneWidget,
       );
       expect(inDialog(find.text('Import URI')), findsOneWidget);
@@ -2054,7 +2054,7 @@ void main() {
       await _tap(tester, tile('mysql'));
       expect(valueOf(tester, 'Port'), '3306');
       await _tap(tester, tile('sqlite'));
-      expect(inDialog(label('File on this device')), findsOneWidget);
+      expect(inDialog(label('File on this device')), findsNWidgets(2));
       expect(inDialog(label('Address')), findsNothing);
       // (`password` is also a masked column of the AI part.)
       expect(field('Password'), findsNothing);

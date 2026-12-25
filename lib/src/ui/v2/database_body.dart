@@ -12,6 +12,7 @@ import '../../db/history/favorite_queries.dart';
 import '../../db/safety/safety_settings.dart' show DbEnvironment;
 import '../../db/sql_engine.dart' show SqlRelation, SqlRelationKind;
 import '../../models/host_profile.dart';
+import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
@@ -244,7 +245,7 @@ class _Model extends ChangeNotifier {
         0,
         byDefault: true,
         bold: true,
-        icon: Icons.desktop_windows_outlined,
+        icon: isDesktop ? Icons.desktop_windows_outlined : Icons.smartphone,
       ),
       if (_isOpen(node, true))
         for (final db in direct)
@@ -347,7 +348,8 @@ class _Model extends ChangeNotifier {
         signIn == null ? 'Connecting…' : 'Sign in to go on',
       DbLinkState.failed =>
         _refused('${link.error}') ? 'Auth failed' : 'Connection failed',
-      DbLinkState.off => 'Not connected',
+      // Under This computer an address alone says so.
+      DbLinkState.off => db.direct ? null : 'Not connected',
     };
     // Under This computer a row says where it dials instead.
     final where = !db.direct
