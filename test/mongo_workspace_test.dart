@@ -1324,9 +1324,9 @@ void main() {
     await t.pumpAndSettle();
     expect(tree, findsNothing);
     expect(back, findsOneWidget);
-    await t.tap(find.widgetWithText(TuiButton, 'AGGREGATE').first);
+    await t.tap(find.widgetWithText(TuiButton, 'Aggregate').first);
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(TuiButton, 'COMMAND'));
+    await t.tap(find.widgetWithText(TuiButton, 'Command'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField).last, '{ "ping": 1 }');
 
