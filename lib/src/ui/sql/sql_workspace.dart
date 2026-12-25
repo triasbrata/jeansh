@@ -66,6 +66,13 @@ class _Cond {
 /// Below this width a phone's one-panel flow replaces the grid.
 const _phone = 600.0;
 
+/// The least the grid keeps beside the row detail, about a phone's width, the
+/// detail's least width there, and the divider between them. A data area
+/// narrower than the three together has the detail over the rows instead.
+const _gridMin = 340.0;
+const _detailMin = 260.0;
+const _dividerWidth = 6.0;
+
 enum _Tab { data, structure }
 
 class SqlWorkspaceState extends State<SqlWorkspace> {
@@ -125,6 +132,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   /// openings and runs of the app.
   static const _detailWidthKey = 'sshbox.db.sql.detailWidth';
   var _detailWidth = 340.0;
+
+  /// The rows move between the detail's layouts with their scroll.
+  final _bodyKey = GlobalKey();
 
   @override
   void initState() {
@@ -1079,16 +1089,16 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   }
 
   Widget _dataArea(SqlTableView view, TermulPalette p) {
-    final body = _body(view, p);
+    final body = KeyedSubtree(key: _bodyKey, child: _body(view, p));
     final sel = _sel;
     if (!_detail || sel == null || _result == null) return body;
     final panel = _detailPanel(view, p, sel);
     return LayoutBuilder(
       builder: (context, box) {
-        // A desktop: the panel pushes the table narrower, beside it.
-        if (MediaQuery.sizeOf(context).width >= 720) {
-          final most = math.max(260.0, box.maxWidth - 220);
-          final width = _detailWidth.clamp(260.0, most);
+        // Room for both: the panel pushes the table narrower, beside it.
+        final most = box.maxWidth - _gridMin - _dividerWidth;
+        if (most >= _detailMin) {
+          final width = _detailWidth.clamp(_detailMin, most);
           return Row(
             children: [
               Expanded(child: body),
@@ -1098,8 +1108,10 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   key: const ValueKey('detail-divider'),
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragUpdate: (d) => setState(
-                    () =>
-                        _detailWidth = (width - d.delta.dx).clamp(260.0, most),
+                    () => _detailWidth = (width - d.delta.dx).clamp(
+                      _detailMin,
+                      most,
+                    ),
                   ),
                   onHorizontalDragEnd: (_) => unawaited(
                     SharedPreferences.getInstance().then(
@@ -1107,8 +1119,11 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     ),
                   ),
                   child: SizedBox(
-                    width: 6,
-                    child: VerticalDivider(width: 6, color: p.border),
+                    width: _dividerWidth,
+                    child: VerticalDivider(
+                      width: _dividerWidth,
+                      color: p.border,
+                    ),
                   ),
                 ),
               ),
@@ -1120,8 +1135,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             ],
           );
         }
-        // A phone: a drawer slides in over the rows, a scrim behind it; a
-        // tap beside it or a swipe toward the edge closes it.
+        // Too narrow, a phone among them: a drawer slides in over the rows, a
+        // scrim behind it; a tap beside it or a swipe toward the edge closes
+        // it.
         final width = math.min(box.maxWidth * 0.92, 420.0);
         return Stack(
           children: [

@@ -1150,6 +1150,18 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
 
+    testWidgets("a folder's menu offers Download on a narrow desktop window", (
+      tester,
+    ) async {
+      await _pump(tester, phone: screen);
+
+      await tester.tap(_rowNamed('dev'), buttons: kSecondaryButton);
+      await _frames(tester);
+
+      expect(option('Download as zip'), findsOneWidget);
+      expect(option('Download folder'), findsOneWidget);
+    }, variant: TargetPlatformVariant.desktop());
+
     // There is no folder on a phone to put one in.
     testWidgets('a phone has no Download folder', (tester) async {
       await _pump(tester, phone: screen);

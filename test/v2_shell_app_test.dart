@@ -215,6 +215,11 @@ Future<void> _openRow(WidgetTester tester, String name) async {
 AgentWorkspaceView _view(WidgetTester tester) =>
     tester.widget(find.byType(AgentWorkspaceView, skipOffstage: false));
 
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEh'
+  'QGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 const work = 'work';
@@ -763,6 +768,33 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('a file tab opened from the sidebar on a files-only session '
+        'offers Reconnect when the connection is lost', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      // Beside a shell, Reconnect is the shell tab's alone.
+      window(tester).fileActions!.openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      expect(find.byTooltip('Reconnect'), findsOneWidget);
+
+      _sessions(tester).close(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions.single.filesOnly, isTrue);
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      await tester.tap(find.byTooltip('Reconnect'));
+      await _settle(tester);
+      expect(shell.shells, [true, false, false]);
+      expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('on a phone the bar under a file tab offers Reconnect, over '
         'the keyboard too', (tester) async {
       final shell = _Noting();
@@ -781,6 +813,57 @@ void main() {
       await _settle(tester);
       expect(shell.shells, [false, false]);
       expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('Android Back closes an image tab and the "Connect" '
+        'placeholder', (tester) async {
+      Future<void> phone(_Noting shell) async {
+        await _start(tester, shell);
+        tester.view.physicalSize = const Size(400, 800);
+        await _settle(tester);
+      }
+
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+      }
+
+      // Android's own channel answers once real time runs, below.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/share'),
+        (_) async => null,
+      );
+      await phone(_Noting()..files.binary['/home/me/pic.png'] = _png);
+      pick(tester, '/home/me/pic.png');
+      await _settle(tester);
+      // The image's copy and decode are real file work.
+      for (
+        var i = 0;
+        i < 100 && find.byType(InteractiveViewer).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await back();
+      expect(_sessions(tester).sessions, isEmpty);
+
+      // Brought back with no connection to be had, a file tab is Connect.
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      await phone(_Noting()..refuse = true);
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      // The connect sheet, which failed.
+      await tester.tapAt(const Offset(10, 10));
+      await _settle(tester);
+      expect(find.text('CONNECT'), findsOneWidget);
+      await back();
+      expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -1359,6 +1442,41 @@ void main() {
       expect(open(tester), ['/home/me/notes.txt']);
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets("'Open in browser tab' on a tab-less session closes that "
+        'session afterwards', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (_) async => true,
+      );
+      Future<void> real() => tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      Future<void> shownThenDone() async {
+        actions(tester).openHtml(theirs, '/home/me/index.html');
+        // The connect sheet on the test's clock, the site on the real one.
+        for (var i = 0; i < 4; i++) {
+          await _settle(tester);
+          await real();
+        }
+        await _settle(tester);
+        await tester.tap(find.text('DONE'));
+        await real();
+        await _settle(tester);
+      }
+
+      await shownThenDone();
+      expect(_sessions(tester).sessions, isEmpty);
+
+      // A shell has opened no tab either, and is not the page's to close.
+      actions(tester).openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      final shell = _sessions(tester).sessions.single;
+      await shownThenDone();
+      expect(_sessions(tester).sessions.single, same(shell));
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('show an HTML file outside, where there is no web view', (
       tester,
