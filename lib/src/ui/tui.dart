@@ -190,6 +190,9 @@ TermulPalette _readable(TermulPalette p) {
     p.surface,
     Color.alphaBlend(p.selection, p.panel),
     Color.alphaBlend(p.selection, p.bg),
+    // The sidebar's selected row: darker than either where the sidebar is not
+    // the page's colour, as in Spaces light.
+    Color.alphaBlend(p.selection, p.sidebar),
   ];
   Color ink(Color c) {
     for (var i = 0; i < 2; i++) {
