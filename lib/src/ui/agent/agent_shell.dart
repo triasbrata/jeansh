@@ -8,14 +8,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../agent/agent_attach.dart' show AttachedImage, ProjectFiles;
+import '../../agent/agent_attach.dart' show AttachedImage;
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../app_name.dart';
-import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
-import '../../chat/slash_commands.dart';
+import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
@@ -943,9 +942,30 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         _noWake.add('${_ws.selectedId}/${_ws.selectedTabId}');
       }
       _picked = asked;
+      // Nothing to carry the launcher's choice out on: its tab goes.
+      if (asked.launch != null) asked.done?.call();
       return;
     }
     setState(_showAgent);
+    if (asked.launch case final choice?) {
+      // The card's tab standing in shows first, so that what is opened takes
+      // its place. Until the choice is carried out nothing else is opened.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final ws = _ws.workspaces.firstWhere((w) => w.id == asked.workspace);
+      _ws.selectWorkspace(ws.id);
+      final show = await _carryOut(ws, choice);
+      if (!mounted) return;
+      if (identical(asked, _focused)) {
+        _picked = asked;
+        if (show) {
+          _touched = null;
+          _openSelected();
+        }
+      }
+      asked.done?.call();
+      return;
+    }
     final action = asked.action;
     if (action != null) {
       _picked = asked;
@@ -1564,72 +1584,47 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (ws == null) return;
     if (ws.projects.isEmpty && !sessionsOnly) return _newProject(ws.id);
     _launcherOpen = true;
-    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
     try {
-      final recent = [for (final r in await _recent.load()) '${r.ws}/${r.tab}'];
-      final agents =
-          <LauncherAgent>[
-            for (final w in _ws.workspaces)
-              for (final p in w.projects)
-                for (final t in p.tabs)
-                  LauncherAgent(
-                    ws: w.id,
-                    tab: t.id,
-                    name: t.name,
-                    where: '${w.name} › ${p.name}',
-                    status: _word(statusOf(w.id, t.id)),
-                  ),
-          ]..sort((a, b) {
-            int rank(LauncherAgent x) {
-              final i = recent.indexOf('${x.ws}/${x.tab}');
-              return i < 0 ? 1 << 20 : i;
-            }
-
-            return rank(a).compareTo(rank(b));
-          });
-      if (!mounted) return;
-      final run = widget.gitRun ?? LiveAgentRemote(widget.session).exec;
-      final choice = await showAgentLauncher(
+      final choice = await showHostLauncher(
         context,
-        loadCommands: (cwd) async {
-          final said = await run(ClaudeChat.slashCommandsCommand(cwd: cwd))
-              .timeout(const Duration(seconds: 30));
-          return SlashCommand.parse(said) ??
-              (throw const FormatException('The host listed no commands.'));
-        },
-        loadFiles: (cwd) async =>
-            ProjectFiles.parse(await run(AgentCommands.files(cwd))),
+        run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
+        cli: _ws.cli,
+        open: widget.searchOpen ?? widget.session.openChannel,
+        recent: _recent,
+        workspaces: () => _ws.workspaces,
+        status: (ws, tab) => _word(statusOf(ws, tab)),
         projects: ws.projects,
         project: _ws.selectedProject,
-        agents: agents,
-        search: search,
         sessionsOnly: sessionsOnly,
         machine: widget.session.host.displayName,
         current: switch (_ws.selectedTabId) {
           final id? => (ws.id, id),
           null => null,
         },
-        loadSessions: () async => [
-          for (final g in await _ws.cli.importList())
-            for (final s in g.sessions)
-              if (importedInto(s.sessionId, _ws.workspaces) == null) s,
-        ],
       );
       if (choice == null || !mounted) return;
-      switch (choice) {
-        case LaunchNew():
-          await _startNew(ws, choice);
-        case LaunchSwitch():
-          openAgent(choice.ws, choice.tab, null);
-        case LaunchImport():
-          await _importOne(ws, choice.session);
-        case LaunchImportSeveral():
-          await showImportSessions(context, ws: _ws);
-      }
+      await _carryOut(ws, choice);
     } finally {
-      search.dispose();
       _launcherOpen = false;
     }
+  }
+
+  /// Does what the launcher was answered with, in [ws]; true where there is
+  /// now an agent to show.
+  Future<bool> _carryOut(Workspace ws, LauncherChoice choice) async {
+    final before = _ws.selectedTabId;
+    switch (choice) {
+      case LaunchNew():
+        await _startNew(ws, choice);
+      case LaunchSwitch():
+        openAgent(choice.ws, choice.tab, null);
+        return _ws.selectedTabId == choice.tab;
+      case LaunchImport():
+        await _importOne(ws, choice.session);
+      case LaunchImportSeveral():
+        await showImportSessions(context, ws: _ws);
+    }
+    return _ws.selectedTabId != before;
   }
 
   bool _launcherOpen = false;
