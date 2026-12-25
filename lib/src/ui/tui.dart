@@ -663,6 +663,9 @@ class DropdownField<T> extends FormField<T> {
     String hint = 'Select…',
     bool allowClear = false,
     String emptyLabel = 'None',
+    String? tag,
+    String? clearLabel,
+    bool enabled = true,
   }) : super(
          builder: (state) => Column(
            mainAxisSize: MainAxisSize.min,
@@ -676,6 +679,15 @@ class DropdownField<T> extends FormField<T> {
                allowClear: allowClear,
                emptyLabel: emptyLabel,
                errorText: state.errorText,
+               tag: tag,
+               enabled: enabled,
+               clearLabel: clearLabel,
+               onClear: clearLabel == null || state.value == null
+                   ? null
+                   : () {
+                       state.didChange(null);
+                       onChanged?.call(null);
+                     },
                onChanged: (value) {
                  state.didChange(value);
                  onChanged?.call(value);

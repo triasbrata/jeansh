@@ -9132,6 +9132,13 @@ touch '${done.path}'
       // "password" too.
       final eye = inDialog(find.byTooltip('Show password'));
       expect(eye, findsOneWidget);
+      // Host starts empty; the file is on the job's host.
+      await tester.tap(
+        inDialog(_kind('TuiDropdown<String>', 'TuiDropdown<String>')),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label(adeLabel).last);
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pump(const Duration(milliseconds: 400));
       expect(inDialog(_label('File on the host')), findsOneWidget);
@@ -9262,6 +9269,12 @@ touch '${done.path}'
         () => inDialog(_label('Add database')).evaluate().isNotEmpty,
         'the editor as a dialog',
       );
+      await tester.tap(
+        inDialog(_kind('TuiDropdown<String>', 'TuiDropdown<String>')),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label(adeLabel).last);
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(field('Name'), 'e2e lite');
