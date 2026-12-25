@@ -166,7 +166,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (_ddl.isNotEmpty && mounted) {
       final go = await showTuiConfirmDialog(
         context,
-        title: 'unsaved',
+        title: 'Unsaved',
         message:
             'Discard ${_ddl.length} structure change${_ddl.length == 1 ? '' : 's'}?',
         detail: 'They were never applied to the database.',
@@ -180,7 +180,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (changes == null || changes.isEmpty || !mounted) return true;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_count(changes.count)}?',
       detail:
           'They were never saved to the database, and there is no way back '

@@ -732,7 +732,7 @@ class _Model extends ChangeNotifier {
     DbConnection db,
     FavoriteQuery query,
   ) async {
-    const title = 'remove query';
+    const title = 'Remove query';
     const message = 'Remove this saved query?';
     const detail = 'It is kept on this device only, so there is no way back.';
     final go = touch
