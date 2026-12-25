@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Jeansh for macOS and iOS on a Mac and packages each build under
+# Builds Wren for macOS and iOS on a Mac and packages each build under
 # dist/<version>/. Run tools/build_apple.sh --help for the options.
 #
 # Written for the bash 3.2 that ships with macOS: no associative arrays, and
@@ -7,7 +7,7 @@
 # otherwise call them unbound.
 set -euo pipefail
 
-APP_NAME=Jeansh
+APP_NAME=Wren
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -16,7 +16,7 @@ usage() {
 Usage: tools/build_apple.sh [options] [target...]
 
 Targets (default: macos ios-sim ios):
-  macos      Jeansh.app for this Mac's architecture and Intel, as a .zip and a .dmg
+  macos      Wren.app for this Mac's architecture and Intel, as a .zip and a .dmg
   ios-sim    debug Runner.app for the iOS simulator, as a .zip
              (install with: xcrun simctl install booted Runner.app)
   ios        device build: a signed .ipa with --team, else an unsigned .ipa
@@ -367,7 +367,7 @@ developer_id_sign_dmg() {
 
 [ "$developer_id" = 0 ] || developer_id_preflight
 
-step "Jeansh $label ($mode):$targets"
+step "Wren $label ($mode):$targets"
 printf 'Flutter: %s\n' "$(flutter --version 2>/dev/null | head -1)"
 printf 'Xcode:   %s\n' "$(xcodebuild -version | head -1)"
 printf 'Output:  %s\n' "$out"

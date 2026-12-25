@@ -57,7 +57,7 @@ void main() {
     await open(tester, _box);
     expect(find.text('Wake-on-LAN'.toUpperCase()), findsWidgets);
     expect(
-      find.text('No MAC address yet. Connect once, and Jeansh finds it.'),
+      find.text('No MAC address yet. Connect once, and Wren finds it.'),
       findsOneWidget,
     );
     expect(

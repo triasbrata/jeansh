@@ -82,7 +82,7 @@ File packed(Directory from, String top, File into) {
 final _bsdtar = (Process.runSync('tar', ['--version']).stdout as String)
     .contains('bsdtar');
 
-/// A stand-in for the jeansh program: a script that, started, writes which
+/// A stand-in for the app's program: a script that, started, writes which
 /// build it is into `ran` beside the install, with where it was started from.
 String program(String which) =>
     '#!/bin/sh\nprintf \'%s %s\\n\' $which "\$PWD" > "\${0%/*}/../ran"\n';
@@ -119,25 +119,48 @@ void main() {
 
   test('an install is found where a release unpacks, and nowhere else', () {
     expect(
-      Install.of('/home/u/Apps/jeansh-1.0.73+77/jeansh', 'linux')?.root.path,
-      '/home/u/Apps/jeansh-1.0.73+77',
+      Install.of('/home/u/Apps/wren-2.0.0+140/wren', 'linux')?.root.path,
+      '/home/u/Apps/wren-2.0.0+140',
     );
-    expect(
-      Install.of(
-        '/Applications/Jeansh.app/Contents/MacOS/Jeansh',
-        'macos',
-      )?.root.path,
-      '/Applications/Jeansh.app',
-    );
-    expect(
-      Install.of(r'C:\Apps\Jeansh-1.0.73\Jeansh.exe', 'windows'),
-      isNotNull,
-    );
+    // A Mac's copy from before 2.0 keeps the name its .app had, and the
+    // program inside keeps the old name in every copy.
+    for (final app in ['Wren.app', 'Jeansh.app']) {
+      expect(
+        Install.of(
+          '/Applications/$app/Contents/MacOS/Jeansh',
+          'macos',
+        )?.root.path,
+        '/Applications/$app',
+      );
+    }
+    for (final exe in ['Wren.exe', 'Jeansh.exe']) {
+      expect(Install.of('C:\\Apps\\Jeansh-1.0.73\\$exe', 'windows'), isNotNull);
+    }
     // A build that is not laid out as a release unpacks, this test runner
     // among them, is left alone.
     expect(Install.of('/opt/x/Contents/MacOS/Jeansh', 'macos'), isNull);
     expect(Install.of('/usr/bin/other', 'linux'), isNull);
     expect(Install.of(Platform.resolvedExecutable, 'linux'), isNull);
+  });
+
+  test('a Linux build holds the name from before 2.0, which starts it', () {
+    // What an updater from then asks of the build it puts in place, and runs.
+    final into = Directory('${base.path}/new')..createSync();
+    final folder = Directory('${into.path}/wren-2.0.0+140')..createSync();
+    File('${folder.path}/wren')
+        .writeAsStringSync('#!/bin/sh\nprintf \'wren %s\' "\$1"\n');
+    File('linux/jeansh').copySync('${folder.path}/jeansh');
+    Process.runSync('chmod', ['0755', '${folder.path}/wren']);
+    expect(
+      checkUnpacked(into, 'wren-2.0.0+140', 'linux', 'jeansh').path,
+      folder.path,
+    );
+    final ran = Process.runSync('${folder.path}/jeansh', ['now']);
+    expect(ran.stdout, 'wren now', reason: '${ran.stderr}');
+    expect(
+      File('linux/CMakeLists.txt').readAsStringSync(),
+      contains(r'install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/jeansh"'),
+    );
   });
 
   group('checking an archive', () {
@@ -255,8 +278,8 @@ void main() {
     setUp(() {
       apps = Directory('${base.path}/$nasty')..createSync();
       final root = Directory('${apps.path}/jeansh-1.0.73+77')..createSync();
-      File('${root.path}/jeansh').writeAsStringSync(program('old'));
-      Process.runSync('chmod', ['0755', '${root.path}/jeansh']);
+      File('${root.path}/wren').writeAsStringSync(program('old'));
+      Process.runSync('chmod', ['0755', '${root.path}/wren']);
       install = Install('linux', root);
     });
 
@@ -284,14 +307,14 @@ void main() {
     test('unpacks beside the install, in a folder of its own, and leaves the '
         'install alone', () async {
       final staged = await install.stage(
-        build({'jeansh': program('new'), 'lib/libapp.so': ''}),
+        build({'wren': program('new'), 'lib/libapp.so': ''}),
       );
 
       expect(staged.path, startsWith('${apps.path}/$stagePrefix'));
       expect(staged.path, endsWith('/new/jeansh-1.0.74+78'));
-      expect(File('${staged.path}/jeansh').readAsStringSync(), program('new'));
+      expect(File('${staged.path}/wren').readAsStringSync(), program('new'));
       expect(
-        File('${install.root.path}/jeansh').readAsStringSync(),
+        File('${install.root.path}/wren').readAsStringSync(),
         program('old'),
       );
       expect(pwned(base), isEmpty);
@@ -306,7 +329,7 @@ void main() {
             isA<UpdateException>().having(
               (e) => e.message,
               'message',
-              contains('no jeansh'),
+              contains('no wren'),
             ),
           ),
         );
@@ -347,7 +370,7 @@ void main() {
         // but on the disk a/l1 is the folder, so l2 is the one above it.
         final archive = tarGz(base, [
           tarEntry('jeansh-1.0.74+78/', type: '5'),
-          tarEntry('jeansh-1.0.74+78/jeansh', body: program('new')),
+          tarEntry('jeansh-1.0.74+78/wren', body: program('new')),
           tarEntry('jeansh-1.0.74+78/a/', type: '5'),
           tarEntry('jeansh-1.0.74+78/a/l1', type: '2', link: '..'),
           tarEntry('jeansh-1.0.74+78/l2', type: '2', link: 'a/l1/..'),
@@ -371,7 +394,7 @@ void main() {
       Process.runSync('chmod', ['0555', apps.path]);
       expect(install.refusal, contains('cannot write to ${apps.path}'));
       await expectLater(
-        install.stage(build({'jeansh': program('new')})),
+        install.stage(build({'wren': program('new')})),
         throwsA(isA<UpdateException>()),
       );
     });
@@ -385,7 +408,7 @@ void main() {
       File ran() => File('${apps.path}/ran');
 
       test('puts the new build in place and starts it', () async {
-        final staged = await install.stage(build({'jeansh': program('new')}));
+        final staged = await install.stage(build({'wren': program('new')}));
         final stage = staged.parent.parent;
         await install.handOff(staged, processId: running.pid);
 
@@ -401,7 +424,7 @@ void main() {
         // Nothing moves while the copy runs.
         await Future<void>.delayed(const Duration(milliseconds: 600));
         expect(
-          File('${install.root.path}/jeansh').readAsStringSync(),
+          File('${install.root.path}/wren').readAsStringSync(),
           program('old'),
         );
         expect(ran().existsSync(), isFalse);
@@ -411,11 +434,11 @@ void main() {
         expect(ran().readAsStringSync(), 'new /\n');
         expect(helpers.single.existsSync(), isFalse, reason: 'it cleans up');
         expect(
-          File('${install.root.path}/jeansh').readAsStringSync(),
+          File('${install.root.path}/wren').readAsStringSync(),
           program('new'),
         );
         expect(
-          File('${stage.path}/old/jeansh').readAsStringSync(),
+          File('${stage.path}/old/wren').readAsStringSync(),
           program('old'),
         );
         // Where the helper ran, and where this test runs.
@@ -436,7 +459,7 @@ void main() {
       test(
         'a swap that fails puts the old install back and starts it',
         () async {
-          final staged = await install.stage(build({'jeansh': program('new')}));
+          final staged = await install.stage(build({'wren': program('new')}));
           await install.handOff(staged, processId: running.pid);
           // A folder moved to another parent needs write on itself, for its
           // `..`: without it the second move fails after the first is done.
@@ -446,7 +469,7 @@ void main() {
           await until(() => ran().existsSync());
           expect(ran().readAsStringSync(), 'old /\n');
           expect(
-            File('${install.root.path}/jeansh').readAsStringSync(),
+            File('${install.root.path}/wren').readAsStringSync(),
             program('old'),
           );
 

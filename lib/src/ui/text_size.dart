@@ -5,7 +5,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../telemetry/app_log.dart';
 import '../security/app_lock.dart';
@@ -87,12 +86,33 @@ TextScaler systemTextScaler(BuildContext context) {
   return scaler is UiTextScaler ? scaler.base : scaler;
 }
 
+/// The size of text in chat, the editor, diffs and the database grid. Null
+/// until it is picked: the terminal's size, as before the two were apart.
+class ContentTextSize extends ValueNotifier<double?> {
+  ContentTextSize() : super(null);
+
+  static const _key = 'sshbox.ui.contentTextSize';
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getDouble(_key);
+  }
+
+  Future<void> choose(double size) async {
+    value = size;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_key, size);
+  }
+}
+
+final contentTextSize = ContentTextSize();
+
 /// What is read inside a tab, at the content size rather than the UI's.
 ///
-/// [scale] grows the text by the content size against the terminal's default
-/// of 13 — chat, the Markdown preview, the editor, diffs and the database
-/// grid. A terminal sets false: its font size already is the content size, so
-/// it takes only the system's scaling, and the UI size can never change its
+/// [scale] grows the text by [contentTextSize] against the default of 13 —
+/// chat, the Markdown preview, the editor, diffs and the database grid. A
+/// terminal sets false: its font has a size of its own, so it takes only the
+/// system's scaling, and the UI size can never change its
 /// cells, its columns and rows, or send the host a window-change.
 class ContentText extends StatelessWidget {
   const ContentText({super.key, this.scale = true, required this.child});
@@ -106,10 +126,11 @@ class ContentText extends StatelessWidget {
   Widget build(BuildContext context) {
     final system = systemTextScaler(context);
     if (!scale) return _with(context, system);
-    return ValueListenableBuilder<TerminalStyle>(
-      valueListenable: terminalSettings,
-      builder: (context, style, _) {
-        final factor = style.fontSize / _default;
+    return ListenableBuilder(
+      listenable: Listenable.merge([terminalSettings, contentTextSize]),
+      builder: (context, _) {
+        final size = contentTextSize.value ?? terminalSettings.value.fontSize;
+        final factor = size / _default;
         return _with(
           context,
           factor == 1 ? system : UiTextScaler(system, factor),

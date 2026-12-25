@@ -112,7 +112,7 @@ void main() {
     await open(tester);
     expect(find.text('Nothing trusted yet'), findsOneWidget);
     expect(
-      find.textContaining('Jeansh warns you if that key ever changes.'),
+      find.textContaining('Wren warns you if that key ever changes.'),
       findsOneWidget,
     );
   });

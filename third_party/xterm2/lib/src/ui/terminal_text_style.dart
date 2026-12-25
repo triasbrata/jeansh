@@ -32,6 +32,10 @@ const _kDefaultFontFamilyFallback = [
   'sans-serif',
 ];
 
+/// The font's own ligatures and contextual forms, with no kerning, which
+/// would move a character off its cell.
+const _kLigatureFontFeatures = [FontFeature.disable('kern')];
+
 const _kTerminalFontFeatures = [
   FontFeature.disable('calt'),
   FontFeature.disable('clig'),
@@ -84,6 +88,7 @@ class TerminalStyle {
     TextDecorationStyle decorationStyle = TextDecorationStyle.solid,
     bool strikethrough = false,
     bool overline = false,
+    bool ligatures = false,
   }) {
     final decorations = [
       if (underline || doubleUnderline) TextDecoration.underline,
@@ -117,7 +122,7 @@ class TerminalStyle {
       decoration: decoration,
       decorationStyle: effectiveDecorationStyle,
       decorationColor: decorationColor,
-      fontFeatures: _kTerminalFontFeatures,
+      fontFeatures: ligatures ? _kLigatureFontFeatures : _kTerminalFontFeatures,
     );
   }
 

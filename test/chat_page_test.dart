@@ -6019,6 +6019,167 @@ void main() {
       expect(find.bySemanticsLabel('View shot.png'), findsOneWidget);
     });
 
+    /// A clipboard that answers when told to, as a slow one does.
+    List<Completer<Object?>> slowClipboard(WidgetTester tester) {
+      final asked = <Completer<Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/share'),
+        (call) {
+          final answer = Completer<Object?>();
+          asked.add(answer);
+          return answer.future;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('sshbox/share'),
+          null,
+        ),
+      );
+      return asked;
+    }
+
+    Map<String, String> onClipboard(String name) {
+      final file = File('${dir.path}/$name')..writeAsBytesSync(pixel);
+      return {'path': file.path, 'name': name};
+    }
+
+    Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    /// Lets the file work after an answer run.
+    Future<void> settle(WidgetTester tester, void Function() answer) async {
+      answer();
+      for (var turn = 0; turn < 10; turn++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('Send while a paste is still being read sends one message, '
+        'with the picture, once it is there', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await tester.enterText(find.byType(TextField), 'look ');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(shell.written, isEmpty, reason: 'the picture is not in yet');
+      expect(box(tester), 'look ');
+      expect(find.text('attaching…'), findsOneWidget);
+      // Lit, and another press adds nothing.
+      await tester.tap(find.byTooltip('Attaching…'));
+      await tester.pump();
+
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      final content =
+          ((jsonDecode(shell.written.single.trim()) as Map)['message']
+                  as Map)['content']
+              as List;
+      expect((content.first as Map)['text'], 'look [Image #1]');
+      expect((content.last as Map)['type'], 'image');
+      expect(box(tester), isEmpty);
+      expect(find.text('attaching…'), findsNothing);
+    });
+
+    testWidgets('an empty box sends the picture being pasted from the Send '
+        'button', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(shell.written, isEmpty);
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      expect(shell.written.single, contains('"image"'));
+    });
+
+    testWidgets('a paste that fails under a waiting send sends nothing: the '
+        'words stay, and a card says why until removed', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await tester.enterText(find.byType(TextField), 'look');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await settle(
+        tester,
+        () => asked.single.completeError(
+          PlatformException(code: 'x', message: 'the app took it back'),
+        ),
+      );
+      expect(shell.written, isEmpty);
+      expect(box(tester), 'look');
+      expect(find.text('Not attached'), findsOneWidget);
+      expect(find.text('the app took it back'), findsWidgets);
+
+      // Not without it either, while the card is there.
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(shell.written, isEmpty);
+      expect(
+        find.textContaining('remove the attachment that failed'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Remove the failed attachment'));
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text('Not attached'), findsNothing);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(shell.written, hasLength(1));
+    });
+
+    testWidgets('a picture the keyboard is still handing over goes with the '
+        'message', (tester) async {
+      final shell = await continued(tester);
+      final insert = tester
+          .widget<TextField>(find.byType(TextField))
+          .contentInsertionConfiguration!
+          .onContentInserted;
+      await tester.enterText(find.byType(TextField), 'this');
+      await tester.pump();
+      insert(
+        KeyboardInsertedContent(
+          mimeType: 'image/png',
+          uri: 'content://keyboard/1',
+          data: pixel,
+        ),
+      );
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(shell.written, isEmpty);
+      await settle(tester, () {});
+      expect(shell.written.single, contains('"image"'));
+      expect(shell.written.single, contains('this [Image #1]'));
+    });
+
+    testWidgets('a send still waiting is dropped when another conversation '
+        'is opened', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      // Wide, so the sessions and their New chat are beside the box.
+      tester.view
+        ..physicalSize = const Size(1280, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _settlePickUp(tester);
+      await tester.enterText(find.byType(TextField), 'for this one');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(find.text('attaching…'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('New chat').first);
+      await _settlePickUp(tester);
+      expect(find.text('attaching…'), findsNothing);
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      expect(shell.written, isEmpty);
+      expect(box(tester), contains('for this one'));
+    });
+
     testWidgets('a picture message that could not go has Retry and Remove, '
         'and Retry sends it again with its picture, through the one way in', (
       tester,
@@ -9053,7 +9214,10 @@ void main() {
       tester,
     ) async {
       await watching(tester, tokens: 169000);
-      expect(tester.widget<ContextGauge>(find.byType(ContextGauge)).warn, false);
+      expect(
+        tester.widget<ContextGauge>(find.byType(ContextGauge)).warn,
+        false,
+      );
       expect(find.byKey(const ValueKey('context-full-bar')), findsNothing);
     });
 
@@ -9102,10 +9266,7 @@ void main() {
       await _settlePickUp(tester);
       gauge = tester.widget<ContextGauge>(find.byType(ContextGauge));
       expect(gauge.fraction, closeTo(0.21, 0.01));
-      expect(
-        find.bySemanticsLabel(RegExp(r'context 21%')),
-        findsOneWidget,
-      );
+      expect(find.bySemanticsLabel(RegExp(r'context 21%')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('context compacted')), findsNothing);
       semantics.dispose();
     });
@@ -9355,8 +9516,10 @@ void main() {
       await tester.pump();
       await _frames(tester);
       expect(
-        find.textContaining('The mode was not changed: Cannot set permission '
-            'mode to auto. Restart Claude to apply it.'),
+        find.textContaining(
+          'The mode was not changed: Cannot set permission '
+          'mode to auto. Restart Claude to apply it.',
+        ),
         findsOneWidget,
       );
       expect(modeLabel(tester), 'Accept edits');
@@ -9525,7 +9688,10 @@ void main() {
       expect(find.byTooltip('90%'), findsOneWidget);
       expect(find.byTooltip('12%'), findsOneWidget);
       expect(find.text('resets in 50m'), findsOneWidget);
-      expect(find.text('resets in 3d 0h').evaluate().length, lessThanOrEqualTo(1));
+      expect(
+        find.text('resets in 3d 0h').evaluate().length,
+        lessThanOrEqualTo(1),
+      );
     });
 
     testWidgets('a limit reached shuts the box, says when it lifts, and '

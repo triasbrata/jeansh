@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
@@ -141,14 +142,14 @@ Future<(AgentChat, _Wire)> _three(
 }
 
 ScrollController _scroll(WidgetTester tester) =>
-    tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
+    tester.widget<CustomScrollView>(find.byType(AnchoredScrollView)).controller!;
 
 double _listTop(WidgetTester tester) =>
-    tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
 
 /// [text] in the list, not on the pin over it.
 Finder _inList(String text) => find.descendant(
-  of: find.byType(CustomScrollView),
+  of: find.byType(AnchoredScrollView),
   matching: find.textContaining(text, findRichText: true),
 );
 

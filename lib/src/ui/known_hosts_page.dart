@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
@@ -149,7 +150,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
                 const SizedBox(height: 8),
                 Text(
                   'When you trust a server\'s fingerprint on first connect, '
-                  'it\'s kept here. Jeansh warns you if that key ever changes.',
+                  'it\'s kept here. $appName warns you if that key ever changes.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,

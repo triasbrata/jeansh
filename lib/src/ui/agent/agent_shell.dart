@@ -13,6 +13,7 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
+import '../../app_name.dart';
 import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
 import '../../chat/slash_commands.dart';
 import '../../agent/agent_cli.dart';
@@ -872,10 +873,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (asked == null || identical(asked, _focused) || !_ws.loaded) return;
     _focused = asked;
     bool known() {
-      final project = _ws.workspaces
+      final w = _ws.workspaces
           .where((w) => w.id == asked.workspace)
-          .firstOrNull
-          ?.project(asked.project);
+          .firstOrNull;
+      final id = asked.project;
+      if (id == null) return w != null;
+      final project = w?.project(id);
       return project != null &&
           (asked.tab == null || project.tabs.any((t) => t.id == asked.tab));
     }
@@ -888,8 +891,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return;
     }
     setState(_showAgent);
+    final action = asked.action;
+    if (action != null) {
+      await _act(action, asked);
+      asked.done?.call();
+      return;
+    }
     _setOpen(asked.workspace, true);
-    _ws.selectProject(asked.workspace, asked.project);
+    final project = asked.project;
+    if (project == null) {
+      _ws.selectWorkspace(asked.workspace);
+    } else {
+      _ws.selectProject(asked.workspace, project);
+    }
     final tab = asked.tab;
     if (tab != null) {
       _noWake.remove('${asked.workspace}/$tab');
@@ -902,6 +916,47 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       }
     }
     if (asked.newAgent) await _newAgent();
+  }
+
+  /// What a menu of the sidebar asked: what the same entry of the rail or the
+  /// header does.
+  Future<void> _act(AgentMenuAction action, AgentFocus asked) async {
+    final w = _ws.workspaces.firstWhere((w) => w.id == asked.workspace);
+    final project = asked.project == null ? null : w.project(asked.project!);
+    final tab = project?.tabs.where((t) => t.id == asked.tab).firstOrNull;
+    // Asked about an agent, not to start it: it stays as it is.
+    if (tab != null) _noWake.add('${w.id}/${tab.id}');
+    // The workspace the question is about is the one behind it.
+    if (_ws.selectedId != w.id) _ws.selectWorkspace(w.id);
+    final databases = widget.databases;
+    switch (action) {
+      case AgentMenuAction.renameWorkspace:
+        await _renameWorkspace(w);
+      case AgentMenuAction.databaseAccess:
+        if (databases != null) await showDbAccess(context, databases, w);
+      case AgentMenuAction.deleteWorkspace:
+        await _deleteWorkspace(w);
+      case AgentMenuAction.importSessions:
+        await _importSessions();
+      case AgentMenuAction.wakeHooks:
+        await _wakeHooksDialog();
+      case AgentMenuAction.changeFolder:
+        if (project != null) await _changeFolder(w, project);
+      case AgentMenuAction.removeProject:
+        if (project != null) await _removeProject(w, project);
+      case AgentMenuAction.renameAgent:
+        if (tab != null) {
+          await _renameTabDialog((project: project!, tab: tab));
+        }
+      case AgentMenuAction.resetAgentName:
+        if (tab != null) await _resetTabName((project: project!, tab: tab));
+      case AgentMenuAction.sleepWhenIdle:
+        if (tab != null) await _idleDialog((project: project!, tab: tab));
+      case AgentMenuAction.reloadAgent:
+        if (tab != null) await _reloadDialog(w.id, tab.id);
+      case AgentMenuAction.removeAgent:
+        if (tab != null) await _removeTab(w, tab);
+    }
   }
 
   /// Whether each project's folder is on the host, by path: false is a folder
@@ -2821,7 +2876,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               if (tight)
                 Expanded(child: host)
               else ...[
-                const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
+                const TuiText(appName, tone: TuiTextTone.green, bold: true),
                 const SizedBox(width: 12),
                 Flexible(child: host),
                 const SizedBox(width: 10),
@@ -2956,8 +3011,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     // The name, enough of the host to tell it by and the badge.
-    final name =
-        text('Jeansh', 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
+    final name = text(appName, 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
     if (!wide) {
       // Workspaces, Files and Search, each an icon.
       const icons = 3 * 40.0;

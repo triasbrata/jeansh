@@ -1,4 +1,4 @@
-# Kebijakan Privasi Jeansh
+# Kebijakan Privasi Wren
 
 **Tanggal berlaku:** 14 September 2026
 
@@ -6,7 +6,7 @@
 
 ## Ringkasan
 
-Jeansh adalah klien SSH. Aplikasi ini tersambung langsung dari perangkat Anda
+Wren adalah klien SSH. Aplikasi ini tersambung langsung dari perangkat Anda
 ke server yang Anda tambahkan. Apa pun yang Anda ketik, baca, unggah, atau
 edit dalam sesi tidak melewati server kami.
 
@@ -17,7 +17,7 @@ mengirim notifikasi. Tidak ada akun, iklan, analitik, maupun laporan crash.
 
 ## Yang tetap di perangkat Anda
 
-Jeansh menyimpan hal-hal berikut di penyimpanan privat aplikasi di perangkat
+Wren menyimpan hal-hal berikut di penyimpanan privat aplikasi di perangkat
 Anda:
 
 - **Host:** untuk setiap host yang disimpan, nama, alamat, port, nama
@@ -140,18 +140,18 @@ notifikasi.
   pengiriman lewat FCM.
 - **Berjalan saat perangkat menyala** (`RECEIVE_BOOT_COMPLETED`): dideklarasikan
   oleh pustaka layanan latar depan untuk opsi mulai-ulang saat boot, yang
-  dimatikan oleh Jeansh. Tidak ada yang berjalan saat ponsel dinyalakan.
+  dimatikan oleh Wren. Tidak ada yang berjalan saat ponsel dinyalakan.
 - **Getar:** dideklarasikan oleh pustaka notifikasi, untuk notifikasi.
 - **Mikrofon:** mendikte pesan, hanya setelah Anda mengetuk mikrofon dan
   hanya selama ia mendengarkan. Audionya tidak pernah sampai ke kami. Anda
   memilih siapa yang mengubahnya menjadi teks: pengenal suara milik perangkat,
   sehingga audio tetap di perangkat, atau layanan suara sistem, yang bisa
-  mengirimnya ke Google atau Apple sesuai ketentuan mereka. Jeansh tidak
+  mengirimnya ke Google atau Apple sesuai ketentuan mereka. Wren tidak
   menyimpan rekaman.
 
 ## Anak-anak
 
-Jeansh adalah alat untuk orang yang mengurus server. Aplikasi ini tidak
+Wren adalah alat untuk orang yang mengurus server. Aplikasi ini tidak
 ditujukan untuk anak-anak.
 
 ## Keamanan

@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../app_name.dart';
 import '../../db/ai/db_identity.dart';
 import '../../db/safety/safety_gate.dart';
 import '../termul/components.dart';
@@ -101,7 +102,7 @@ class DbStorageNote extends StatelessWidget {
                 style: style,
               ),
               Text(
-                '$subject on $host (your server), not on a Jeansh server.',
+                '$subject on $host (your server), not on a $appName server.',
                 style: style,
               ),
             ],
@@ -604,7 +605,7 @@ class DbNoticeCard extends StatelessWidget {
   const DbNoticeCard.notConnected({Key? key})
     : this(
         key: key,
-        title: 'Jeansh is not connected',
+        title: '$appName is not connected',
         text: 'No device with your connections has this workspace open.',
         icon: Icons.storage_outlined,
       );
