@@ -77,6 +77,7 @@ class V2Shell extends StatefulWidget {
     required this.onOpenFile,
     required this.onOpenDiff,
     this.onOpenGitTerminal,
+    this.onOpenTerminal,
     this.fileActions,
     required this.child,
     this.controller,
@@ -99,6 +100,9 @@ class V2Shell extends StatefulWidget {
 
   /// Shows an agent or a terminal of a host in its Agent mode window.
   final void Function(HostProfile host, AgentFocus focus) onOpenAgent;
+
+  /// A plain shell on a host, from Home's menu; null leaves it out.
+  final void Function(String hostId)? onOpenTerminal;
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
@@ -963,6 +967,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             tabs: widget.tabs,
             store: widget.home,
             onOpenAgent: widget.onOpenAgent,
+            onOpenTerminal: widget.onOpenTerminal,
             noHosts: _noHosts(),
             onAddHost: _addHost,
             listShells: phone,
