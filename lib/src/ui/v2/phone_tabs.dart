@@ -830,12 +830,10 @@ Future<void> showTabSheet(
                     leading: icons
                         ? Icon(
                             _menuIcon(label),
-                            size: 16,
                             color: label == 'Close tab' ? p.red : p.muted,
                           )
                         : null,
                     enabled: !identical(run, disabledAction),
-                    minHeight: 48,
                     onTap: () => Navigator.of(sheet).pop(run),
                   ),
               ],
@@ -865,10 +863,9 @@ Future<String?> showTagSheet(
     final p = TermulThemeData.of(sheet).palette;
     Widget option(String label, Widget leading, String value) => TuiSheetOption(
       label: label,
-      leading: SizedBox(width: 16, child: Center(child: leading)),
+      leading: leading,
       selected: value == current,
       meta: value == current ? 'Current' : null,
-      minHeight: 48,
       onTap: () => Navigator.of(sheet).pop(value),
     );
     return Flexible(
@@ -885,21 +882,17 @@ Future<String?> showTagSheet(
                   Icon(Icons.circle, size: 12, color: tagColor(p, tag.color)),
                   tag.id,
                 ),
-              option(
-                'New tag…',
-                Icon(Icons.add, size: 16, color: p.muted),
-                newTagChoice,
-              ),
+              option('New tag…', Icon(Icons.add, color: p.muted), newTagChoice),
               if (current != null) ...[
                 option(
                   'Remove from tag',
-                  Icon(Icons.close, size: 16, color: p.muted),
+                  Icon(Icons.close, color: p.muted),
                   noTagChoice,
                 ),
                 option(
                   'Rename or recolour '
                   '${tags.firstWhere((tag) => tag.id == current).name}…',
-                  Icon(Icons.settings_outlined, size: 16, color: p.muted),
+                  Icon(Icons.settings_outlined, color: p.muted),
                   editTagChoice,
                 ),
               ],
