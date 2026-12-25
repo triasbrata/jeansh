@@ -22,7 +22,6 @@ import 'followed_shell.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
-import '../../session/local_transport.dart' show localHostId;
 import 'phone_tabs.dart' show showTabSheet;
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
