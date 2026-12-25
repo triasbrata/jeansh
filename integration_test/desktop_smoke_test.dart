@@ -5125,12 +5125,22 @@ touch '${done.path}'
       () => cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1,
       'the home folder listed from the host',
     );
+    // Tapped first: this field has the name step's state, which Continue
+    // left unfocused, and on a real binding enterText does not open the
+    // keyboard again for a field it last typed into, so the folder would be
+    // dropped and the project made in the home folder.
+    await tester.tap(cardField('Folder on the host'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(
       cardField('Folder on the host'),
       '$adeHome/work/alpha',
     );
     await tester.enterText(cardField('Project name'), 'alpha');
     await tester.pump();
+    expect(
+      tester.widget<TextField>(cardField('Folder on the host')).controller!.text,
+      '$adeHome/work/alpha',
+    );
     await tester.tap(cardIn(_label('Create project')).last);
     await adeWait(
       tester,
