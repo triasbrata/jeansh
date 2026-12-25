@@ -1085,6 +1085,169 @@ void main() {
     expect(rig.sessions.dbTabs, hasLength(1));
   });
 
+  testWidgets("the browser's side list shows when the card has room", (
+    tester,
+  ) async {
+    // v1's own threshold window.
+    final rig = await _open(tester, size: const Size(720, 900));
+    rig.server.listed = const {
+      'public': [
+        (name: 'orders', type: 'BASE TABLE'),
+        (name: 'customers', type: 'BASE TABLE'),
+      ],
+    };
+    if (find.byTooltip('Hide sidebar').evaluate().isNotEmpty) {
+      await _tap(tester, find.byTooltip('Hide sidebar'));
+    }
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+
+    final page = find.byType(DbBrowserPage);
+    Finder inPage(Finder of) => find.descendant(of: page, matching: of);
+    final filter = inPage(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Filter') ?? false),
+      ),
+    );
+    // A phone's one-panel flow, in place of the list beside the workspace.
+    final phone = inPage(find.byKey(const ValueKey('phone-engine')));
+
+    // Collapsed: the list and the grid side by side.
+    expect(phone, findsNothing);
+    expect(filter.hitTestable(), findsOneWidget);
+    expect(inPage(find.byType(SqlWorkspace)).hitTestable(), findsOneWidget);
+    await tester.enterText(filter, 'cust');
+    await _tap(tester, inPage(find.text('SQL')));
+    await _type(tester, 'SELECT 42');
+
+    // Open: the card is too narrow, and the SQL box stays with its text.
+    await _tap(tester, find.byTooltip('Show sidebar'));
+    expect(inPage(find.byTooltip('Back')).hitTestable(), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+    await _tap(tester, inPage(find.byTooltip('Back')));
+    expect(phone, findsOneWidget);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('customers')), findsOneWidget);
+
+    await _tap(tester, find.byTooltip('Hide sidebar'));
+    expect(phone, findsNothing);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+  });
+
+  Finder detail(String key) => find.byKey(ValueKey('detail-$key'));
+  final grid = find.byType(TuiDataGrid);
+  final detailButton = find.byWidgetPredicate(
+    (w) => w is TuiButton && w.label == 'Detail',
+  );
+  String? detailName(WidgetTester tester) => tester
+      .widget<SelectableText>(find.byKey(const ValueKey('detail-value-name')))
+      .data;
+
+  /// The browser's page on a table, the side list beside it.
+  Future<void> openTable(WidgetTester tester, {required Size size}) async {
+    final rig = await _open(tester, size: size);
+    // Not the connection's own name, which the page's head has too.
+    rig.server.listed = const {
+      'public': [(name: 'customers', type: 'BASE TABLE')],
+    };
+    if (size.width < 1000 &&
+        find.byTooltip('Hide sidebar').evaluate().isNotEmpty) {
+      await _tap(tester, find.byTooltip('Hide sidebar'));
+    }
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byType(DbBrowserPage),
+        matching: find.text('customers'),
+      ),
+    );
+  }
+
+  testWidgets('in a narrow card the row detail opens over the grid', (
+    tester,
+  ) async {
+    // The side list shows and leaves the grid a few hundred pixels.
+    await openTable(tester, size: const Size(720, 900));
+    final workspace = tester.getRect(find.byType(SqlWorkspace));
+    expect(workspace.width, lessThan(600));
+
+    await tester.longPress(find.text('second'));
+    await _settle(tester);
+    await _tap(tester, find.text('Show details'));
+    expect(detail('drawer'), findsOneWidget);
+    expect(detail('slot'), findsNothing);
+    expect(tester.getSize(grid).width, workspace.width);
+    expect(tester.getRect(detail('drawer')).right, workspace.right);
+    expect(detailName(tester), 'second');
+
+    // A wider card docks it, and a narrow one puts it back over the grid,
+    // with the same row and the same grid.
+    final rows = tester.element(grid);
+    tester.view.physicalSize = const Size(1300, 900);
+    await _settle(tester);
+    expect(detail('slot'), findsOneWidget);
+    expect(detail('drawer'), findsNothing);
+    expect(detailName(tester), 'second');
+    expect(tester.element(grid), same(rows));
+    tester.view.physicalSize = const Size(720, 900);
+    await _settle(tester);
+    expect(detail('drawer'), findsOneWidget);
+    expect(detailName(tester), 'second');
+    expect(tester.element(grid), same(rows));
+
+    await _tap(tester, find.byTooltip('Close detail'));
+    expect(detail('panel'), findsNothing);
+    await _tap(tester, detailButton);
+    expect(detailName(tester), 'second');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(detail('panel'), findsNothing);
+  });
+
+  testWidgets('in a wide card it docks and the grid keeps its minimum width', (
+    tester,
+  ) async {
+    await openTable(tester, size: const Size(1300, 900));
+    await _tap(tester, detailButton);
+    expect(detail('slot'), findsOneWidget);
+    expect(detail('drawer'), findsNothing);
+    expect(tester.getRect(grid).right, tester.getRect(detail('divider')).left);
+
+    // Dragged as wide as it goes, the detail leaves the grid its width.
+    await tester.drag(detail('divider'), const Offset(-1000, 0));
+    await _settle(tester);
+    expect(tester.getSize(grid).width, 340);
+  });
+
+  testWidgets('a desktop window made narrow keeps the tab it had', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    rig.server.listed = const {
+      'public': [(name: 'orders', type: 'BASE TABLE')],
+    };
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+    final page = find.byType(DbBrowserPage);
+    await _tap(
+      tester,
+      find.descendant(of: page, matching: find.text('orders')).last,
+    );
+    final state = tester.state(page);
+
+    for (final size in const [Size(400, 800), Size(1300, 900)]) {
+      tester.view.physicalSize = size;
+      await _settle(tester);
+      expect(tester.state(page), same(state), reason: '$size');
+    }
+    expect(rig.server.sessions, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('the sidebar keeps its connection across modes', (tester) async {
     final rig = await _open(tester);
     await _tap(tester, _row('orders · postgres'));
