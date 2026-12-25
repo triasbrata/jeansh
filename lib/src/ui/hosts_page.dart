@@ -342,7 +342,13 @@ class _HostsPageState extends State<HostsPage> {
       final now = (await loadDatabases())
           .where((d) => d.id == existing.id)
           .firstOrNull;
-      widget.sessions.databaseChanged(existing.id, now);
+      widget.sessions.databaseChanged(
+        existing.id,
+        now,
+        hostName: now?.hostName(
+          _hosts?.where((h) => h.id == now.hostId).firstOrNull,
+        ),
+      );
     }
     await _afterDatabaseChange();
   }

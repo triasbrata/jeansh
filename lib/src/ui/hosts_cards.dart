@@ -329,7 +329,7 @@ class HomeRow extends StatelessWidget {
       title: db.displayName(host),
       endpoint: '${db.kind.label} · ${db.summary}',
       status:
-          'via ${host?.displayName ?? 'a deleted host'}'
+          '${db.direct ? 'from $thisMachine' : 'via ${db.hostName(host)}'}'
           '${lastUsed == null ? '' : ' · last used ${sinceLabel(now ?? DateTime.now(), lastUsed)}'}',
       verb: 'open',
       onOpen: onOpen,

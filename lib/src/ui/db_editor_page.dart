@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../data/profile_store.dart';
@@ -9,6 +10,7 @@ import '../db/db_session.dart';
 import '../db/history/last_used.dart';
 import '../db/safety/safety_settings.dart';
 import '../session/isolate_transport.dart';
+import '../session/local_transport.dart' show LocalTransport, localHost;
 import '../session/terminal_session.dart' show FileBrowseCapable;
 import 'connect_sheet.dart' show confirmHostKey;
 import 'file_browser_page.dart';
@@ -197,13 +199,20 @@ class _DbEditorState extends State<_DbEditor> {
   final _form = GlobalKey<FormState>();
   late var _kind = widget.existing?.kind ?? DbKind.postgres;
 
-  /// A host deleted since is no host at all; the only one is picked.
-  late String? _hostId =
-      widget.hosts
-          .where((host) => host.id == widget.existing?.hostId)
-          .firstOrNull
-          ?.id ??
-      (widget.hosts.length == 1 ? widget.hosts.single.id : null);
+  /// Null for none: it connects from this computer. A host deleted since
+  /// stays until another is picked or it is cleared, so a save cannot turn
+  /// its connection into one to this computer by itself.
+  late String? _hostId = widget.existing?.direct ?? true
+      ? null
+      : widget.existing!.hostId;
+
+  HostProfile? get _host =>
+      widget.hosts.where((host) => host.id == _hostId).firstOrNull;
+
+  bool get _hostGone => _hostId != null && _host == null;
+
+  static const _hostGoneText =
+      'Its host was deleted. Pick another, or clear it.';
   late final _name = TextEditingController(text: widget.existing?.name);
   late final _address = TextEditingController(
     text: widget.existing?.address ?? 'localhost',
@@ -221,13 +230,13 @@ class _DbEditorState extends State<_DbEditor> {
   late var _masked = widget.existing?.maskedColumns ?? defaultMaskedColumns;
   var _browsing = false;
 
-  /// Opens the picked host's files to choose the SQLite file in: one
-  /// connection for the picking, let go of when it closes. [pick] is a
-  /// test's way past the connection.
+  /// Opens the files to choose the SQLite file in: the picked host's, or
+  /// with none this computer's own. One connection for the picking, let go
+  /// of when it closes.
   Future<void> _browse() async {
-    final host = widget.hosts.where((h) => h.id == _hostId).firstOrNull;
-    if (host == null) {
-      showToast(context, 'Pick the host first.', type: TuiToastType.warning);
+    final host = _host;
+    if (_hostGone) {
+      showToast(context, _hostGoneText, type: TuiToastType.warning);
       return;
     }
     setState(() => _browsing = true);
@@ -235,11 +244,13 @@ class _DbEditorState extends State<_DbEditor> {
     try {
       ssh =
           await (widget.connect ??
-              IsolateTransport(
-                confirmHostKey: (HostKeyCheck check) async =>
-                    mounted && await confirmHostKey(context, check),
-              ).connect)(
-            host: host,
+              (host == null
+                  ? LocalTransport().connect
+                  : IsolateTransport(
+                      confirmHostKey: (HostKeyCheck check) async =>
+                          mounted && await confirmHostKey(context, check),
+                    ).connect))(
+            host: host ?? localHost(),
             secrets: widget.secrets,
             columns: 80,
             rows: 24,
@@ -253,7 +264,7 @@ class _DbEditorState extends State<_DbEditor> {
         MaterialPageRoute(
           builder: (_) => FileBrowserPage(
             browser: (ssh as FileBrowseCapable).openFileBrowser(),
-            title: host.label,
+            title: host?.label ?? thisMachineTitle,
             pickExtensions: sqliteExtensions,
           ),
         ),
@@ -304,8 +315,8 @@ class _DbEditorState extends State<_DbEditor> {
   Future<void> _save() async {
     if (!_form.currentState!.validate()) {
       // The field says it, and a form too long for a screen may have it off.
-      if (widget.style != DbEditorStyle.page && _hostId == null) {
-        showToast(context, 'Pick the host first.', type: TuiToastType.warning);
+      if (widget.style != DbEditorStyle.page && _hostGone) {
+        showToast(context, _hostGoneText, type: TuiToastType.warning);
       }
       return;
     }
@@ -318,7 +329,7 @@ class _DbEditorState extends State<_DbEditor> {
           widget.existing?.id ??
           DateTime.now().microsecondsSinceEpoch.toString(),
       kind: _kind,
-      hostId: _hostId!,
+      hostId: _hostId ?? '',
       name: _name.text.trim(),
       address: address.isEmpty || _kind == DbKind.sqlite
           ? 'localhost'
@@ -485,14 +496,18 @@ class _DbEditorState extends State<_DbEditor> {
   List<Widget> _fields(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     const gap = SizedBox(height: 16);
+    final direct = _hostId == null;
     return [
       DropdownField<String>(
         label: 'Host',
+        tag: 'optional',
+        hint: _hostGone ? 'Deleted host' : thisMachineTitle,
+        clearLabel: 'Clear host',
+        enabled: widget.hosts.isNotEmpty || !direct,
         initialValue: _hostId,
-        helper: widget.hosts.isEmpty
-            ? 'Add a host first: Add, then Host, on Home.'
-            : 'Reached through its SSH connection, and its '
-                  'jump host too.',
+        helper: direct
+            ? 'Leave empty to connect from $thisMachine.'
+            : 'Reached through its SSH connection, and its jump host too.',
         options: [
           for (final host in widget.hosts)
             TuiDropdownOption(
@@ -501,7 +516,10 @@ class _DbEditorState extends State<_DbEditor> {
               subtitle: host.host,
             ),
         ],
-        validator: (value) => value == null ? 'Pick a host' : null,
+        validator: (value) =>
+            value != null && !widget.hosts.any((host) => host.id == value)
+            ? _hostGoneText
+            : null,
         onChanged: (id) => setState(() => _hostId = id),
       ),
       gap,
@@ -509,8 +527,8 @@ class _DbEditorState extends State<_DbEditor> {
         label: 'Name',
         controller: _name,
         helper:
-            'Optional. Defaults to ${_kind.label} on the '
-            'host\'s name.',
+            'Optional. Defaults to ${_kind.label} on '
+            '${direct ? thisMachine : "the host's name"}.',
       ),
       gap,
       if (_kind != DbKind.sqlite) ...[
@@ -524,9 +542,10 @@ class _DbEditorState extends State<_DbEditor> {
                 label: 'Address',
                 controller: _address,
                 hint: 'localhost',
-                helper:
-                    'As the host reaches it: localhost is the '
-                    'host itself.',
+                helper: direct
+                    ? 'As $thisMachine reaches it: localhost is '
+                          '$thisMachine.'
+                    : 'As the host reaches it: localhost is the host itself.',
                 autocorrect: false,
                 keyboardType: TextInputType.url,
               ),
@@ -570,31 +589,38 @@ class _DbEditorState extends State<_DbEditor> {
       TuiField(
         label: switch (_kind) {
           DbKind.postgres || DbKind.mysql || DbKind.mariadb => 'Database',
-          DbKind.sqlite => 'File on the host',
+          DbKind.sqlite => 'File on ${direct ? thisMachine : 'the host'}',
           DbKind.mongo => 'Authentication database',
           DbKind.redis => 'Database number',
         },
         controller: _database,
-        suffix: _kind == DbKind.sqlite
+        // A Local shell on Windows has no file tree to pick in.
+        suffix:
+            _kind == DbKind.sqlite &&
+                !(direct && defaultTargetPlatform == TargetPlatform.windows)
             ? IconButton(
-                tooltip: 'Browse the host',
+                tooltip: 'Browse ${direct ? thisMachine : 'the host'}',
                 icon: const Icon(Icons.folder_open),
                 onPressed: _browsing ? null : _browse,
               )
             : null,
         hint: _kind == DbKind.sqlite ? '~/data/app.sqlite' : _kind.database,
-        helper: _kind == DbKind.sqlite
-            ? 'The path on the host, or ~/ for its home. '
+        helper: _kind != DbKind.sqlite
+            ? null
+            : direct
+            ? 'The path on $thisMachine, or ~/ for your home. Read with '
+                  'the sqlite3 installed here. It opens read-only where the '
+                  'connection is.'
+            : 'The path on the host, or ~/ for its home. '
                   'Read with the host\'s sqlite3. It opens '
-                  'read-only where the connection is.'
-            : null,
+                  'read-only where the connection is.',
         autocorrect: false,
         keyboardType: _kind == DbKind.redis
             ? TextInputType.number
             : TextInputType.text,
         validator: (value) =>
             _kind == DbKind.sqlite && (value ?? '').trim().isEmpty
-            ? 'Name the file on the host'
+            ? 'Name the file on ${direct ? thisMachine : 'the host'}'
             : _kind == DbKind.redis &&
                   (value ?? '').trim().isNotEmpty &&
                   int.tryParse(value!.trim()) == null
@@ -620,11 +646,18 @@ class _DbEditorState extends State<_DbEditor> {
     DbEditorStyle.phone => _phonePage(context),
   };
 
+  static String _reached(DbKind kind) =>
+      kind == DbKind.sqlite ? 'local or host file' : 'direct or via SSH';
+
+  static String get _about =>
+      'Direct from $thisMachine, or through a saved host as ssh -L does. '
+      'The name is optional.';
+
   /// What the engine tiles in v2's layouts say apart from the page's.
   Widget _engine(DbKind kind, Color accent) => TuiEngineTile(
     key: ValueKey('engine-${kind.name}'),
     name: kind.label,
-    subtitle: kind == DbKind.sqlite ? 'file on a host' : 'via SSH host',
+    subtitle: _reached(kind),
     selected: kind == _kind,
     selectedColor: accent,
     onTap: () => _pickKind(kind),
@@ -777,8 +810,7 @@ class _DbEditorState extends State<_DbEditor> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Reached through a saved host, as ssh -L does. '
-                            'The name is optional.',
+                            _about,
                             style: text.bodySmall!.copyWith(color: p.muted),
                           ),
                         ],
@@ -897,8 +929,7 @@ class _DbEditorState extends State<_DbEditor> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        'Reached through a saved host, as ssh -L does. The '
-                        'name is optional.',
+                        _about,
                         style: text.bodySmall!.copyWith(color: p.muted),
                       ),
                       const SizedBox(height: 12),
@@ -1008,8 +1039,7 @@ class _DbEditorState extends State<_DbEditor> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Reached through a saved host, as ssh -L does. The '
-                        'name is optional.',
+                        _about,
                         style: theme.textTheme.bodyMedium!.copyWith(
                           color: p.muted,
                           height: 1.5,
@@ -1041,9 +1071,7 @@ class _DbEditorState extends State<_DbEditor> {
                                 key: ValueKey('engine-${kind.name}'),
                                 mark: DbBadge(kind, size: 28),
                                 name: kind.label,
-                                subtitle: kind == DbKind.sqlite
-                                    ? 'file on a host'
-                                    : 'via SSH host',
+                                subtitle: _reached(kind),
                                 selected: kind == _kind,
                                 onTap: () => _pickKind(kind),
                               ),

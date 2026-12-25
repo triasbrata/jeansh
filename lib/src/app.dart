@@ -1217,7 +1217,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       target.sessions,
       db,
       statement,
-      hostName: host?.displayName ?? 'a deleted host',
+      hostName: db.hostName(host),
       run: run,
     );
     if (filled) return;

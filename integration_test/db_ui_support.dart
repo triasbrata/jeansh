@@ -165,10 +165,11 @@ DbConnection dbConn(
   String name = '',
   DbSafety safety = const DbSafety(),
   String address = 'localhost',
+  String hostId = dbHostId,
 }) => DbConnection(
   id: id,
   kind: kind,
-  hostId: dbHostId,
+  hostId: hostId,
   name: name.isEmpty ? id : name,
   address: address,
   port: port,
