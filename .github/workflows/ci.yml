@@ -148,21 +148,6 @@ jobs:
 
       - uses: ./.github/actions/flutter
         timeout-minutes: 15
-      # TEMP(#927): which tools this runner has.
-      - run: |
-          grep PRETTY /etc/os-release
-          which -a tmux go sshd || true
-          tmux -V || true
-          ls /usr/bin/go && /usr/bin/go version || true
-          go version
-          locale || true
-          export TMUX_TMPDIR=$(mktemp -d)
-          tmux new-session -d -s a
-          tmux set-option -t =a: @t 'x $HOME ${Y} $1 end$'
-          tmux list-sessions -F '#{session_name} #{@t}' | od -c
-          tmux -u list-sessions -F '#{session_name} #{@t}'
-          tmux show-options -v -t =a: @t
-          tmux kill-server
       # The *_live_test files skip themselves: no SSH server, database or
       # tmux runs here.
       - name: flutter test

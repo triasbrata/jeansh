@@ -23,7 +23,9 @@ import 'package:sshbox/src/session/session_manager.dart';
 void main() {
   final sshd = _which('sshd');
   final keygen = _which('ssh-keygen');
-  final go = _which('go');
+  // The go on PATH, as CI's setup-go put it there: a runner image may carry an
+  // older one in /usr/bin that cannot build agent/.
+  final go = Process.runSync('which', ['go']).exitCode == 0 ? 'go' : null;
   final skip = sshd == null || keygen == null || go == null
       ? 'needs sshd, ssh-keygen and go'
       : false;
