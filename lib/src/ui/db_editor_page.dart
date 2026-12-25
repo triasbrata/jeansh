@@ -145,7 +145,7 @@ Future<void> _forget(DbConnection db, SecretStore secrets) async {
 }
 
 Future<bool> _confirmDelete(BuildContext context, {bool sheet = false}) async {
-  const title = 'delete database';
+  const title = 'Delete database';
   const message = 'Delete this database?';
   const detail = 'Its saved password goes too. Nothing changes on the server.';
   if (!sheet) {

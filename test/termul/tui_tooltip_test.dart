@@ -96,7 +96,7 @@ void main() {
     expect(theme.textStyle?.fontFamily, TermulFonts.mono);
     expect(
       (theme.decoration as BoxDecoration?)?.color,
-      TermulPalette.paper.deep,
+      TermulPalette.paper.text,
     );
   });
 }

@@ -1257,7 +1257,7 @@ void main() {
 
     // Bypass: Cancel sends nothing, Turn on sends the relay's restart.
     await choose('bypass');
-    expect(find.text('TURN ON BYPASS?'), findsOneWidget);
+    expect(find.text('Turn on Bypass?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written, hasLength(1));

@@ -8,13 +8,15 @@
 // the actions after the first go to a line of their own rather than overflow
 // a phone's width, and the message and detail scroll rather than overflow a
 // short window, as a large UI text size makes them.
+// Drawn as the v2 design draws it (TermulCards): a rounded raised card, the
+// title as written, the buttons at the right.
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_button.dart';
 
-/// Centered confirm sheet — panel + mono labels.
+/// Centered confirm dialog.
 Future<bool> showTuiConfirmDialog(
   BuildContext context, {
   required String title,
@@ -26,8 +28,7 @@ Future<bool> showTuiConfirmDialog(
 }) async {
   final result = await showDialog<bool>(
     context: context,
-    barrierColor: TermulThemeData.of(context).palette.text
-        .withValues(alpha: 0.35),
+    barrierColor: TermulCards.scrim(TermulThemeData.of(context).palette),
     builder: (ctx) => TuiDialog(
       title: title,
       message: message,
@@ -57,7 +58,7 @@ class TuiDialog extends StatelessWidget {
     this.detail,
     this.child,
     this.actions = const [],
-    this.maxWidth = 360,
+    this.maxWidth = TermulCards.dialogWidth,
   });
 
   final String title;
@@ -70,84 +71,79 @@ class TuiDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final body = TermulCards.body(p);
     return Dialog(
-      backgroundColor: p.panel,
+      // The card draws its own fill, corner and shadow.
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(),
+      insetPadding: TermulCards.dialogInset,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                container: true,
-                header: true,
-                label: title,
-                excludeSemantics: true,
-                child: Text(
-                  title.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelSmall!
-                      .copyWith(color: p.accent, letterSpacing: 0.4),
+        child: TuiRaised(
+          radius: TermulCards.dialogRadius,
+          child: Padding(
+            padding: TermulCards.dialogPadding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  container: true,
+                  header: true,
+                  label: title,
+                  excludeSemantics: true,
+                  child: Text(title, style: TermulCards.title(p)),
                 ),
-              ),
-              // Scrolling, so a large text size on a short window gives
-              // way rather than overflowing the dialog.
-              if (message != null || detail != null)
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (message != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            message!,
-                            style: Theme.of(context).textTheme.headlineMedium!
-                                .copyWith(color: p.text, fontSize: 22),
-                          ),
+                // Scrolling, so a large text size on a short window gives
+                // way rather than overflowing the dialog.
+                if (message != null || detail != null)
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (message != null) ...[
+                            const SizedBox(height: TermulCards.titleGap),
+                            Text(message!, style: body),
+                          ],
+                          if (detail != null) ...[
+                            const SizedBox(height: TermulCards.titleGap),
+                            Text(detail!, style: body),
+                          ],
                         ],
-                        if (detail != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            detail!,
-                            style: Theme.of(context).textTheme.bodySmall!
-                                .copyWith(color: p.muted, height: 1.45),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              // Flexible, so a child taller than a short window — the font
-              // list's 420 — gives way rather than overflowing the dialog.
-              if (child != null) ...[
-                const SizedBox(height: 12),
-                Flexible(child: child!),
+                // Flexible, so a child taller than a short window — the font
+                // list's 420 — gives way rather than overflowing the dialog.
+                if (child != null) ...[
+                  const SizedBox(height: 12),
+                  Flexible(child: child!),
+                ],
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: TermulCards.actionsGap),
+                  // All at the right while they fit; past that, the first on
+                  // a line and the rest under it.
+                  OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: TermulCards.buttonGap,
+                    overflowSpacing: 8,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    children: [
+                      actions.first,
+                      if (actions.length > 1)
+                        OverflowBar(
+                          spacing: TermulCards.buttonGap,
+                          overflowSpacing: 8,
+                          overflowAlignment: OverflowBarAlignment.end,
+                          children: [...actions.skip(1)],
+                        ),
+                    ],
+                  ),
+                ],
               ],
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                // The first at the left and the rest at the right while they
-                // fit; past that, a line each.
-                OverflowBar(
-                  alignment: MainAxisAlignment.spaceBetween,
-                  spacing: 8,
-                  overflowSpacing: 8,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  children: [
-                    actions.first,
-                    if (actions.length > 1)
-                      OverflowBar(
-                        spacing: 8,
-                        overflowSpacing: 8,
-                        overflowAlignment: OverflowBarAlignment.end,
-                        children: [...actions.skip(1)],
-                      ),
-                  ],
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

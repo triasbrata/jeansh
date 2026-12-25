@@ -234,7 +234,7 @@ class _HostsPageState extends State<HostsPage> {
   Future<void> _confirmDelete(HostProfile host) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'delete host',
+      title: 'Delete host',
       message: 'Delete ${host.displayName}?',
       detail:
           'Every open session for this host is closed, its saved password or '
@@ -279,7 +279,7 @@ class _HostsPageState extends State<HostsPage> {
     final addresses = {for (final pin in pins) pin.host}.join(', ');
     final forget = await showTuiConfirmDialog(
       context,
-      title: 'known host',
+      title: 'Known host',
       message: 'Forget its host key too?',
       detail:
           'The key of $addresses is still trusted. Forgetting it makes a '

@@ -1748,7 +1748,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (size > confirmUploadBytes) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'upload a large file',
+        title: 'Upload a large file',
         message: 'Upload $name (${humanSize(size)}) to the project?',
         detail: 'It goes to ${uploadFolder(t.project.path)} on the host.',
         confirmLabel: 'Upload',

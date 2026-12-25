@@ -442,7 +442,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   Future<void> _end(String name) async {
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'end session',
+      title: 'End session',
       message: 'End the tmux session $name?',
       detail: 'Everything running in it stops.',
       confirmLabel: 'End session',

@@ -28,6 +28,7 @@ import 'fake_file_picker.dart';
 import 'fake_web_view.dart';
 
 import 'package:sshbox/src/ui/tui.dart';
+import 'tui_finders.dart';
 
 /// How many times the app log holds [line]: a test compares before and after.
 int _logged(String line) => line.allMatches(appLog.current).length;
@@ -813,7 +814,7 @@ void main() {
 
       await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
-      expect(find.bySemanticsLabel('sudo password'), findsOneWidget);
+      expect(find.bySemanticsLabel('Sudo password'), findsOneWidget);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
       await tester.pumpAndSettle();
@@ -871,7 +872,7 @@ void main() {
       await tester.tap(find.text('Open with sudo'));
       await tester.pumpAndSettle();
 
-      expect(find.bySemanticsLabel('sudo password'), findsNothing);
+      expect(find.bySemanticsLabel('Sudo password'), findsNothing);
       expect(text(tester), 'first line\nsecond line\n');
     });
 
@@ -921,7 +922,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(TuiToastCard),
-          matching: find.text('SAVE WITH SUDO'),
+          matching: find.text('Save with sudo'),
         ),
       );
       await untilPrompted(tester);
@@ -1218,7 +1219,7 @@ void main() {
       expect(picker.saved, isNull);
 
       await _download(tester);
-      await tester.tap(find.bySemanticsLabel('Download'));
+      await tester.tap(findTuiButton('Download'));
       await tester.pumpAndSettle();
       expect(picker.saved?.bytes, utf8.encode('first line\nsecond line\n'));
       // The edit stays, still unsaved.

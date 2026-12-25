@@ -762,7 +762,7 @@ void main() {
 
     await _rightClick(tester, _row('limiter.go'));
     await _tap(tester, find.text('Discard changes…'));
-    expect(find.text('DISCARD CHANGES TO LIMITER.GO?'), findsOneWidget);
+    expect(find.text('Discard changes to limiter.go?'), findsOneWidget);
     expect(find.text('This cannot be undone.'), findsOneWidget);
     await _tap(tester, _named('Cancel'));
     expect(rig.host.read('api/limiter.go'), 'edited\n');
@@ -1873,7 +1873,7 @@ void main() {
     );
     expect(_in('Git shows the repository of a project.'), findsOneWidget);
     await _tap(tester, _named('New project'));
-    expect(find.text('NEW PROJECT'), findsWidgets);
+    expect(find.text('New project'), findsWidgets);
     await _end(tester, rig);
 
     // Each button is a thumb's on a phone.
@@ -2214,7 +2214,7 @@ void main() {
       expect(whole, findsNothing);
       expect(_in('Git · api'), findsOneWidget);
       await _tap(tester, _row('New project'));
-      expect(find.text('NEW PROJECT'), findsWidgets);
+      expect(find.text('New project'), findsWidgets);
       await _tap(tester, _dialogButton('Cancel'));
 
       tester.view.physicalSize = const Size(400, 800);

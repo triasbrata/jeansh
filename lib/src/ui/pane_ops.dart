@@ -20,7 +20,7 @@ Future<bool> confirmClosePane(
   }
   return showTuiConfirmDialog(
     context,
-    title: 'close pane',
+    title: 'Close pane',
     message: 'Close this pane?',
     detail: running ? 'The program running in it will end.' : null,
     confirmLabel: 'Close pane',
@@ -35,7 +35,7 @@ Future<bool> confirmCloseTab(BuildContext context) =>
 
 Future<bool> _askCloseTab(BuildContext context) => showTuiConfirmDialog(
   context,
-  title: 'close tab',
+  title: 'Close tab',
   message: 'Close this tab?',
   confirmLabel: 'Close tab',
   cancelLabel: 'Keep it',

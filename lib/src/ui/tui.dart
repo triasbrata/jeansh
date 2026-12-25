@@ -277,6 +277,8 @@ ThemeData jeanshTheme(TermulPalette p) {
         letterSpacing: 0.4,
       ),
       contentTextStyle: text.bodyMedium,
+      // TuiDialog is shown with a plain showDialog too.
+      barrierColor: TermulCards.scrim(p),
     ),
     // What termul's showTuiSheet leaves to the theme.
     bottomSheetTheme: BottomSheetThemeData(
@@ -285,6 +287,7 @@ ThemeData jeanshTheme(TermulPalette p) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       modalElevation: 0,
+      modalBarrierColor: TermulCards.scrim(p),
       shape: Border(top: BorderSide(color: p.border)),
       dragHandleColor: p.dim,
       dragHandleSize: const Size(28, 3),

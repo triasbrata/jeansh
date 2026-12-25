@@ -474,7 +474,7 @@ void main() {
 
     await _hold(tester, _inBar('db box'));
     await _tap(tester, find.text('Add to tag…'));
-    expect(find.text('ADD TO TAG'), findsOneWidget);
+    expect(find.text('Add to tag'), findsOneWidget);
     expect(find.text('Remove from tag'), findsNothing);
     await _tap(tester, find.text('New tag…'));
     await tester.enterText(find.byType(TextField), 'api');
@@ -896,7 +896,7 @@ void main() {
     await rig.shell(other);
     await _settle(tester);
     await _hold(tester, _inBar('db box'));
-    expect(find.text('DB BOX'), findsOneWidget, reason: 'named by its tab');
+    expect(find.text('db box'), findsOneWidget, reason: 'named by its tab');
     double top(String label) => tester.getTopLeft(find.text(label)).dy;
     expect(top('Rename tab…'), lessThan(top('Duplicate session')));
     expect(top('Duplicate session'), lessThan(top('Add to tag…')));

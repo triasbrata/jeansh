@@ -308,7 +308,7 @@ void main() {
 
     await tester.longPress(_held(rig.shells.first));
     await _settle(tester);
-    expect(find.text('MY BOX'), findsOneWidget);
+    expect(find.text('my box'), findsOneWidget);
     expect(find.text('Ungroup'), findsOneWidget);
     expect(find.text('Close pane'), findsNothing);
     expect(find.textContaining('Move '), findsNothing);

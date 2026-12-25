@@ -11,6 +11,8 @@
 // A TuiIconButton is drawn as the v2 design draws it (TermulButtons): a muted
 // icon in a 32 square with rounded corners, washed under the pointer and held
 // down, faded when disabled; a phone keeps the 36 it had.
+// The tooltip is drawn as the v2 design draws it (TermulCards): the text's
+// ink as its fill, rounded, with no outline.
 
 import 'package:flutter/material.dart';
 
@@ -19,12 +21,12 @@ import 'termul_palette.dart';
 import 'termul_theme.dart';
 
 /// Default wait before a hover tooltip appears.
-const tuiTooltipWait = Duration(milliseconds: 450);
+const tuiTooltipWait = TermulCards.tooltipWait;
 
 /// How long a touch long-press tooltip stays up.
 const tuiTooltipShow = Duration(seconds: 2);
 
-/// Termul-styled tooltip — mono label, sharp panel, hairline border.
+/// Termul-styled tooltip — a short mono label on a rounded dark card.
 ///
 /// Desktop: appears on hover after [waitDuration].
 /// Touch: appears on long-press ([TooltipTriggerMode.longPress]).
@@ -57,7 +59,6 @@ class TuiTooltip extends StatelessWidget {
     if (!enabled || message.trim().isEmpty) return child;
 
     final p = TermulThemeData.of(context).palette;
-    final look = _TuiTooltipLook.of(p);
 
     return Tooltip(
       message: message,
@@ -66,11 +67,11 @@ class TuiTooltip extends StatelessWidget {
       preferBelow: preferBelow,
       excludeFromSemantics: excludeFromSemantics,
       triggerMode: TooltipTriggerMode.longPress,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: TermulCards.tooltipPadding,
       margin: const EdgeInsets.symmetric(horizontal: 8),
       verticalOffset: 12,
-      decoration: look.decoration,
-      textStyle: look.textStyle,
+      decoration: TermulCards.tooltip(p),
+      textStyle: TermulCards.tooltipText(p),
       child: showOnTap
           ? Builder(
               builder: (context) => GestureDetector(
@@ -180,44 +181,13 @@ class _TuiIconButtonState extends State<TuiIconButton> {
 }
 
 /// App-wide [TooltipThemeData] matching [TuiTooltip] visuals.
-TooltipThemeData tuiTooltipTheme(TermulPalette palette) {
-  final look = _TuiTooltipLook.of(palette);
-  return TooltipThemeData(
-    waitDuration: tuiTooltipWait,
-    showDuration: tuiTooltipShow,
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    margin: const EdgeInsets.symmetric(horizontal: 8),
-    verticalOffset: 12,
-    triggerMode: TooltipTriggerMode.longPress,
-    decoration: look.decoration,
-    textStyle: look.textStyle,
-  );
-}
-
-class _TuiTooltipLook {
-  const _TuiTooltipLook({required this.decoration, required this.textStyle});
-
-  final BoxDecoration decoration;
-  final TextStyle textStyle;
-
-  factory _TuiTooltipLook.of(TermulPalette p) {
-    // Light themes: deep indigo field + bone type.
-    // Dark themes: raised surface + muted border.
-    final bg = p.isLight ? p.deep : p.surface;
-    final fg = p.isLight ? p.panel : p.text;
-    return _TuiTooltipLook(
-      decoration: BoxDecoration(
-        color: bg,
-        border: Border.all(color: p.isLight ? p.deep : p.border),
-      ),
-      textStyle: TextStyle(
-        fontFamily: TermulFonts.mono,
-        fontSize: 11,
-        fontWeight: FontWeight.w500,
-        letterSpacing: 0.2,
-        height: 1.25,
-        color: fg,
-      ),
-    );
-  }
-}
+TooltipThemeData tuiTooltipTheme(TermulPalette palette) => TooltipThemeData(
+  waitDuration: tuiTooltipWait,
+  showDuration: tuiTooltipShow,
+  padding: TermulCards.tooltipPadding,
+  margin: const EdgeInsets.symmetric(horizontal: 8),
+  verticalOffset: 12,
+  triggerMode: TooltipTriggerMode.longPress,
+  decoration: TermulCards.tooltip(palette),
+  textStyle: TermulCards.tooltipText(palette),
+);

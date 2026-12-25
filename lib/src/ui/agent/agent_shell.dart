@@ -1244,7 +1244,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (hold == null) return;
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'stop it there',
+      title: 'Stop it there',
       message: 'Stop "${t.name}" and continue it here?',
       detail:
           '${hold.id.isEmpty ? 'The session' : 'Session ${hold.id}'} is '
@@ -1669,7 +1669,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Future<void> _deleteWorkspace(Workspace w) async {
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'delete workspace',
+      title: 'Delete workspace',
       message: 'Delete ${w.name}?',
       detail:
           'Its agents are stopped and the workspace is removed from the '
@@ -1686,7 +1686,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Future<void> _removeProject(Workspace w, AgentProject p) async {
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'remove project',
+      title: 'Remove project',
       message: 'Remove ${p.name}?',
       detail:
           'Its agents are stopped. The folder and its files stay.'
@@ -2237,7 +2237,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'wake sleeping agents',
+      title: 'Wake sleeping agents',
       message:
           'Add a hook to ~/.claude/settings.json on ${host.displayName} so a '
           'sleeping agent wakes up when another Claude session sends it a '
@@ -2302,7 +2302,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final host = widget.session.host;
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'wake sleeping agents',
+      title: 'Wake sleeping agents',
       message: installed
           ? 'The wake hook is in ~/.claude/settings.json on '
                 '${host.displayName}. Remove it?'
@@ -2323,7 +2323,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final running = _runningOf(w.id, t.id);
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'remove agent',
+      title: 'Remove agent',
       message: 'Remove ${t.name}?',
       detail: running == 0
           ? 'The agent is stopped and leaves the workspace on every device.'

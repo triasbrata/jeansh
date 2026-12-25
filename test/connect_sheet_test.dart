@@ -22,6 +22,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_web_view.dart';
+import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -697,7 +698,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(TuiDialog),
-        matching: find.bySemanticsLabel('End session'),
+        matching: findTuiButton('End session'),
       ),
     );
     await tester.pumpAndSettle();
@@ -716,7 +717,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(TuiDialog),
-        matching: find.bySemanticsLabel('End session'),
+        matching: findTuiButton('End session'),
       ),
     );
     await tester.pumpAndSettle();

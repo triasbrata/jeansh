@@ -23,6 +23,7 @@ import 'package:sshbox/src/windows/windows.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_web_view.dart';
+import 'tui_finders.dart';
 
 const _host = HostProfile(
   id: 'h1',
@@ -395,7 +396,7 @@ void main() {
 
       runner.say.add(const WindowCloseRequested(0));
       await _settle(tester);
-      await tester.tap(find.bySemanticsLabel('Close window'));
+      await tester.tap(findTuiButton('Close window'));
       await _settle(tester);
       expect(runner.closed, [1]);
     },
@@ -557,7 +558,7 @@ void main() {
       runner.say.add(const WindowCloseRequested(0));
       await _settle(tester);
       expect(find.text('Close this window?'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Close window'));
+      await tester.tap(findTuiButton('Close window'));
       await _settle(tester);
       expect(runner.closed, [0]);
     },

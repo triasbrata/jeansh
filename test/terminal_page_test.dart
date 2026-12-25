@@ -550,7 +550,7 @@ void main() {
             return null;
           },
         );
-        await tester.tap(find.text('COPY'));
+        await tester.tap(find.text('Copy'));
         await tester.pump();
         expect(copied, Uri.parse(url).toString());
         await tester.pumpAndSettle();
@@ -1803,7 +1803,7 @@ void main() {
       tester,
     ) async {
       await pumpPage(tester);
-      await tester.tap(find.text('OPEN'));
+      await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
       expect(openedWeb, [Uri.parse('http://a.tail1.ts.net:3001')]);
@@ -1892,7 +1892,7 @@ void main() {
       final toast = _toast(said, TuiToastType.info);
       expect(toast, findsOneWidget);
       expect(
-        find.descendant(of: toast, matching: find.text('OPEN')),
+        find.descendant(of: toast, matching: find.text('Open')),
         findsOneWidget,
       );
       // Up where the tabs are, not down by the shell's key bar.

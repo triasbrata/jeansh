@@ -7870,7 +7870,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await adeWait(tester, find.text('TURN ON BYPASS?'), 'the Bypass confirm');
+      await adeWait(tester, find.text('Turn on Bypass?'), 'the Bypass confirm');
       await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
@@ -16906,13 +16906,13 @@ touch '${done.path}'
       await click(find.byKey(const ValueKey('choice-bypass')));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isNotEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isNotEmpty,
         'the Bypass confirm',
       );
       await click(find.text('Cancel'));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isEmpty,
         'the confirm to close',
       );
       expect(mode(), 'Plan');

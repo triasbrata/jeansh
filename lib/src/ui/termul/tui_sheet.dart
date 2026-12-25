@@ -4,7 +4,8 @@
 //
 // Jeansh: TuiSheetOption takes an optional [TuiSheetOption.leading] and
 // [TuiSheetOption.minHeight], and a sheet keeps clear of the system bar at
-// the foot of a phone; otherwise as upstream.
+// the foot of a phone. The sheet and its title, text and buttons are drawn
+// as the v2 design draws them (TermulCards); otherwise as upstream.
 
 import 'package:flutter/material.dart';
 
@@ -39,8 +40,10 @@ Future<T?> showTuiSheet<T>(
     isDismissible: isDismissible,
     enableDrag: enableDrag,
     useSafeArea: true,
-    backgroundColor: p.panel,
-    barrierColor: p.text.withValues(alpha: 0.35),
+    // The card inside draws its own fill, corner and shadow.
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    barrierColor: TermulCards.scrim(p),
     shape: const RoundedRectangleBorder(),
     constraints: BoxConstraints(
       maxWidth: maxWidth,
@@ -51,19 +54,22 @@ Future<T?> showTuiSheet<T>(
       final bottomInset =
           MediaQuery.viewInsetsOf(ctx).bottom +
           MediaQuery.paddingOf(ctx).bottom;
-      return Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [if (showHandle) const TuiSheetHandle(), builder(ctx)],
+      return TuiRaised(
+        radius: TermulCards.sheetRadius,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [if (showHandle) const TuiSheetHandle(), builder(ctx)],
+          ),
         ),
       );
     },
   );
 }
 
-/// Hairline drag affordance at the top of a sheet.
+/// Drag affordance at the top of a sheet.
 class TuiSheetHandle extends StatelessWidget {
   const TuiSheetHandle({super.key});
 
@@ -73,14 +79,23 @@ class TuiSheetHandle extends StatelessWidget {
     return Semantics(
       label: 'Drag handle',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(0, 10, 0, 4),
-        child: Center(child: Container(width: 36, height: 3, color: p.dim)),
+        padding: const EdgeInsets.only(top: 8),
+        child: Center(
+          child: Container(
+            width: 36,
+            height: 5,
+            decoration: BoxDecoration(
+              color: p.text.withValues(alpha: .1),
+              borderRadius: BorderRadius.circular(2.5),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Sheet body chrome: accent title, optional message/detail, [child], actions.
+/// Sheet body chrome: title, optional message/detail, [child], actions.
 ///
 /// Prefer putting long content in [child] wrapped with a scroll view or a
 /// height-bounded list (see [showTuiChoiceSheet]).
@@ -91,7 +106,7 @@ class TuiSheet extends StatelessWidget {
     this.message,
     this.detail,
     this.actions = const [],
-    this.padding = const EdgeInsets.fromLTRB(20, 8, 20, 20),
+    this.padding = TermulCards.sheetPadding,
     this.child,
   });
 
@@ -105,7 +120,7 @@ class TuiSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final theme = Theme.of(context);
+    final body = TermulCards.body(p);
 
     return Padding(
       padding: padding,
@@ -115,48 +130,30 @@ class TuiSheet extends StatelessWidget {
         children: [
           Semantics(
             header: true,
-            child: Text(
-              title.toUpperCase(),
-              style: theme.textTheme.labelSmall!.copyWith(
-                color: p.accent,
-                letterSpacing: 0.4,
-              ),
-            ),
+            child: Text(title, style: TermulCards.title(p)),
           ),
           if (message != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              message!,
-              style: theme.textTheme.headlineMedium!.copyWith(
-                color: p.text,
-                fontSize: 22,
-              ),
-            ),
+            const SizedBox(height: TermulCards.titleGap),
+            Text(message!, style: body),
           ],
           if (detail != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              detail!,
-              style: theme.textTheme.bodySmall!.copyWith(
-                color: p.muted,
-                height: 1.45,
-              ),
-            ),
+            const SizedBox(height: TermulCards.titleGap),
+            Text(detail!, style: body),
           ],
           if (child != null) ...[const SizedBox(height: 16), child!],
           if (actions.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            // The first at the left, the rest at the right, and under it
-            // where a phone has no room for them beside it.
+            const SizedBox(height: TermulCards.sheetActionsGap),
+            // At the right, the rest under the first where a phone has no
+            // room for them beside it.
             Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              spacing: 8,
+              alignment: WrapAlignment.end,
+              spacing: TermulCards.buttonGap,
               runSpacing: 8,
               children: [
                 actions.first,
                 if (actions.length > 1)
                   Wrap(
-                    spacing: 8,
+                    spacing: TermulCards.buttonGap,
                     runSpacing: 8,
                     children: actions.skip(1).toList(),
                   ),
@@ -350,7 +347,7 @@ Future<bool?> showTuiErrorSheet(
 /// Loading sheet — caller dismisses via [Navigator.pop] when done.
 Future<T?> showTuiLoadingSheet<T>(
   BuildContext context, {
-  String title = 'status',
+  String title = 'Status',
   String message = 'Working…',
   String loadingLabel = 'Connecting…',
   bool isDismissible = false,

@@ -1445,7 +1445,7 @@ void main() {
         bool asked() => h.wire.written.any((w) => w.contains('stop_task'));
         await tester.tap(_k('sub-stop-a1'));
         await _frames(tester, 8);
-        expect(find.text('STOP THE EXPLORE SUB-AGENT?'), findsOneWidget);
+        expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
         expect(find.text(words), findsOneWidget);
         await tester.tap(find.bySemanticsLabel('Cancel'));
         await _frames(tester, 8);
@@ -1929,7 +1929,7 @@ void main() {
       await _frames(tester);
       await tester.tap(find.text('Reload agent…'));
       await _frames(tester);
-      expect(find.text('RELOAD MAIN?'), findsOneWidget);
+      expect(find.text('Reload main?'), findsOneWidget);
       for (final line in [
         '• npm run dev',
         '• tail -f api.log',

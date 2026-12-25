@@ -293,7 +293,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     switch (shown?.phase) {
       case DownloadPhase.installing:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: 'Installing $appName ${update.version}',
           child: const Row(
@@ -312,7 +312,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.ready when shown!.handOver == null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is ready',
           detail:
@@ -332,7 +332,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       case DownloadPhase.ready:
         final file = shown!.file!;
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is in your Downloads',
           detail: '${shown.handOver}\n\n${file.path}\n\n$_howToInstall',
@@ -347,7 +347,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.failed:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} did not download',
           detail: shown!.error,
@@ -362,7 +362,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.downloading:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: 'Downloading $appName ${update.version}',
           actions: [
@@ -379,7 +379,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is out',
           detail:
