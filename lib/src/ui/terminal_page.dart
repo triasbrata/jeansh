@@ -1087,7 +1087,22 @@ class ConnectionError extends StatelessWidget {
     this.onClose,
     this.retryLabel,
     this.onWake,
+    this.onEdit,
+    this.onSave,
+    this.closeLabel,
+    this.note,
   });
+
+  /// Offered for a host just added: back to its editor, and keeping it
+  /// without a connect.
+  final VoidCallback? onEdit;
+  final VoidCallback? onSave;
+
+  /// What Close says, when closing does more than close.
+  final String? closeLabel;
+
+  /// A line under the buttons saying what closing does.
+  final String? note;
 
   final String message;
   final VoidCallback onRetry;
@@ -1127,10 +1142,24 @@ class ConnectionError extends StatelessWidget {
               children: [
                 if (onClose != null)
                   TuiButton(
-                    label: 'Close',
-                    logName: 'Close',
+                    label: closeLabel ?? 'Close',
+                    logName: closeLabel ?? 'Close',
                     variant: TuiButtonVariant.secondary,
                     onPressed: onClose,
+                  ),
+                if (onSave != null)
+                  TuiButton(
+                    label: 'Save without connecting',
+                    logName: 'Save without connecting',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: onSave,
+                  ),
+                if (onEdit != null)
+                  TuiButton(
+                    label: 'Edit host',
+                    logName: 'Edit host',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: onEdit,
                   ),
                 if (onWake != null)
                   TuiButton(
@@ -1146,6 +1175,16 @@ class ConnectionError extends StatelessWidget {
                 ),
               ],
             ),
+            if (note != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                note!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ),
       ),

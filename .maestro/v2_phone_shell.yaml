@@ -76,7 +76,7 @@ env:
       - tapOn: "Hosts"
       - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
       - tapOn:
-          text: "Trust"
+          text: "Trust & connect"
           optional: true
       - extendedWaitUntil:
           visible: "Upload a file to /tmp"
@@ -168,7 +168,7 @@ env:
       # The setup sheet: the host has the agent or not, and the host key may
       # be asked on the way.
       - extendedWaitUntil:
-          visible: "(?s)Set up .*|No workspace on .*|Trust|Name your workspace"
+          visible: "(?s)Set up .*|No workspace on .*|Trust & connect|Name your workspace"
           timeout: 40000
       - runFlow:
           when:
@@ -181,10 +181,10 @@ env:
           commands:
             - tapOn: "Continue"
       - extendedWaitUntil:
-          visible: "(?s)Trust|Install jeansh-agent.*|Name your workspace"
+          visible: "(?s)Trust & connect|Install jeansh-agent.*|Name your workspace"
           timeout: 40000
       - tapOn:
-          text: "Trust"
+          text: "Trust & connect"
           optional: true
       - extendedWaitUntil:
           visible: "(?s)Install jeansh-agent.*|Name your workspace"

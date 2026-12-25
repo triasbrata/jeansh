@@ -959,8 +959,8 @@ void main() {
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('Cancel'));
+    expect(find.byType(HostEditPage), findsNothing);
     expect(_inSidebar('No workspace yet'), findsNothing);
   });
 
@@ -1190,8 +1190,7 @@ void main() {
     await _tap(tester, find.bySemanticsLabel('Cancel'));
     await pick('Add host');
     expect(find.byType(HostEditPage), findsOneWidget);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('Cancel'));
     await pick('Settings');
     expect(find.byType(SettingsPage), findsOneWidget);
   });
