@@ -35,6 +35,7 @@ import 'db_tab_pages.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
 import 'git_page.dart';
+import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
 import 'hosts_page.dart';
@@ -92,6 +93,7 @@ class TabsShell extends StatefulWidget {
     required this.sessions,
     required this.onOpenHost,
     this.onOpenHostTerminal,
+    this.onAddHost,
     this.onDuplicate,
     this.onDuplicateTab,
     this.onOpenLocal,
@@ -145,6 +147,9 @@ class TabsShell extends StatefulWidget {
 
   /// The SSH terminal of an Agent mode host, Home's second choice for it.
   final Future<void> Function(String hostId)? onOpenHostTerminal;
+
+  /// Home's "Add host": see [HostsPage.onAddHost].
+  final Future<void> Function()? onAddHost;
 
   /// Duplicate session, on a shell tab's long press: another shell on the
   /// host every time, where [onOpenHost] first connects a tab brought back
@@ -626,24 +631,29 @@ class _TabsShellState extends State<TabsShell> {
       );
       return;
     }
-    final saved = await Navigator.of(context).push<HostProfile>(
-      MaterialPageRoute(
-        builder: (_) => HostEditPage(
+    await showHostEditor(
+      context,
+      HostEditPage(
+        repository: widget.repository,
+        secrets: widget.secrets,
+        existing: existing,
+        notifyKeys: widget.sessions.notifyKeys,
+        // Only where there is a connection to put a key on the host over:
+        // Home's editor has none.
+        installKey: session.isConnected && !isLocalHostId(existing.id)
+            ? session.authorizeKey
+            : null,
+        testKey: session.testKeySignIn,
+        agentSession: session,
+        onSaved: widget.sessions.updateHost,
+        onDelete: () => deleteHost(
+          context,
           repository: widget.repository,
-          secrets: widget.secrets,
-          existing: existing,
-          notifyKeys: widget.sessions.notifyKeys,
-          // Only where there is a connection to put a key on the host over:
-          // Home's editor has none.
-          installKey: session.isConnected && !isLocalHostId(existing.id)
-              ? session.authorizeKey
-              : null,
-          testKey: session.testKeySignIn,
-          agentSession: session,
+          sessions: widget.sessions,
+          host: existing,
         ),
       ),
     );
-    if (saved != null) widget.sessions.updateHost(saved);
   }
 
   final _stripKey = GlobalKey<_TabStripState>();
@@ -1450,6 +1460,7 @@ class _TabsShellState extends State<TabsShell> {
               sessions: widget.sessions,
               onOpenHost: widget.onOpenHost,
               onOpenHostTerminal: widget.onOpenHostTerminal,
+              onAddHost: widget.onAddHost,
               onOpenLocal: widget.onOpenLocal,
               onOpenLocalAgent: widget.onOpenLocalAgent,
               onOpenWsl: widget.onOpenWsl,
