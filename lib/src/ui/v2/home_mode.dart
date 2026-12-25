@@ -8,6 +8,7 @@ import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../agent_window.dart' show OtherDevicesInfo;
 import '../right_click.dart';

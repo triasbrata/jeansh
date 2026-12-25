@@ -22,6 +22,7 @@ import 'db/db_session.dart';
 import 'files/file_browser.dart' show RemotePath;
 import 'files/transfers.dart';
 import 'models/host_profile.dart';
+import 'notifications/agent_notices.dart';
 import 'notifications/notification_gateway.dart';
 import 'notifications/notify_key.dart';
 import 'notifications/push_messaging.dart';
@@ -285,6 +286,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.addEarlyKeyEventHandler(_lockGuard);
     _keepAlive.attach();
     _notifications.contentHidden = () => appLock.locked;
+    agentNotices.gateway = _notifications;
     // The app lock: a forgotten PIN deletes the saved secrets, and each lock
     // drops the ones held in memory.
     appLock.wipeSecrets = () async {
@@ -994,6 +996,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       // cancelled from.
       case 'transfers':
         _sessions.showTransfers(select: true);
+      // An agent's notification, tapped. Never from outside: it would
+      // connect with the saved credentials, unasked.
+      case 'agent' when own && uri.pathSegments.length == 3:
+        final [_, ws, tab] = uri.pathSegments;
+        await _openWaitingAgent(hostId, ws, tab);
       case 'host':
         if (!own && !await _confirmLink(hostId)) return;
         await openHost(hostId);
@@ -1004,6 +1011,26 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           body: uri.queryParameters['body'] ?? 'Tap to return to your session',
         );
     }
+  }
+
+  /// The agent a notification spoke of, in its host's Agent window.
+  Future<void> _openWaitingAgent(String hostId, String ws, String tab) async {
+    final distro = wslDistroOf(hostId);
+    final host = isLocalHostId(hostId)
+        ? (distro == null ? localAgentHost() : wslHost(distro))
+        : (await _repository.load()).where((h) => h.id == hostId).firstOrNull;
+    if (host == null) {
+      final context = _navigator.currentContext;
+      if (context != null && context.mounted) {
+        showToast(
+          context,
+          'That host is no longer saved',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
+    await _openAgentWindow(_window, host, AgentFocus(workspace: ws, tab: tab));
   }
 
   /// A link this app made itself: see [_handleLink].
@@ -1272,6 +1299,19 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       final opened = await _windowSet.openNew(agentHost: host);
       if (opened != null) return;
     }
+    // A page of this host is up already, where there is one window: the pages
+    // over it close, unless one holds on. A dialog or sheet stays, which
+    // closing would answer (the connect sheet as giving up).
+    final up = _agentRoutes[host.id];
+    if (up != null && up.isActive) {
+      up.navigator?.popUntil(
+        (r) =>
+            r == up ||
+            r is PopupRoute ||
+            r.popDisposition == RoutePopDisposition.doNotPop,
+      );
+      return;
+    }
     final context = from.navigator.currentContext;
     if (context == null || !context.mounted) return;
     late final MaterialPageRoute<void> route;
@@ -1299,8 +1339,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         },
       ),
     );
+    _agentRoutes[host.id] = route;
     await Navigator.of(context).push<void>(route);
   }
+
+  /// The Agent page last pushed for each host, where there is one window.
+  final _agentRoutes = <String, Route<void>>{};
 
   /// Resume session… on this machine's own shell or a WSL distro's: the tmux
   /// sessions already running there, in the connect sheet, one joined in a
@@ -1704,6 +1748,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     _updateTimer?.cancel();
+    agentNotices.gateway = null;
     lastFault.removeListener(_offerToReport);
     secretNotice.removeListener(_saySecretNotice);
     localTmux.removeListener(_askTmuxAgain);

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
+import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/settings_rows.dart';
 import 'package:sshbox/src/ui/termul/tui_side_list.dart';
@@ -40,6 +43,7 @@ void main() {
     await agentDefaults.setModel('default');
     await agentDefaults.setPermission('default');
     await agentDefaults.setIdle('15m');
+    await agentDefaults.setNotify(false);
   });
 
   testWidgets('Agents is a section with the model and the permission '
@@ -116,5 +120,84 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Turn on Bypass'));
     await tester.pumpAndSettle();
     expect(agentDefaults.value.permission, 'bypassPermissions');
+  });
+
+  testWidgets('the notify switch is saved and read at start', (tester) async {
+    await _open(tester);
+    final row = find.byType(TuiSwitch);
+    expect(find.text('Notify when an agent needs you'), findsOneWidget);
+    expect(find.text('Permission requests and questions'), findsOneWidget);
+    expect(tester.widget<TuiSwitch>(row).value, isFalse);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TuiSwitch>(row).value, isTrue);
+    final back = AgentDefaults();
+    await back.load();
+    expect(back.notify.value, isTrue);
+  });
+
+  testWidgets('on a phone the notify row is its name alone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: const SettingsPage(initialSection: 'agents'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Notify when an agent needs you'), findsOneWidget);
+    expect(find.text('Permission requests and questions'), findsNothing);
+  });
+
+  test('search finds the notify switch', () {
+    for (final word in ['notify', 'permission', 'question']) {
+      expect(
+        searchSettings(word).map((e) => e.id),
+        contains('agents.notify'),
+        reason: word,
+      );
+    }
+  });
+
+  testWidgets('where the system refused notifications the row says so, offers '
+      'its settings and does not turn on', (tester) async {
+    var allowed = false;
+    var opened = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (call) async => call.method == 'areNotificationsEnabled' ? allowed : null,
+    );
+    messenger.setMockMethodCallHandler(const MethodChannel('sshbox/share'), (
+      call,
+    ) async {
+      if (call.method == 'openNotificationSettings') opened++;
+      return null;
+    });
+    await _open(tester);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Notifications are off for'), findsOneWidget);
+    await tester.tap(find.byType(TuiSwitch));
+    await tester.pumpAndSettle();
+    expect(agentDefaults.notify.value, isFalse);
+    await tester.tap(find.bySemanticsLabel('Open settings'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+
+    // Allowed there, and back: the row is plain again and turns on.
+    allowed = true;
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Notifications are off for'), findsNothing);
+    await tester.tap(find.byType(TuiSwitch));
+    await tester.pumpAndSettle();
+    expect(agentDefaults.notify.value, isTrue);
   });
 }

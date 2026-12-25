@@ -25,6 +25,14 @@ class AgentWorkspaces extends ChangeNotifier {
   Map<String, String> _states = const {};
   Map<String, AgentInfo> _infos = const {};
 
+  /// Every agent the host last spoke of.
+  Iterable<AgentInfo> get infos => _infos.values;
+
+  /// Told of each reading of the agents that came back, with its number:
+  /// readings are numbered in the order they were asked, over all hosts.
+  void Function(int reading)? onStates;
+  static int _readings = 0;
+
   /// What the host last said of a tab's agent: its idle time, what holds it
   /// and when it will sleep. Null when it has not been started.
   AgentInfo? infoOf(String ws, String tab) => _infos['$ws/$tab'];
@@ -122,12 +130,13 @@ class AgentWorkspaces extends ChangeNotifier {
   /// Reads the workspaces and the agents' states; keeps the selection where
   /// it still exists.
   Future<void> load() async {
+    int? reading;
     try {
       final read = await cli.workspaces();
       _workspaces = read.workspaces;
       _prefs = read.prefs;
       error = null;
-      await refreshStates(notify: false);
+      reading = await _readStates();
     } on AgentCliException catch (e) {
       error = e.message;
     } catch (_) {
@@ -142,16 +151,28 @@ class AgentWorkspaces extends ChangeNotifier {
     }
     _fixTab();
     _changed();
+    // After the selection is settled: what is on show decides what is said.
+    if (reading != null) onStates?.call(reading);
   }
 
-  Future<void> refreshStates({bool notify = true}) async {
+  Future<void> refreshStates() async {
+    final reading = await _readStates();
+    if (reading == null) return;
+    _changed();
+    onStates?.call(reading);
+  }
+
+  /// Reads the agents' states; the reading's number, or null when it failed.
+  Future<int?> _readStates() async {
+    final reading = ++_readings;
     try {
       final agents = await cli.agents();
       _states = {for (final a in agents) '${a.ws}/${a.tab}': a.state};
       _infos = {for (final a in agents) '${a.ws}/${a.tab}': a};
-      if (notify) _changed();
+      return reading;
     } catch (_) {
       // States are a nicety; the lists stand without them.
+      return null;
     }
   }
 

@@ -14,6 +14,7 @@ import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
@@ -258,6 +259,7 @@ class _Live {
 
   void dispose() {
     link.changes.removeListener(listener);
+    model.onStates = null;
     for (final t in terminals.values) {
       t.dispose();
     }
@@ -760,6 +762,8 @@ class HomeStore extends ChangeNotifier {
       live.listener = () => _linkChanged(live);
       link.changes.addListener(live.listener);
       live.model.addListener(() => _read(live));
+      live.model.onStates = (reading) =>
+          agentNotices.read(live.host, live.model, reading);
       _live[host.id] = live;
       _poll ??= Timer.periodic(pollEvery, (_) => unawaited(refresh()));
       await live.model.load();

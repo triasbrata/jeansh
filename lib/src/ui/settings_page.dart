@@ -16,6 +16,7 @@ import 'package:xterm2/xterm.dart';
 
 import '../models/host_profile.dart'
     show HostProfile, installOpenCommandDefault;
+import '../notifications/notification_gateway.dart';
 import '../notifications/notify_key.dart';
 import '../platform.dart';
 import '../session/open_command.dart';
@@ -3749,9 +3750,94 @@ class _NewAgentsSection extends StatelessWidget {
               ),
             ),
           ),
+          const SettingAnchor(id: 'agents.notify', child: _NotifyNeedsYouRow()),
         ],
       );
     },
+  );
+}
+
+/// Whether a notification says an agent waits. Where the system takes no
+/// notification from the app the row says so, and turning it on changes
+/// nothing until it does.
+class _NotifyNeedsYouRow extends StatefulWidget {
+  const _NotifyNeedsYouRow();
+
+  @override
+  State<_NotifyNeedsYouRow> createState() => _NotifyNeedsYouRowState();
+}
+
+class _NotifyNeedsYouRowState extends State<_NotifyNeedsYouRow>
+    with WidgetsBindingObserver {
+  static const _title = 'Notify when an agent needs you';
+  bool _refused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_ask());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Back from the system's settings.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_ask());
+  }
+
+  Future<bool> _ask() async {
+    final refused = await NotificationGateway.refused();
+    if (mounted) setState(() => _refused = refused);
+    return refused;
+  }
+
+  Future<void> _choose(bool on) async {
+    if (on && await _ask()) return;
+    await agentDefaults.setNotify(on);
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: agentDefaults.notify,
+    builder: (context, on, _) => SettingRow(
+      title: _title,
+      // The phone's board draws the name alone.
+      subtitle: (SettingsScope.of(context)?.wide ?? true)
+          ? 'Permission requests and questions'
+          : null,
+      control: TuiSwitch(
+        semanticLabel: _title,
+        logName: _title,
+        value: on,
+        onChanged: _choose,
+      ),
+      below: !_refused
+          ? null
+          : const Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Note(
+                  'Notifications are off for $appName. Turn them on in system '
+                  'settings.',
+                ),
+                SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TuiButton(
+                    label: 'Open settings',
+                    logName: 'Open notification settings',
+                    onPressed: NotificationGateway.openSystemSettings,
+                  ),
+                ),
+              ],
+            ),
+    ),
   );
 }
 
