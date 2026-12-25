@@ -439,6 +439,13 @@ final List<SettingEntry> settingsIndex = [
     help: '5, 15, 30 or 60 minutes, or never: when an idle agent is put away',
     keywords: ['sleep', 'idle', 'never', 'timeout', 'agent', 'wake'],
   ),
+  const SettingEntry(
+    'agents.notify',
+    'Notify when an agent needs you',
+    'agents',
+    help: 'Permission requests and questions',
+    keywords: ['notify', 'notification', 'permission', 'question', 'agent'],
+  ),
   SettingEntry(
     'local.tmux',
     'Use tmux in the Local shell',

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_name.dart';
 import '../files/file_browser.dart';
@@ -162,6 +163,93 @@ class NotificationGateway {
       payload: 'sshbox://host/$hostId',
     ),
   );
+
+  static const _agentsChannelId = 'sshbox.agents';
+
+  /// Says that an agent waits, on a channel of its own; a tap goes to [open].
+  Future<void> showAgentWaiting({
+    required int id,
+    required String title,
+    required String body,
+    required Uri open,
+  }) => _quietly(
+    () => _plugin.show(
+      id: id,
+      title: contentHidden() ? lockedTitle : title,
+      body: contentHidden() ? lockedBody : body,
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          _agentsChannelId,
+          'Agents',
+          channelDescription: 'An agent waits for a permission or an answer',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+      payload: '$open',
+    ),
+  );
+
+  Future<void> cancelAgentWaiting(int id) =>
+      _quietly(() => _plugin.cancel(id: id));
+
+  /// Whether the system takes no notification from the app. Android, macOS and
+  /// iOS have a say and are asked; elsewhere, and where it cannot be asked,
+  /// false.
+  static Future<bool> refused() async {
+    try {
+      final plugin = FlutterLocalNotificationsPlugin();
+      final enabled = switch (defaultTargetPlatform) {
+        TargetPlatform.android =>
+          await plugin
+              .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin
+              >()
+              ?.areNotificationsEnabled(),
+        TargetPlatform.macOS =>
+          (await plugin
+                  .resolvePlatformSpecificImplementation<
+                    MacOSFlutterLocalNotificationsPlugin
+                  >()
+                  ?.checkPermissions())
+              ?.isEnabled,
+        TargetPlatform.iOS =>
+          (await plugin
+                  .resolvePlatformSpecificImplementation<
+                    IOSFlutterLocalNotificationsPlugin
+                  >()
+                  ?.checkPermissions())
+              ?.isEnabled,
+        _ => null,
+      };
+      return enabled == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The system's own notification settings, where [refused] can be true.
+  static Future<void> openSystemSettings() async {
+    try {
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.android:
+          await const MethodChannel('sshbox/share')
+              .invokeMethod<void>('openNotificationSettings');
+        case TargetPlatform.macOS:
+          await launchUrl(
+            Uri.parse(
+              'x-apple.systempreferences:com.apple.preference.notifications',
+            ),
+          );
+        case TargetPlatform.iOS:
+          await launchUrl(Uri.parse('app-settings:'));
+        default:
+          break;
+      }
+    } catch (error) {
+      debugPrint('The notification settings did not open: $error');
+    }
+  }
 
   static bool _saidUnavailable = false;
 

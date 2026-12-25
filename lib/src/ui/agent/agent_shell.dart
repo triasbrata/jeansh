@@ -33,6 +33,7 @@ import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
+import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../agent_window.dart' show OtherDevicesInfo;
@@ -340,7 +341,27 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshGit();
+    if (state != AppLifecycleState.resumed) return;
+    _refreshGit();
+    agentNotices.look();
+  }
+
+  /// Whether nothing opaque lies over this view.
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+  }
+
+  /// The agent whose tab is on show here, for its notification.
+  ShownAgent? _shownAgent() {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    if (!_visible || _activeFile != null || _activeSub != null) return null;
+    if (ws == null || sel == null) return null;
+    return (host: widget.session.host.id, ws: ws.id, tab: sel.tab.id);
   }
 
   List<String> _recentOf(String wsId, String tabId) {
@@ -844,6 +865,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     HardwareKeyboard.instance.addHandler(_onKey);
     WidgetsBinding.instance.addObserver(this);
     _ws.addListener(_changed);
+    agentNotices.watch(this, _shownAgent);
+    _ws.onStates = (reading) =>
+        agentNotices.read(widget.session.host, _ws, reading);
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
     widget.focus?.addListener(_focusAsked);
@@ -875,6 +899,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
     widget.focus?.removeListener(_focusAsked);
+    agentNotices.unwatch(this);
+    _ws.onStates = null;
     _ws.removeListener(_changed);
     widget.session.removeListener(_changed);
     agentLayout.removeListener(_changed);
@@ -2832,6 +2858,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   @override
   Widget build(BuildContext context) {
+    // What is on show may have just changed.
+    agentNotices.look();
     final p = TermulThemeData.of(context).palette;
     if (_phone(context)) return _phoneScreen(p);
     final wide =

@@ -19,6 +19,11 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   static const _idleKey = 'sshbox.agent.defaultIdle';
   static const _idleSeqKey = 'sshbox.agent.defaultIdleSeq';
   static const _idleHandedKey = 'sshbox.agent.idleHanded.';
+  static const _notifyKey = 'sshbox.agent.notifyNeedsYou';
+
+  /// Whether a notification says that an agent waits for a permission or a
+  /// question. Off until picked: agents did not notify before.
+  final notify = ValueNotifier<bool>(false);
 
   /// How long an agent sits idle before it sleeps (`5m`, `1h`, `never`). The
   /// open agent windows hand it to their host, which keeps it for every
@@ -56,6 +61,14 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
     _idleChosen = idleChoices.any((c) => c.value == saved);
     _idleSeq = prefs.getInt(_idleSeqKey) ?? 0;
     idle.value = _idle(saved);
+    notify.value = prefs.getBool(_notifyKey) ?? false;
+  }
+
+  Future<void> setNotify(bool on) async {
+    notify.value = on;
+    appLog.add('setting agent notify when needed ${on ? 'on' : 'off'}');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_notifyKey, on);
   }
 
   Future<void> setModel(String alias) async {
