@@ -35,6 +35,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -875,6 +876,41 @@ void main() {
       await _settle(tester);
       expect(await made, isNull);
       expect(home.machine!('wsl:Ubuntu')!.label, 'Ubuntu');
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('its menu says how to reach it, and SSH terminal there is a '
+        'shell of its own', (tester) async {
+      await _start(tester, _Noting());
+      final header = find.byType(HostHeader);
+      // A saved host has a terminal to offer, and is not this machine.
+      await tester.tap(header);
+      await _settle(tester);
+      expect(find.text('SSH terminal'), findsOneWidget);
+      expect(find.text('Reach from other devices…'), findsNothing);
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+
+      await _openTerminal(tester);
+      await tester.tap(header);
+      await _settle(tester);
+      await tester.tap(find.text('Reach from other devices…'));
+      await _settle(tester);
+      expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
+      expect(find.textContaining('Wren does not turn it on.'), findsOneWidget);
+      await tester.tap(find.text('CLOSE'));
+      await _settle(tester);
+      expect(find.textContaining('Turn on Remote Login'), findsNothing);
+
+      for (final session in [..._sessions(tester).sessions]) {
+        _sessions(tester).close(session.id);
+      }
+      await _settle(tester);
+      await tester.tap(header);
+      await _settle(tester);
+      await tester.tap(find.text('SSH terminal'));
+      await _settle(tester);
+      expect(hosts(tester), [localHostId]);
       await end(tester);
     }, variant: mac);
 

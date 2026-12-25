@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
@@ -630,7 +631,7 @@ class _HostsPageState extends State<HostsPage> {
         )
         .length;
     final title = empty
-        ? (compact ? 'Welcome' : 'Welcome to Jeansh')
+        ? (compact ? 'Welcome' : 'Welcome to $appName')
         : compact
         ? 'Hosts'
         : greeting(DateTime.now().hour);

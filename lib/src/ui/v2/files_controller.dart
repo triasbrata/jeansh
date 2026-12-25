@@ -714,8 +714,9 @@ class FilesModeController extends ChangeNotifier {
     _changed();
   }
 
-  /// Sends [job]'s file up, its folder opened so the row is in sight.
-  Future<void> upload(FilesJob job) async {
+  /// Sends [job]'s file up, its folder opened so the row is in sight. True
+  /// once it is on the host.
+  Future<bool> upload(FilesJob job) async {
     // As for a new file: its row and what arrives are to be seen.
     nameText.clear();
     job
@@ -747,6 +748,7 @@ class FilesModeController extends ChangeNotifier {
     final arrived = job.transfer?.state == TransferState.done;
     settle(job);
     if (arrived) await reload(folder);
+    return arrived;
   }
 
   // --- the name filter ------------------------------------------------
@@ -1003,6 +1005,14 @@ class FilesModeController extends ChangeNotifier {
       done.complete(null);
     }
     _running.clear();
+  }
+
+  /// Ends the search under way, on the host too, and any about to start. What
+  /// was found stays listed, and the words stay in the box.
+  void stopSearch() {
+    _wait?.cancel();
+    _stop();
+    _changed();
   }
 
   /// Searches every project of the workspace for what is in the box, each

@@ -111,20 +111,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.bySemanticsLabel('Skip'), findsOneWidget);
-    expect(find.textContaining('Jeansh reports crashes'), findsNothing);
+    expect(find.textContaining('Wren reports crashes'), findsNothing);
 
     await tester.tap(find.bySemanticsLabel('Skip'));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    final notice = find.textContaining('Jeansh reports crashes');
+    final notice = find.textContaining('Wren reports crashes');
     expect(notice, findsOneWidget);
     // Low on Home, where it lands: clear of the header, the title and Add.
     final card = tester.getRect(
       find.ancestor(of: notice, matching: find.byType(TuiToastCard)),
     );
     for (final (what, finder) in [
-      ('the title', find.text('Welcome to Jeansh')),
+      ('the title', find.text('Welcome to Wren')),
       ('the words', find.text('No hosts yet')),
       ('Add host', find.bySemanticsLabel('Add host')),
     ]) {

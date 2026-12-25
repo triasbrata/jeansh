@@ -570,6 +570,46 @@ void main() {
     expect(find.byType(DbQueryPage), findsOneWidget);
   });
 
+  testWidgets('the connection menu matches the board', (tester) async {
+    await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _rightClick(tester, _row('orders · postgres'));
+    expect(
+      [
+        for (final entry in tester.widgetList(
+          find.byWidgetPredicate((w) => w is PopupMenuEntry),
+        ))
+          entry is PopupMenuItem
+              ? (entry.child as dynamic).label as String
+              : '—',
+      ],
+      ['New query', 'Disconnect', 'Edit…', '—', 'Remove…'],
+    );
+  });
+
+  testWidgets("on a phone, the connection's sheet matches the board", (
+    tester,
+  ) async {
+    await _open(tester, size: const Size(390, 844));
+    await _tap(tester, _row('orders · postgres'));
+    await tester.longPress(_row('orders · postgres'));
+    await _settle(tester);
+    final sheet = find.byType(BottomSheet);
+    expect(
+      [
+        for (final option in tester.widgetList<TuiSheetOption>(
+          find.descendant(of: sheet, matching: find.byType(TuiSheetOption)),
+        ))
+          option.label,
+      ],
+      ['New query', 'Disconnect', 'Edit…', 'Remove…'],
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Divider)),
+      findsNothing,
+    );
+  });
+
   testWidgets('Edit… opens the editor on the connection', (tester) async {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
@@ -754,7 +794,97 @@ void main() {
     await _tap(tester, find.text('RUN'));
     expect(rig.server.engine.runs, contains('SELECT 7'));
     await menu('History');
-    expect(find.byTooltip('Save to favorites'), findsWidgets);
+    // Kept as 'seven', so its star is filled.
+    expect(find.byTooltip('In favorites'), findsOneWidget);
+  });
+
+  Future<void> more(WidgetTester tester, String entry) async {
+    await _tap(tester, find.bySemanticsLabel('More'));
+    await _tap(tester, find.text(entry));
+  }
+
+  testWidgets("a query tab has Favorites and it lists the connection's saved "
+      'queries', (tester) async {
+    final rig = await _open(tester, saved: const [('daily', 'SELECT 1')]);
+    await PrefsFavoriteQueries().add('another', 'not mine', 'SELECT 9');
+    // With no connection there is no box yet: both lists still open.
+    rig.server.refuses = const DbException('connection refused');
+    await _tap(tester, _row('New query'));
+    expect(find.byKey(const ValueKey('sql-box')), findsNothing);
+
+    await more(tester, 'History');
+    expect(find.text('Nothing here yet'), findsOneWidget);
+    await _tap(tester, find.text('CLOSE'));
+
+    await more(tester, 'Favorites');
+    final list = find.byKey(const ValueKey('favorites'));
+    expect(
+      find.descendant(of: list, matching: find.text('daily')),
+      findsOneWidget,
+    );
+    expect(find.text('not mine'), findsNothing);
+    // A pick waits in the box, and nothing runs.
+    await _tap(tester, find.text('RUN'));
+    expect(rig.sessions.dbTabs.single.draft, 'SELECT 1');
+    expect(rig.server.engine.runs, isEmpty);
+    expect(
+      find.text('Not connected: the query waits in the box'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+
+    // Save keeps it under a name though no box was built.
+    await _tap(tester, find.text('SAVE'));
+    expect(find.byKey(const ValueKey('favorite-sql')), findsOneWidget);
+    await _tap(tester, find.text('CANCEL'));
+
+    await _tap(tester, find.text('RETRY'));
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+          .controller!
+          .text,
+      'SELECT 1',
+    );
+    expect(rig.server.engine.runs, isEmpty);
+  });
+
+  testWidgets('a starred History entry appears in Favorites and in the '
+      "sidebar's Saved queries", (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('New query'));
+    await _type(tester, 'SELECT 42');
+    await _tap(tester, find.text('RUN'));
+    expect(_row('answer'), findsNothing);
+
+    await more(tester, 'History');
+    expect(find.byIcon(Icons.star), findsNothing);
+    await _tap(tester, find.byIcon(Icons.star_border));
+    await tester.enterText(
+      find.byKey(const ValueKey('favorite-name')),
+      'answer',
+    );
+    await tester.pump();
+    await _tap(
+      tester,
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Save').last,
+    );
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byIcon(Icons.star_border), findsNothing);
+    await _tap(tester, find.text('CLOSE'));
+    await tester.pump(const Duration(seconds: 5));
+
+    expect(_row('answer'), findsOneWidget);
+    await more(tester, 'Favorites');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('favorites')),
+        matching: find.text('answer'),
+      ),
+      findsOneWidget,
+    );
+    await _tap(tester, find.text('RUN').last);
+    expect(rig.server.engine.runs, ['SELECT 42', 'SELECT 42']);
   });
 
   testWidgets('a query: running, its rows, then an error on its line', (

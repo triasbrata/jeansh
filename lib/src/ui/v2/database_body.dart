@@ -838,7 +838,8 @@ class _Model extends ChangeNotifier {
         leading: const Icon(Icons.edit_outlined, size: 14),
         logName: 'Edit database',
       ),
-      const TuiMenuDivider(),
+      // The phone's sheet is drawn without one.
+      if (!touch) const TuiMenuDivider(),
       TuiMenuItem(
         value: () => unawaited(_remove(context, db)),
         label: 'Remove…',

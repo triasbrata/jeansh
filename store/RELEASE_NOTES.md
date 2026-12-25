@@ -1,4 +1,4 @@
-# Jeansh: release notes
+# Wren: release notes
 
 ## 1.0: first release
 

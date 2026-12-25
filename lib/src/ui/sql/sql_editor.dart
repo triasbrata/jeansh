@@ -347,19 +347,19 @@ class SqlEditorState extends State<SqlEditor> {
   Future<void> history() async {
     final h = widget.history;
     if (h == null) return;
-    final all = await h.entries(connectionId: widget.connectionId);
-    if (!mounted) return;
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (context) => _HistoryDialog(
-        all,
-        onFavorite: widget.favorites == null ? null : _saveFavorite,
-      ),
+    final picked = await showQueryHistory(
+      context,
+      history: h,
+      connectionId: widget.connectionId,
+      favorites: widget.favorites,
     );
-    if (picked != null) {
-      _text.text = picked;
-      _focus.requestFocus();
-    }
+    if (picked != null) load(picked);
+  }
+
+  /// Puts [sql] in the box in place of what it holds.
+  void load(String sql) {
+    _text.text = sql;
+    _focus.requestFocus();
   }
 
   /// The selection, else the statement at the cursor, else the whole box:
@@ -374,39 +374,11 @@ class SqlEditorState extends State<SqlEditor> {
     return (one?.text ?? script).trim();
   }
 
-  /// Asks a name for [sql] (or what the box holds) and keeps it. Nothing of
-  /// the name or the query goes to the app log.
-  Future<void> _saveFavorite([String? sql]) async {
+  /// Asks a name for what the box holds and keeps it.
+  Future<void> _saveFavorite() async {
     final store = widget.favorites;
     if (store == null) return;
-    final text = (sql ?? _current()).trim();
-    if (text.isEmpty) {
-      showToast(context, 'Nothing to keep', type: TuiToastType.warning);
-      return;
-    }
-    final taken = [
-      for (final f in await store.list(widget.connectionId)) f.name,
-    ];
-    if (!mounted) return;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => _FavoriteNameDialog(
-        title: 'Save to favorites',
-        sql: text,
-        taken: taken,
-      ),
-    );
-    if (name == null || !mounted) return;
-    try {
-      await store.add(widget.connectionId, name, text);
-    } on DbException catch (e) {
-      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
-      return;
-    }
-    appLog.add('action database favorite save');
-    if (mounted) {
-      showToast(context, 'Saved to favorites', type: TuiToastType.success);
-    }
+    await keepFavorite(context, store, widget.connectionId, _current());
   }
 
   /// Keeps what the box holds, asking for a name; the page layout's menu.
@@ -418,14 +390,13 @@ class SqlEditorState extends State<SqlEditor> {
   Future<void> _favorites() async {
     final store = widget.favorites;
     if (store == null) return;
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (context) =>
-          _FavoritesDialog(store: store, connectionId: widget.connectionId),
+    final picked = await showFavoriteQueries(
+      context,
+      store,
+      widget.connectionId,
     );
     if (picked == null || !mounted) return;
-    _text.text = picked;
-    _focus.requestFocus();
+    load(picked);
     await run(all: true);
   }
 
@@ -1000,12 +971,83 @@ Future<String?> askFavoriteName(
       _FavoriteNameDialog(title: 'Save query', sql: sql, taken: taken),
 );
 
-class _HistoryDialog extends StatefulWidget {
-  const _HistoryDialog(this.entries, {this.onFavorite});
-  final List<HistoryEntry> entries;
+/// The connection's history: the command picked, or null. A star on an entry
+/// keeps it in [favorites].
+Future<String?> showQueryHistory(
+  BuildContext context, {
+  required QueryHistory history,
+  required String connectionId,
+  FavoriteQueries? favorites,
+}) async {
+  final all = await history.entries(connectionId: connectionId);
+  if (!context.mounted) return null;
+  return showDialog<String>(
+    context: context,
+    builder: (context) =>
+        _HistoryDialog(all, connectionId: connectionId, favorites: favorites),
+  );
+}
 
-  /// Keeps a command as a favorite; null where favorites are off.
-  final Future<void> Function(String sql)? onFavorite;
+/// The connection's favorites: the query of the one to run, or null.
+Future<String?> showFavoriteQueries(
+  BuildContext context,
+  FavoriteQueries store,
+  String connectionId,
+) => showDialog<String>(
+  context: context,
+  builder: (context) =>
+      _FavoritesDialog(store: store, connectionId: connectionId),
+);
+
+/// Asks a name for [sql] and keeps it. Nothing of the name or the query goes
+/// to the app log.
+Future<void> keepFavorite(
+  BuildContext context,
+  FavoriteQueries store,
+  String connectionId,
+  String sql,
+) async {
+  final text = sql.trim();
+  if (text.isEmpty) {
+    showToast(context, 'Nothing to keep', type: TuiToastType.warning);
+    return;
+  }
+  final taken = [for (final f in await store.list(connectionId)) f.name];
+  if (!context.mounted) return;
+  final name = await showDialog<String>(
+    context: context,
+    builder: (context) => _FavoriteNameDialog(
+      title: 'Save to favorites',
+      sql: text,
+      taken: taken,
+    ),
+  );
+  if (name == null || !context.mounted) return;
+  try {
+    await store.add(connectionId, name, text);
+  } on DbException catch (e) {
+    if (context.mounted) {
+      showToast(context, e.message, type: TuiToastType.warning);
+    }
+    return;
+  }
+  appLog.add('action database favorite save');
+  if (context.mounted) {
+    showToast(context, 'Saved to favorites', type: TuiToastType.success);
+  }
+}
+
+class _HistoryDialog extends StatefulWidget {
+  const _HistoryDialog(
+    this.entries, {
+    required this.connectionId,
+    this.favorites,
+  });
+  final List<HistoryEntry> entries;
+  final String connectionId;
+
+  /// Where a star keeps a command; null where favorites are off.
+  final FavoriteQueries? favorites;
 
   @override
   State<_HistoryDialog> createState() => _HistoryDialogState();
@@ -1013,6 +1055,44 @@ class _HistoryDialog extends StatefulWidget {
 
 class _HistoryDialogState extends State<_HistoryDialog> {
   final _q = TextEditingController();
+
+  /// The queries kept already, whose entries wear a filled star.
+  var _kept = const <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final all = await widget.favorites?.list(widget.connectionId);
+    if (all != null && mounted) {
+      setState(() => _kept = {for (final f in all) f.sql});
+    }
+  }
+
+  Future<void> _keep(String sql) async {
+    await keepFavorite(context, widget.favorites!, widget.connectionId, sql);
+    if (mounted) await _load();
+  }
+
+  /// Filled for a command already kept, which a press then leaves be: a
+  /// disabled button would let the press through to the row under it.
+  Widget _star(HistoryEntry e, TermulPalette p) {
+    final kept = _kept.contains(e.command.trim());
+    return IconButton(
+      key: ValueKey(
+        'favorite-${e.at.microsecondsSinceEpoch}-${e.command.hashCode}',
+      ),
+      tooltip: kept ? 'In favorites' : 'Save to favorites',
+      color: kept ? p.accent : null,
+      icon: Icon(kept ? Icons.star : Icons.star_border),
+      onPressed: () {
+        if (!kept) unawaited(_keep(e.command));
+      },
+    );
+  }
 
   @override
   void dispose() {
@@ -1079,17 +1159,9 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                               '${e.ok ? '' : ' · ${e.error}'}',
                               style: TextStyle(fontSize: 11, color: p.muted),
                             ),
-                            trailing: widget.onFavorite == null
+                            trailing: widget.favorites == null
                                 ? null
-                                : IconButton(
-                                    key: ValueKey(
-                                      'favorite-${e.at.microsecondsSinceEpoch}-${e.command.hashCode}',
-                                    ),
-                                    tooltip: 'Save to favorites',
-                                    icon: const Icon(Icons.bookmark_border),
-                                    onPressed: () =>
-                                        widget.onFavorite!(e.command),
-                                  ),
+                                : _star(e, p),
                             onTap: () => Navigator.of(context).pop(e.command),
                           ),
                       ],

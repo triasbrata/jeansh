@@ -205,12 +205,43 @@ void main() {
     expect(_at13(tester, find.byType(TerminalKeyBar)), 13);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('chat and editor text takes a size of its own once picked, '
+      'the terminal\'s until then', (tester) async {
+    addTearDown(() {
+      contentTextSize.value = null;
+      terminalSettings.value = TerminalSettings.defaultStyle;
+    });
+    double? at13;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ContentText(
+          child: Builder(
+            builder: (context) {
+              at13 = MediaQuery.textScalerOf(context).scale(13);
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    await terminalSettings.choose(size: 16);
+    await tester.pump();
+    expect(at13, 16);
+
+    await contentTextSize.choose(20);
+    await tester.pump();
+    expect(at13, 20);
+    await terminalSettings.choose(size: 10);
+    await tester.pump();
+    expect(at13, 20);
+  });
+
   testWidgets('a swipe from the middle of the slider named Set the UI text '
       'size, as the e2e flow makes, sets the largest UI size', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+      const MaterialApp(home: SettingsPage(initialSection: 'theme')),
     );
     final slider = find.bySemanticsLabel('Set the UI text size');
     await tester.ensureVisible(slider);
@@ -229,7 +260,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+      const MaterialApp(home: SettingsPage(initialSection: 'theme')),
     );
     expect(find.bySemanticsLabel('Set the UI text size'), findsOneWidget);
     final slider = find.byWidgetPredicate(

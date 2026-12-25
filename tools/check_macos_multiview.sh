@@ -13,7 +13,7 @@
 #   tools/check_macos_multiview.sh build/macos/Build/Products/Debug/Jeansh.app
 set -euo pipefail
 
-app="${1:?usage: $0 path/to/Jeansh.app}"
+app="${1:?usage: $0 path/to/Wren.app}"
 binary="$app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
 [ -f "$binary" ] || { echo "no FlutterMacOS binary at $binary" >&2; exit 2; }
 

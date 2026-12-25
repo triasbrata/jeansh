@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../app_name.dart';
 import '../session/terminal_session.dart' show Tunnel;
 import 'wire.dart';
 
@@ -59,7 +60,7 @@ class PostgresClient {
       'database',
       database,
       'application_name',
-      'Jeansh',
+      appName,
       'client_encoding',
       'UTF8',
     ]) {

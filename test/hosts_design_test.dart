@@ -319,7 +319,7 @@ void main() {
       'shortcuts', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await _pump(tester, const []);
-    expect(find.text('Welcome to Jeansh'), findsOneWidget);
+    expect(find.text('Welcome to Wren'), findsOneWidget);
     expect(find.text('No hosts yet'), findsOneWidget);
     expect(find.text('Start here'), findsOneWidget);
     // Nothing to search yet.

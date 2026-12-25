@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:re_highlight/re_highlight.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -128,11 +129,6 @@ class _LineItem extends _Item {
 class _GitDiffPageState extends State<GitDiffPage> {
   final _scroll = ScrollController();
 
-  /// On a phone, unified: how far along the long lines the page is, and, while
-  /// it goes sideways at all, what its rows are drawn with, to measure them.
-  final _across = ScrollController();
-  ({_Look look, TextStyle style, TextScaler scaler})? _sideways;
-
   String? _raw;
   ParsedDiff? _parsed;
   List<_FileView> _views = const [];
@@ -176,7 +172,6 @@ class _GitDiffPageState extends State<GitDiffPage> {
   @override
   void dispose() {
     _scroll.dispose();
-    _across.dispose();
     _query.dispose();
     _queryFocus.dispose();
     super.dispose();
@@ -579,15 +574,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
       if (!mounted || _target != index) return;
       final built = _targetKey.currentContext;
       if (built != null) {
-        // Up and down only: a row is as wide as the longest line.
-        unawaited(
-          _scroll.position.ensureVisible(
-            built.findRenderObject()!,
-            alignment: 0.3,
-            duration: const Duration(milliseconds: 150),
-          ),
-        );
-        _revealAcross();
+        _show(built.findRenderObject()! as RenderBox);
         return;
       }
       if (tries >= 12 || !_scroll.hasClients || _alive.isEmpty) return;
@@ -605,6 +592,51 @@ class _GitDiffPageState extends State<GitDiffPage> {
       );
       _reveal(index, tries + 1);
     });
+  }
+
+  /// Brings a built row on screen. A wrapped line can be taller than the
+  /// page, and then it is the match itself that has to come into view.
+  void _show(RenderBox row) {
+    const time = Duration(milliseconds: 150);
+    final position = _scroll.position;
+    final match = _current;
+    final text = match == null || row.size.height <= position.viewportDimension
+        ? null
+        : _paragraphOf(row, match.line.text);
+    if (match == null || text == null) {
+      unawaited(position.ensureVisible(row, alignment: 0.3, duration: time));
+      return;
+    }
+    final box = text
+        .getBoxesForSelection(
+          TextSelection(
+            baseOffset: match.start,
+            extentOffset: match.start + _query.text.length,
+          ),
+        )
+        .first
+        .toRect();
+    final to = RenderAbstractViewport.of(text)
+        .getOffsetToReveal(text, 0.3, rect: box)
+        .offset;
+    unawaited(
+      position.animateTo(
+        to.clamp(position.minScrollExtent, position.maxScrollExtent),
+        duration: time,
+        curve: Curves.ease,
+      ),
+    );
+  }
+
+  /// The paragraph under [root] that draws the line [code].
+  static RenderParagraph? _paragraphOf(RenderObject root, String code) {
+    if (root is RenderParagraph &&
+        root.text.toPlainText(includePlaceholders: false) == code) {
+      return root;
+    }
+    RenderParagraph? found;
+    root.visitChildren((child) => found ??= _paragraphOf(child, code));
+    return found;
   }
 
   // --------------------------------------------------------------- build
@@ -625,75 +657,6 @@ class _GitDiffPageState extends State<GitDiffPage> {
       () => Clipboard.setData(ClipboardData(text: raw)),
     );
   }
-
-  /// How wide [text] is drawn as a line of code.
-  double _measure(String text) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: _sideways!.style),
-      textDirection: TextDirection.ltr,
-      textScaler: _sideways!.scaler,
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width;
-  }
-
-  /// Takes a match off the side of the page into view, a third of the way in.
-  void _revealAcross() {
-    final look = _sideways?.look;
-    final match = _current;
-    if (look == null || match == null || !_across.hasClients) return;
-    final at =
-        look.gutter * 2 +
-        look.sign +
-        _measure(match.line.text.substring(0, match.start));
-    final position = _across.position;
-    if (at >= position.pixels &&
-        at < position.pixels + 0.8 * position.viewportDimension) {
-      return;
-    }
-    unawaited(
-      _across.animateTo(
-        (at - 0.3 * position.viewportDimension).clamp(
-          0,
-          position.maxScrollExtent,
-        ),
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
-      ),
-    );
-  }
-
-  /// How wide the rows are so that the longest line is not wrapped: the two
-  /// number columns, the sign, the line, and room for the mark of a missing
-  /// newline after it.
-  double _widest() {
-    final look = _sideways!.look;
-    var longest = '';
-    for (final item in _items) {
-      if (item is _LineItem && item.line.text.length > longest.length) {
-        longest = item.line.text;
-      }
-    }
-    return look.gutter * 2 +
-        look.sign +
-        _measure(longest) +
-        (look.code.fontSize ?? 13) +
-        14;
-  }
-
-  /// [child] held to the page while the lines under it go sideways.
-  Widget _pinned(Widget child, double width) => Align(
-    alignment: Alignment.centerLeft,
-    child: ListenableBuilder(
-      listenable: _across,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(_across.hasClients ? _across.offset : 0, 0),
-        child: child,
-      ),
-      child: SizedBox(width: width, child: child),
-    ),
-  );
 
   /// The second line of the title: what the diff is of, and on a phone what it
   /// adds and takes away ahead of that.
@@ -851,55 +814,24 @@ class _GitDiffPageState extends State<GitDiffPage> {
           ),
           digits: _digits(parsed),
         );
-        final phone = !split && ShellScope.phone(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_finding) _findBar(theme),
             Expanded(
               child: SelectionArea(
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final sideways = phone;
-                    _sideways = !phone
-                        ? null
-                        : (
-                            look: look,
-                            // As a Text there would have it, the style it
-                            // inherits included.
-                            style: DefaultTextStyle.of(context).style
-                                .merge(look.code),
-                            scaler: MediaQuery.textScalerOf(context),
-                          );
-                    final list = ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: _items.length,
-                      itemBuilder: (context, i) {
-                        final item = _items[i];
-                        final row = _row(context, item, look, split: split);
-                        return _Tracked(
-                          index: i,
-                          alive: _alive,
-                          child: KeyedSubtree(
-                            key: i == _target ? _targetKey : null,
-                            child: sideways && item is! _LineItem
-                                ? _pinned(row, box.maxWidth)
-                                : row,
-                          ),
-                        );
-                      },
-                    );
-                    if (!sideways) return list;
-                    return SingleChildScrollView(
-                      controller: _across,
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: math.max(box.maxWidth, _widest()),
-                        child: list,
-                      ),
-                    );
-                  },
+                child: ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: _items.length,
+                  itemBuilder: (context, i) => _Tracked(
+                    index: i,
+                    alive: _alive,
+                    child: KeyedSubtree(
+                      key: i == _target ? _targetKey : null,
+                      child: _row(context, _items[i], look, split: split),
+                    ),
+                  ),
                 ),
               ),
             ),

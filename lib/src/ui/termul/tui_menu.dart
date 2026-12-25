@@ -267,17 +267,24 @@ class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
             ),
           ),
           const SizedBox(width: 16),
-          for (final swatch in entry.swatches)
-            TuiSwatch(
-              color: swatch.color,
-              label: swatch.label,
-              selected: swatch.selected,
-              size: 20,
-              onTap: () {
-                logTap(widget.opener, entry.logName, 'menu item');
-                Navigator.of(context).pop<T>(swatch.value);
-              },
+          // Onto a second line when they are more than the menu is wide.
+          Flexible(
+            child: Wrap(
+              children: [
+                for (final swatch in entry.swatches)
+                  TuiSwatch(
+                    color: swatch.color,
+                    label: swatch.label,
+                    selected: swatch.selected,
+                    size: 20,
+                    onTap: () {
+                      logTap(widget.opener, entry.logName, 'menu item');
+                      Navigator.of(context).pop<T>(swatch.value);
+                    },
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );

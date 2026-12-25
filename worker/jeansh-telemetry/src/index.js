@@ -153,7 +153,7 @@ async function issue(request, env) {
       // came from and that nobody can be written back to.
       body:
         `${report}\n\n---\n` +
-        '_Opened by Jeansh’s anonymous bug relay. The reporter left no ' +
+        '_Opened by Wren’s anonymous bug relay. The reporter left no ' +
         'name and cannot be replied to. Everything above was written by ' +
         'whoever sent it._',
       labels: ['anonymous-report'],

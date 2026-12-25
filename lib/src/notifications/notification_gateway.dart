@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../app_name.dart';
 import '../files/file_browser.dart';
 import '../files/transfers.dart';
 
@@ -28,7 +29,7 @@ class NotificationGateway {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
-  static const lockedTitle = 'Jeansh';
+  static const lockedTitle = appName;
   static const lockedBody = 'Unlock to see this.';
 
   static const _channelId = 'sshbox.sessions';
@@ -64,7 +65,7 @@ class NotificationGateway {
         macOS: const DarwinInitializationSettings(),
         linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
         windows: const WindowsInitializationSettings(
-          appName: 'Jeansh',
+          appName: appName,
           appUserModelId: 'cloud.brata.terminal',
           guid: '526e8ae7-be97-40b8-b1f8-fbd5e998b685',
         ),

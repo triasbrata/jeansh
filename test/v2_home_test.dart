@@ -107,6 +107,12 @@ class _Folders implements FileBrowser {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// A host where every project's folder is there.
+class _Directories extends _Folders {
+  @override
+  Future<RemoteEntryKind> stat(String path) async => RemoteEntryKind.directory;
+}
+
 /// A shell that is up at once, with files.
 class _FileShell extends _Shell implements FileBrowseCapable, CommandCapable {
   _FileShell() : super(null, null);
@@ -817,6 +823,142 @@ void main() {
       AgentCommands.wsPref('shop', WorkspaceChange.restore, "a'b"),
       endsWith(r"""ws pref 'shop' restore 'a'\''b'"""),
     );
+  });
+
+  group("what the agent window's rail and header had", () {
+    /// Picks [item] in the workspace switcher.
+    Future<void> pick(WidgetTester tester, String item) async {
+      await _tap(tester, _row('shop · my box'));
+      await _tap(tester, find.text(item));
+    }
+
+    testWidgets('the switcher asks the agent window to rename, share, import, '
+        'hook and delete the workspace, and reads it again after', (
+      tester,
+    ) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      await _tap(tester, _in('Reconnect'));
+      for (final (item, action) in const [
+        ('Rename workspace…', AgentMenuAction.renameWorkspace),
+        ('Database access…', AgentMenuAction.databaseAccess),
+        ('Import Claude sessions…', AgentMenuAction.importSessions),
+        ('Wake sleeping agents…', AgentMenuAction.wakeHooks),
+        ('Delete workspace…', AgentMenuAction.deleteWorkspace),
+      ]) {
+        await pick(tester, item);
+        final asked = rig.opened.last;
+        expect(asked.host, 'mine', reason: item);
+        expect(asked.focus.action, action, reason: item);
+        expect(asked.focus.workspace, 'shop', reason: item);
+        expect(asked.focus.project, isNull, reason: item);
+        expect(asked.focus.tab, isNull, reason: item);
+      }
+      // What the window did shows at once, not at the next poll.
+      final doc = rig.box.agent.files['shop']!;
+      rig.box.agent.files['shop'] = {...doc, 'name': 'Store', 'updated': 'u9'};
+      expect(_row('Store · my box'), findsNothing);
+      rig.opened.last.focus.done!();
+      await _settle(tester);
+      expect(_row('Store · my box'), findsOneWidget);
+      // A terminal is the window's to offer, and this one has none; nor is
+      // this host this machine.
+      await _tap(tester, _row('Store · my box'));
+      expect(find.text('SSH terminal'), findsNothing);
+      expect(find.text('Reach from other devices…'), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets('with no workspace read, there is none to act on', (
+      tester,
+    ) async {
+      final rig = await _open(tester);
+      await _tap(tester, _row('my box'));
+      expect(find.text('New workspace…'), findsOneWidget);
+      expect(find.text('Rename workspace…'), findsNothing);
+      expect(find.text('Delete workspace…'), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets("a project's menu changes its folder and removes it; a folder "
+        'that is gone is said', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = FakeFileBrowser();
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      for (final (item, action) in const [
+        ('Change folder…', AgentMenuAction.changeFolder),
+        ('Remove project…', AgentMenuAction.removeProject),
+      ]) {
+        await _menu(tester, 'api', item);
+        final asked = rig.opened.last.focus;
+        expect(asked.action, action, reason: item);
+        expect(asked.project, 'api', reason: item);
+      }
+      expect(
+        _under('api', 'folder missing: change it from the menu'),
+        findsOneWidget,
+      );
+      await rig.end(tester);
+    });
+
+    testWidgets('a folder that is there is not said to be missing', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.browser = _Directories();
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      expect(
+        find.text('folder missing: change it from the menu'),
+        findsNothing,
+      );
+      await rig.end(tester);
+    });
+
+    testWidgets("an agent's menu asks the window to rename, rest, reload and "
+        'remove it; a tap still opens it', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.box.agent.oldRelays.add('shop/api-old');
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      for (final (item, action) in const [
+        ('Rename…', AgentMenuAction.renameAgent),
+        ('Reset to automatic name', AgentMenuAction.resetAgentName),
+        ('Sleep when idle…', AgentMenuAction.sleepWhenIdle),
+        ('Remove agent…', AgentMenuAction.removeAgent),
+      ]) {
+        await _menu(tester, 'busy', item);
+        final asked = rig.opened.last.focus;
+        expect(asked.action, action, reason: item);
+        expect((asked.project, asked.tab), ('api', 'api-busy'), reason: item);
+      }
+      // Only an agent with an older helper has a reload to take.
+      expect(find.text('Reload agent…'), findsNothing);
+      await _menu(tester, 'old', 'Reload agent…');
+      expect(rig.opened.last.focus.action, AgentMenuAction.reloadAgent);
+      expect(rig.opened.last.focus.tab, 'api-old');
+      await _menu(tester, 'busy', 'Open');
+      expect(rig.opened.last.focus.action, isNull);
+      expect(rig.opened.last.focus.tab, 'api-busy');
+      await _tap(tester, _row('busy'));
+      expect(rig.opened.last.focus.action, isNull);
+      await rig.end(tester);
+    });
   });
 
   group('what the host keeps for every device', () {

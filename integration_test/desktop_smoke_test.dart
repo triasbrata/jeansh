@@ -318,7 +318,7 @@ Future<void> _untilTimed(
 
 /// A Local shell opened from its card, holding focus, ready to be typed into.
 ///
-/// A plain login shell unless [tmux]: tmux between a program and Jeansh
+/// A plain login shell unless [tmux]: tmux between a program and Wren
 /// answers or drops some sequences itself, which would make the other tests
 /// ones of tmux. Saved, not only set, so a later launch reads the same — held
 /// in memory alone, the next launch read tmux on again. The run's data folder
@@ -724,14 +724,14 @@ Future<String> _xdo(List<String> args) async {
   return '${result.stdout}'.trim();
 }
 
-/// Jeansh's window on the display.
+/// Wren's window on the display.
 ///
 /// Looked for again, for up to 5 s, when a search finds nothing or fails:
 /// xdotool walks every window on the display, and one that goes while it
 /// walks makes the search exit 1 with the app's own window mapped all along.
 /// The rail test met it after the sidebar folded (tag run 38503185765).
 Future<String> _window() async {
-  const args = ['search', '--onlyvisible', '--name', r'^Jeansh$'];
+  const args = ['search', '--onlyvisible', '--name', r'^Wren$'];
   late ProcessResult last;
   for (var tries = 0; tries < 20; tries++) {
     if (tries > 0) {
@@ -766,7 +766,7 @@ Future<void> _escape(WidgetTester tester) async {
 }
 
 /// A GTK window offering files for a drag, as a file manager does, put
-/// below Jeansh's window, which fills the top 720 rows of the 1280x900
+/// below Wren's window, which fills the top 720 rows of the 1280x900
 /// display tools/e2e_desktop.sh gives the run.
 const _dragSource = r'''
 import sys
@@ -789,7 +789,7 @@ Gtk.main()
 ''';
 
 /// Drags [path], and [more] with it, from [_dragSource] onto the middle of
-/// Jeansh's window — the terminal of the tab showing — with the X pointer,
+/// Wren's window — the terminal of the tab showing — with the X pointer,
 /// as a hand would.
 Future<void> _drag(
   WidgetTester tester,
@@ -836,7 +836,7 @@ Future<void> _drag(
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await xdo(['mousemove', '100', '810']);
     await xdo(['mousedown', '1']);
-    // [onto] is a point of Jeansh's view, as the widgets know it; the X pointer
+    // [onto] is a point of Wren's view, as the widgets know it; the X pointer
     // is moved to where that is on the display.
     var target = (640, 400);
     if (onto != null) {
@@ -870,7 +870,7 @@ Future<void> _drag(
 /// A Mac file manager's drag, in one Swift process: a small window offering
 /// the files (an NSDraggingSource, as Finder is), and, a moment after it is
 /// up, CoreGraphics events — pointer to the window, button down, a drag in
-/// steps onto the point in Jeansh's window it was given, button up.
+/// steps onto the point in Wren's window it was given, button up.
 const _macDragSource = r"""
 import AppKit
 import CoreGraphics
@@ -923,7 +923,7 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
   guard let target = list.first(where: {
     ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
   }), let bounds = CGRect(dictionaryRepresentation: target[kCGWindowBounds as String] as! CFDictionary)
-  else { print("no Jeansh window"); exit(1) }
+  else { print("no Wren window"); exit(1) }
   let to = CGPoint(x: bounds.minX + viewX, y: bounds.maxY - viewHeight + viewY)
   post(.mouseMoved, from)
   usleep(300_000)
@@ -1271,7 +1271,7 @@ final _pictureSkip = Platform.isWindows
 
 /// Check for updates… as a person picks it: on Linux and Windows from Help,
 /// the ⋯ the app draws beside the window's buttons, the title bar and its
-/// menu bar being gone; on macOS from the Jeansh menu, through System
+/// menu bar being gone; on macOS from the Wren menu, through System
 /// Events, the menu being outside Flutter.
 Future<void> _menuCheckForUpdates(WidgetTester tester) async {
   if (!Platform.isMacOS) {
@@ -1290,7 +1290,7 @@ Future<void> _menuCheckForUpdates(WidgetTester tester) async {
     '-e',
     'end tell',
   ]);
-  expect(done.exitCode, 0, reason: 'the Jeansh menu: ${done.stderr}');
+  expect(done.exitCode, 0, reason: 'the Wren menu: ${done.stderr}');
 }
 
 /// [body] with the real pointer reaching the app, given back however it
@@ -1467,7 +1467,7 @@ Future<Rect> _windowRect() async {
   );
 }
 
-/// openbox has taken the display and framed Jeansh's window, which the test's
+/// openbox has taken the display and framed Wren's window, which the test's
 /// clicks are measured from: a window manager started two seconds earlier was
 /// not always done, and a click worked out from where the window was before
 /// its frame went on landed beside the Maximize button (run 46149960895). It
@@ -1791,8 +1791,8 @@ public static class W {
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
-$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Jeansh')
-if ($h -eq [IntPtr]::Zero) { throw 'no Jeansh window' }
+$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Wren')
+if ($h -eq [IntPtr]::Zero) { throw 'no Wren window' }
 if ($steps) {
   [W]::SetForegroundWindow($h) | Out-Null
   foreach ($step in $steps.Split(';')) {
@@ -1946,7 +1946,7 @@ bool _claudeInstalled() {
 /// version, `--bg` starting a session whose transcript holds one answer,
 /// `agents --json` listing it, and a `-p` that answers each message after.
 const _standInClaude = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code.
+# Wren e2e stand-in for Claude Code.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 sid=0e2e0000-0000-4000-8000-00000000c0de
 t="$d/projects/jeansh-e2e/$sid.jsonl"
@@ -1997,7 +1997,7 @@ esac
 /// sets what the next reply reports in files beside it (context tokens, the
 /// five-hour utilisation, whether that limit is rejected).
 const _composerStandIn = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code, composer.
+# Wren e2e stand-in for Claude Code, composer.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$1" in
   --version) echo "2.1.300 (Claude Code)" ;;
@@ -2100,7 +2100,7 @@ for line in sys.stdin:
 /// the process lives. With ~/.e2e-bg-finished the session is listed as ended,
 /// and `--resume` takes it. Every call goes to ~/.e2e-bg-calls.
 const _bgStandIn = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code, background sessions.
+# Wren e2e stand-in for Claude Code, background sessions.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 sid=0e2eb9a1-0000-4000-8000-0000000b9a10
 t="$d/projects/jeansh-e2e/$sid.jsonl"
@@ -2653,7 +2653,7 @@ Future<List<String>> _tmuxNames() async {
   return '${listed.stdout}'.split('\n').where((n) => n.isNotEmpty).toList();
 }
 
-/// The sessions Jeansh made, by name.
+/// The sessions Wren made, by name.
 Future<List<String>> _sshboxNames() async => [
   for (final name in await _tmuxNames())
     if (name.startsWith('sshbox-')) name,
@@ -3022,11 +3022,11 @@ void main() {
     await _shot(tester, 'desktop-terminal-default');
     await _closeTabs(tester);
 
-    await _settings(tester, 'terminal');
+    await _settings(tester, 'theme');
     await _shot(tester, 'desktop-settings-default');
-    // The Terminal section's own scroll: Home's tab strip under it is a list
+    // The Theme section's own scroll: Home's tab strip under it is a list
     // too.
-    final page = _settingsScroll('terminal');
+    final page = _settingsScroll('theme');
     await tester.scrollUntilVisible(
       _label('UI text size'),
       300,
@@ -3047,7 +3047,7 @@ void main() {
 
     // Settings to its end at that size.
     await tester.scrollUntilVisible(
-      _label('Programs may copy to the clipboard'),
+      _label('Reduce transparency'),
       300,
       scrollable: page,
     );
@@ -3136,12 +3136,12 @@ void main() {
     // baked in says which version it is instead, so accept either and fail on
     // silence.
     expect(
-      find.textContaining(RegExp('takes no updates|This is Jeansh')),
+      find.textContaining(RegExp('takes no updates|This is Wren')),
       findsOneWidget,
     );
   });
 
-  // UAT issue #13. OSC 52 lets a program copy to the clipboard, which Jeansh
+  // UAT issue #13. OSC 52 lets a program copy to the clipboard, which Wren
   // allows, and also ask for it back, `ESC ] 52 ; c ; ? BEL`, which it must
   // never answer: the answer goes to the host, password and all. xterm2's own
   // view answers it for a focused terminal, and every build before b11f5bc
@@ -9589,7 +9589,7 @@ touch '${done.path}'
       expect(view().terminal, same(shell), reason: 'not the tab it opened');
 
       // A window as narrow as a phone: Git is a screen of its own, and a diff
-      // goes sideways rather than wrapping.
+      // wraps its long lines rather than going sideways.
       if (!Platform.isLinux) return;
       await adeSh("cd $adeAlpha && echo '${'x' * 200}' > wide.txt");
       final window = await _window();
@@ -9629,16 +9629,22 @@ touch '${done.path}'
       final long = find.textContaining('x' * 200, findRichText: true);
       await _until(tester, () => long.evaluate().isNotEmpty, 'the new file');
       expect(find.textContaining('+1 −0', findRichText: true), findsOneWidget);
-      expect(tester.getSize(long).height, lessThan(30), reason: 'wrapped');
+      expect(
+        tester.getSize(long).height,
+        greaterThan(30),
+        reason: 'not wrapped',
+      );
       expect(
         tester
-            .widgetList<SingleChildScrollView>(
-              find.byType(SingleChildScrollView),
+            .stateList<ScrollableState>(
+              find.descendant(
+                of: find.byType(GitDiffPage),
+                matching: find.byType(Scrollable),
+              ),
             )
-            .where((v) => v.scrollDirection == Axis.horizontal)
-            .map((v) => v.controller?.position.maxScrollExtent ?? 0),
-        anyElement(greaterThan(500)),
-        reason: 'nothing to scroll sideways to',
+            .map((s) => axisDirectionToAxis(s.axisDirection)),
+        isNot(contains(Axis.horizontal)),
+        reason: 'the diff goes sideways',
       );
     },
   );
@@ -15614,7 +15620,7 @@ touch '${done.path}'
   // run's own stand-in, a handler for http that notes the address it is
   // given (CI only: elsewhere the machine's own browser would open).
   _test(
-    'Open in browser tab on Linux opens outside Jeansh, serves the page to '
+    'Open in browser tab on Linux opens outside Wren, serves the page to '
     'its folder alone, and stops serving at Done',
     skip: !Platform.isLinux
         ? 'a Mac has a web tab, and a Windows Local shell has no drawer'
@@ -15653,12 +15659,12 @@ touch '${done.path}'
       final dialog = find.byWidgetPredicate(
         (w) =>
             w is Text &&
-            (w.data ?? '').toLowerCase().contains('opens outside jeansh'),
+            (w.data ?? '').toLowerCase().contains('opens outside wren'),
       );
       await _until(
         tester,
         () => dialog.evaluate().isNotEmpty,
-        'the dialog that says the page opens outside Jeansh',
+        'the dialog that says the page opens outside Wren',
       );
       // The launcher was handed this site's address, and only it.
       final address = RegExp(
@@ -15676,7 +15682,7 @@ touch '${done.path}'
         isTrue,
         reason: 'the launcher got ${given.single}',
       );
-      // Absent: a tab of Jeansh's own.
+      // Absent: a tab of Wren's own.
       expect(find.byType(WebPage), findsNothing, reason: 'a web tab opened');
       await _assertSiteConfined(
         Uri.parse(given.single),
@@ -17387,14 +17393,18 @@ touch '${done.path}'
         : null,
     (tester) async {
       _standInClaudeFor();
-      addTearDown(() => terminalSettings.choose(size: 13));
-      await terminalSettings.choose(size: 13);
+      addTearDown(() async {
+        contentTextSize.value = null;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('sshbox.ui.contentTextSize');
+      });
+      contentTextSize.value = null;
       await _launch(tester);
 
-      await _settings(tester, 'terminal');
-      final page = _settingsScroll('terminal');
+      await _settings(tester, 'theme');
+      final page = _settingsScroll('theme');
       await tester.scrollUntilVisible(
-        _label('Content text size'),
+        _label('Text size'),
         300,
         scrollable: page,
       );
@@ -17406,7 +17416,7 @@ touch '${done.path}'
       await tester.pumpAndSettle();
       await tester.drag(find.byType(TuiSlider).last, const Offset(3000, 0));
       await tester.pumpAndSettle();
-      expect(terminalSettings.value.fontSize, maxFontSize);
+      expect(contentTextSize.value, maxFontSize);
       await _backHome(tester);
 
       await _chatAnswered(tester);
@@ -18333,7 +18343,7 @@ touch '${done.path}'
   // same way; only a shell elsewhere refuses one, being unable to upload it.
   //
   // The drag is a real X drag-and-drop: a small GTK window offers the file,
-  // and xdotool presses on it, moves onto Jeansh's terminal and lets go.
+  // and xdotool presses on it, moves onto Wren's terminal and lets go.
   _test(
     'a file or folder dropped on a Local shell pastes its escaped path',
     skip: !(Platform.isLinux || Platform.isMacOS)
@@ -18801,10 +18811,10 @@ touch '${done.path}'
     },
   );
 
-  // #433, on a Mac: with the app lock on, clicking another app covers Jeansh
+  // #433, on a Mac: with the app lock on, clicking another app covers Wren
   // with its name alone (key app-lock-cover) and coming back takes it off;
   // with "Hide content" off there is no cover. The other app is Finder,
-  // brought to the front through System Events, and Jeansh brought back the
+  // brought to the front through System Events, and Wren brought back the
   // same way.
   _test(
     'the app lock cover: another app in front covers it, hide off covers '
@@ -18847,7 +18857,7 @@ touch '${done.path}'
       await _until(
         tester,
         () => cover.evaluate().isEmpty,
-        'the cover to go when Jeansh is back in front',
+        'the cover to go when Wren is back in front',
         timeout: const Duration(seconds: 20),
       );
       debugPrint('COVER PASS: back in front, the cover goes');
@@ -19600,7 +19610,7 @@ touch '${done.path}'
       // after the feed came up, and offer the release by itself: that offer is
       // as good as the one Settings gives, so a moment is given for it and it
       // is taken if it comes.
-      final offer = find.text('Jeansh 9.9.9 is out');
+      final offer = find.text('Wren 9.9.9 is out');
       final end = DateTime.now().add(const Duration(seconds: 3));
       while (offer.evaluate().isEmpty && DateTime.now().isBefore(end)) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -19610,7 +19620,7 @@ touch '${done.path}'
       await _pick(tester, 'Download');
       await _until(
         tester,
-        () => find.text('Downloading Jeansh 9.9.9').evaluate().isNotEmpty,
+        () => find.text('Downloading Wren 9.9.9').evaluate().isNotEmpty,
         'the download to start',
       );
 
@@ -19622,10 +19632,10 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
       await _until(
         tester,
-        () => find.text('Downloading Jeansh 9.9.9').evaluate().isEmpty,
+        () => find.text('Downloading Wren 9.9.9').evaluate().isEmpty,
         'the dialog to close after a click outside it',
       );
-      final going = find.text('Jeansh 9.9.9 is downloading');
+      final going = find.text('Wren 9.9.9 is downloading');
       if (check.evaluate().isEmpty) await _settings(tester, 'updates');
       await tester.scrollUntilVisible(
         going,
@@ -19641,7 +19651,7 @@ touch '${done.path}'
         'Settings to offer Restart to update once the download is checked',
       );
       expect(
-        find.text('Jeansh 9.9.9 is downloaded and checked.'),
+        find.text('Wren 9.9.9 is downloaded and checked.'),
         findsOneWidget,
       );
       expect(kept.readAsBytesSync(), build);
@@ -19671,7 +19681,7 @@ touch '${done.path}'
   // Settings — and Help checks on demand, answering up to date when it is,
   // which clears the mark.
   //
-  // Help is the Mac's Jeansh menu, outside Flutter and clicked through System
+  // Help is the Mac's Wren menu, outside Flutter and clicked through System
   // Events, and on Linux and Windows the ⋯ beside the window's buttons
   // (#117): see _menuCheckForUpdates.
   _test(
@@ -19717,7 +19727,7 @@ touch '${done.path}'
       await _launch(tester);
       await _until(
         tester,
-        () => find.text('Jeansh 9.9.8 is out').evaluate().isNotEmpty,
+        () => find.text('Wren 9.9.8 is out').evaluate().isNotEmpty,
         'the daily check to offer the newer release',
       );
       await _pick(tester, 'Not now');
@@ -19729,7 +19739,7 @@ touch '${done.path}'
       );
 
       await _settings(tester, 'updates');
-      final available = _label('Jeansh 9.9.8 is available');
+      final available = _label('Wren 9.9.8 is available');
       await tester.scrollUntilVisible(
         available,
         300,
@@ -19743,7 +19753,7 @@ touch '${done.path}'
       await helpCheck();
       await _until(
         tester,
-        () => find.text('Jeansh 9.9.8 is out').evaluate().isNotEmpty,
+        () => find.text('Wren 9.9.8 is out').evaluate().isNotEmpty,
         'Help › Check for updates… to offer the newer release',
       );
       await _pick(tester, 'Not now');
@@ -19755,8 +19765,8 @@ touch '${done.path}'
       await helpCheck();
       await _until(
         tester,
-        () => find.text('Jeansh is up to date').evaluate().isNotEmpty,
-        'Help › Check for updates… to say Jeansh is up to date',
+        () => find.text('Wren is up to date').evaluate().isNotEmpty,
+        'Help › Check for updates… to say Wren is up to date',
       );
       await tester.pump(const Duration(milliseconds: 600));
       expect(
@@ -20297,14 +20307,14 @@ touch '${done.path}'
         findsWidgets,
         reason: 'no toast with the size',
       );
-      await _settings(tester, 'terminal');
+      await _settings(tester, 'theme');
       final slider = find.byWidgetPredicate(
         (w) => w is Semantics && w.properties.label == 'Set the UI text size',
       );
       await tester.scrollUntilVisible(
         slider,
         300,
-        scrollable: _settingsScroll('terminal'),
+        scrollable: _settingsScroll('theme'),
       );
       expect(find.text('120%'), findsOneWidget, reason: 'Settings disagrees');
       await _backHome(tester);
@@ -20730,7 +20740,7 @@ touch '${done.path}'
       expect(link.host, 'github.com');
       expect(link.path, '/triasbrata/sshbox/issues/new');
       expect(body, contains('the e2e bug report'));
-      expect(body, contains('Jeansh '), reason: 'no version line');
+      expect(body, contains('Wren '), reason: 'no version line');
       expect(body, isNot(contains(marker)), reason: 'the log is in the link');
       expect(body, isNot(contains('--- this run ---')));
       // No DSN in this build, so no event to name.
@@ -21303,7 +21313,7 @@ touch '${done.path}'
 
   // #261: a tmux tab rebuilds its terminal from a capture when it attaches
   // again, and a capture holds text, not modes: a program that had turned the
-  // mouse on stopped getting the wheel, which scrolled Jeansh's own scrollback
+  // mouse on stopped getting the wheel, which scrolled Wren's own scrollback
   // instead, until it said so again. Real X wheel events, before and after the
   // tab's tmux client is cut and the tab reconnected. 2x2: a program that
   // reads the mouse is sent the wheel both times (positive) and its
@@ -22234,10 +22244,10 @@ touch '${done.path}'
         await _winMouse(const ['restore']);
       } else {
         final shown = await Process.run('xdotool', [
-          'search', '--onlyvisible', '--name', r'^Jeansh$', //
+          'search', '--onlyvisible', '--name', r'^Wren$', //
         ]);
         expect('${shown.stdout}'.trim(), isEmpty, reason: 'still on screen');
-        final hidden = (await _xdo(['search', '--name', r'^Jeansh$']))
+        final hidden = (await _xdo(['search', '--name', r'^Wren$']))
             .split('\n')
             .first;
         await _xdo(['windowmap', '--sync', hidden]);
@@ -24503,7 +24513,7 @@ touch '${done.path}'
   // A README-like file of about [kb] KB for Rich text, ending in a section of
   // words found nowhere else.
   String readme(int kb) {
-    final parts = ['# Jeansh e2e speed\n\nA README-like file for Rich text.\n'];
+    final parts = ['# Wren e2e speed\n\nA README-like file for Rich text.\n'];
     var size = parts.first.length;
     for (var i = 0; size < kb * 1024; i++) {
       final s = StringBuffer(
@@ -24682,7 +24692,7 @@ pie title E2E pets
 ```mermaid
 flowchart LR
   subgraph Tablet
-    App["Jeansh app"]
+    App["Wren app"]
     Store[("Secret store<br/>sshbox.notify.keys<br/>sshbox.notify.revoke")]
   end
   subgraph Server["SSH server"]
@@ -24715,7 +24725,7 @@ flowchart LR
 sequenceDiagram
   autonumber
   participant FCM as FCM SDK on the tablet
-  participant App as Jeansh app
+  participant App as Wren app
   participant Store as Secret store
   participant Relay as jeansh-notify relay
   participant KV as Workers KV
@@ -24752,7 +24762,7 @@ sequenceDiagram
       expect(
         tester.getSemantics(canvases.at(1)).label,
         startsWith(
-          'Sequence diagram between FCM SDK on the tablet, Jeansh app',
+          'Sequence diagram between FCM SDK on the tablet, Wren app',
         ),
       );
       semantics.dispose();

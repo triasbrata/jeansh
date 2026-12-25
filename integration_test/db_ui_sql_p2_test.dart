@@ -211,6 +211,78 @@ void main() {
     expect(dbOn(dbHas('PG only')), isFalse);
   });
 
+  dbTest('a query starred in a sidebar query tab is offered in Favorites', (
+    tester,
+  ) async {
+    await dbLaunchWith(
+      tester,
+      [
+        (
+          dbConn(
+            'p',
+            DbKind.postgres,
+            dbPgPort,
+            user: 'postgres',
+            database: 'jeansh',
+            name: 'PG side',
+          ),
+          'pgsecret',
+        ),
+      ],
+      'PG side',
+      openCard: false,
+    );
+    await dbTap(tester, find.byTooltip('Database'), 'Database mode');
+    await dbTap(tester, dbHas('New query', exact: true), 'New query');
+    await dbUntil(tester, () async {
+      final trust = dbHas('Trust', exact: true);
+      if (dbOn(trust)) {
+        await tester.pump(const Duration(milliseconds: 600));
+        if (dbOn(trust)) await tester.tap(trust.first);
+        return false;
+      }
+      return dbOn(_key('sql-box'));
+    }, 'the query box');
+    Future<void> more(String entry) async {
+      await dbTap(tester, find.bySemanticsLabel('More'), 'More');
+      await dbTap(tester, find.text(entry), entry);
+      await tester.pumpAndSettle(dbStep);
+    }
+
+    await _type(tester, 'select 1 as side_star');
+    await dbTap(tester, dbButton('Run'), 'Run');
+    await dbUntil(tester, () => dbOn(dbHas('1 row')), 'the result');
+
+    // Nothing kept yet.
+    await more('Favorites');
+    await dbUntil(tester, () => dbOn(_key('favorites-empty')), 'empty list');
+    await _dtap(tester, _dlg('Close'), 'Close');
+
+    await more('History');
+    await dbTap(tester, dbIconButton('Save to favorites'), 'the star');
+    await dbUntil(tester, () => dbOn(_key('favorite-name')), 'the name box');
+    await _setText(tester, _key('favorite-name'), 'Starred from the side');
+    await _dtap(tester, _dlg('Save').last, 'Save');
+    await dbUntil(
+      tester,
+      () => dbOn(dbIconButton('In favorites')),
+      'the filled star',
+    );
+    await _dtap(tester, _dlg('Close').last, 'Close');
+
+    await more('Favorites');
+    await dbUntil(
+      tester,
+      () => dbOn(
+        find.descendant(
+          of: _key('favorites'),
+          matching: find.text('Starred from the side'),
+        ),
+      ),
+      'it in Favorites',
+    );
+  });
+
   // ---- structure -------------------------------------------------------------
   Future<void> openStructure(WidgetTester tester) async {
     await dbPsql('drop table if exists e2e_struct');

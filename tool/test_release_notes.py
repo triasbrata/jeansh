@@ -102,7 +102,7 @@ assert pr_changes([], "* only commits") == "## Commits in no pull request\n* onl
 # The GitHub release: English, then Indonesian, the steps numbered, the
 # feed's sentence last.
 body = release_body("1.0.120", notes)
-assert body.startswith("Jeansh 1.0.120\n\n## What's new: Folders\n\n### Folder download"), body
+assert body.startswith("Wren 1.0.120\n\n## What's new: Folders\n\n### Folder download"), body
 assert "1. Long-press a folder in the files drawer.\n2. Tap Download." in body, body
 assert "### Other changes\n\n- A fix." in body, body
 assert body.index("## What's new") < body.index("## Yang baru: Folder"), body

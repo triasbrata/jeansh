@@ -552,7 +552,9 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   /// Keeps the box's text: over the saved query it is, or as a new one under
   /// a name asked for.
   Future<void> _save() async {
-    final text = _editor.currentState?.text.trim() ?? '';
+    // With no connection there is no box yet, and the tab holds the text.
+    final text =
+        (_editor.currentState?.text ?? widget.tab.draft ?? _saved ?? '').trim();
     if (text.isEmpty) {
       showToast(context, 'Nothing to keep', type: TuiToastType.warning);
       return;
@@ -582,6 +584,40 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
     if (!mounted) return;
     setState(() {});
     _mark(_editor.currentState?.text ?? text, renamed: true);
+  }
+
+  // History and Favorites are kept on this device, so both open with no
+  // connection too, where there is no box yet to open them.
+
+  Future<void> _showHistory() async {
+    final editor = _editor.currentState;
+    if (editor != null) return editor.history();
+    _keepForLater(
+      await showQueryHistory(
+        context,
+        history: PrefsQueryHistory(),
+        connectionId: widget.tab.db.id,
+        favorites: _favorites,
+      ),
+    );
+  }
+
+  Future<void> _showFavorites() async {
+    final editor = _editor.currentState;
+    if (editor != null) return editor.showFavorites();
+    _keepForLater(
+      await showFavoriteQueries(context, _favorites, widget.tab.db.id),
+    );
+  }
+
+  /// Keeps a query picked with no connection, for the box to start with.
+  void _keepForLater(String? sql) {
+    if (sql == null || !mounted) return;
+    // Connected while the list was open.
+    final editor = _editor.currentState;
+    if (editor != null) return editor.load(sql);
+    _mark(sql);
+    showToast(context, 'Not connected: the query waits in the box');
   }
 
   @override
@@ -628,15 +664,12 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
         'Run all',
         () => unawaited(_editor.currentState?.run(all: true)),
       ),
-      menuAction('History', () => unawaited(_editor.currentState?.history())),
+      menuAction('History', () => unawaited(_showHistory())),
       menuAction(
         'Save to favorites',
         () => unawaited(_editor.currentState?.saveFavorite()),
       ),
-      menuAction(
-        'Favorites',
-        () => unawaited(_editor.currentState?.showFavorites()),
-      ),
+      menuAction('Favorites', () => unawaited(_showFavorites())),
       menuAction(
         'Export result…',
         () => unawaited(_editor.currentState?.export()),

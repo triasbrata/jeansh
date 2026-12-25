@@ -14,6 +14,8 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -36,8 +38,8 @@
 		<true/>
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Jeansh listens only while you dictate a message.</string>
+	<string>$(PRODUCT_NAME) listens only while you dictate a message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Jeansh turns what you dictate into text.</string>
+	<string>$(PRODUCT_NAME) turns what you dictate into text.</string>
 </dict>
 </plist>

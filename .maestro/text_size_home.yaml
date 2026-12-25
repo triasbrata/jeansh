@@ -38,14 +38,14 @@ appId: cloud.brata.terminal
       text: "Settings"
     direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
     timeout: 15000
 - assertVisible: "(?s).*110%.*"
-# The content text size is another setting: noted here at 110%, and the same
-# at 100% below.
+# The chat and editor text size is another setting: noted here at 110%, and
+# the same at 100% below.
 - scrollUntilVisible:
     element: "[0-9]+px"
     direction: DOWN
@@ -75,7 +75,7 @@ appId: cloud.brata.terminal
       text: "Settings"
     direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN

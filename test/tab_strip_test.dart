@@ -417,7 +417,7 @@ void main() {
 
       double top(String text) => tester.getTopLeft(find.text(text)).dy;
       final order = [
-        "Jeansh's own",
+        "Wren's own",
         'sshbox-open',
         'sshbox-away',
         'Started on the host',

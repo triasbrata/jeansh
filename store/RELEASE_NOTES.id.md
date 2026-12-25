@@ -1,4 +1,4 @@
-# Jeansh: catatan rilis
+# Wren: catatan rilis
 
 ## 1.0: rilis pertama
 

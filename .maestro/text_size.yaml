@@ -22,7 +22,7 @@ env:
       text: "Settings"
     direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element:
       text: "Set the UI text size"
@@ -48,7 +48,7 @@ env:
 # Settings still scrolls to its end and comes back.
 - scrollUntilVisible:
     element:
-      text: "(?i)programs may copy.*"
+      text: "(?s).*Reduce transparency.*"
     direction: DOWN
     timeout: 30000
 # The section page, then the list, then Home.

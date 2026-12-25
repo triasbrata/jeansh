@@ -60,3 +60,13 @@ the line moved onto and not on a scroll (src/common/InputHandler.ts, xterm.js
 commit 196f7bc). The wrap of typed text itself goes through `index`, not
 `lineFeed`, so it is kept. Tests: test/xterm_line_feed_wrap_test.dart. Not in
 upstream xterm2 5.2.0.
+
+## Font ligatures, off by default
+
+`TerminalView(ligatures: true)` shapes a run of two or more punctuation cells
+of one style as a single paragraph, with the font's `liga`/`calt` left on, so
+`->` and `!=` come out as the font draws them. Letters and digits are still
+shaped a cell at a time. A run stops at the cursor and at either end of a
+selection, and one whose width is not its cells' (a proportional font) is
+drawn a cell at a time after all. Off, the painter does what it did before.
+Tests: test/xterm_ligatures_test.dart. Not in upstream xterm2.

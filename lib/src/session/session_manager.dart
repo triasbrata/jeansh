@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../terminal_prefs.dart';
 import '../agent/agent_program.dart'
     show
         parseWindowsShell,
@@ -15,6 +16,7 @@ import '../agent/agent_program.dart'
         windowsAgentCall,
         windowsSshAgentCommand,
         withAgentProgram;
+import '../app_name.dart';
 import '../chat/claude_chat.dart';
 import '../net/mac_discovery.dart';
 import '../chat/outbox.dart';
@@ -193,7 +195,7 @@ class LiveSession extends ChangeNotifier {
   /// And a program may copy to the clipboard but never read it: see
   /// [ClipboardTerminal].
   Terminal _newTerminal() => ClipboardTerminal(
-    maxLines: 10000,
+    maxLines: terminalScrollback.value,
     onPrivateOSC: (code, args) => openRequests.handle(code, args),
     inputHandler: const _ReleaseOnlyIfAsked(
       CascadeInputHandler([
@@ -1872,12 +1874,12 @@ class LiveSession extends ChangeNotifier {
       openLeftAlone =>
         "The jeansh command was not put on this host: ~/.local/bin/jeansh is "
             "not the app's own, so it was left alone. jeansh <file> there "
-            "will not open files in Jeansh.",
+            "will not open files in $appName.",
       openSecretLink =>
-        'Jeansh did not set up $what on this host: ~/.config/jeansh is a '
+        '$appName did not set up $what on this host: ~/.config/jeansh is a '
             'link, so nothing was written there.',
       _ when timedOut =>
-        'The host did not answer in time when Jeansh set up $what, so it '
+        'The host did not answer in time when $appName set up $what, so it '
             'may not be there.',
       _ => 'Setting up $what on this host failed, so it is not there.',
     };
