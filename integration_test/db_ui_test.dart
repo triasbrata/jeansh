@@ -582,7 +582,7 @@ void main() {
     final before = dbHas('last used').evaluate().length;
     await dbTap(tester, dbHas('Last used e2e'), 'the card');
     await dbUntil(tester, () {
-      final trust = dbHas('Trust', exact: true);
+      final trust = dbHas('Trust & connect', exact: true);
       if (dbOn(trust)) {
         tester.tap(trust.first);
         return false;
