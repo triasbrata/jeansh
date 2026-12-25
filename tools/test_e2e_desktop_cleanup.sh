@@ -62,6 +62,11 @@ expect "a listed test left out of the total"            1 0 "$ran
 expect "left out, and only the listener's folder"       1 1 "$ran
 🎉 1 test passed.
 $err"
+expect "a check a test prints is not a test"             0 0 "::group::✅ tmux-close: the choice is honoured
+✅ tmux-close 1: the toast says Left running
+✅ tmux-close 1: and the tab is gone
+::endgroup::
+🎉 1 test passed."
 expect "left out, in a file with no time lines"         1 0 "::group::✅ Passing tests
 ✅ db ui: one
 ✅ db ui: two

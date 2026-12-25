@@ -499,18 +499,27 @@ cleanup_only_failure() { # LOG
 # 51848037656). Prints a ❌ line for each of them, by name where the file's
 # tests print "time: … | name" as they end. Silent when the lists add up.
 never_ran() { # LOG
+  # A listed test is a group of its own or a line of the "Passing tests" group:
+  # a ✅ a test prints among its output is neither.
   awk '
+    function list(name) {
+      sub(/^(✅|❌) /, "", name)
+      if (name ~ /\(failed after test completion\)$/) return
+      sub(/ \(failed\)$/, "", name)
+      if (name !~ /^loading / && name !~ /^\((setUpAll|tearDownAll)\)$/)
+        listed[++n] = name
+    }
     { sub(/\r$/, "") }
     /^time: / { i = index($0, " | "); if (i) { ran[substr($0, i + 3)] = 1; timed = 1 } next }
-    /^(::group::|##\[group\])?(✅|❌) / {
+    /^(::group::|##\[group\])/ {
       name = $0
-      sub(/^(::group::|##\[group\])?(✅|❌) /, "", name)
-      if (name ~ /\(failed after test completion\)$/) next
-      sub(/ \(failed\)$/, "", name)
-      if (name != "Passing tests" && name !~ /^loading / &&
-          name !~ /^\((setUpAll|tearDownAll)\)$/) listed[++n] = name
+      sub(/^(::group::|##\[group\])/, "", name)
+      passing = name == "✅ Passing tests"
+      if (!passing && name ~ /^(✅|❌) /) list(name)
       next
     }
+    /^(::endgroup::|##\[endgroup\])/ { passing = 0; next }
+    passing && /^✅ / { list($0); next }
     /^(🎉 |::error::|##\[error\])[0-9]+ tests? passed/ {
       line = $0
       sub(/^[^0-9]*/, "", line)
@@ -538,9 +547,14 @@ smoke_run() { # DEVICE TESTS [flutter test arguments...]
   if [ -n "$lost" ]; then
     printf '%s\n' "$lost"
     echo "::error::the app was lost before the end of the run: tests listed as passed never ran"
-    # An app that died under the test says so to the kernel alone (#779).
-    [ "$(uname)" != Linux ] ||
-      sudo -n dmesg 2>/dev/null | grep -iE 'segfault|general protection|traps:' | tail -n 5 || true
+    # How far the app got, and how it ended (#779): the Linux runner's own log,
+    # in the data folder this run throws away.
+    local runner_log=${XDG_DATA_HOME:-$HOME/.local/share}/cloud.brata.terminal/runner.log
+    if [ -f "$runner_log" ]; then
+      echo "--- the end of runner.log:"
+      tail -n 40 "$runner_log"
+      echo "--- end of runner.log"
+    fi
     status=1
   elif [ "$status" != 0 ] && cleanup_only_failure "$log"; then
     echo "::warning::every test passed; flutter_tools failed only to delete its temporary folder, accepted"
