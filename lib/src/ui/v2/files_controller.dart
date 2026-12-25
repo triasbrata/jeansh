@@ -923,6 +923,12 @@ class FilesModeController extends ChangeNotifier {
 
   bool get searching => _pending.isNotEmpty;
 
+  var _stopped = false;
+
+  /// The search was ended by hand: what is listed is what it had found. The
+  /// next search, or the results going, clears it.
+  bool get stopped => _stopped;
+
   /// The result last tapped.
   SearchHit? selectedHit;
 
@@ -999,6 +1005,7 @@ class FilesModeController extends ChangeNotifier {
 
   void _stop() {
     _generation++;
+    _stopped = false;
     _pending.clear();
     for (final MapEntry(key: run, value: done) in _running.entries.toList()) {
       unawaited(run.cancel());
@@ -1010,8 +1017,10 @@ class FilesModeController extends ChangeNotifier {
   /// Ends the search under way, on the host too, and any about to start. What
   /// was found stays listed, and the words stay in the box.
   void stopSearch() {
+    final stopped = searching || _stopped;
     _wait?.cancel();
     _stop();
+    _stopped = stopped;
     _changed();
   }
 
