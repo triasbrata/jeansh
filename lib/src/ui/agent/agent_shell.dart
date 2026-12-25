@@ -161,7 +161,7 @@ class AgentWorkspaceView extends StatefulWidget {
   /// tabs follow.
   final void Function(String workspaceId, AgentTab tab)? onShowAgent;
 
-  /// An agent was removed from here.
+  /// An agent went with what a sidebar menu asked for.
   final void Function(String workspaceId, String tabId)? onAgentRemoved;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
@@ -940,11 +940,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final action = asked.action;
     if (action != null) {
       _picked = asked;
+      final had = _allAgents();
       _acting = true;
       try {
         await _act(action, asked);
       } finally {
         _acting = false;
+      }
+      // An agent, its project or its workspace may be what was removed.
+      for (final (ws, tab) in had.difference(_allAgents())) {
+        widget.onAgentRemoved?.call(ws, tab);
       }
       asked.done?.call();
       return;
@@ -971,6 +976,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     if (asked.newAgent) await _newAgent();
   }
+
+  Set<(String, String)> _allAgents() => {
+    for (final w in _ws.workspaces)
+      for (final t in w.allTabs) (w.id, t.id),
+  };
 
   /// What a menu of the sidebar asked: what the same entry of the rail or the
   /// header does.
@@ -2354,10 +2364,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!ok || !mounted) return;
     _dropChat(w.id, t.id);
     await _guard(() => _ws.removeTab(w.id, t.id));
-    final left = _ws.workspaces.where((x) => x.id == w.id).firstOrNull;
-    if (left != null && left.allTabs.every((x) => x.id != t.id)) {
-      widget.onAgentRemoved?.call(w.id, t.id);
-    }
   }
 
   void _dropChat(String wsId, String tabId) {

@@ -568,10 +568,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   ValueNotifier<AgentFocus?> _focusOf(String hostId) =>
       _agentFocus.putIfAbsent(hostId, () => ValueNotifier(null));
 
-  /// The same for its card: a window opened beside it is asked on its own.
-  ValueNotifier<AgentFocus?> _cardFocusOf(String hostId) =>
-      _cardFocus.putIfAbsent(hostId, () => ValueNotifier(null));
-  final _cardFocus = <String, ValueNotifier<AgentFocus?>>{};
+  /// The same for a card: each window's is asked on its own.
+  ValueNotifier<AgentFocus?> _cardFocusOf(AppWindow window, String hostId) =>
+      _cardFocus.putIfAbsent((window, hostId), () => ValueNotifier(null));
+  final _cardFocus = <(AppWindow, String), ValueNotifier<AgentFocus?>>{};
 
   /// Each window's sidebar, as the keys and the strip reach it.
   final _sidebars =
@@ -1138,7 +1138,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
 
-    // Agent mode hosts open in a window of their own, not as a tab.
+    // Agent mode hosts open their agents, not a shell of their own.
     if (host.agentMode && !terminal) {
       await _openAgent(window, host);
       return;
@@ -1304,17 +1304,17 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Widget _agentCard(AppWindow window, HostProfile host) => AgentCard(
     sessions: window.sessions,
     host: host,
-    focus: _cardFocusOf(host.id),
+    focus: _cardFocusOf(window, host.id),
     builder: (context, active, onShowAgent, onAgentRemoved) => _agentPage(
       window,
       host,
-      // The view cannot be: its tabs go. The agents stay on the host.
+      // Closing the page closes the host's tabs; the agents stay on the host.
       () {
         for (final tab in window.sessions.agentTabs) {
           if (tab.hostId == host.id) window.sessions.closeAgent(tab);
         }
       },
-      focus: _cardFocusOf(host.id),
+      focus: _cardFocusOf(window, host.id),
       chrome: AgentChrome.card,
       active: active,
       onShowAgent: onShowAgent,
@@ -1343,6 +1343,14 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Future<void> _openHostAgents(AppWindow window, HostProfile host) async {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
+    await _home.load();
+    if (!context.mounted) return;
+    // A host read before with a workspace is only connected.
+    if (_home.hadWorkspaces(host.id) &&
+        !await _home.connectHost(context, host)) {
+      return;
+    }
+    if (!context.mounted) return;
     await _home.createWorkspaceFor(context, host, onlyIfNone: true);
     // Given up on, or the host did not answer.
     if (!_home.isLive(host.id)) return;
@@ -1375,7 +1383,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// Opens or picks the tab [asked] is for, and tells the card.
   void _openAgentTab(AppWindow window, HostProfile host, AgentFocus asked) {
     final sessions = window.sessions;
-    final focus = _cardFocusOf(host.id);
+    final focus = _cardFocusOf(window, host.id);
     OpenAgentTab open(String tab, String title) => sessions.openAgent(
       host,
       workspaceId: asked.workspace,
@@ -1412,7 +1420,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         final now = sessions.activeAgent;
         if (standIn != null) {
           sessions.closeAgent(standIn);
-        } else if (now != null && now.hostId == host.id) {
+        } else if (now != null &&
+            now.hostId == host.id &&
+            now.agentTabId.isNotEmpty) {
           focus.value = AgentFocus(
             workspace: now.workspaceId,
             tab: now.agentTabId,

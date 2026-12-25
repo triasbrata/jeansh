@@ -753,6 +753,10 @@ class HomeStore extends ChangeNotifier {
   /// Whether [hostId] was read, as it was last time, and had no workspace.
   bool knownEmpty(String hostId) => _memos[hostId]?.cache?.isEmpty ?? false;
 
+  /// Whether [hostId] was read, as it was last time, and had a workspace.
+  bool hadWorkspaces(String hostId) =>
+      _memos[hostId]?.cache?.isNotEmpty ?? false;
+
   /// Whether the connected [hostId] has a workspace.
   bool hasWorkspaces(String hostId) =>
       _live[hostId]?.model.workspaces.isNotEmpty ?? false;

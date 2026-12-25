@@ -13,6 +13,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
@@ -1967,6 +1968,16 @@ void main() {
       expect(_navigator(tester).canPop(), isFalse);
       expect(find.byType(TabStrip), findsOneWidget);
 
+      // A project picked in the sidebar is said to the card, with no agent.
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.logName == 'Project' && w.label == 'api',
+        ),
+      );
+      await _settle(tester);
+      expect(_view(tester).focus!.value!.project, 'api');
+      expect(_view(tester).focus!.value!.tab, isNull);
+
       // The tab's menu still opens the agent beside, as the second window did.
       final id = shellTabs(_sessions(tester)).single.id;
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
@@ -1979,6 +1990,20 @@ void main() {
       final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
       expect(page.chrome, AgentChrome.window);
       expect(page.focus!.value!.tab, 'one');
+    }, variant: linux);
+
+    testWidgets("an agent the view goes to by itself gets its tab", (
+      tester,
+    ) async {
+      await _startAgents(tester);
+      await AgentRecent(theirs.id).touch('shop', 'two');
+      await _openRow(tester, 'one');
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      await tester.tap(find.textContaining('shop › api › two'));
+      await _settle(tester);
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'two');
+      expect(_sessions(tester).agentTabs, hasLength(2));
     }, variant: linux);
 
     testWidgets('two agents of a host share one view and both stay alive', (
@@ -2060,6 +2085,70 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
+
+    testWidgets("a host card's Agent mode opens the agent last used there", (
+      tester,
+    ) async {
+      await _startAgents(tester);
+      await AgentRecent(theirs.id).touch('shop', 'two');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('work box'),
+        ),
+      );
+      await _settle(tester);
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'two');
+      expect(_view(tester).chrome, AgentChrome.card);
+      expect(_navigator(tester).canPop(), isFalse);
+    }, variant: linux);
+
+    testWidgets("a sidebar menu's action with no tab open leaves none behind", (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Rename…'));
+      await _settle(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      await _escape(tester);
+
+      expect(_sessions(tester).agentTabs, isEmpty);
+      // Negative: asked about, the agent was never started.
+      expect(shell.host.commands.where((c) => c.contains(' attach ')), isEmpty);
+    }, variant: linux);
+
+    testWidgets('removing an agent from the sidebar closes its tab', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Remove agent…'));
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Remove'));
+      await _settle(tester);
+
+      expect(
+        [for (final t in _sessions(tester).agentTabs) t.agentTabId],
+        ['two'],
+      );
+      expect(_view(tester).focus!.value!.tab, 'two');
+      expect(shell.host.files['shop'].toString(), isNot(contains('id: one')));
+    }, variant: linux);
 
     testWidgets('a narrow device still opens the agent page', (tester) async {
       await _startAgents(tester);

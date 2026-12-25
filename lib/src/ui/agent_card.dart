@@ -38,6 +38,9 @@ class _AgentCardState extends State<AgentCard> {
   /// The agent the view was last on, as far as the tabs know.
   (String, String)? _shown;
 
+  /// What the view went to while a mode screen was over the card.
+  (String, AgentTab)? _later;
+
   /// The tab showing, where it is one of this host's.
   OpenAgentTab? get _tab {
     final tab = widget.sessions.activeAgent;
@@ -70,6 +73,7 @@ class _AgentCardState extends State<AgentCard> {
     if (tab == null || tab.agentTabId.isEmpty) return;
     if (_shown == (tab.workspaceId, tab.agentTabId)) return;
     _shown = (tab.workspaceId, tab.agentTabId);
+    _later = null;
     widget.focus.value = AgentFocus(
       workspace: tab.workspaceId,
       tab: tab.agentTabId,
@@ -82,6 +86,11 @@ class _AgentCardState extends State<AgentCard> {
     // agent again when it next shows.
     if (tab == null) {
       _shown = null;
+      return;
+    }
+    // Its tab now would pull the card over the mode screen.
+    if (!TickerMode.getValuesNotifier(context).value.enabled) {
+      _later = (workspaceId, agent);
       return;
     }
     _shown = (workspaceId, agent.id);
@@ -108,11 +117,15 @@ class _AgentCardState extends State<AgentCard> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(
-    context,
+  Widget build(BuildContext context) {
     // Off in a hidden page of the tabs' stack, and under a mode screen.
-    TickerMode.valuesOf(context).enabled,
-    _onShowAgent,
-    _onAgentRemoved,
-  );
+    final active = TickerMode.valuesOf(context).enabled;
+    if (_later case (final workspaceId, final agent) when active) {
+      _later = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onShowAgent(workspaceId, agent);
+      });
+    }
+    return widget.builder(context, active, _onShowAgent, _onAgentRemoved);
+  }
 }
