@@ -146,16 +146,20 @@ class TuiSheet extends StatelessWidget {
           if (child != null) ...[const SizedBox(height: 16), child!],
           if (actions.isNotEmpty) ...[
             const SizedBox(height: 20),
-            Row(
+            // The first at the left, the rest at the right, and under it
+            // where a phone has no room for them beside it.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 actions.first,
-                if (actions.length > 1) ...[
-                  const Spacer(),
-                  for (final action in actions.skip(1)) ...[
-                    const SizedBox(width: 8),
-                    action,
-                  ],
-                ],
+                if (actions.length > 1)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: actions.skip(1).toList(),
+                  ),
               ],
             ),
           ],
@@ -284,8 +288,8 @@ Future<bool?> showTuiConfirmSheet(
   required String title,
   required String message,
   String? detail,
-  String confirmLabel = 'confirm',
-  String cancelLabel = 'cancel',
+  String confirmLabel = 'Confirm',
+  String cancelLabel = 'Cancel',
   TuiButtonVariant confirmVariant = TuiButtonVariant.primary,
   Widget? child,
 }) {
@@ -298,7 +302,7 @@ Future<bool?> showTuiConfirmSheet(
       actions: [
         TuiButton(
           label: cancelLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(
@@ -318,8 +322,8 @@ Future<bool?> showTuiErrorSheet(
   required String title,
   required String message,
   String? detail,
-  String retryLabel = 'retry',
-  String dismissLabel = 'close',
+  String retryLabel = 'Retry',
+  String dismissLabel = 'Close',
 }) {
   return showTuiSheet<bool>(
     context,
@@ -330,7 +334,7 @@ Future<bool?> showTuiErrorSheet(
       actions: [
         TuiButton(
           label: dismissLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(

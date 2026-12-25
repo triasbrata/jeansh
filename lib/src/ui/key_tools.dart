@@ -120,7 +120,7 @@ class _KeyGeneratorDialogState extends State<_KeyGeneratorDialog> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _working ? null : () => Navigator.of(context).pop(),
         ),
         TuiButton(
@@ -208,7 +208,7 @@ Future<String?> showKeyHostPicker(
       TuiButton(
         label: 'Cancel',
         logName: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.of(ctx).pop(),
       ),
     ],
@@ -229,7 +229,7 @@ Future<String?> showKeyHostPicker(
               child: TuiButton(
                 label: '${choice.name}  ${choice.detail}',
                 logName: 'Pick a host key',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(ctx).pop(choice.hostId),
               ),
             ),
@@ -345,13 +345,13 @@ class PublicKeyPanel extends StatelessWidget {
                 label: 'Copy public key',
                 logName: 'Copy public key',
                 prefix: '⧉',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => unawaited(_copy(context)),
               ),
               TuiButton(
                 label: 'Export .pub',
                 logName: 'Export public key',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => unawaited(_export(context)),
               ),
               if (onInstall != null)

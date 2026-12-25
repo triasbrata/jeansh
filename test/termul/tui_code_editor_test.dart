@@ -66,8 +66,8 @@ print(1);
     );
     expect(find.text('Hello'), findsOneWidget);
     expect(find.text('para'), findsOneWidget);
-    expect(find.text('SOURCE'), findsOneWidget);
-    expect(find.text('RICH TEXT'), findsOneWidget);
+    expect(find.text('Source'), findsOneWidget);
+    expect(find.text('Rich text'), findsOneWidget);
   });
 
   testWidgets('binary and loading states', (tester) async {

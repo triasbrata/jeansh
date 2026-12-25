@@ -734,13 +734,13 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
         TuiButton(
           label: 'Skip',
           logName: 'Skip',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(_Clash.skip),
         ),
         TuiButton(
           label: 'Keep both',
           logName: 'Keep both',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(_Clash.keepBoth),
         ),
         TuiButton(
@@ -1145,7 +1145,7 @@ class _NamePromptState extends State<_NamePrompt> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(label: widget.action, onPressed: _submit),

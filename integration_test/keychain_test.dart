@@ -202,16 +202,10 @@ void main() {
       );
       await _until(
         tester,
-        () =>
-            find.text('Trust & connect').evaluate().isNotEmpty ||
-            find.text('TRUST & CONNECT').evaluate().isNotEmpty,
+        () => find.text('Trust & connect').evaluate().isNotEmpty,
         "the host key's Trust",
       );
-      await tester.tap(
-        find.text('Trust & connect').evaluate().isNotEmpty
-            ? find.text('Trust & connect')
-            : find.text('TRUST & CONNECT'),
-      );
+      await tester.tap(find.text('Trust & connect'));
       await shellUp('first connect');
       final r1 = KeystoreSecretStore.keychainReads;
       expect(r1, greaterThan(0), reason: 'the first connect read the password');

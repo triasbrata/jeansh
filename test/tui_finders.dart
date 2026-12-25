@@ -43,3 +43,11 @@ Future<void> openHostTab(WidgetTester tester, String title) async {
   await tester.tap(tab);
   await tester.pumpAndSettle();
 }
+
+/// The termul button labelled [label], whatever its capitals: for a test that
+/// names buttons as it did when they were all drawn in capitals.
+Finder findTuiButtonAnyCase(String label) => find.byWidgetPredicate(
+  (widget) =>
+      widget is TuiButton && widget.label.toLowerCase() == label.toLowerCase(),
+  description: 'TuiButton "$label" in any case',
+);

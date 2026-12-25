@@ -180,7 +180,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('mask-email')));
     await tester.tap(find.byKey(const ValueKey('mask-email')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('NEVER'));
+    await tester.tap(find.text('Never'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('SAVE'));
     await tester.tap(find.text('SAVE'));

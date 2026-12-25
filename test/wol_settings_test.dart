@@ -96,7 +96,7 @@ void main() {
   testWidgets('manual: a typed MAC is validated, any separator, saved '
       'normalised, and enables the option', (tester) async {
     final repo = await open(tester, _box);
-    await tester.tap(find.text('MANUAL', findRichText: true));
+    await tester.tap(find.text('Manual', findRichText: true));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('wol-mac')), findsOneWidget);
     expect(switchEnabled(tester), isFalse);

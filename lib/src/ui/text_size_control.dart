@@ -14,7 +14,7 @@ Future<void> showTextSizeControl(BuildContext context) => showDialog<void>(
     actions: [
       TuiButton(
         label: 'Reset', logName: 'Text size reset',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => zoomUiText(context, 0),
       ),
       TuiButton(label: 'Done', logName: 'Done', onPressed: () => Navigator.of(context).pop()),
@@ -28,7 +28,7 @@ Future<void> showTextSizeControl(BuildContext context) => showDialog<void>(
           children: [
             TuiButton(
               label: '−', logName: 'Text size −',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: scale > UiTextSize.min + 0.001
                   ? () => zoomUiText(context, -1)
                   : null,
@@ -36,7 +36,7 @@ Future<void> showTextSizeControl(BuildContext context) => showDialog<void>(
             Text('$percent%', semanticsLabel: 'UI text size $percent percent'),
             TuiButton(
               label: '+', logName: 'Text size +',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: scale < UiTextSize.max - 0.001
                   ? () => zoomUiText(context, 1)
                   : null,

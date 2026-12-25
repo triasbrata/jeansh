@@ -409,7 +409,7 @@ void main() {
     await openHostTab(tester, 'Wake-on-LAN');
     final button = findTuiButton('Send magic packet');
     expect(tester.widget<TuiButton>(button).onPressed, isNull);
-    await _tap(tester, find.text('MANUAL', findRichText: true));
+    await _tap(tester, find.text('Manual', findRichText: true));
     await tester.enterText(findTuiField('MAC address'), 'a8-bb-cc-dd-ee-f0');
     await tester.pumpAndSettle();
     await tester.ensureVisible(button);

@@ -518,7 +518,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
-    await tester.tap(_dialogButton('cancel'));
+    await tester.tap(_dialogButton('Cancel'));
     await _settle(tester);
     expect(_connectQuestion, findsNothing);
     expect(box.connected, isEmpty);
@@ -614,7 +614,7 @@ void main() {
     tester.view.physicalSize = const Size(1280, 800);
     await _start(tester, over: _Box());
 
-    await tester.tap(find.text('ADD HOST').first);
+    await tester.tap(find.text('Add host').first);
     await _settle(tester);
     expect(find.byType(HostEditPage), findsOneWidget);
     expect(find.bySemanticsLabel('Add & connect'), findsOneWidget);

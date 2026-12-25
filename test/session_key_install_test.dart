@@ -276,7 +276,8 @@ void main() {
     );
     // Then it offers to prove it, which the user can decline.
     expect(find.text('Sign in with this key now?'), findsOneWidget);
-    await tester.tap(findTuiButton('cancel'));
+    // The last one: the editor's dialog underneath has a Cancel of its own.
+    await tester.tap(findTuiButton('Cancel').last);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(host.signIns, isEmpty);

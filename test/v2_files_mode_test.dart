@@ -10,6 +10,7 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
 import 'package:sshbox/src/ui/terminal_link.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
+import 'package:sshbox/src/ui/v2/files_rows.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_file_browser.dart';
@@ -1520,6 +1521,137 @@ void main() {
       await _tap(tester, find.text('Stop'));
       expect(sizeOf('Search again').height, SidebarRow.touchHeight);
       expect(topOf('Search again'), greaterThan(box));
+    });
+
+    testWidgets('phone Content search shows the scope line and its menu', (
+      tester,
+    ) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      final path = find.byKey(const ValueKey('files-path'));
+      final more = find.byTooltip('Tree actions');
+      // The searches asked for, each naming the folder it looks in.
+      Iterable<String> searched(String folder) =>
+          host.commands.where((c) => c.contains("sh '$folder' "));
+      Future<void> menu(Finder opener) async {
+        await tester.tap(opener);
+        // The sheet slides up; a search left running never settles.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      // A desktop draws no line over a search.
+      await _tap(tester, find.text('Content'));
+      expect(path, findsNothing);
+      expect(more, findsNothing);
+
+      fixture
+        ..phone = true
+        ..width = 393;
+      await _show(tester, fixture);
+      await _search(tester, 'rate');
+      expect(find.text('svc-auth'), findsOneWidget);
+      expect(
+        find.descendant(of: path, matching: find.text('~/edot/svc-auth')),
+        findsOneWidget,
+      );
+      // A finger's size, at the right, clear of the Stop under it.
+      final button = tester.getRect(more);
+      expect(button.size, const Size.square(SidebarRow.touchHeight));
+      expect(button.right, tester.getRect(find.byType(FilesMode)).right);
+      expect(
+        tester.getTopLeft(find.bySemanticsLabel('Stop')).dy,
+        greaterThanOrEqualTo(button.bottom),
+      );
+
+      // Another project, from its name: the line says it, and Home is told.
+      await menu(find.text('svc-auth'));
+      await menu(find.text('web-admin'));
+      expect(fixture.picked, ['web-admin']);
+      expect(find.text('web-admin'), findsOneWidget);
+
+      // A folder above, from the path: searched at once, in place of the
+      // project's own.
+      await menu(path);
+      host.commands.clear();
+      await menu(find.text('~/edot'));
+      expect(fixture.controller.root, '/home/me/edot');
+      expect(searched('/home/me/edot'), hasLength(1));
+      // And back, which searches the old one again.
+      host.commands.clear();
+      await _tap(tester, find.byTooltip('Back to the previous folder'));
+      expect(searched(_web), hasLength(1));
+
+      // ⋮ is the tree's sheet. What it makes is made in the tree.
+      await menu(more);
+      expect(find.text('Show dotfiles'), findsOneWidget);
+      await menu(find.text('New file…'));
+      expect(fixture.controller.mode, FilesSearchMode.name);
+      expect(find.byType(FilesNameField), findsOneWidget);
+    });
+
+    testWidgets('a phone searches only the project its scope line names', (
+      tester,
+    ) async {
+      final host = _Host();
+      host.matches[_web] = ['./src/rate.ts:3:rate()', 'JEND 1'];
+      final fixture = await _pump(tester, host: host)
+        ..phone = true
+        ..width = 393;
+      await _show(tester, fixture);
+      Future<void> pick(String from, String to) async {
+        // The line's name first: it is above the results' group of the same.
+        for (final name in [find.text(from).first, find.text(to)]) {
+          await tester.tap(name);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+      }
+
+      // The folders each search looked in.
+      List<String> searched() => [
+        for (final folder in [_auth, _order, _web])
+          if (host.commands.any(
+            (c) => c.contains('grep') && c.contains("sh '$folder' "),
+          ))
+            folder,
+      ];
+
+      await _tap(tester, find.text('Content'));
+      expect(
+        find.text('Search runs across svc-auth as you type, ignoring case.'),
+        findsOneWidget,
+      );
+      host.commands.clear();
+      await _search(tester, 'rate');
+      expect(searched(), [_auth]);
+      expect(find.text('2 results'), findsOneWidget);
+      expect(_rowNamed('middleware.go'), findsNothing);
+
+      // Another project from the line: the same words, in it alone.
+      host.commands.clear();
+      await pick('svc-auth', 'web-admin');
+      await _frames(tester);
+      expect(searched(), [_web]);
+      expect(_rowNamed('rate.ts'), findsOneWidget);
+      expect(_rowNamed('limiter.go'), findsNothing);
+
+      // Switched while filtering names: searched when Content is back.
+      await _tap(tester, find.text('Name'));
+      await pick('web-admin', 'svc-order');
+      host.commands.clear();
+      await _tap(tester, find.text('Content'));
+      expect(searched(), [_order]);
+      expect(_rowNamed('middleware.go'), findsOneWidget);
+
+      // Wide again: the desktop's covers the workspace.
+      host.commands.clear();
+      fixture
+        ..phone = false
+        ..width = 236;
+      await _show(tester, fixture);
+      await _frames(tester);
+      expect(searched(), [_auth, _order, _web]);
     });
 
     testWidgets('a stopped search leaves no process (the fake host sees the '

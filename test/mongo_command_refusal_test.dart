@@ -11,8 +11,9 @@ import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'db_safety/fakes.dart';
 import 'support/fake_mongo.dart';
+import 'tui_finders.dart';
 
-Finder btn(String l) => find.widgetWithText(TuiButton, l.toUpperCase());
+Finder btn(String l) => findTuiButtonAnyCase(l);
 
 Finder fieldOf(String label) => find.descendant(
   of: find.byWidgetPredicate(

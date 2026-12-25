@@ -359,7 +359,8 @@ void main() {
     await tester.tap(findTuiButton('Install on this host'));
     await _toast(tester);
     expect(find.textContaining('already trusts that key'), findsOneWidget);
-    await tester.tap(findTuiButton('cancel'));
+    // The last one: the editor's dialog underneath has a Cancel of its own.
+    await tester.tap(findTuiButton('Cancel').last);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(rig.tested, isEmpty);

@@ -685,7 +685,7 @@ class _AddButtonState extends State<_AddButton> {
                 child: TuiButton(
                   label: label,
                   prefix: '▸',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () {
                     _close();
                     onPressed();

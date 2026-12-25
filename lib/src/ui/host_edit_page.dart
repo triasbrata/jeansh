@@ -898,7 +898,7 @@ class _HostEditPageState extends State<HostEditPage> {
               TuiButton(
                 label: 'Cancel',
                 logName: 'Cancel',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(context).pop(),
               ),
               const SizedBox(width: 8),
@@ -1279,7 +1279,7 @@ class _HostEditPageState extends State<HostEditPage> {
         TuiButton(
           label: label,
           logName: log ?? label,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: onPressed,
         );
     final generate = button(
@@ -1577,7 +1577,7 @@ class _HostEditPageState extends State<HostEditPage> {
           label: 'Copy notification key',
           logName: 'Copy notification key',
           prefix: '⧉',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _copyNotifyKey,
         ),
       ),
@@ -1659,7 +1659,7 @@ class _HostEditPageState extends State<HostEditPage> {
         child: TuiButton(
           label: 'Send magic packet',
           logName: 'Send magic packet',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: known == null ? null : () => unawaited(_sendWake(known)),
         ),
       ),

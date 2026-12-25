@@ -2620,7 +2620,7 @@ class _Empty extends StatelessWidget {
                   label: 'Sessions on this host',
                   logName: 'Sessions on this host',
                   prefix: '▸',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: show,
                 ),
               ),
@@ -3095,13 +3095,13 @@ class _Bubble extends StatelessWidget {
                 TuiButton(
                   label: 'Choose another folder',
                   logName: 'Choose another folder',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: onChooseFolder,
                 ),
               TuiButton(
                 label: 'Remove',
                 logName: 'Remove',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: onRemove,
               ),
             ],
@@ -4100,7 +4100,7 @@ class _Notice extends StatelessWidget {
           if (notice.retry != null)
             TuiButton(
               label: 'Retry',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => unawaited(notice.retry!()),
             ),
         ],
@@ -4126,7 +4126,7 @@ class _JumpToLatest extends StatelessWidget {
     child: TuiButton(
       label: arrived > 0 ? 'Latest · $arrived new' : 'Latest',
       prefix: '↓',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: onPressed,
     ),
   );
@@ -4560,7 +4560,7 @@ class _FolderPickerState extends State<FolderPicker> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(
@@ -5099,7 +5099,7 @@ class _SessionList extends StatelessWidget {
                   'refreshed. Tap to try again.',
               logName: 'Refresh stale sessions',
               prefix: '⚠',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: connected ? onRefresh : null,
             ),
           ),
