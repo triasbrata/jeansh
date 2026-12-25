@@ -203,10 +203,17 @@ class _Rig {
     ended = true;
   }
 
-  Finder get field => find.bySemanticsLabel(RegExp('^Search, '));
+  /// The field over the sidebar, or a phone's beside the avatar.
+  Finder get field =>
+      find.bySemanticsLabel(RegExp('^(Search|Machine and workspace), '));
 
   String crumbs(WidgetTester tester) =>
-      tester.getSemantics(field).label.substring('Search, '.length);
+      tester.getSemantics(field).label.replaceFirst(RegExp('^[^,]*, '), '');
+
+  Future<void> palette(WidgetTester tester) async {
+    expect(controller.openPalette(), isTrue);
+    await _settle(tester);
+  }
 
   DbTab database(String id, {String? profile}) {
     sessions.openDb(
@@ -455,7 +462,7 @@ void main() {
       'header over them and the modes under', (tester) async {
     final rig = await _open(tester);
     expect(rig.field, findsOneWidget);
-    expect(rig.crumbs(tester), 'Personal › Hosts');
+    expect(rig.crumbs(tester), 'my box');
     expect(_named('Hosts'), findsWidgets);
     expect(_named('Home'), findsOneWidget, reason: 'the mode, not a tab');
     expect(find.byType(PhoneModeBar), findsNothing);
@@ -975,14 +982,14 @@ void main() {
     expect(_inSidebar('orders'), findsOneWidget);
     expect(
       _inSidebar('my box'),
-      findsNWidgets(2),
-      reason: 'the workspace switcher, and its shell under Terminals',
+      findsOneWidget,
+      reason: 'its shell under Terminals',
     );
-    expect(rig.crumbs(tester), 'Personal › orders');
+    expect(rig.crumbs(tester), 'my box', reason: "the database tab's machine");
 
     // A plain shell is under Hosts.
-    await _tap(tester, find.text('my box').last);
-    expect(rig.crumbs(tester), 'Personal › Hosts');
+    await _tap(tester, _inSidebar('my box'));
+    expect(rig.crumbs(tester), 'my box');
 
     await _tap(tester, _inSidebar('orders'));
     expect(rig.sessions.activeDb?.db.id, 'orders');
@@ -1022,12 +1029,12 @@ void main() {
     await rig.shell(theirs);
     rig.database('work-db', profile: work);
     await _settle(tester);
-    expect(rig.crumbs(tester), 'Work › work-db');
+    expect(rig.crumbs(tester), 'work box');
 
     await _tap(tester, _named('Profile Personal'));
     expect(rig.sessions.activeDb?.db.id, 'mine-db');
     expect(_inSidebar('work-db'), findsNothing);
-    expect(rig.crumbs(tester), 'Personal › mine-db');
+    expect(rig.crumbs(tester), 'my box');
 
     await _tap(tester, _named('Profile Work'));
     expect(rig.sessions.activeDb?.db.id, 'work-db');
@@ -1123,7 +1130,7 @@ void main() {
     rig.sessions.select(null);
     await _settle(tester);
 
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     Finder inPalette(String text) =>
         find.descendant(of: find.byType(Dialog), matching: find.text(text));
     // A line by its label: a database's line says its host too.
@@ -1151,7 +1158,7 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
 
     // Two modes match: the second down, and back up and round.
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     await tester.enterText(find.byType(TextField), 'mode git');
     await tester.enterText(find.byType(TextField), 'mode');
     await _settle(tester);
@@ -1197,14 +1204,19 @@ void main() {
 
   testWidgets('the palette marks what was typed, says when nothing matches, '
       'and esc closes it', (tester) async {
-    final rig = await _open(tester);
+    // A phone's, whose field is the palette's own.
+    final rig = await _open(tester, size: const Size(400, 800));
     bool focused() =>
         tester.widget<Breadcrumb>(find.byType(Breadcrumb)).focused;
     expect(focused(), isFalse);
     await _tap(tester, rig.field);
     expect(focused(), isTrue);
+    final typed = find.descendant(
+      of: find.byKey(paletteKey),
+      matching: find.byType(TextField),
+    );
 
-    await tester.enterText(find.byType(TextField), 'Y BO');
+    await tester.enterText(typed, 'Y BO');
     await _settle(tester);
     final label = tester.widget<Text>(
       find
@@ -1225,7 +1237,7 @@ void main() {
       ],
     );
 
-    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.enterText(typed, 'zzz');
     await _settle(tester);
     expect(find.text("No results for 'zzz'"), findsOneWidget);
     // Nothing to move over or go to.
@@ -1249,8 +1261,8 @@ void main() {
   });
 
   testWidgets('the arrows keep the picked line in sight', (tester) async {
-    await _open(tester, size: const Size(1200, 360));
-    await _tap(tester, find.bySemanticsLabel(RegExp('^Search, ')));
+    final rig = await _open(tester, size: const Size(1200, 360));
+    await rig.palette(tester);
     await tester.enterText(find.byType(TextField), 'o');
     await _settle(tester);
     final list = find.descendant(
@@ -1324,7 +1336,7 @@ void main() {
 
   testWidgets('a tap on a line of the palette goes there', (tester) async {
     final rig = await _open(tester);
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     await _tap(
       tester,
       find.descendant(of: find.byType(Dialog), matching: find.text('my box')),
@@ -1665,21 +1677,21 @@ void main() {
             body: Center(
               child: SizedBox(
                 width: width,
-                child: Breadcrumb(
-                  colour: ProfileColour.blue,
-                  crumbs: crumbs,
-                  onTap: () {},
-                ),
+                child: Breadcrumb(crumbs: crumbs, onTap: () {}),
               ),
             ),
           ),
         ),
       );
+      // The crumbs' own paragraph: the search mark is a RichText too.
       return tester
           .widget<RichText>(
             find.descendant(
               of: find.byType(Breadcrumb),
-              matching: find.byType(RichText),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is RichText && w.text.toPlainText().contains(crumbs.last),
+              ),
             ),
           )
           .text
@@ -1749,7 +1761,7 @@ void main() {
     // Listed in the sidebar's Open tabs as the one picked.
     expect(shellTabs(rig.sessions).single.label, 'backend');
     expect(shellTabs(rig.sessions).single.active, isTrue);
-    expect(rig.crumbs(tester), 'Personal › backend');
+    expect(rig.crumbs(tester), 'my box › work');
 
     for (final (make, label) in [
       (() => box.running(turn: true, asking: 1), 'Needs you'),
