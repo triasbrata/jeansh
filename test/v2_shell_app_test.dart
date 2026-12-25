@@ -765,7 +765,7 @@ void main() {
       // The connect sheet, which failed.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      expect(find.text('CONNECT'), findsOneWidget);
+      expect(find.text('Connect'), findsOneWidget);
       await back();
       expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
@@ -1365,7 +1365,7 @@ void main() {
           await real();
         }
         await _settle(tester);
-        await tester.tap(find.text('DONE'));
+        await tester.tap(find.text('Done'));
         await real();
         await _settle(tester);
       }

@@ -1964,7 +1964,8 @@ void main() {
     expect(find.text('half a thought'), findsOneWidget);
     await tester.tap(find.byTooltip('Chat settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Sessions on this host'), findsOneWidget);
+    // The menu's item, over the empty chat's button of the same name.
+    expect(find.text('Sessions on this host'), findsNWidgets(2));
     await tester.tapAt(const Offset(1300, 20));
     await tester.pumpAndSettle();
 
