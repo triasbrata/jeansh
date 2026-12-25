@@ -87,56 +87,27 @@ Future<void> _openKeyHost(WidgetTester tester) async {
   final secrets = InMemorySecretStore();
   await tester.pumpWidget(
     MaterialApp(
-        home: HostEditPage(
-          repository: HostRepository(secrets),
-          secrets: secrets,
-          existing: const HostProfile(
-            id: 'box',
-            label: 'box',
-            host: '10.0.0.5',
-            username: 'me',
-            authMethod: SshAuthMethod.privateKey,
-          ),
+      home: HostEditPage(
+        repository: HostRepository(secrets),
+        secrets: secrets,
+        existing: const HostProfile(
+          id: 'box',
+          label: 'box',
+          host: '10.0.0.5',
+          username: 'me',
+          authMethod: SshAuthMethod.privateKey,
         ),
       ),
+    ),
   );
   await tester.pumpAndSettle();
+  await openHostTab(tester, 'Sign-in');
 }
 
 TextField _field(WidgetTester tester, String label) =>
     tester.widget<TextField>(findTuiField(label));
 
 void main() {
-  testWidgets('a new host reads Host, Port, Username, one under the other, '
-      'with no help text between them', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    // A phone.
-    await tester.binding.setSurfaceSize(const Size(412, 915));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final secrets = InMemorySecretStore();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: HostEditPage(
-          repository: HostRepository(secrets),
-          secrets: secrets,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Each field whole, its caption with it.
-    Rect field(String label) => tester.getRect(
-      find.byWidgetPredicate((w) => w is TuiField && w.label == label),
-    );
-    final host = field('Host');
-    final port = field('Port');
-    final username = field('Username');
-    // Only the gap the form puts between two fields.
-    expect(port.top - host.bottom, lessThanOrEqualTo(20));
-    expect(username.top - port.bottom, lessThanOrEqualTo(20));
-    expect(field('Alternative address').top, greaterThan(username.bottom));
-  });
-
   testWidgets('picks a saved host to jump through, and saves it with the '
       'alternative address', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -180,13 +151,14 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
+    await openHostTab(tester, 'Connection');
     // A jump host deleted since is no jump host, and the host itself is not
     // offered.
     await tester.ensureVisible(find.text('None, connect directly'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('None, connect directly'));
     await tester.pumpAndSettle();
-    expect(find.text('box'), findsOneWidget);
+    expect(find.text('box'), findsNothing);
     await tester.tap(find.text('office gw').last);
     await tester.pumpAndSettle();
 
@@ -196,7 +168,7 @@ void main() {
       ' 192.168.1.20 ',
     );
 
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repository.load()).firstWhere((h) => h.id == 'box');
     expect(saved.jumpHostId, 'gw');
@@ -280,23 +252,24 @@ void main() {
     Future<void> open(String? hostId) async {
       await tester.pumpWidget(
         MaterialApp(
-            home: HostEditPage(
-              key: ValueKey(hostId),
-              repository: HostRepository(secrets),
-              secrets: secrets,
-              notifyKeys: notifyKeys,
-              existing: hostId == null
-                  ? null
-                  : HostProfile(
-                      id: hostId,
-                      label: hostId,
-                      host: '10.0.0.5',
-                      username: 'me',
-                    ),
-            ),
+          home: HostEditPage(
+            key: ValueKey(hostId),
+            repository: HostRepository(secrets),
+            secrets: secrets,
+            notifyKeys: notifyKeys,
+            existing: hostId == null
+                ? null
+                : HostProfile(
+                    id: hostId,
+                    label: hostId,
+                    host: '10.0.0.5',
+                    username: 'me',
+                  ),
           ),
+        ),
       );
       await tester.pumpAndSettle();
+      await openHostTab(tester, 'Session');
     }
 
     /// Copies, and waits for the toast that says how it went.
@@ -389,15 +362,16 @@ void main() {
     await repository.upsert(box);
     await tester.pumpWidget(
       MaterialApp(
-          home: HostEditPage(
-            repository: repository,
-            secrets: secrets,
-            existing: box,
-          ),
+        home: HostEditPage(
+          repository: repository,
+          secrets: secrets,
+          existing: box,
         ),
+      ),
     );
     await tester.pumpAndSettle();
 
+    await openHostTab(tester, 'Session');
     const record = 'Keep a record of each pane';
     expect(find.text(record), findsNothing);
     await tester.ensureVisible(findTuiSwitchTrack('Use tmux'));
@@ -417,7 +391,7 @@ void main() {
     await tester.ensureVisible(findTuiSwitchTrack(record));
     await tester.pumpAndSettle();
     await tester.tap(findTuiSwitchTrack(record));
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repository.load()).single;
     expect(saved.useTmux, isTrue);
@@ -447,6 +421,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Session');
     expect(
       tester
           .widget<TuiSwitch>(findTuiSwitch('Keep a record of each pane'))
@@ -482,6 +457,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await openHostTab(tester, 'Session');
     const label = 'Add the jeansh command to this host';
     final toggle = findTuiSwitch(label);
     await tester.ensureVisible(findTuiSwitchTrack(label));
@@ -490,13 +466,14 @@ void main() {
     expect(find.textContaining('Writes ~/.local/bin/jeansh'), findsOneWidget);
 
     await tester.tap(findTuiSwitchTrack(label));
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect((await repository.load()).single.installOpenCommand, isTrue);
   });
 
-  testWidgets('Agent mode is a switch, off by default, saved with the host',
-      (tester) async {
+  testWidgets('Agent mode is a switch, off by default, saved with the host', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     await tester.binding.setSurfaceSize(const Size(800, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -519,12 +496,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Session');
     expect(find.textContaining('own window for Claude'), findsOneWidget);
-    expect(tester.widget<TuiSwitch>(findTuiSwitch('Agent mode')).value, isFalse);
+    expect(
+      tester.widget<TuiSwitch>(findTuiSwitch('Agent mode')).value,
+      isFalse,
+    );
 
     // Positive: on, and saved. Negative: another host's tmux switch untouched.
     await tester.tap(findTuiSwitchTrack('Agent mode'));
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repository.load()).single;
     expect(saved.agentMode, isTrue);

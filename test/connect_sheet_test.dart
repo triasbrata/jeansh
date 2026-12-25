@@ -278,7 +278,7 @@ void main() {
       inTab: (_) {},
     );
     await tester.pumpAndSettle();
-    expect(find.text('Trust 10.0.2.2?'), findsOneWidget);
+    expect(find.text('Trust box?'), findsOneWidget);
 
     bool? result;
     unawaited(shown.then((v) => result = v));
@@ -289,7 +289,7 @@ void main() {
     // Read without waiting: a sheet left open fails here, null, rather than
     // hanging the run.
     expect(result, isFalse);
-    expect(find.text('Trust 10.0.2.2?'), findsNothing);
+    expect(find.text('Trust box?'), findsNothing);
   });
 
   testWidgets("a new host's key is asked about in the sheet; Trust opens its "
@@ -300,12 +300,19 @@ void main() {
 
     // Named, with the key to check against the server's own, and no tab
     // while it waits.
-    expect(find.text('me@10.0.2.2:22'), findsOneWidget);
-    expect(find.text('Trust 10.0.2.2?'), findsOneWidget);
+    expect(find.text('Trust box?'), findsOneWidget);
+    expect(
+      find.textContaining('First connection to box (10.0.2.2).'),
+      findsOneWidget,
+    );
+    // A key of no known type names none.
+    expect(find.text('key fingerprint'), findsOneWidget);
     expect(find.text(_key), findsOneWidget);
+    // A saved host: nothing to discard.
+    expect(find.textContaining('discards the host'), findsNothing);
     expect(manager.sessions, isEmpty);
 
-    await tester.tap(find.bySemanticsLabel('Trust'));
+    await tester.tap(find.bySemanticsLabel('Trust & connect'));
     await tester.pumpAndSettle();
 
     final session = (await opening)!;
@@ -900,6 +907,7 @@ void main() {
       host: _box,
       address: '10.0.2.2',
       fingerprint: _key,
+      keyType: 'ssh-ed25519',
       pinned: null,
       otherAddress: null,
     );
@@ -907,7 +915,7 @@ void main() {
     var trusted = confirmHostKey(context, check);
     await tester.pumpAndSettle();
     expect(find.text(_key), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Trust'));
+    await tester.tap(find.bySemanticsLabel('Trust & connect'));
     await tester.pumpAndSettle();
     expect(await trusted, isTrue);
 
@@ -928,13 +936,14 @@ void main() {
       host: _box,
       address: alternative,
       fingerprint: _key,
+      keyType: 'ssh-ed25519',
       pinned: null,
       otherAddress: null,
     ));
     await tester.pumpAndSettle();
     // The address that answered, never the saved 10.0.2.2 nothing was
     // reached at.
-    expect(find.text('Trust $alternative?'), findsOneWidget);
+    expect(find.text('Trust box?'), findsOneWidget);
     expect(find.textContaining('10.0.2.2'), findsNothing);
     expect(
       find.textContaining('at its alternative address, $alternative'),
@@ -952,11 +961,13 @@ void main() {
       host: _box,
       address: alternative,
       fingerprint: _key,
+      keyType: 'ssh-ed25519',
       pinned: null,
       otherAddress: (address: '10.0.2.2', fingerprint: 'SHA256:other'),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Trust $alternative?'), findsOneWidget);
+    expect(find.text('Trust box?'), findsOneWidget);
+    expect(find.text('ED25519 key fingerprint'), findsOneWidget);
     expect(find.textContaining('changed'), findsNothing);
     expect(
       find.textContaining(
