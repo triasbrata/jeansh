@@ -496,6 +496,11 @@ Future<void> _addHostEditor(
   required String address,
   String password = '',
 }) async {
+  await _until(
+    tester,
+    () => _label('Add').hitTestable().evaluate().isNotEmpty,
+    'Home\'s Add, with no dialog over it',
+  );
   await tester.tap(_label('Add'));
   await tester.pump(const Duration(milliseconds: 600));
   await _pick(tester, 'Host');
@@ -528,12 +533,14 @@ Finder _textHas(String part) => find.byWidgetPredicate((w) {
   return text != null && text.toLowerCase().contains(part.toLowerCase());
 });
 
-/// A TuiSwitch tapped at its toggle: the right end of its first row. The
-/// middle of the widget is its hint, which takes no tap.
+/// A TuiSwitch tapped at its toggle, wherever its hint's length puts it in
+/// the row.
 Future<void> _tapSwitch(WidgetTester tester, Finder switchFinder) async {
   await tester.ensureVisible(switchFinder);
   await tester.pump(const Duration(milliseconds: 800));
-  await tester.tapAt(tester.getTopRight(switchFinder) + const Offset(-30, 22));
+  await tester.tap(
+    find.descendant(of: switchFinder, matching: find.byType(GestureDetector)),
+  );
   await tester.pump(const Duration(milliseconds: 600));
 }
 
@@ -14127,22 +14134,25 @@ touch '${done.path}'
 
       await deleteHost('Keep');
       expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
-      // The host again, through the editor (Home reads its list as it opens).
-      await tester.tap(_label('Add'));
-      await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
-      final plain = find.byWidgetPredicate(
-        (w) => w is EditableText && !w.obscureText,
+      // The host again, through the editor. Its key was kept, so adding it
+      // connects without asking.
+      await _addHostEditor(
+        tester,
+        label: 'e2e known',
+        address: '$user@$address',
+        password: password,
       );
+      await tester.tap(_label('Add & connect'));
       await _until(
         tester,
-        () => plain.evaluate().length >= 4,
-        'the host editor',
+        () {
+          expect(_label('Trust & connect'), findsNothing);
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the added host\'s tab to open',
+        timeout: const Duration(seconds: 60),
       );
-      await tester.enterText(plain.at(0), 'e2e known');
-      await tester.enterText(plain.at(1), address);
-      await tester.enterText(plain.at(3), user);
-      await tester.tap(_label('Save'));
+      await _closeTabs(tester);
       await _until(
         tester,
         () => _homeCard('e2e known').evaluate().isNotEmpty,
@@ -23738,9 +23748,17 @@ touch '${done.path}'
       );
       await _until(
         tester,
+        () => _hostField('Host').evaluate().isNotEmpty,
+        'the host editor',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Sign-in'));
+      await _until(
+        tester,
         () => obscured.evaluate().isNotEmpty,
         'the host editor with its password field',
       );
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.ensureVisible(obscured.first);
       await tester.tap(obscured.first);
       await tester.pump(const Duration(milliseconds: 300));
