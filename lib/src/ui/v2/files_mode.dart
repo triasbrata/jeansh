@@ -29,8 +29,8 @@ import 'sidebar_row.dart';
 export 'files_controller.dart';
 
 /// The sidebar's Files mode: the selected project's tree on the host, a
-/// filter on its file names, and a search through every project of the
-/// workspace.
+/// filter on its file names, and a content search: through every project of the
+/// workspace, or on a phone the one its scope line names.
 ///
 /// It draws no padding of its own at the sides: the sidebar gives its mode
 /// body that. The controller holds all of its state, so it may be built and
@@ -116,7 +116,9 @@ class _FilesModeState extends State<FilesMode> {
       ..addListener(_redraw);
     // After the frame: the first read tells its listeners at once.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_files.open());
+      if (!mounted) return;
+      _files.oneProject = widget.phone;
+      unawaited(_files.open());
     });
   }
 
@@ -131,7 +133,15 @@ class _FilesModeState extends State<FilesMode> {
   @override
   void didUpdateWidget(FilesMode oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == widget.controller) return;
+    if (oldWidget.controller == widget.controller) {
+      if (oldWidget.phone != widget.phone) {
+        // After the frame: it tells its listeners at once.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _files.oneProject = widget.phone;
+        });
+      }
+      return;
+    }
     _changes.removeListener(_redraw);
     _listen();
   }
@@ -1258,7 +1268,7 @@ class _FilesModeState extends State<FilesMode> {
             stopped
                 ? 'Nothing found before you stopped.'
                 : "Nothing matches '${_files.searched}' in "
-                      '${_files.loose ? _files.project!.name : 'any project of '
+                      '${_files.loose || _files.oneProject ? _files.project!.name : 'any project of '
                                 '${_files.workspaceName}'}.',
           ),
         ),
@@ -1272,7 +1282,7 @@ class _FilesModeState extends State<FilesMode> {
           ),
       ]);
     }
-    final projects = _files.projects.length;
+    final projects = _files.searchedProjects.length;
     final capNote = _note(
       'Showing first $searchCap results · refine your search',
       color: _p.yellow,
@@ -1282,7 +1292,7 @@ class _FilesModeState extends State<FilesMode> {
       if (_files.searching)
         _status(
           _busy(
-            _files.loose
+            _files.loose || _files.oneProject
                 ? 'Searching…'
                 : 'Searching $projects '
                       '${projects == 1 ? 'project' : 'projects'}…',
@@ -1315,7 +1325,7 @@ class _FilesModeState extends State<FilesMode> {
       else
         _note(
           '$count'
-          '${_files.loose ? '' : ' in ${groups.length} '
+          '${_files.loose || _files.oneProject ? '' : ' in ${groups.length} '
                     '${groups.length == 1 ? 'project' : 'projects'}'}',
         ),
       for (final group in groups) ...[
@@ -1341,7 +1351,7 @@ class _FilesModeState extends State<FilesMode> {
     final chord = defaultTargetPlatform == TargetPlatform.macOS
         ? '⌘⇧F'
         : 'Ctrl+Shift+F';
-    final names = [for (final p in _files.projects) p.name];
+    final names = [for (final p in _files.searchedProjects) p.name];
     final where = names.length < 2
         ? names.join()
         : '${names.take(names.length - 1).join(', ')} and ${names.last}';

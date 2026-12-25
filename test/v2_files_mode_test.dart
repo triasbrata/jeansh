@@ -1539,6 +1539,70 @@ void main() {
       expect(find.byType(FilesNameField), findsOneWidget);
     });
 
+    testWidgets('a phone searches only the project its scope line names', (
+      tester,
+    ) async {
+      final host = _Host();
+      host.matches[_web] = ['./src/rate.ts:3:rate()', 'JEND 1'];
+      final fixture = await _pump(tester, host: host)
+        ..phone = true
+        ..width = 393;
+      await _show(tester, fixture);
+      Future<void> pick(String from, String to) async {
+        // The line's name first: it is above the results' group of the same.
+        for (final name in [find.text(from).first, find.text(to)]) {
+          await tester.tap(name);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+      }
+
+      // The folders each search looked in.
+      List<String> searched() => [
+        for (final folder in [_auth, _order, _web])
+          if (host.commands.any(
+            (c) => c.contains('grep') && c.contains("sh '$folder' "),
+          ))
+            folder,
+      ];
+
+      await _tap(tester, find.text('Content'));
+      expect(
+        find.text('Search runs across svc-auth as you type, ignoring case.'),
+        findsOneWidget,
+      );
+      host.commands.clear();
+      await _search(tester, 'rate');
+      expect(searched(), [_auth]);
+      expect(find.text('2 results'), findsOneWidget);
+      expect(_rowNamed('middleware.go'), findsNothing);
+
+      // Another project from the line: the same words, in it alone.
+      host.commands.clear();
+      await pick('svc-auth', 'web-admin');
+      await _frames(tester);
+      expect(searched(), [_web]);
+      expect(_rowNamed('rate.ts'), findsOneWidget);
+      expect(_rowNamed('limiter.go'), findsNothing);
+
+      // Switched while filtering names: searched when Content is back.
+      await _tap(tester, find.text('Name'));
+      await pick('web-admin', 'svc-order');
+      host.commands.clear();
+      await _tap(tester, find.text('Content'));
+      expect(searched(), [_order]);
+      expect(_rowNamed('middleware.go'), findsOneWidget);
+
+      // Wide again: the desktop's covers the workspace.
+      host.commands.clear();
+      fixture
+        ..phone = false
+        ..width = 236;
+      await _show(tester, fixture);
+      await _frames(tester);
+      expect(searched(), [_auth, _order, _web]);
+    });
+
     testWidgets('a stopped search leaves no process (the fake host sees the '
         'kill)', (tester) async {
       final host = _Host()..holdSearches = true;
