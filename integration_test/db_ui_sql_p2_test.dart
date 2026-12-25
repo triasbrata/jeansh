@@ -199,8 +199,10 @@ void main() {
     await _dtap(tester, _dlg('Close'), 'Close');
 
     // The same app, MySQL: nothing there.
-    await dbTap(tester, find.bySemanticsLabel('Home'), 'Home');
-    await dbUntil(tester, () => dbOn(dbHas('MySQL p2', exact: true)), 'Home');
+    // The strip's Hosts chip: in the v2 shell "Home" is the sidebar's mode,
+    // which lists no saved database.
+    await dbTap(tester, find.byTooltip('Hosts'), 'Hosts');
+    await dbUntil(tester, () => dbOn(dbHas('MySQL p2', exact: true)), 'Hosts');
     await dbTap(tester, dbHas('MySQL p2', exact: true), 'the MySQL card');
     await dbUntil(tester, () => dbOn(dbHas('people', exact: true)), 'tables');
     await tester.tap(dbHas('people', exact: true).first);
