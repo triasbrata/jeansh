@@ -300,6 +300,11 @@ Finder _row(String label) => find.descendant(
 Finder _said(String text) =>
     find.descendant(of: _sidebar, matching: find.text(text));
 
+/// The connection editor on a desktop: the Hosts page behind it has an Add
+/// database button of its own.
+Finder inDialog(Finder f) =>
+    find.descendant(of: find.byType(Dialog), matching: f);
+
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.tap(finder, buttons: kSecondaryMouseButton);
   await _settle(tester);
@@ -334,14 +339,14 @@ void main() {
     expect(_said('No connections'), findsOneWidget);
     expect(_said('Add a database to browse its tables.'), findsOneWidget);
     expect(_row('New query'), findsNothing);
-    await _tap(tester, _said('ADD CONNECTION'));
-    expect(find.text('Add database'), findsOneWidget);
+    await _tap(tester, _said('Add connection'));
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
   testWidgets('the + beside Connections adds one too', (tester) async {
     await _open(tester);
     await _tap(tester, find.bySemanticsLabel('Add connection'));
-    expect(find.text('Add database'), findsOneWidget);
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
   testWidgets('with no host, a host is asked for first', (tester) async {
@@ -398,7 +403,7 @@ void main() {
     await _tap(tester, _row('orders · postgres'));
     expect(_said('permission denied'), findsOneWidget);
     rig.server.engine.listFails = null;
-    await _tap(tester, _said('RETRY'));
+    await _tap(tester, _said('Retry'));
     expect(_row('customers'), findsOneWidget);
     expect(_said('permission denied'), findsNothing);
   });
@@ -413,9 +418,9 @@ void main() {
       TermulThemeData.of(tester.element(_sidebar)).palette.red,
     );
     expect(_row('shop'), findsNothing);
-    await _tap(tester, _said('RETRY'));
+    await _tap(tester, _said('Retry'));
     expect(_row('shop'), findsOneWidget);
-    expect(_said('RETRY'), findsNothing);
+    expect(_said('Retry'), findsNothing);
   });
 
   testWidgets('any other failure is not called a refused password', (
@@ -430,7 +435,7 @@ void main() {
   testWidgets('a lost connection offers Reconnect', (tester) async {
     final rig = await _open(tester);
     await _tap(tester, _row('orders · postgres'));
-    expect(_said('RECONNECT'), findsNothing);
+    expect(_said('Reconnect'), findsNothing);
 
     rig.server.sessions.single.ssh.value = SessionStatus.closed;
     await _settle(tester);
@@ -438,7 +443,7 @@ void main() {
     expect(_row('shop'), findsNothing);
     expect(rig.server.sessions.single.closed, isTrue);
 
-    await _tap(tester, _said('RECONNECT'));
+    await _tap(tester, _said('Reconnect'));
     expect(_row('shop'), findsOneWidget);
     expect(rig.server.sessions, hasLength(2));
   });
@@ -448,14 +453,14 @@ void main() {
     rig.server.signIn = Uri.parse('sshbox://login');
     await _tap(tester, _row('orders · postgres'));
     expect(_said('my box · Sign in to go on'), findsOneWidget);
-    expect(_said('OPEN SIGN-IN'), findsOneWidget);
+    expect(_said('Open sign-in'), findsOneWidget);
     // Only a web, mail or phone link is opened, and this one is none.
-    await _tap(tester, _said('OPEN SIGN-IN'));
+    await _tap(tester, _said('Open sign-in'));
     expect(find.textContaining('Not opened: a sshbox: link'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     // A second click does not start another connect.
     await _tap(tester, _row('orders · postgres'));
-    expect(_said('OPEN SIGN-IN'), findsOneWidget);
+    expect(_said('Open sign-in'), findsOneWidget);
   });
 
   testWidgets('a table opens in a tab of its own, once', (tester) async {
@@ -504,7 +509,7 @@ void main() {
     );
     await _tap(
       tester,
-      find.descendant(of: page, matching: find.text('RECONNECT')),
+      find.descendant(of: page, matching: find.text('Reconnect')),
     );
     expect(
       find.descendant(of: page, matching: find.text('Not connected')),
@@ -547,13 +552,20 @@ void main() {
   ) async {
     final rig = await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('Connect'));
+    // The host's card behind the menu says Connect too.
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is PopupMenuItem),
+        matching: find.text('Connect'),
+      ),
+    );
     expect(_row('shop'), findsOneWidget);
 
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Disconnect'));
     expect(_said('my box · Not connected'), findsOneWidget);
-    expect(_said('RECONNECT'), findsNothing);
+    expect(_said('Reconnect'), findsNothing);
     expect(rig.server.sessions.single.closed, isTrue);
 
     await _rightClick(tester, _row('orders · postgres'));
@@ -614,7 +626,7 @@ void main() {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    expect(find.text('Add database'), findsNothing);
+    expect(inDialog(find.text('Add database')), findsNothing);
     expect(find.text('Edit database'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'shop'), findsOneWidget);
   });
@@ -628,12 +640,12 @@ void main() {
 
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Remove…'));
-    await _tap(tester, find.text('CANCEL'));
+    await _tap(tester, find.text('Cancel'));
     expect(rig.sessions.dbTabs, hasLength(1));
 
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Remove…'));
-    await _tap(tester, find.text('DELETE'));
+    await _tap(tester, find.text('Delete'));
     expect(rig.sessions.dbTabs, isEmpty);
     expect(_row('orders · postgres'), findsNothing);
     expect(_said('No connections'), findsOneWidget);
@@ -651,9 +663,9 @@ void main() {
 
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    await _tap(tester, find.text('DELETE').first);
+    await _tap(tester, find.text('Delete').first);
     // The question the editor's Delete asks.
-    await _tap(tester, find.text('DELETE').last);
+    await _tap(tester, find.text('Delete').last);
     expect(await loadDatabases(), isEmpty);
     expect(rig.sessions.dbTabs, isEmpty);
     expect(rig.server.sessions.single.closed, isTrue);
@@ -674,7 +686,7 @@ void main() {
       find.widgetWithText(TextFormField, 'orders'),
       'sales',
     );
-    await _tap(tester, find.text('SAVE'));
+    await _tap(tester, find.text('Save'));
     expect(tab.db.name, 'sales', reason: 'the open tab holds what is saved');
     expect((await loadDatabases()).single.name, 'sales');
     expect(rig.server.sessions.single.closed, isTrue);
@@ -682,7 +694,7 @@ void main() {
     final page = find.byType(DbTablePage);
     await _tap(
       tester,
-      find.descendant(of: page, matching: find.text('RECONNECT')),
+      find.descendant(of: page, matching: find.text('Reconnect')),
     );
     expect(rig.server.dialed.last.name, 'sales');
     expect(rig.server.sessions, hasLength(2));
@@ -791,7 +803,7 @@ void main() {
       contains('seven'),
     );
 
-    await _tap(tester, find.text('RUN'));
+    await _tap(tester, find.text('Run'));
     expect(rig.server.engine.runs, contains('SELECT 7'));
     await menu('History');
     // Kept as 'seven', so its star is filled.
@@ -814,7 +826,7 @@ void main() {
 
     await more(tester, 'History');
     expect(find.text('Nothing here yet'), findsOneWidget);
-    await _tap(tester, find.text('CLOSE'));
+    await _tap(tester, find.text('Close'));
 
     await more(tester, 'Favorites');
     final list = find.byKey(const ValueKey('favorites'));
@@ -824,7 +836,7 @@ void main() {
     );
     expect(find.text('not mine'), findsNothing);
     // A pick waits in the box, and nothing runs.
-    await _tap(tester, find.text('RUN'));
+    await _tap(tester, find.text('Run'));
     expect(rig.sessions.dbTabs.single.draft, 'SELECT 1');
     expect(rig.server.engine.runs, isEmpty);
     expect(
@@ -834,11 +846,11 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
 
     // Save keeps it under a name though no box was built.
-    await _tap(tester, find.text('SAVE'));
+    await _tap(tester, find.text('Save'));
     expect(find.byKey(const ValueKey('favorite-sql')), findsOneWidget);
-    await _tap(tester, find.text('CANCEL'));
+    await _tap(tester, find.text('Cancel'));
 
-    await _tap(tester, find.text('RETRY'));
+    await _tap(tester, find.text('Retry'));
     expect(
       tester
           .widget<TextField>(find.byKey(const ValueKey('sql-box')))
@@ -854,7 +866,7 @@ void main() {
     final rig = await _open(tester);
     await _tap(tester, _row('New query'));
     await _type(tester, 'SELECT 42');
-    await _tap(tester, find.text('RUN'));
+    await _tap(tester, find.text('Run'));
     expect(_row('answer'), findsNothing);
 
     await more(tester, 'History');
@@ -871,7 +883,7 @@ void main() {
     );
     expect(find.byIcon(Icons.star), findsOneWidget);
     expect(find.byIcon(Icons.star_border), findsNothing);
-    await _tap(tester, find.text('CLOSE'));
+    await _tap(tester, find.text('Close'));
     await tester.pump(const Duration(seconds: 5));
 
     expect(_row('answer'), findsOneWidget);
@@ -883,7 +895,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    await _tap(tester, find.text('RUN').last);
+    await _tap(tester, find.text('Run').last);
     expect(rig.server.engine.runs, ['SELECT 42', 'SELECT 42']);
   });
 
@@ -893,17 +905,17 @@ void main() {
     final rig = await _open(tester);
     await _tap(tester, _row('New query'));
     expect(find.text('shop · postgres · my box'), findsOneWidget);
-    expect(find.text('SAVE'), findsNothing);
+    expect(find.text('Save'), findsNothing);
 
     await _type(tester, 'SELECT *\nFROM orders');
     final lines = find.byKey(const ValueKey('sql-lines'));
     expect(tester.widget<Text>(lines).textSpan!.toPlainText(), '1\n2');
     rig.server.engine.hold = Completer<void>();
-    await _tap(tester, find.text('RUN'));
-    expect(find.text('RUNNING…'), findsOneWidget);
+    await _tap(tester, find.text('Run'));
+    expect(find.text('Running…'), findsOneWidget);
     rig.server.engine.hold!.complete();
     await _settle(tester);
-    expect(find.text('RUN'), findsOneWidget);
+    expect(find.text('Run'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('sql-note'))).data,
       startsWith('2 rows · '),
@@ -913,7 +925,7 @@ void main() {
     expect(rig.server.engine.runs, ['SELECT *\nFROM orders', isNotEmpty]);
 
     await _type(tester, 'SELECT *\nFROM orders\nWHERE created_at > now()');
-    await _tap(tester, find.text('RUN'));
+    await _tap(tester, find.text('Run'));
     final card = find.byKey(const ValueKey('sql-error'));
     String said(int i) => tester
         .widget<SelectableText>(
@@ -951,13 +963,13 @@ void main() {
     expect(find.text('New query •'), findsOneWidget);
     expect(find.byKey(const ValueKey('unsaved-dot')), findsOneWidget);
 
-    await _tap(tester, find.text('SAVE'));
+    await _tap(tester, find.text('Save'));
     await tester.enterText(
       find.byKey(const ValueKey('favorite-name')),
       'slow orders',
     );
     await _settle(tester);
-    await _tap(tester, find.text('SAVE').last);
+    await _tap(tester, find.text('Save').last);
     expect(tab.dirty, isFalse);
     expect(tab.title, 'slow orders');
     expect(_row('slow orders'), findsOneWidget);
@@ -993,11 +1005,11 @@ void main() {
     await _type(tester, 'SELECT 10');
     final close = find.byTooltip('Close slow orders •');
     await _tap(tester, close);
-    await _tap(tester, find.text('KEEP EDITING'));
+    await _tap(tester, find.text('Keep editing'));
     expect(rig.sessions.dbTabs, hasLength(1));
     expect(find.text('SELECT 10'), findsOneWidget);
     await _tap(tester, close);
-    await _tap(tester, find.text('DISCARD'));
+    await _tap(tester, find.text('Discard'));
     expect(rig.sessions.dbTabs, isEmpty);
     expect(tab.dirty, isFalse);
   });
@@ -1269,7 +1281,7 @@ void main() {
       otherAddress: null,
     );
     await _tap(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('TRUST'));
+    await _tap(tester, find.text('Trust'));
     expect(rig.server.trusted, isTrue);
     expect(_row('shop'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
@@ -1295,7 +1307,7 @@ void main() {
     Finder within(String text) =>
         find.descendant(of: page, matching: find.text(text));
     expect(within('connection refused'), findsOneWidget);
-    await _tap(tester, within('TRY AGAIN'));
+    await _tap(tester, within('Try again'));
     expect(within('first'), findsOneWidget);
 
     // A second tab, on a connection asked for and not yet there.
@@ -1308,8 +1320,8 @@ void main() {
       hostName: 'my box',
     );
     await _settle(tester);
-    expect(within('OPEN LINK'), findsOneWidget);
-    await _tap(tester, within('OPEN LINK'));
+    expect(within('Open link'), findsOneWidget);
+    await _tap(tester, within('Open link'));
     expect(find.textContaining('Not opened: a sshbox: link'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     rig.sessions.dbLinks.disconnect('orders');
@@ -1318,7 +1330,7 @@ void main() {
     rig.server
       ..signIn = null
       ..silent = true;
-    await _tap(tester, within('RECONNECT'));
+    await _tap(tester, within('Reconnect'));
     expect(within('Connecting…'), findsOneWidget);
     rig.sessions.dbLinks.disconnect('orders');
     await _settle(tester);
@@ -1387,12 +1399,12 @@ void main() {
     expect(find.byKey(const ValueKey('hint-customers')), findsOneWidget);
     await _type(tester, 'SELECT 1');
     rig.server.engine.hold = Completer<void>();
-    await _tap(tester, find.text('RUN'));
-    await _tap(tester, find.text('CANCEL'));
+    await _tap(tester, find.text('Run'));
+    await _tap(tester, find.text('Cancel'));
     expect(rig.server.engine.cancelled, 1);
     rig.server.engine.hold!.complete();
     await _settle(tester);
-    expect(find.text('CANCEL'), findsNothing);
+    expect(find.text('Cancel'), findsNothing);
   });
 
   testWidgets('what cannot be kept is said, and a name given up keeps '
@@ -1413,7 +1425,7 @@ void main() {
 
     await _type(tester, 'SELECT 1');
     await save();
-    await _tap(tester, find.text('CANCEL'));
+    await _tap(tester, find.text('Cancel'));
     expect(await PrefsFavoriteQueries().list('orders'), isEmpty);
     expect(rig.sessions.dbTabs.single.dirty, isTrue);
 
@@ -1421,7 +1433,7 @@ void main() {
     await save();
     await tester.enterText(find.byKey(const ValueKey('favorite-name')), 'big');
     await _settle(tester);
-    await _tap(tester, find.text('SAVE').last);
+    await _tap(tester, find.text('Save').last);
     expect(
       find.text('That query is too long to keep as a favorite.'),
       findsOneWidget,
@@ -1440,11 +1452,11 @@ void main() {
 
     await _rightClick(tester, _row('slow orders'));
     await _tap(tester, find.text('Remove…'));
-    await _tap(tester, find.text('CANCEL'));
+    await _tap(tester, find.text('Cancel'));
     expect(_row('slow orders'), findsOneWidget);
     await _rightClick(tester, _row('slow orders'));
     await _tap(tester, find.text('Remove…'));
-    await _tap(tester, find.text('REMOVE'));
+    await _tap(tester, find.text('Remove'));
     expect(_row('slow orders'), findsNothing);
   });
 
@@ -1528,7 +1540,7 @@ void main() {
     await _tap(tester, _row('orders · postgres'));
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    await _tap(tester, find.text('SAVE'));
+    await _tap(tester, find.text('Save'));
     expect(rig.server.sessions.single.closed, isTrue);
     expect(_said('my box · Not connected'), findsOneWidget);
   });
@@ -1621,7 +1633,7 @@ void main() {
         height(tester, button('Add connection')),
         greaterThanOrEqualTo(44),
       );
-      await _tap(tester, _said('ADD CONNECTION'));
+      await _tap(tester, _said('Add connection'));
       expect(find.text('Add database'), findsOneWidget);
     });
 
@@ -1764,7 +1776,7 @@ void main() {
       rig.server.engine
         ..hold = Completer<void>()
         ..stoppable = true;
-      await _tap(tester, _shown('RUN'));
+      await _tap(tester, _shown('Run'));
       expect(height(tester, button('Cancel')), greaterThanOrEqualTo(44));
       rig.server.engine.hold!.complete();
       await _settle(tester);
@@ -1776,7 +1788,7 @@ void main() {
       expect(height(tester, button('Save')), greaterThanOrEqualTo(44));
 
       await _type(tester, 'SELECT created_at FROM orders');
-      await _tap(tester, _shown('RUN'));
+      await _tap(tester, _shown('Run'));
       expect(find.byKey(const ValueKey('sql-error')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -1829,9 +1841,6 @@ void main() {
         )
         .controller!
         .text;
-    Finder inDialog(Finder f) =>
-        find.descendant(of: find.byType(Dialog), matching: f);
-
     Future<void> openAdd(WidgetTester tester) =>
         _tap(tester, find.bySemanticsLabel('Add connection'));
 
@@ -1965,7 +1974,7 @@ void main() {
         inDialog(find.textContaining('Reached through a saved host')),
         findsOneWidget,
       );
-      expect(inDialog(find.text('IMPORT URI')), findsOneWidget);
+      expect(inDialog(find.text('Import URI')), findsOneWidget);
       for (final kind in DbKind.values) {
         expect(tile(kind.name), findsOneWidget, reason: kind.name);
       }
@@ -1977,9 +1986,9 @@ void main() {
       expect(find.text('Read-only'), findsOneWidget);
       expect(dropdown('Safe mode'), findsOneWidget);
       expect(find.text('Trusted for good'), findsOneWidget);
-      expect(find.text('DELETE'), findsNothing, reason: 'nothing to delete');
+      expect(find.text('Delete'), findsNothing, reason: 'nothing to delete');
 
-      await _tap(tester, inDialog(find.text('CANCEL')));
+      await _tap(tester, inDialog(find.text('Cancel')));
       expect(find.byType(Dialog), findsNothing);
       expect(await loadDatabases(), hasLength(1));
     });
@@ -2009,7 +2018,7 @@ void main() {
     ) async {
       await _open(tester, hosts: [box, second]);
       await openAdd(tester);
-      await _tap(tester, inDialog(find.text('SAVE')));
+      await _tap(tester, inDialog(find.text('Save')));
       expect(find.text('Pick the host first.'), findsOneWidget);
       expect(find.text('Pick a host'), findsWidgets);
       expect(find.byType(Dialog), findsOneWidget);
@@ -2027,7 +2036,7 @@ void main() {
         '70000',
       );
       await tester.enterText(field('Database number'), 'cache');
-      await _tap(tester, inDialog(find.text('SAVE')));
+      await _tap(tester, inDialog(find.text('Save')));
       expect(find.text('Port must be between 1 and 65535'), findsOneWidget);
       expect(find.text('A number, like 0'), findsOneWidget);
     });
@@ -2053,7 +2062,7 @@ void main() {
           isTrue,
         );
         await tester.enterText(field('Name'), 'billing');
-        await _tap(tester, inDialog(find.text('SAVE')));
+        await _tap(tester, inDialog(find.text('Save')));
         expect(find.byType(Dialog), findsNothing);
         final saved = (await loadDatabases()).firstWhere(
           (db) => db.name == 'billing',
@@ -2070,16 +2079,16 @@ void main() {
     ) async {
       await _open(tester);
       await openAdd(tester);
-      await _tap(tester, inDialog(find.text('IMPORT URI')));
+      await _tap(tester, inDialog(find.text('Import URI')));
       await tester.enterText(
         field('URI'),
         'mongodb+srv://u@cluster.example/app',
       );
-      await _tap(tester, find.text('IMPORT'));
+      await _tap(tester, find.text('Import'));
       expect(find.textContaining('mongodb+srv'), findsWidgets);
-      expect(find.text('IMPORT'), findsOneWidget, reason: 'still asking');
+      expect(find.text('Import'), findsOneWidget, reason: 'still asking');
       await tester.enterText(field('URI'), 'mysql://app@db.local:3307/shop');
-      await _tap(tester, find.text('IMPORT'));
+      await _tap(tester, find.text('Import'));
       expect(valueOf(tester, 'Port'), '3307');
       expect(valueOf(tester, 'Address'), 'db.local');
       expect(valueOf(tester, 'User'), 'app');
@@ -2093,12 +2102,12 @@ void main() {
       await _rightClick(tester, _row('orders · postgres'));
       await _tap(tester, find.text('Edit…'));
       expect(inDialog(find.text('Edit database')), findsOneWidget);
-      final delete = tester.getTopLeft(inDialog(find.text('DELETE')));
-      final save = tester.getTopLeft(inDialog(find.text('SAVE')));
+      final delete = tester.getTopLeft(inDialog(find.text('Delete')));
+      final save = tester.getTopLeft(inDialog(find.text('Save')));
       expect(delete.dx, lessThan(save.dx));
       expect((delete.dy - save.dy).abs(), lessThan(8));
 
-      await _tap(tester, inDialog(find.text('DELETE')));
+      await _tap(tester, inDialog(find.text('Delete')));
       expect(find.text('Delete this database?'), findsOneWidget);
       expect(
         find.text(
@@ -2106,10 +2115,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      await _tap(tester, find.text('CANCEL').last);
+      await _tap(tester, find.text('Cancel').last);
       expect(await loadDatabases(), hasLength(1));
-      await _tap(tester, inDialog(find.text('DELETE')));
-      await _tap(tester, find.text('DELETE').last);
+      await _tap(tester, inDialog(find.text('Delete')));
+      await _tap(tester, find.text('Delete').last);
       expect(await loadDatabases(), isEmpty);
       expect(find.byType(Dialog), findsNothing);
     });
@@ -2137,7 +2146,7 @@ void main() {
         expect(y['mysql']!.dx, greaterThan(y['postgres']!.dx));
         // Import URI above the engines; the safety part last.
         expect(
-          tester.getTopLeft(find.text('IMPORT URI')).dy,
+          tester.getTopLeft(find.text('Import URI')).dy,
           lessThan(y['postgres']!.dy),
         );
         await tester.dragUntilVisible(
@@ -2155,14 +2164,14 @@ void main() {
       ) async {
         await _open(tester, size: phone);
         await _tap(tester, find.bySemanticsLabel('Add connection'));
-        await _tap(tester, find.text('IMPORT URI'));
+        await _tap(tester, find.text('Import URI'));
         expect(find.byType(BottomSheet), findsOneWidget);
         await tester.enterText(field('URI'), 'rediss://cache.example:6380/0');
-        await _tap(tester, find.text('IMPORT'));
+        await _tap(tester, find.text('Import'));
         expect(find.byType(BottomSheet), findsOneWidget);
         expect(find.textContaining('rediss'), findsWidgets);
         await tester.enterText(field('URI'), 'redis://cache.example:6380/2');
-        await _tap(tester, find.text('IMPORT'));
+        await _tap(tester, find.text('Import'));
         expect(find.byType(BottomSheet), findsNothing);
         expect(valueOf(tester, 'Port'), '6380');
         expect(valueOf(tester, 'Database number'), '2');
@@ -2177,17 +2186,17 @@ void main() {
         await _tap(tester, find.widgetWithText(TuiSheetOption, 'Edit…'));
         expect(find.text('Edit database'), findsOneWidget);
         await tester.dragUntilVisible(
-          find.text('DELETE'),
+          find.text('Delete'),
           find.byType(SingleChildScrollView).last,
           const Offset(0, -200),
         );
         expect(
-          tester.getTopLeft(find.text('DELETE')).dy,
+          tester.getTopLeft(find.text('Delete')).dy,
           greaterThan(tester.getTopLeft(find.text('Trusted for good')).dy),
         );
-        await _tap(tester, find.text('DELETE'));
+        await _tap(tester, find.text('Delete'));
         expect(find.text('Delete this database?'), findsOneWidget);
-        await _tap(tester, find.text('DELETE').last);
+        await _tap(tester, find.text('Delete').last);
         expect(await loadDatabases(), isEmpty);
       });
     });

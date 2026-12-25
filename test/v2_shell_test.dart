@@ -23,6 +23,7 @@ import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
@@ -34,6 +35,7 @@ import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/sidebar_mode.dart';
@@ -236,6 +238,7 @@ Future<_Rig> _open(
   Map<String, Object> prefs = const {},
   Widget? child,
   bool toasts = false,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -268,6 +271,7 @@ Future<_Rig> _open(
   }
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       builder: toasts ? (context, child) => ToastLayer(child: child!) : null,
       home: V2Shell(
         repository: rig.repository,
@@ -320,7 +324,133 @@ Finder _named(String label) => find.bySemanticsLabel(label);
 Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
+/// What the window draws behind the sidebar and the card.
+BoxDecoration _backdrop(WidgetTester tester) =>
+    tester
+            .widget<DecoratedBox>(find.byKey(const ValueKey('space-backdrop')))
+            .decoration
+        as BoxDecoration;
+
+/// The Spaces look, in [brightness].
+ThemeData _spaces(Brightness brightness) => jeanshTheme(
+  termulPaletteOf(
+    terminalSchemes.firstWhere((s) => s.id == 'spaces'),
+    brightness,
+  ),
+);
+
 void main() {
+  testWidgets('the Spaces look tints the sidebar from the space\'s colour, '
+      'and the green one is left flat', (tester) async {
+    addTearDown(() => appTheme.value = AppTheme.defaults);
+    await _open(tester, theme: _spaces(Brightness.dark));
+    Color tint(ProfileColour colour, double alpha) => Color.alphaBlend(
+      colour.color.withValues(alpha: alpha),
+      spacesDarkWindow,
+    );
+    List<Color> colours() =>
+        (_backdrop(tester).gradient! as LinearGradient).colors;
+    expect(colours(), [
+      for (final alpha in [.26, .07, .14]) tint(ProfileColour.blue, alpha),
+    ]);
+    // Only a gradient: nothing is blurred, over the card least of all.
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    // The other profile's colour tints it.
+    await profileStore.select(work);
+    await _settle(tester);
+    expect(colours().first, tint(ProfileColour.orange, .26));
+
+    appTheme.value = (
+      mode: ThemeMode.dark,
+      scheme: terminalSchemes.firstWhere((s) => s.id == 'clode'),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester);
+    expect(_backdrop(tester), const BoxDecoration());
+  });
+
+  testWidgets('a phone has no backdrop effect', (tester) async {
+    await _open(
+      tester,
+      size: const Size(400, 800),
+      theme: _spaces(Brightness.dark),
+    );
+    expect(_backdrop(tester), const BoxDecoration());
+    await reduceTransparency.choose(true);
+    addTearDown(() => reduceTransparency.value = false);
+    await _settle(tester);
+    expect(_backdrop(tester), const BoxDecoration());
+  });
+
+  testWidgets('Reduce transparency draws a flat backdrop', (tester) async {
+    reduceTransparency.value = true;
+    addTearDown(() => reduceTransparency.value = false);
+    await _open(tester, theme: _spaces(Brightness.dark));
+    expect(_backdrop(tester).gradient, isNull);
+    expect(
+      _backdrop(tester).color,
+      Color.alphaBlend(
+        ProfileColour.blue.color.withValues(alpha: .07),
+        spacesDarkWindow,
+      ),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('the switch is live', (tester) async {
+    addTearDown(() => reduceTransparency.value = false);
+    await _open(tester, theme: _spaces(Brightness.light));
+    final tabs = tester.state(find.byType(TabsShell));
+    expect(_backdrop(tester).gradient, isNotNull);
+
+    await reduceTransparency.choose(true);
+    await tester.pump();
+    expect(_backdrop(tester).gradient, isNull);
+    expect(_backdrop(tester).color, isNotNull);
+
+    await reduceTransparency.choose(false);
+    await tester.pump();
+    expect(_backdrop(tester).gradient, isNotNull);
+    expect(
+      tester.state(find.byType(TabsShell)),
+      same(tabs),
+      reason: 'the tabs are not built anew',
+    );
+  });
+
+  testWidgets('sidebar text keeps 4.5:1 on the flat fill in dark and light', (
+    tester,
+  ) async {
+    reduceTransparency.value = true;
+    addTearDown(() => reduceTransparency.value = false);
+    for (final brightness in Brightness.values) {
+      final theme = _spaces(brightness);
+      final p = theme.extension<TermulThemeData>()!.palette;
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, theme: theme);
+      for (final colour in ProfileColour.values) {
+        await profileStore.setColour(defaultProfileId, colour);
+        await _settle(tester);
+        final fill = _backdrop(tester).color!;
+        for (final (name, ink) in [
+          ('text', p.text),
+          ('muted', p.muted),
+          ('dim', p.dim),
+          ('accent', p.accent),
+          ('yellow', p.yellow),
+          ('red', p.red),
+        ]) {
+          expect(
+            tuiContrast(ink, fill),
+            greaterThanOrEqualTo(4.5),
+            reason: '$name on ${colour.name}, ${brightness.name}',
+          );
+        }
+      }
+    }
+  });
+
   testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '
       'header over them and the modes under', (tester) async {
     final rig = await _open(tester);
@@ -378,7 +508,7 @@ void main() {
       await _tap(tester, find.byTooltip('Settings'));
       final report = find.descendant(
         of: find.byType(SettingsPage),
-        matching: find.text('REPORT A BUG'),
+        matching: find.text('Report a bug'),
       );
       await tester.ensureVisible(report);
       await _settle(tester);
@@ -782,7 +912,7 @@ void main() {
       await tester.longPress(find.text('Work'));
       await _settle(tester);
       await _tap(tester, find.text('Delete').last);
-      await _tap(tester, find.text('DELETE'));
+      await _tap(tester, find.text('Delete'));
       expect(rig.deleted, [work]);
       // The sheet is still up, with what is left.
       expect(find.text('Work'), findsNothing);
@@ -811,11 +941,12 @@ void main() {
       expect(find.text('9.9.8'), findsOneWidget);
       await _tap(tester, find.text('Updates'));
       expect(find.text('Version 9.9.8 is available'), findsOneWidget);
-      await _tap(tester, find.text('LATER'));
+      await _tap(tester, find.text('Later'));
       expect(find.text('Version 9.9.8 is available'), findsNothing);
 
       await _tap(tester, avatar);
-      await _tap(tester, find.text('Settings'));
+      // The sheet's, over the Hosts page's own shortcut.
+      await _tap(tester, find.text('Settings').last);
       expect(find.byType(SettingsPage), findsOneWidget);
     });
   });
@@ -824,7 +955,7 @@ void main() {
       'the host saved there takes the message away', (tester) async {
     final rig = await _open(tester, hosts: const []);
     expect(_inSidebar('No workspace yet'), findsOneWidget);
-    await _tap(tester, find.text('ADD HOST'));
+    await _tap(tester, _inSidebar('Add host'));
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);

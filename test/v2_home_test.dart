@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -362,9 +363,9 @@ Future<void> _fill(
 /// The setup card from its name step: [name], then a folder, then Create.
 Future<void> _setup(WidgetTester tester, String name, String path) async {
   await tester.enterText(find.byType(TextField).first, name);
-  await _tap(tester, find.text('CONTINUE'));
+  await _tap(tester, find.text('Continue'));
   await tester.enterText(find.byType(TextField).first, path);
-  await _tap(tester, find.text('CREATE PROJECT'));
+  await _tap(tester, find.text('Create project'));
 }
 
 Future<Map<String, dynamic>> _kept() async => jsonDecode(
@@ -399,10 +400,10 @@ void main() {
     expect(find.textContaining('is disconnected'), findsNothing);
     expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
 
-    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    await _tap(tester, find.text('Create a workspace'));
     expect(rig.connects, isEmpty, reason: 'the card asks first');
     expect(find.text('Set up my box for Agent mode'), findsOneWidget);
-    await _tap(tester, find.text('SET UP'));
+    await _tap(tester, find.text('Set up'));
     expect(rig.connects, ['mine']);
     expect(find.text('Name your workspace'), findsOneWidget);
     await _setup(tester, 'Shop', '/srv/shop');
@@ -423,7 +424,7 @@ void main() {
   testWidgets('when the host already has a workspace, the button only shows '
       'it', (tester) async {
     final rig = await _open(tester, before: _shop);
-    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    await _tap(tester, find.text('Create a workspace'));
     expect(find.text('Name your workspace'), findsNothing);
     expect(_row('shop · my box'), findsOneWidget);
     await rig.end(tester);
@@ -432,8 +433,8 @@ void main() {
   testWidgets('a host with no agent known is set up first, and when it has '
       'a workspace already that is all', (tester) async {
     final rig = await _open(tester, agent: false, before: _shop);
-    await _tap(tester, find.text('CREATE A WORKSPACE'));
-    await _tap(tester, find.text('SET UP'));
+    await _tap(tester, find.text('Create a workspace'));
+    await _tap(tester, find.text('Set up'));
     expect(find.text('Name your workspace'), findsNothing);
     expect(_row('shop · my box'), findsOneWidget);
     await rig.end(tester);
@@ -983,7 +984,7 @@ void main() {
           });
         },
       );
-      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, find.text('Create a workspace'));
       expect(_row('zoo · my box'), findsOneWidget);
       expect(_under('pen', 'default'), findsOneWidget);
       expect(_row('cage'), findsNothing);
@@ -1019,7 +1020,7 @@ void main() {
       tester,
     ) async {
       final rig = await _open(tester, before: _shop);
-      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, find.text('Create a workspace'));
       rig.box.refuses = true;
       await _menu(tester, 'web', 'Set as default');
       expect(find.textContaining('something unexpected'), findsOneWidget);
@@ -1176,7 +1177,7 @@ void main() {
           rig.browser = tree ?? _Tree();
         },
       );
-      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, find.text('Create a workspace'));
       await _tap(tester, _named('Files'));
       return rig;
     }
@@ -1184,11 +1185,16 @@ void main() {
     testWidgets('with no host saved, offers to add one', (tester) async {
       final rig = await _open(tester, hosts: const []);
       await _tap(tester, _named('Files'));
-      expect(find.text('ADD HOST'), findsOneWidget);
+      // The mode's own, not the Hosts page's beside it.
+      final add = find.descendant(
+        of: find.byType(NoWorkspace),
+        matching: find.text('Add host'),
+      );
+      expect(add, findsOneWidget);
       expect(find.byType(FilesMode), findsNothing);
       expect(rig.controller.searchFiles(), isTrue);
       expect(rig.connects, isEmpty);
-      await _tap(tester, find.text('ADD HOST'));
+      await _tap(tester, add);
       expect(find.byType(FilesMode), findsNothing);
       await rig.end(tester);
     });
@@ -1202,7 +1208,7 @@ void main() {
       expect(rig.connects, ['mine']);
       expect(_row('No workspace · my box'), findsOneWidget);
       expect(find.text('No workspace yet'), findsOneWidget);
-      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, find.text('Create a workspace'));
       expect(rig.connects, ['mine']);
       await rig.end(tester);
     });
@@ -1215,13 +1221,13 @@ void main() {
         await tester.tap(_named('Files'));
         // The frame before the connection is asked for, and the ones after.
         await tester.pump();
-        expect(find.text('CREATE A WORKSPACE'), findsNothing);
+        expect(find.text('Create a workspace'), findsNothing);
         await _settle(tester);
         expect(find.textContaining('Connecting to my box'), findsOneWidget);
-        expect(find.text('CREATE A WORKSPACE'), findsNothing);
+        expect(find.text('Create a workspace'), findsNothing);
         gate.complete();
         await _settle(tester);
-        expect(find.text('CREATE A WORKSPACE'), findsOneWidget);
+        expect(find.text('Create a workspace'), findsOneWidget);
         await rig.end(tester);
       },
     );
@@ -1232,7 +1238,10 @@ void main() {
       double height(String button) => tester
           .getSize(
             find.ancestor(
-              of: find.text(button),
+              of: find.descendant(
+                of: find.byType(NoWorkspace),
+                matching: find.text(button),
+              ),
               matching: find.byType(TuiButton),
             ),
           )
@@ -1245,8 +1254,8 @@ void main() {
       }
 
       for (final (button, hosts) in [
-        ('ADD HOST', const <HostProfile>[]),
-        ('CREATE A WORKSPACE', const [mine]),
+        ('Add host', const <HostProfile>[]),
+        ('Create a workspace', const [mine]),
       ]) {
         // A window of its own for each.
         await tester.pumpWidget(const SizedBox.shrink());
@@ -1302,7 +1311,7 @@ void main() {
           );
         },
       );
-      await _tap(tester, find.text('CREATE A WORKSPACE'));
+      await _tap(tester, find.text('Create a workspace'));
       await _tap(tester, _named('Files'));
       final mode = tester.widget<FilesMode>(find.byType(FilesMode));
       mode.onOpenTerminal!('/srv/api');

@@ -457,7 +457,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
 
   TuiButton _cancelButton({String label = 'Cancel'}) => TuiButton(
     label: label,
-    variant: TuiButtonVariant.ghost,
+    variant: TuiButtonVariant.secondary,
     logName: 'Setup cancel',
     centered: widget.sheet,
     onPressed: _cancelling ? null : _close,

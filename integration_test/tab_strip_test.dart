@@ -390,6 +390,8 @@ Future<void> _drag(
 
 Future<void> _threeShells(WidgetTester tester, [int count = 3]) async {
   await _launch(tester);
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   await _until(
     tester,
@@ -1360,6 +1362,8 @@ Future<void> _n1(WidgetTester tester) async {
   _ok('n left: and makes no tab by itself');
 
   // More tabs than a short window holds.
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   await _until(
     tester,

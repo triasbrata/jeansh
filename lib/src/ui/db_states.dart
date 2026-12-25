@@ -146,7 +146,7 @@ class DbErrorBanner extends StatelessWidget {
             key: const ValueKey('db-error-copy'),
             label: 'Copy',
             logName: 'Database error copy',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Clipboard.setData(ClipboardData(text: message)),
           ),
           ?action,

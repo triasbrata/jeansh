@@ -103,7 +103,7 @@ void desktopKeyTests(TargetPlatform platform) {
     await pump(tester, path: readme, text: '# Title\n');
     expect(tester.testTextInput.hasAnyClients, isFalse);
 
-    await tester.tap(find.bySemanticsLabel('source'));
+    await tester.tap(find.bySemanticsLabel('Source'));
     await tester.pumpAndSettle();
     // A desktop has no soft keyboard to keep down: without the text input
     // open, keys reach the page and type nothing.

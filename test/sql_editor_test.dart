@@ -454,7 +454,7 @@ void main() {
       // Run asks; Cancel refuses; the user goes on typing.
       await tester.tap(_btn('Run'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TuiButton, 'CANCEL'));
+      await tester.tap(find.widgetWithText(TuiButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(e.runs, isEmpty);
       tester.testTextInput.enterText('UPDATE t SET a = 2 WHERE id = 2');
@@ -463,7 +463,7 @@ void main() {
       // Run asks; Send allows; and again the box takes the typing.
       await tester.tap(_btn('Run'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TuiButton, 'SEND'));
+      await tester.tap(find.widgetWithText(TuiButton, 'Send'));
       await tester.pumpAndSettle();
       expect(e.runs, ['UPDATE t SET a = 2 WHERE id = 2']);
       tester.testTextInput.enterText('SELECT 9');
@@ -780,7 +780,7 @@ void main() {
     await key.currentState!.rerun();
     expect(engine.runs, isEmpty);
 
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(find.text('ERROR: syntax error at or near "FORM"'), findsOneWidget);
     // The word the server named is found, and its line marked and quoted.
@@ -790,7 +790,7 @@ void main() {
     // A refusal that names no place marks none, and says it is one.
     await tester.enterText(find.byKey(const ValueKey('sql-box')), 'NOPE');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(find.text('ERROR: permission denied'), findsOneWidget);
     expect(find.byKey(const ValueKey('sql-error-line')), findsNothing);
@@ -798,7 +798,7 @@ void main() {
 
     await tester.enterText(find.byKey(const ValueKey('sql-box')), 'UPDATE t');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('sql-note'))).data,

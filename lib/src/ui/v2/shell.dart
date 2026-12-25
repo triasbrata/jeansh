@@ -16,13 +16,20 @@ import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../settings_page.dart'
-    show SettingsTabHost, openSettings, settingsTabHosts;
+    show
+        SettingsTabHost,
+        appTheme,
+        openSettings,
+        reduceTransparency,
+        settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
+import '../tui.dart' show spacesBackdrop;
 import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
@@ -59,6 +66,18 @@ class V2ShellController {
 
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
+
+  /// Home in the sidebar, where one stands beside the tabs.
+  void showHome() {
+    final state = _state;
+    if (state != null && state._beside) state._show(SidebarMode.home);
+  }
+
+  /// Whether a narrow window has a mode screen over its tabs.
+  bool get tabsCovered {
+    final state = _state;
+    return state != null && !state._beside && !state._tabsShown;
+  }
 }
 
 /// The v2 window: the sidebar, and the tabs in a panel beside it. A narrow
@@ -809,7 +828,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 (_tabsShown ? _activeTab().isEmpty : _from == null) ||
                 _drawerOpen(context),
             onPopInvokedWithResult: _back,
-            child: row,
+            child: _backdrop(p, row, beside: beside),
           ),
         );
         // The sidebar and the strip are the title bar's own. Always wrapped:
@@ -823,6 +842,28 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       },
     );
   }
+
+  /// Behind the sidebar and the card, in the Spaces look: the window tinted
+  /// by the space's own colour, flat when Settings asks for solid panels. A
+  /// phone has no sidebar and none of it; another colour theme keeps its
+  /// sidebar's colour. Always the one box, so switching never rebuilds the
+  /// tabs.
+  Widget _backdrop(TermulPalette p, Widget child, {required bool beside}) =>
+      ListenableBuilder(
+        listenable: Listenable.merge([reduceTransparency, profileStore]),
+        child: child,
+        builder: (context, child) => DecoratedBox(
+          key: const ValueKey('space-backdrop'),
+          decoration: beside && appTheme.value.scheme.id == 'spaces'
+              ? spacesBackdrop(
+                  p,
+                  profileStore.active.colour.color,
+                  solid: reduceTransparency.value,
+                )
+              : const BoxDecoration(),
+          child: child,
+        ),
+      );
 
   /// The tabs, and on a phone the mode screen in their place, with the header
   /// and the mode bar round it and round Hosts. The tabs stay at the same
@@ -861,6 +902,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       headed: chrome,
                       showGit: _showGit,
                       showFolder: _showFolder,
+                      openPalette: beside ? _palette : null,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1067,10 +1109,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     onPressed: _settings,
   );
 
-  BoxDecoration _well(BuildContext context) => BoxDecoration(
-    color: TermulThemeData.of(context).palette.surface.withValues(alpha: 0.5),
-    borderRadius: BorderRadius.circular(10),
-  );
+  /// A well on the sidebar: white on the light glass, whose own colour the
+  /// surface is.
+  BoxDecoration _well(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return BoxDecoration(
+      color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(10),
+    );
+  }
 
   Widget _sidebar(BuildContext context) {
     final body = _modeBody(context);
@@ -1272,7 +1319,10 @@ class Breadcrumb extends StatelessWidget {
       label: 'Search, ${crumbs.join(' › ')}',
       excludeSemantics: true,
       child: Material(
-        color: p.surface.withValues(alpha: 0.7),
+        // White on the light glass, as the sidebar's wells are.
+        color: (p.isLight && colour != null ? p.panel : p.surface).withValues(
+          alpha: 0.7,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: focused

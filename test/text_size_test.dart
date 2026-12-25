@@ -367,9 +367,10 @@ void main() {
       unawaitedDialog(tester);
       await _settle(tester);
       expect(find.byType(TuiDialog), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _settle(tester);
 
+      await tester.ensureVisible(find.byTooltip('Settings'));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
       final scroll = find.descendant(

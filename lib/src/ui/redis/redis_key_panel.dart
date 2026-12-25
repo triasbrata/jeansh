@@ -909,24 +909,24 @@ class _TableEditorState extends State<TableEditor> {
               if (_kind == TableKind.list) ...[
                 TuiButton(
                   label: 'Push head',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => _add(head: true),
                 ),
                 TuiButton(
                   label: 'Push tail',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: _add,
                 ),
               ] else
                 TuiButton(
                   label: 'Add',
                   prefix: '+',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: _add,
                 ),
               TuiButton(
                 label: 'Delete',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _selected == null ? null : _delete,
               ),
             ],
@@ -961,7 +961,7 @@ class _TableEditorState extends State<TableEditor> {
                     )
                   : TuiButton(
                       label: 'Load more',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => _load(),
                     ),
             ),

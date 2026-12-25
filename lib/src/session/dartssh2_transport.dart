@@ -784,9 +784,16 @@ class _Dartssh2Session
     if (client == null || !canExec) {
       throw const SshSessionException('Not connected.');
     }
-    final session = await _withEnvironment(
-      (environment) => client.execute(command, environment: environment),
-    );
+    final SSHSession session;
+    try {
+      session = await _withEnvironment(
+        (environment) => client.execute(command, environment: environment),
+      );
+    } on SSHStateError catch (error) {
+      // The connection closed while the channel was still being asked for.
+      // Callers know the session's own error, not dartssh2's.
+      throw SshSessionException(error.message);
+    }
     return (
       output: session.stdout,
       write: session.write,

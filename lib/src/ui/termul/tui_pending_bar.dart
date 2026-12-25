@@ -59,27 +59,28 @@ class TuiPendingBar extends StatelessWidget {
                 Text(
                   message,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 12,
                     color: p.yellow,
                   ),
                 ),
               ],
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            // Wraps in a pane as narrow as a small phone.
+            Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: [
                 TuiButton(
                   label: previewLabel,
                   logName: 'Preview',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: busy ? null : onPreview,
                 ),
                 TuiButton(
                   label: 'Discard',
                   logName: 'Discard',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: busy ? null : onDiscard,
                 ),
                 TuiButton(

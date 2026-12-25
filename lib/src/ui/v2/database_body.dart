@@ -372,7 +372,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Open sign-in',
             logName: 'Open sign-in',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => openUrl(context, signIn),
           ),
         ),
@@ -381,7 +381,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Retry',
             logName: 'Retry database',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               _open.add(db.id);
               unawaited(_connect(context, db));
@@ -393,7 +393,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Reconnect',
             logName: 'Reconnect database',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               _open.add(db.id);
               unawaited(_connect(context, db));
@@ -427,7 +427,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Retry',
             logName: 'Retry list',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => unawaited(_readTree(db, tree.session!)),
           ),
         ),

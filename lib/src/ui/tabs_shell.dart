@@ -107,11 +107,20 @@ class TabsShell extends StatefulWidget {
     this.reconnect,
     this.controller,
     this.agents,
+    this.agentCard,
+    this.onAgentWindow,
   });
 
   /// What an agent tab's chip is drawn from, and what connects its host
   /// again: the sidebar's store. Null shows no state on one.
   final HomeStore? agents;
+
+  /// The page behind every agent tab of [host]: one workspace view for all of
+  /// them. Null draws none, as on a phone, which has no agent tabs.
+  final Widget Function(HostProfile host)? agentCard;
+
+  /// "Open in new window" in an agent tab's menu; null leaves it out.
+  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// What the v2 sidebar closes a tab through, so it asks as the strip does.
   final TabsShellController? controller;
@@ -242,6 +251,9 @@ class _TabsShellState extends State<TabsShell> {
     IsolateTransport.onPrompt = null;
     super.dispose();
   }
+
+  /// A card outlives the tabs it moves between, so it has a key of its own.
+  final _cardKeys = <String, GlobalKey>{};
 
   HomeAgent _agentOf(OpenAgentTab tab) =>
       widget.agents?.agentOn(tab.hostId, tab.workspaceId, tab.agentTabId) ??
@@ -541,7 +553,7 @@ class _TabsShellState extends State<TabsShell> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
           ],
@@ -1285,10 +1297,18 @@ class _TabsShellState extends State<TabsShell> {
       widget.sessions.tabOrder,
     );
 
-    // What the pages are laid out in: a tab on its own, or a group of them.
-    final slots = _groups.slots(order);
+    // What the pages are laid out in: a tab on its own, a group of them, or
+    // the card all of a host's agent tabs share.
+    final cardOf = {
+      for (final tab in agents) _agentIdOf(tab): 'card:${tab.hostId}',
+    };
+    final slots = {
+      for (final slot in _groups.slots(order)) cardOf[slot] ?? slot,
+    }.toList();
+    final shownPage = cardOf[active] ?? active;
     final showing = slots.indexWhere(
-      (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
+      (slot) =>
+          slot == shownPage || slot is TabGroup && slot.ids.contains(active),
     );
     final group = showing < 0 ? null : slots[showing];
     if (group is TabGroup) group.noteFocus(active);
@@ -1320,10 +1340,15 @@ class _TabsShellState extends State<TabsShell> {
     final pages = <String, Widget>{
       for (final tab in tabs) _idOf(tab): _pageFor(tab),
       for (final tab in databases) _dbIdOf(tab): _databasePage(tab),
-      // No page of its own yet: agents still open in the Agent window.
-      for (final tab in agents) _agentIdOf(tab): const SizedBox.expand(),
       for (final page in appPages) page.name: _appPage(page),
     }.map((id, page) => MapEntry(id, _withTabMenu(id, page)));
+    for (final tab in agents) {
+      pages[cardOf[_agentIdOf(tab)]!] = KeyedSubtree(
+        key: _cardKeys.putIfAbsent(tab.hostId, GlobalKey.new),
+        child: widget.agentCard?.call(tab.host) ?? const SizedBox.expand(),
+      );
+    }
+    _cardKeys.removeWhere((host, _) => !agents.any((t) => t.hostId == host));
     // What a tap on each tab's chip does, for a touch on its pane.
     final selects = <String, VoidCallback>{
       for (final tab in tabs)
@@ -1369,6 +1394,7 @@ class _TabsShellState extends State<TabsShell> {
       onCloseAgent: (tab) => unawaited(_askThenCloseId(_agentIdOf(tab))),
       onReconnectAgent: (tab) =>
           unawaited(widget.agents!.connectHost(context, tab.host)),
+      onAgentWindow: widget.onAgentWindow,
       appPages: appPages,
       onSelectPage: (page) => widget.sessions.showPage(page, select: true),
       onClosePage: (page) async {
@@ -1581,6 +1607,7 @@ class TabStrip extends StatefulWidget {
     this.onSelectAgent,
     this.onCloseAgent,
     this.onReconnectAgent,
+    this.onAgentWindow,
     this.appPages = const [],
     this.onSelectPage,
     this.onClosePage,
@@ -1633,6 +1660,7 @@ class TabStrip extends StatefulWidget {
 
   /// Connects the host of an agent's tab again.
   final void Function(OpenAgentTab tab)? onReconnectAgent;
+  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// The app's own tabs on the strip, after all the others.
   final List<AppPage> appPages;
@@ -3112,7 +3140,7 @@ class _TabStripState extends State<TabStrip> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
           ],
@@ -3532,7 +3560,11 @@ class _TabStripState extends State<TabStrip> {
       final status = now?.status;
       void close() => widget.onCloseAgent?.call(tab);
       final reconnect = lost ? () => widget.onReconnectAgent?.call(tab) : null;
+      final window = widget.onAgentWindow;
       final menu = menus[id] = [
+        // A tab still waiting for its agent has none to show elsewhere.
+        if (window != null && tab.agentTabId.isNotEmpty)
+          ('Open in new window', () => window(tab)),
         if (lost) ('Close tab', close),
         ..._tagMenu(id, tab.title),
       ];

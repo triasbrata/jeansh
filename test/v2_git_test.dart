@@ -530,7 +530,7 @@ Future<_Rig> _open(
   await _settle(tester, 5);
   if (connect) {
     // Home's button connects and reads the workspace.
-    await _tap(tester, find.text('CREATE A WORKSPACE'));
+    await _tap(tester, find.text('Create a workspace'));
   }
   await _tap(tester, _named('Git').first);
   await _settle(tester);
@@ -2526,10 +2526,12 @@ void main() {
         machine: true,
       );
       await _tap(tester, _named('Home').first);
-      expect(_button('Add host'), findsOneWidget);
+      // The sidebar's and the Hosts page's beside it.
+      expect(_button('Add host'), findsNWidgets(2));
       await shell(tester, rig, rig.host.path('api'));
 
       expect(find.text('This machine'), findsOneWidget);
+      // The page's alone, under the shell's tab.
       expect(_button('Add host'), findsNothing);
       expect(find.text('TERMINALS'), findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);

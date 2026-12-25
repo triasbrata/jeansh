@@ -342,7 +342,7 @@ void main() {
       expect(find.text('Download from box cancelled'), findsOneWidget);
       expect(find.byTooltip('Cancel'), findsNothing);
 
-      await tester.tap(find.text('OPEN'));
+      await tester.tap(find.text('Open'));
       await tester.pump();
       expect(picker.opened, ['content://downloads/notes.txt']);
 
@@ -409,7 +409,12 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('Transfers'), findsNothing);
+      // The strip's chip: Hosts has a shortcut of the same name.
+      final chip = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.text('Transfers'),
+      );
+      expect(chip, findsNothing);
 
       final hold = Completer<void>();
       final running = transfers.run(
@@ -422,12 +427,12 @@ void main() {
         },
       );
       await tester.pump();
-      expect(find.text('Transfers'), findsOneWidget);
+      expect(chip, findsOneWidget);
       // Home is still what shows.
       expect(sessions.transfersActive, isFalse);
       expect(find.text('big.aab'), findsNothing);
 
-      await tester.tap(find.text('Transfers'));
+      await tester.tap(chip);
       await tester.pump();
       expect(sessions.transfersActive, isTrue);
       expect(find.text('big.aab'), findsOneWidget);
@@ -462,6 +467,7 @@ void main() {
       expect(sessions.transfersTab, isFalse);
 
       // Nothing has ever been transferred: the tab still opens, and says so.
+      await tester.ensureVisible(find.byTooltip('Transfers'));
       await tester.tap(find.byTooltip('Transfers'));
       await tester.pumpAndSettle();
       expect((sessions.transfersTab, sessions.transfersActive), (true, true));
@@ -471,6 +477,7 @@ void main() {
       // Asked for again from Home: the same tab, not a second one.
       sessions.select(null);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Transfers'));
       await tester.tap(find.byTooltip('Transfers'));
       await tester.pumpAndSettle();
       expect(sessions.transfersActive, isTrue);

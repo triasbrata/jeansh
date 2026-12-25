@@ -97,7 +97,7 @@ class TuiCheckbox extends StatelessWidget {
               ? Text(
                   '✓',
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: dense ? 11 : 12,
                     fontWeight: FontWeight.w700,
                     color: mark,

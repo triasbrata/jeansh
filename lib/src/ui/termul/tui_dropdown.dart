@@ -175,7 +175,7 @@ class TuiDropdown<T> extends StatelessWidget {
                     Text(
                       '▾',
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 12,
                         color: active ? p.dim : p.dim.withValues(alpha: 0.5),
                       ),
@@ -191,7 +191,7 @@ class TuiDropdown<T> extends StatelessWidget {
               child: Text(
                 errorText!,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 11,
                   color: p.red,
                 ),
@@ -452,7 +452,7 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                 autocorrect: false,
                 enableSuggestions: false,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 13,
                   color: p.text,
                 ),
@@ -461,14 +461,14 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                   isDense: true,
                   hintText: 'Filter…',
                   hintStyle: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 13,
                     color: p.dim,
                   ),
                   border: InputBorder.none,
                   prefixText: '/ ',
                   prefixStyle: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     color: p.dim,
                   ),
                 ),
@@ -490,7 +490,7 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                 'No matches',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 12,
                   color: p.dim,
                 ),
@@ -573,7 +573,7 @@ class _RowState extends State<_Row> {
                     ? Text(
                         '✓',
                         style: TextStyle(
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                           fontSize: 12,
                           color: p.accent,
                         ),
@@ -587,7 +587,7 @@ class _RowState extends State<_Row> {
                     Text(
                       widget.label,
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 13,
                         color: active ? p.text : p.dim,
                       ),
@@ -596,7 +596,7 @@ class _RowState extends State<_Row> {
                       Text(
                         widget.subtitle!,
                         style: TextStyle(
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                           fontSize: 11,
                           color: p.dim,
                         ),

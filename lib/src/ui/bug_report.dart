@@ -349,12 +349,12 @@ class _BugReportDialogState extends State<_BugReportDialog> {
       actions: [
         TuiButton(
           label: 'Cancel', logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _sending ? null : () => Navigator.of(context).pop(),
         ),
         TuiButton(
           label: 'Under my name', logName: 'Under my name',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: ready ? _openGitHub : null,
         ),
         if (_feedback.available)

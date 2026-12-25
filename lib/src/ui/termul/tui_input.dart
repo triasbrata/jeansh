@@ -142,7 +142,7 @@ class _TuiInputState extends State<TuiInput> {
                 style: TextStyle(
                   color: p.text,
                   fontSize: 13,
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   height: 1.3,
                 ),
                 // The frame is this widget's own box above: the app theme's

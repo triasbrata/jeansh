@@ -91,7 +91,7 @@ class _DdlFormState extends State<_DdlForm> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
@@ -163,7 +163,7 @@ Future<bool> showDdlReview(
         TuiButton(
           label: 'Copy',
           logName: 'Copy DDL',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Clipboard.setData(ClipboardData(text: plan.preview)),
         ),
         if (preview)
@@ -176,7 +176,7 @@ Future<bool> showDdlReview(
           TuiButton(
             label: 'Cancel',
             logName: 'Cancel DDL',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(false),
           ),
           TuiButton(

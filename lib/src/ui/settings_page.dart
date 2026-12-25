@@ -255,6 +255,31 @@ class AppTheme
 /// The app's one; `main` reads the saved choice into it.
 final appTheme = AppTheme();
 
+/// What the app's own words are drawn in; code keeps the terminal's font.
+enum UiFont { inter, mono }
+
+/// Settings' UI font: Inter, or the terminal's monospace as before v2.
+class UiFontSetting extends ValueNotifier<UiFont> {
+  UiFontSetting() : super(UiFont.inter);
+
+  static const _key = 'sshbox.theme.uiFont';
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = UiFont.values.asNameMap()[prefs.getString(_key)] ?? UiFont.inter;
+  }
+
+  Future<void> choose(UiFont font) async {
+    value = font;
+    appLog.add('setting ui font ${font.name}');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, font.name);
+  }
+}
+
+/// The app's one; `main` reads the saved choice into it.
+final uiFont = UiFontSetting();
+
 /// Solid panels in place of tinted ones.
 class ReduceTransparencySetting extends ValueNotifier<bool> {
   ReduceTransparencySetting() : super(false);
@@ -1468,7 +1493,7 @@ class _Action extends StatelessWidget {
     required this.note,
     required this.onTap,
     this.prefix,
-    this.variant = TuiButtonVariant.ghost,
+    this.variant = TuiButtonVariant.secondary,
   });
 
   final String label;
@@ -1603,6 +1628,24 @@ class _ThemeSection extends StatelessWidget {
                     const SizedBox(height: 12),
                     _SchemePreview(look.scheme),
                   ],
+                ),
+              ),
+            ),
+            SettingAnchor(
+              id: 'theme.uiFont',
+              child: SettingRow(
+                title: 'UI font',
+                subtitle: 'What the app\'s own words are drawn in',
+                below: ValueListenableBuilder(
+                  valueListenable: uiFont,
+                  builder: (context, font, _) => TuiSelect<UiFont>(
+                    options: const [
+                      (UiFont.inter, 'Inter'),
+                      (UiFont.mono, 'Monospace'),
+                    ],
+                    value: font,
+                    onChanged: uiFont.choose,
+                  ),
                 ),
               ),
             ),
@@ -2005,7 +2048,7 @@ class _TerminalSectionState extends State<_TerminalSection> {
       children: [
         _FontOption(
           title: chosen ? family : 'Installed on this computer…',
-          family: chosen ? family : TermulFonts.mono,
+          family: chosen ? family : TermulFonts.ui,
           note: chosen ? 'on this computer' : null,
           sample: chosen
               ? _sample
@@ -2364,7 +2407,7 @@ class _InstalledFontPickerState extends State<_InstalledFontPicker> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         if (fonts == null)
@@ -2588,7 +2631,7 @@ class _KeyBarSettingsPageState extends State<KeyBarSettingsPage> {
                       label: 'Divider',
                       logName: 'Divider',
                       prefix: '│',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => pick(keyBarDivider),
                     ),
                     TuiButton(
@@ -3052,14 +3095,14 @@ class _CustomKeyDialogState extends State<_CustomKeyDialog> {
                     TuiButton(
                       label: 'Clear',
                       logName: 'Clear',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: _clear,
                     ),
                     const Spacer(),
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 8),
@@ -3244,7 +3287,7 @@ class _TrustRow extends StatelessWidget {
         const SizedBox(width: 8),
         TuiButton(
           label: 'Remove',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: onRemove,
         ),
       ],
