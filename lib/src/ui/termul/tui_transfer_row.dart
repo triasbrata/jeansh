@@ -264,21 +264,21 @@ class _TransferAction extends StatelessWidget {
       case TuiTransferStatus.done:
         if (onOpen == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'open',
+          label: 'Open',
           variant: TuiButtonVariant.ghost,
           onPressed: onOpen,
         );
       case TuiTransferStatus.failed:
         if (onRetry == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'retry',
+          label: 'Retry',
           variant: TuiButtonVariant.ghost,
           onPressed: onRetry,
         );
       case TuiTransferStatus.cancelled:
         if (onRetry == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'retry',
+          label: 'Retry',
           variant: TuiButtonVariant.ghost,
           onPressed: onRetry,
         );

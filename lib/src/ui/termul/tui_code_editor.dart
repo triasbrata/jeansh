@@ -233,12 +233,12 @@ Future<int?> showTuiGoToLineDialog(
         message: max == null ? null : '1 – $max',
         actions: [
           TuiButton(
-            label: 'cancel',
+            label: 'Cancel',
             variant: TuiButtonVariant.ghost,
             onPressed: () => Navigator.pop(ctx),
           ),
           TuiButton(
-            label: 'go',
+            label: 'Go',
             onPressed: () {
               final n = int.tryParse(controller.text);
               if (n != null) Navigator.pop(ctx, n);
@@ -407,8 +407,8 @@ class TuiCodeEditor extends StatelessWidget {
                           ? null
                           : onModeChanged,
                       options: const [
-                        (TuiCodeViewMode.source, 'source'),
-                        (TuiCodeViewMode.richText, 'rich text'),
+                        (TuiCodeViewMode.source, 'Source'),
+                        (TuiCodeViewMode.richText, 'Rich text'),
                       ],
                     ),
                 ],

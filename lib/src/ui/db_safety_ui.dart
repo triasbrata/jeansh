@@ -304,7 +304,7 @@ class DbSafetyForm extends StatelessWidget {
                     ),
                   ),
                   TuiButton(
-                    label: 'revoke',
+                    label: 'Revoke',
                     logName: 'Revoke trust',
                     variant: TuiButtonVariant.ghost,
                     onPressed: () => onChanged(
@@ -416,7 +416,7 @@ Future<void> _pickLevel(BuildContext context, DbSafetyGate gate) =>
             'of 4 or 5 asks your device to confirm.',
         actions: [
           TuiButton(
-            label: 'close',
+            label: 'Close',
             variant: TuiButtonVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop(),
           ),
@@ -448,7 +448,7 @@ Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
               'Destructive commands still ask, and read-only still refuses.',
           actions: [
             TuiButton(
-              label: 'close',
+              label: 'Close',
               variant: TuiButtonVariant.ghost,
               onPressed: () => Navigator.of(ctx).pop(),
             ),
@@ -465,7 +465,7 @@ Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
                       children: [
                         Expanded(child: Text(trustLabel(k))),
                         TuiButton(
-                          label: 'revoke ${trustLabel(k)}',
+                          label: 'Revoke ${trustLabel(k)}',
                           variant: TuiButtonVariant.ghost,
                           onPressed: () => gate.revoke(k),
                         ),
