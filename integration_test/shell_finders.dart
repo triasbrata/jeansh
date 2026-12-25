@@ -64,6 +64,17 @@ Finder sidebarAgent(String name) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
 );
 
+/// The sidebar's workspace switcher, whose menu holds the workspace's and the
+/// host's actions.
+final sidebarSwitcher = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Workspace switcher',
+);
+
+/// The row of the project [name] in the sidebar's PROJECTS list.
+Finder sidebarProject(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Project' && w.label == name,
+);
+
 /// The sidebar's "New agent", the + of its AGENTS list.
 final sidebarNewAgent = find.byWidgetPredicate(
   (w) => w is SidebarAction && w.tooltip == 'New agent',
