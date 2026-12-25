@@ -2587,6 +2587,117 @@ void main() {
       await _end(tester);
     });
 
+    /// A project picked in the sidebar: the focus names it and no agent.
+    AgentFocus pick(String project) =>
+        AgentFocus(workspace: 'blur', project: project);
+
+    void addEmptyProject(_Harness h) {
+      final doc = h.host.files['blur']!;
+      doc['projects'] = <dynamic>[
+        ...doc['projects'] as List,
+        <String, dynamic>{
+          'id': 'docs',
+          'name': 'docs',
+          'path': '/srv/docs',
+          'tabs': <dynamic>[],
+        },
+      ];
+    }
+
+    List<dynamic> docsTabs(_Harness h) =>
+        ((h.host.files['blur']!['projects'] as List).last as Map)['tabs']
+            as List<dynamic>;
+
+    testWidgets('picking another project shows its first agent', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final focus = await pumpCard(
+        tester,
+        h,
+        project: 'svc-auth',
+        tab: 'svc-auth-backend',
+      );
+      focus.value = pick('media');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW media/ui'), findsOneWidget);
+      expect(h.chats.keys, ['blur/svc-auth-backend', 'blur/media-ui']);
+      await _end(tester);
+    });
+
+    testWidgets('switching back restores the last agent tab', (tester) async {
+      final h = _Harness();
+      final focus = await pumpCard(tester, h);
+      focus.value = pick('svc-auth');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW svc-auth/backend'), findsOneWidget);
+      focus.value = pick('media');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      // The project's first agent was never woken on the way.
+      expect(h.chats.keys, ['blur/media-tests', 'blur/svc-auth-backend']);
+      await _end(tester);
+    });
+
+    testWidgets('a project with no agent starts one', (tester) async {
+      final h = _Harness();
+      addEmptyProject(h);
+      final focus = await pumpCard(tester, h);
+      final before = agentDefaults.value;
+      addTearDown(() => agentDefaults.value = before);
+      agentDefaults.value = (model: before.model, permission: 'acceptEdits');
+      // Picked twice before the host has answered: still one agent.
+      focus.value = pick('docs');
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), hasLength(1));
+      expect(find.text('VIEW docs/Agent 1'), findsOneWidget);
+      final started = h.host.commands.where(
+        (c) => c.contains(' start ') && c.contains('/srv/docs'),
+      );
+      expect(started, hasLength(1));
+      expect(started.single, contains('acceptEdits'));
+      await _end(tester);
+    });
+
+    testWidgets('a project left while its agent is made does not take the '
+        'card', (tester) async {
+      final h = _Harness();
+      addEmptyProject(h);
+      final focus = await pumpCard(tester, h);
+      focus.value = pick('docs');
+      focus.value = pick('svc-auth');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), hasLength(1));
+      expect(find.text('VIEW svc-auth/backend'), findsOneWidget);
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW docs/Agent 1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('no agent is made for a terminal, nor by the window', (
+      tester,
+    ) async {
+      var h = _Harness();
+      addEmptyProject(h);
+      var focus = await pumpCard(tester, h);
+      focus.value = AgentFocus(workspace: 'blur', project: 'docs', terminal: 1);
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), isEmpty);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      h = _Harness();
+      addEmptyProject(h);
+      focus = await pumpCard(tester, h, chrome: AgentChrome.window);
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), isEmpty);
+      expect(find.text('+ NEW AGENT'), findsOneWidget);
+      await _end(tester);
+    });
+
     testWidgets('a closed panel comes back from the button on the '
         'conversation', (tester) async {
       final reopen = find.byKey(const ValueKey('panel-reopen'));
