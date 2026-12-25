@@ -22659,6 +22659,12 @@ touch '${done.path}'
         await settle();
       }
 
+      // The first press sent after the window manager takes the window has
+      // done nothing at all, every later one landing (run 51801117058). Spent
+      // on the terminal, where it opens nothing, so step 0 tests the menu.
+      await leftClick(tester.getCenter(find.byType(TerminalView).first));
+      await settle();
+
       // 0. Help on its own opens only its menu; Escape closes it.
       await help();
       check(
