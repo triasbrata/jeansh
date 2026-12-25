@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -99,6 +101,7 @@ void main() {
     WidgetTester tester, {
     int shells = 1,
     DbOpener? openDatabase,
+    TabsShellController? controller,
   }) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -130,6 +133,7 @@ void main() {
           onOpenHost: open,
           openDatabase: openDatabase,
           onCloseWindow: () async => windowCloses++,
+          controller: controller,
         ),
       ),
     );
@@ -552,6 +556,74 @@ void main() {
   });
 
   group('Ask before closing', () {
+    Future<void> show(WidgetTester tester, AppPage page) async {
+      manager.showPage(page, select: true);
+      await tester.pumpAndSettle();
+    }
+
+    /// A long press on a tab's chip, then its menu's [item].
+    Future<void> menu(WidgetTester tester, String chip, String item) async {
+      await tester.longPress(find.text(chip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('on never asks about Settings, which holds nothing to lose, '
+        'while a terminal tab still asks', (tester) async {
+      askBeforeClosing.value = true;
+      final sidebar = TabsShellController();
+      await pump(tester, shells: 2, controller: sidebar);
+      const page = AppPage.settings;
+      Future<void> closed(String by) async {
+        await tester.pumpAndSettle();
+        expect(find.text('Close this tab?'), findsNothing, reason: by);
+        expect(manager.appPages, isEmpty, reason: by);
+        await show(tester, page);
+      }
+
+      await show(tester, page);
+      await tester.tap(find.byTooltip('Close Settings'));
+      await closed('the ✕');
+      await step(tester);
+      await closed('the chord');
+      // What the v2 sidebar's tab list closes through.
+      unawaited(sidebar.close(page.name));
+      await closed('the sidebar');
+      expect(manager.sessions, hasLength(2));
+
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+    }, variant: _linux);
+
+    testWidgets('on asks nothing of Settings in a split or a tag of its own', (
+      tester,
+    ) async {
+      askBeforeClosing.value = true;
+      await pump(tester);
+      await show(tester, AppPage.settings);
+      await menu(tester, 'Settings', 'Group with…');
+      await tester.tap(find.text('box').last);
+      await tester.pumpAndSettle();
+
+      // The chord closes the focused pane.
+      await step(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(manager.appPages, isEmpty);
+
+      await show(tester, AppPage.settings);
+      manager.newTag([AppPage.settings.name], 'Own', 'blue');
+      await tester.pumpAndSettle();
+      await menu(tester, 'Own', 'Close all tabs in tag');
+      expect(find.byType(Dialog), findsNothing);
+      expect(manager.appPages, isEmpty);
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
     testWidgets('off asks nothing of a tab or a pane at its prompt', (
       tester,
     ) async {
@@ -651,10 +723,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('split close')));
       await tester.pumpAndSettle();
       await tester.tap(
-        find.descendant(
-          of: find.byType(Dialog),
-          matching: button('Close tab'),
-        ),
+        find.descendant(of: find.byType(Dialog), matching: button('Close tab')),
       );
       await tester.pumpAndSettle();
       expect(manager.sessions, isEmpty);
@@ -766,7 +835,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await tester.binding.setSurfaceSize(const Size(800, 3000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+      );
       expect(askBeforeClosing.value, isFalse);
       await tester.tap(
         find
