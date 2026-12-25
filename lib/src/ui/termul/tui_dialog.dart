@@ -3,11 +3,10 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh:
-// The title is named to a screen reader as written, not in capitals, as a
-// node of its own, and
-// the actions after the first go to a line of their own rather than overflow
-// a phone's width, and the message and detail scroll rather than overflow a
-// short window, as a large UI text size makes them.
+// The title is a node of its own to a screen reader, the actions after the
+// first go to a line of their own rather than overflow a phone's width, and
+// the message and detail scroll rather than overflow a short window, as a
+// large UI text size makes them.
 // Drawn as the v2 design draws it (TermulCards): a rounded raised card, the
 // title as written, the buttons at the right.
 
