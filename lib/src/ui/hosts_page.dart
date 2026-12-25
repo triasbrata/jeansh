@@ -20,6 +20,7 @@ import '../session/session_log.dart';
 import '../session/session_manager.dart';
 import 'connect_sheet.dart';
 import 'db_editor_page.dart';
+import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'hosts_cards.dart';
 import 'known_hosts_page.dart';
@@ -42,6 +43,7 @@ class HostsPage extends StatefulWidget {
     required this.sessions,
     required this.onOpenHost,
     this.onOpenHostTerminal,
+    this.onAddHost,
     this.onOpenLocal,
     this.onOpenLocalAgent,
     this.onOpenWsl,
@@ -62,6 +64,10 @@ class HostsPage extends StatefulWidget {
   /// The plain SSH terminal of a host that has Agent mode on, which a tap on
   /// it opens as agents. Null: no second choice is offered.
   final Future<void> Function(String hostId)? onOpenHostTerminal;
+
+  /// "Add host" and the connect that follows it. Left out, the host is only
+  /// saved.
+  final Future<void> Function()? onAddHost;
 
   /// Opens a shell on this machine — see `LocalTransport`. Null where there
   /// can be no such thing, which is every build but the desktop ones, and the
@@ -200,19 +206,31 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> _openEditor({HostProfile? existing}) async {
-    final saved = await Navigator.of(context).push<HostProfile>(
-      MaterialPageRoute(
-        builder: (_) => HostEditPage(
+    final add = widget.onAddHost;
+    if (existing == null && add != null) {
+      await add();
+    } else {
+      await showHostEditor(
+        context,
+        HostEditPage(
           repository: widget.repository,
           secrets: widget.secrets,
           existing: existing,
           notifyKeys: widget.sessions.notifyKeys,
+          // An open tab keeps the profile it was opened with; without this,
+          // a new file tree root would wait for the tab to be opened again.
+          onSaved: widget.sessions.updateHost,
+          onDelete: existing == null
+              ? null
+              : () => deleteHost(
+                  context,
+                  repository: widget.repository,
+                  sessions: widget.sessions,
+                  host: existing,
+                ),
         ),
-      ),
-    );
-    // An open tab keeps the profile it was opened with; without this, a new
-    // file tree root would wait for the tab to be closed and opened again.
-    if (saved != null) widget.sessions.updateHost(saved);
+      );
+    }
     await _reload();
   }
 
@@ -265,66 +283,13 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> _confirmDelete(HostProfile host) async {
-    final confirmed = await showTuiConfirmDialog(
+    final deleted = await deleteHost(
       context,
-      title: 'delete host',
-      message: 'Delete ${host.displayName}?',
-      detail:
-          'Every open session for this host is closed, its saved password or '
-          'private key is removed from the device keystore, and its '
-          'notification key is revoked.',
-      confirmLabel: 'Delete',
-      cancelLabel: 'Cancel',
+      repository: widget.repository,
+      sessions: widget.sessions,
+      host: host,
     );
-
-    if (confirmed != true) return;
-    await widget.sessions.closeHost(host.id);
-    // Not waited for: the relay may be slow or out of reach. The key goes to
-    // no host from now on either way, and waits to be revoked until the
-    // relay confirms.
-    unawaited(widget.sessions.notifyKeys?.revoke(host.id));
-    final remaining = await widget.repository.delete(host.id);
-    // Another profile's host at the same address has pins of its own.
-    await _offerToForgetKeys(host, [
-      for (final other in remaining)
-        if (other.profile == host.profile) other,
-    ]);
-    await _reload();
-  }
-
-  /// A deleted host leaves its trusted host keys behind, which would warn
-  /// the day a new host takes the address; says so and offers to forget
-  /// them. Keys a saved host still uses are not offered.
-  Future<void> _offerToForgetKeys(
-    HostProfile host,
-    List<HostProfile> remaining,
-  ) async {
-    final store = KnownHostStore(host.profile);
-    final pins = [
-      for (final pin in await store.pinsFor(host))
-        if (!remaining.any(
-          (other) =>
-              other.port == pin.port && other.addresses.contains(pin.host),
-        ))
-          pin,
-    ];
-    if (pins.isEmpty || !mounted) return;
-    final addresses = {for (final pin in pins) pin.host}.join(', ');
-    final forget = await showTuiConfirmDialog(
-      context,
-      title: 'known host',
-      message: 'Forget its host key too?',
-      detail:
-          'The key of $addresses is still trusted. Forgetting it makes a '
-          'new host at that address ask again; keeping it warns you if '
-          'whatever answers there ever shows a different key.',
-      confirmLabel: 'Forget',
-      cancelLabel: 'Keep',
-    );
-    if (forget != true) return;
-    for (final pin in {for (final pin in pins) (pin.host, pin.port)}) {
-      await store.forget(pin.$1, pin.$2);
-    }
+    if (deleted) await _reload();
   }
 
   /// The database editor, for a new one or [existing].

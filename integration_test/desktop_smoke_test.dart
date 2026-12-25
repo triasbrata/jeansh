@@ -149,6 +149,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
+import 'package:sshbox/src/ui/termul/tui_field.dart' show TuiField;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor, CodeLineSelection;
@@ -484,6 +485,50 @@ Finder _kind(String a, String b) => find.byWidgetPredicate((w) {
 
 /// Home's own card or row for [title], not a tab of the same name: a Card on
 /// main, a HomeRow in the redesign.
+/// The text box of the host editor's field labelled [label].
+Finder _hostField(String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+  matching: find.byType(EditableText),
+);
+
+/// Home's Add host, with [address] in the Host field, [label] as the name
+/// and [password] on the Sign-in tab. Leaves the editor open for the caller
+/// to finish.
+Future<void> _addHostEditor(
+  WidgetTester tester, {
+  required String label,
+  required String address,
+  String password = '',
+}) async {
+  await _until(
+    tester,
+    () => _addHost().evaluate().isNotEmpty,
+    'Home\'s Add host',
+  );
+  await tester.ensureVisible(_addHost());
+  await _until(
+    tester,
+    () => _addHost().hitTestable().evaluate().isNotEmpty,
+    'Home\'s Add host, with no dialog over it',
+  );
+  await tester.tap(_addHost());
+  await tester.pump(const Duration(milliseconds: 600));
+  await _until(
+    tester,
+    () => _hostField('Host').evaluate().isNotEmpty,
+    'the host editor\'s fields',
+  );
+  // Let the dialog finish opening.
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.enterText(_hostField('Host'), address);
+  await tester.enterText(_hostField('Name'), label);
+  if (password.isNotEmpty) {
+    await tester.tap(_label('Sign-in'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.enterText(_hostField('Password'), password);
+  }
+}
+
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
 
@@ -503,12 +548,14 @@ Finder _textHas(String part) => find.byWidgetPredicate((w) {
   return text != null && text.toLowerCase().contains(part.toLowerCase());
 });
 
-/// A TuiSwitch tapped at its toggle: the right end of its first row. The
-/// middle of the widget is its hint, which takes no tap.
+/// A TuiSwitch tapped at its toggle, wherever its hint's length puts it in
+/// the row.
 Future<void> _tapSwitch(WidgetTester tester, Finder switchFinder) async {
   await tester.ensureVisible(switchFinder);
   await tester.pump(const Duration(milliseconds: 800));
-  await tester.tapAt(tester.getTopRight(switchFinder) + const Offset(-30, 22));
+  await tester.tap(
+    find.descendant(of: switchFinder, matching: find.byType(GestureDetector)),
+  );
   await tester.pump(const Duration(milliseconds: 600));
 }
 
@@ -1034,8 +1081,8 @@ Future<TerminalView> _sshTab(
   await _until(
     tester,
     () {
-      if (_label('Trust').evaluate().isNotEmpty) {
-        tester.tap(_label('Trust'));
+      if (_label('Trust & connect').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust & connect'));
         return false;
       }
       final shown = view();
@@ -1101,8 +1148,8 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
   await _until(
     tester,
     () {
-      if (_label('Trust').evaluate().isNotEmpty) {
-        tester.tap(_label('Trust'));
+      if (_label('Trust & connect').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust & connect'));
         return false;
       }
       return find.byType(AuthPromptForm).evaluate().isNotEmpty;
@@ -4828,8 +4875,8 @@ touch '${done.path}'
     await _until(
       tester,
       () {
-        if (_label('Trust').evaluate().isNotEmpty) {
-          tester.tap(_label('Trust'));
+        if (_label('Trust & connect').evaluate().isNotEmpty) {
+          tester.tap(_label('Trust & connect'));
           return false;
         }
         return adeConsent().evaluate().isNotEmpty ||
@@ -5136,8 +5183,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find.byType(TerminalView).evaluate().isNotEmpty;
@@ -5627,8 +5674,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find
@@ -6316,10 +6363,11 @@ touch '${done.path}'
     },
   );
 
-  // Ctrl+T (⌘T on a Mac) opens New agent in the window, and the + sits right
-  // of the last tab, as a browser's does.
+  // Ctrl+T (⌘T on a Mac) opens New agent in the window and in the main
+  // window, and the window's + sits right of the last tab, as a browser's does.
   _test(
-    'agent mode: Ctrl+T opens New agent and the + sits right of the last tab',
+    'agent mode: Ctrl+T opens New agent in the window and the main window, and '
+    'the + sits right of the last tab',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -6332,20 +6380,55 @@ touch '${done.path}'
         reason: 'right of the last tab',
       );
       expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
-      expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('launcher-field')),
-        'the launcher',
-      );
+      final field = find.byKey(const ValueKey('launcher-field'));
+      expect(field, findsNothing);
+      Future<void> launcher() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await adeWait(tester, field, 'the launcher');
+      }
+
+      await launcher();
       // Nothing typed: Go, and no new-agent row.
       expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
       expect(find.textContaining('New agent'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
+
+      // The main window, at Hosts: over it, and Escape leaves it as it was.
+      await adeRestart(tester);
+      debugAgentWindows = false;
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () => adeWorkspaceView().evaluate().isNotEmpty,
+        "the agent's card",
+        timeout: const Duration(seconds: 70),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      final sessions = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions;
+      sessions.select(null);
+      await tester.pump(const Duration(milliseconds: 600));
+      await launcher();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(field, findsNothing);
+      expect(sessions.activeAgent, isNull);
+      expect(sessions.agentTabs, hasLength(1));
+
+      // A message typed there starts an agent, in a tab of the card.
+      await launcher();
+      await tester.enterText(field, 'from hosts');
+      await tester.pump();
+      await adeWrite(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await adeAnswer(tester, 'echo: from hosts');
+      expect(sessions.activeAgent, isNotNull);
+      expect(sessions.agentTabs, hasLength(2));
+      expect(adeAgents(await adeWsFile()), hasLength(2));
     },
   );
 
@@ -7323,8 +7406,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return adeWorkspaceView().evaluate().isEmpty &&
@@ -8293,7 +8376,7 @@ touch '${done.path}'
             // Awaited, and only what a tap can reach: a tap left running
             // meets the next pump, and one at a button still covered says
             // so in the log on every turn.
-            final trust = _label('Trust').hitTestable();
+            final trust = _label('Trust & connect').hitTestable();
             final create = inBody(_label('Create a workspace')).hitTestable();
             final retry = inBody(_label('Retry')).hitTestable();
             if (trust.evaluate().isNotEmpty) {
@@ -8478,7 +8561,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           final create = find
               .descendant(of: files, matching: _label('Create a workspace'))
               .hitTestable();
@@ -8585,7 +8668,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
             return false;
@@ -8714,7 +8797,7 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             tester.tap(trust.first);
             return false;
@@ -8804,7 +8887,7 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             tester.tap(trust.first);
             return false;
@@ -9216,8 +9299,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return inBody(_label('New query')).evaluate().isNotEmpty;
@@ -9356,8 +9439,8 @@ touch '${done.path}'
           // The mode connects the sidebar by itself, which is not up after a
           // start: a host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           expect(
@@ -9756,8 +9839,8 @@ touch '${done.path}'
     await _until(
       tester,
       () {
-        if (_label('Trust').evaluate().isNotEmpty) {
-          tester.tap(_label('Trust'));
+        if (_label('Trust & connect').evaluate().isNotEmpty) {
+          tester.tap(_label('Trust & connect'));
           return false;
         }
         return cardIn(_label('Install jeansh-agent on $adeLabel?'))
@@ -11243,6 +11326,63 @@ touch '${done.path}'
     },
   );
 
+  // #938: a selection in a reply, quoted into the box and sent as it stands.
+  _test(
+    'agent mode: a reply quoted with Quote reaches the agent as > Markdown',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        message: 'the limiter is in `limiter.go`',
+        answer: 'echo: the limiter is in limiter.go',
+      );
+      // The line saying so would move the conversation under the drag.
+      await _until(
+        tester,
+        () => _textHas('Sleeping.').evaluate().isNotEmpty,
+        'the agent to sleep',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      final reply = tester.getRect(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is RichText &&
+                  w.text.toPlainText().startsWith('echo: the limiter'),
+            )
+            .last,
+      );
+      final drag = await tester.startGesture(
+        reply.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.moveTo(reply.bottomRight - const Offset(1, 4));
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.up();
+      final quote = find.byKey(const ValueKey('quote-button'));
+      await adeWait(tester, quote, 'Quote above the selection');
+      await tester.tap(quote);
+      await tester.pump(const Duration(milliseconds: 500));
+      const quoted = '> echo: the limiter is in `limiter.go`';
+      final box = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(AgentComposer),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(box.controller!.text, '$quoted\n\n');
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      var received = '';
+      for (var i = 0; i < 100 && !received.contains(quoted); i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+        received = await adeSh('cat $adeState/*.txt 2>/dev/null || true');
+      }
+      expect(received, contains(quoted), reason: 'what claude was given');
+    },
+  );
+
   // ---- #573: the terminal under an agent is the main terminal's pane ----------
   // Real X input (xdotool) and the clipboard (xclip) as in the Local shell
   // tests, on the job's own sshd with tmux: the ADE dock's terminal must have
@@ -12363,8 +12503,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return adeWorkspaceView().evaluate().isNotEmpty;
@@ -12812,8 +12952,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find.byType(TerminalView).evaluate().isNotEmpty;
@@ -12844,6 +12984,13 @@ touch '${done.path}'
         kind: PointerDeviceKind.mouse,
       );
       await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _label('Wake-on-LAN').evaluate().isNotEmpty,
+        'the host settings',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Wake-on-LAN'));
       await _until(
         tester,
         () => _textHas('$want · found').evaluate().isNotEmpty,
@@ -13548,34 +13695,36 @@ touch '${done.path}'
           m.entries.where((e) => e.key.startsWith('sshbox.password.'));
 
       Future<void> saveHost(String label, {String password = ''}) async {
-        await tester.ensureVisible(_addHost());
-        await tester.tap(_addHost());
+        // Nothing listens on port 1: the connect fails, and the host is kept
+        // without it.
+        await _addHostEditor(
+          tester,
+          label: label,
+          address: 'e2e@127.0.0.1:1',
+          password: password,
+        );
+        await tester.tap(_label('Add & connect'));
+        await _until(
+          tester,
+          () => _label('Save without connecting').evaluate().isNotEmpty,
+          'the failed connect to offer saving the host',
+        );
         await tester.pump(const Duration(milliseconds: 600));
-        final plain = find.byWidgetPredicate(
-          (w) => w is EditableText && !w.obscureText,
-        );
+        await tester.tap(_label('Save without connecting'));
+        // On Hosts, not in the connect sheet, which names the host too: a
+        // page not yet drawn with it still shows the empty state, and the
+        // next Add host would be scrolled to where that state had its own.
         await _until(
           tester,
-          () => plain.evaluate().length >= 4,
-          'the host editor\'s fields',
-        );
-        // Label, Host, Port, Username: the editor's first four.
-        await tester.enterText(plain.at(0), label);
-        await tester.enterText(plain.at(1), '127.0.0.1');
-        await tester.enterText(plain.at(3), 'e2e');
-        if (password.isNotEmpty) {
-          final hidden = find.byWidgetPredicate(
-            (w) => w is EditableText && w.obscureText,
-          );
-          await tester.ensureVisible(hidden.first);
-          await tester.enterText(hidden.first, password);
-        }
-        // The editor's own Save, in its header: the one under the form can
-        // sit beneath the page's end.
-        await tester.tap(_label('Save'));
-        await _until(
-          tester,
-          () => _label(label).evaluate().isNotEmpty,
+          () =>
+              _label('Save without connecting').evaluate().isEmpty &&
+              find
+                  .descendant(
+                    of: _kind('HostsPage', 'HostsPage'),
+                    matching: _label(label),
+                  )
+                  .evaluate()
+                  .isNotEmpty,
           'the saved host to be on Home',
         );
       }
@@ -13672,6 +13821,9 @@ touch '${done.path}'
           () => _label('Sign-in').evaluate().isNotEmpty,
           "the session's editor",
         );
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(_label('Sign-in'));
+        await tester.pump(const Duration(milliseconds: 400));
       }
 
       Future<void> toast(String text) => _until(
@@ -13773,7 +13925,8 @@ touch '${done.path}'
         () => _label('Cancel').evaluate().isNotEmpty,
         'the second offer',
       );
-      await tester.tap(_label('Cancel'));
+      // The offer's, over the editor's own Cancel.
+      await tester.tap(_label('Cancel').last);
       await tester.pump(const Duration(milliseconds: 400));
       expect(panelLine(), line, reason: 'a key was made anew');
 
@@ -13799,8 +13952,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           final v = shown();
@@ -13822,9 +13975,12 @@ touch '${done.path}'
       await _pick(tester, 'Edit');
       await _until(
         tester,
-        () => _label('Generate key').evaluate().isNotEmpty,
+        () => _label('Sign-in').evaluate().isNotEmpty,
         "Home's editor",
       );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Sign-in'));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(_label('Set up a key instead'), findsNothing);
       await tester.ensureVisible(_label('Generate key'));
       await tester.tap(_label('Generate key'));
@@ -14119,7 +14275,7 @@ touch '${done.path}'
         'the host to ask about its changed key',
         timeout: const Duration(seconds: 60),
       );
-      expect(_label('Trust'), findsNothing);
+      expect(_label('Trust & connect'), findsNothing);
       // The sheet scrolls, and its button can lie below a 720 px window when
       // the fingerprints wrap.
       await tester.ensureVisible(_label('Cancel'));
@@ -14149,7 +14305,7 @@ touch '${done.path}'
         await _until(
           tester,
           () {
-            expect(_label('Trust'), findsNothing, reason: 'it asked to trust');
+            expect(_label('Trust & connect'), findsNothing, reason: 'it asked to trust');
             expect(_label('Replace key'), findsNothing);
             final v = shown();
             return v != null && _text(v).isNotEmpty;
@@ -14205,22 +14361,25 @@ touch '${done.path}'
 
       await deleteHost('Keep');
       expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
-      // The host again, through the editor (Home reads its list as it opens).
-      await tester.ensureVisible(_addHost());
-      await tester.tap(_addHost());
-      await tester.pump(const Duration(milliseconds: 600));
-      final plain = find.byWidgetPredicate(
-        (w) => w is EditableText && !w.obscureText,
+      // The host again, through the editor. Its key was kept, so adding it
+      // connects without asking.
+      await _addHostEditor(
+        tester,
+        label: 'e2e known',
+        address: '$user@$address',
+        password: password,
       );
+      await tester.tap(_label('Add & connect'));
       await _until(
         tester,
-        () => plain.evaluate().length >= 4,
-        'the host editor',
+        () {
+          expect(_label('Trust & connect'), findsNothing);
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the added host\'s tab to open',
+        timeout: const Duration(seconds: 60),
       );
-      await tester.enterText(plain.at(0), 'e2e known');
-      await tester.enterText(plain.at(1), address);
-      await tester.enterText(plain.at(3), user);
-      await tester.tap(_label('Save'));
+      await _closeTabs(tester);
       await _until(
         tester,
         () => _homeCard('e2e known').evaluate().isNotEmpty,
@@ -19156,27 +19315,17 @@ touch '${done.path}'
       await _launch(tester);
       await _closeTabs(tester);
 
-      // Saves a host through the editor; [record] taps the record switch.
+      // Adds a host through the editor; [record] taps the record switch. The
+      // tab its connect opens is closed again.
       Future<void> saveHost(String label, {required bool record}) async {
-        await tester.ensureVisible(_addHost());
-        await tester.tap(_addHost());
-        await tester.pump(const Duration(milliseconds: 600));
-        final plain = find.byWidgetPredicate(
-          (w) => w is EditableText && !w.obscureText,
-        );
-        await _until(
+        await _addHostEditor(
           tester,
-          () => plain.evaluate().length >= 4,
-          'the host editor\'s fields',
+          label: label,
+          address: '$user@127.0.0.1',
+          password: password,
         );
-        await tester.enterText(plain.at(0), label);
-        await tester.enterText(plain.at(1), '127.0.0.1');
-        await tester.enterText(plain.at(3), user);
-        final hidden = find.byWidgetPredicate(
-          (w) => w is EditableText && w.obscureText,
-        );
-        await tester.ensureVisible(hidden.first);
-        await tester.enterText(hidden.first, password);
+        await tester.tap(_label('Session'));
+        await tester.pump(const Duration(milliseconds: 400));
         final recordSwitch = find.byWidgetPredicate(
           (w) => w is TuiSwitch && w.label == 'Keep a record of each pane',
         );
@@ -19211,11 +19360,24 @@ touch '${done.path}'
           await _tapSwitch(tester, recordSwitch);
           expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
         }
-        await tester.tap(_label('Save'));
+        await tester.tap(_label('Add & connect'));
+        await _until(
+          tester,
+          () {
+            if (_label('Trust & connect').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust & connect'));
+              return false;
+            }
+            return find.byType(TerminalView).evaluate().isNotEmpty;
+          },
+          'the new host\'s tab to open',
+          timeout: const Duration(seconds: 60),
+        );
+        await _closeTabs(tester);
         await _until(
           tester,
           () => _label(label).evaluate().isNotEmpty,
-          'the saved host to be on Home',
+          'the added host to be on Home',
         );
       }
 
@@ -19226,8 +19388,8 @@ touch '${done.path}'
         await _until(
           tester,
           () {
-            if (_label('Trust').evaluate().isNotEmpty) {
-              tester.tap(_label('Trust'));
+            if (_label('Trust & connect').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust & connect'));
             }
             return find
                 .byType(TerminalView)
@@ -19442,8 +19604,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return shellActionThere('Chat with Claude');
@@ -23807,9 +23969,17 @@ touch '${done.path}'
       );
       await _until(
         tester,
+        () => _hostField('Host').evaluate().isNotEmpty,
+        'the host editor',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Sign-in'));
+      await _until(
+        tester,
         () => obscured.evaluate().isNotEmpty,
         'the host editor with its password field',
       );
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.ensureVisible(obscured.first);
       await tester.tap(obscured.first);
       await tester.pump(const Duration(milliseconds: 300));
