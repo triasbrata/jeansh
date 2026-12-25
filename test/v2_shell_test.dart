@@ -40,6 +40,8 @@ import 'package:sshbox/src/ui/v2/sidebar_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/update/updater.dart';
 
+import 'fake_agent_host.dart';
+
 const work = 'work';
 
 const mine = HostProfile(
@@ -130,6 +132,54 @@ class _Updates extends Updater {
   }
 }
 
+/// The sidebar's connection to a host running jeansh-agent.
+class _Box extends ChangeNotifier {
+  final agent = FakeAgentHost();
+  bool up = true;
+  int connects = 0;
+
+  void drop() {
+    up = false;
+    notifyListeners();
+  }
+
+  Future<HomeLink?> connect(BuildContext context, HostProfile host) async {
+    connects++;
+    up = true;
+    return HomeLink(
+      run: agent.run,
+      changes: this,
+      isConnected: () => up,
+      close: () {},
+      tmux: false,
+    );
+  }
+
+  /// One workspace, `w`, with the agent `backend`.
+  void name(String name) => agent.files['w'] = {
+    'v': 2,
+    'id': 'w',
+    'name': 'work',
+    'projects': [
+      {
+        'id': 'api',
+        'name': 'api',
+        'path': '/srv/api',
+        'tabs': [
+          {'id': 'backend', 'name': name},
+        ],
+      },
+    ],
+    'updated': 'u-$name',
+    'by': 'x',
+  };
+
+  void running({bool turn = false, int asking = 0}) {
+    agent.states['w/backend'] = 'running';
+    agent.holds['w/backend'] = {'turn': turn, 'asking': asking};
+  }
+}
+
 class _Rig {
   final secrets = InMemorySecretStore();
   late final repository = HostRepository(secrets);
@@ -138,7 +188,18 @@ class _Rig {
   final controller = V2ShellController();
   final opened = <String>[];
   final deleted = <String>[];
-  final home = HomeStore(connect: (_, _) async => null);
+  HomeConnect connect = (_, _) async => null;
+  late final home = HomeStore(
+    connect: (context, host) => connect(context, host),
+  );
+  bool ended = false;
+
+  /// Takes the window down and lets go of the connections and their timer.
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    home.dispose();
+    ended = true;
+  }
 
   Finder get field => find.bySemanticsLabel(RegExp('^Search, '));
 
@@ -199,7 +260,9 @@ Future<_Rig> _open(
   addTearDown(profileStore.reset);
   final rig = _Rig();
   addTearDown(rig.sessions.closeAll);
-  addTearDown(rig.home.dispose);
+  addTearDown(() {
+    if (!rig.ended) rig.home.dispose();
+  });
   for (final host in hosts) {
     await rig.repository.upsert(host);
   }
@@ -230,6 +293,7 @@ Future<_Rig> _open(
               sessions: rig.sessions,
               onOpenHost: (_) async {},
               openDatabase: _never,
+              agents: rig.home,
             ),
       ),
     ),
@@ -1497,5 +1561,99 @@ void main() {
     final two = await shown(330, crumbs);
     expect(two, 'edot  ›  svc-auth');
     expect(await shown(90, crumbs), 'svc-auth');
+  });
+
+  testWidgets("an agent tab's chip shows name and state", (tester) async {
+    final rig = await _open(tester);
+    final box = _Box()
+      ..name('backend')
+      ..running(turn: true);
+    rig.connect = box.connect;
+    await rig.home.connectHost(tester.element(find.byType(TabsShell)), mine);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+
+    Finder inStrip(Finder finder) =>
+        find.descendant(of: find.byType(TabStrip), matching: finder);
+    Finder state(String label) =>
+        inStrip(find.byKey(ValueKey('agent-state-$label')));
+    expect(inStrip(find.text('backend')), findsOneWidget);
+    expect(state('Working'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Working\nbackend')), findsOneWidget);
+    // Listed in the sidebar's Open tabs as the one picked.
+    expect(shellTabs(rig.sessions).single.label, 'backend');
+    expect(shellTabs(rig.sessions).single.active, isTrue);
+    expect(rig.crumbs(tester), 'Personal › backend');
+
+    for (final (make, label) in [
+      (() => box.running(turn: true, asking: 1), 'Needs you'),
+      (() => box.running(), 'Done'),
+      (() => box.agent.states['w/backend'] = 'sleeping', 'Sleeping'),
+    ]) {
+      make();
+      await rig.home.refresh();
+      await _settle(tester);
+      expect(state(label), findsOneWidget, reason: label);
+    }
+
+    // Renamed on the host: the chip and the sidebar follow.
+    box.name('api worker');
+    await rig.home.refresh();
+    await _settle(tester);
+    expect(inStrip(find.text('api worker')), findsOneWidget);
+    expect(shellTabs(rig.sessions).single.label, 'api worker');
+
+    // The connection gone: said, and offered again like any tab's.
+    box.drop();
+    await _settle(tester);
+    expect(state('Disconnected'), findsOneWidget);
+    await _tap(tester, inStrip(find.byTooltip('Reconnect')));
+    expect(box.connects, 2);
+    expect(state('Sleeping'), findsOneWidget);
+
+    // ✕ and the close chord close the tab; nothing is stopped on the host.
+    await _tap(tester, inStrip(find.byTooltip('Close api worker')));
+    expect(rig.sessions.agentTabs, isEmpty);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+    await rig.sessions.closeSmallest!();
+    await _settle(tester);
+    expect(rig.sessions.agentTabs, isEmpty);
+    expect(box.agent.commands.where((c) => c.contains(' stop ')), isEmpty);
+    expect(box.agent.states, contains('w/backend'));
+    await rig.end(tester);
+  });
+
+  testWidgets("on a phone an agent's tab says its state under its name", (
+    tester,
+  ) async {
+    final rig = await _open(tester, size: const Size(400, 800));
+    final box = _Box()
+      ..name('backend')
+      ..running(turn: true, asking: 1);
+    rig.connect = box.connect;
+    await rig.home.connectHost(tester.element(find.byType(TabsShell)), mine);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+    expect(find.byType(PhoneTabBar), findsOneWidget);
+    expect(rig.tabs.openTabs(), isTrue);
+    await _settle(tester);
+    expect(find.text('Agent · needs you'), findsOneWidget);
+    await rig.end(tester);
   });
 }
