@@ -97,6 +97,9 @@ void main() {
   testWidgets(
     'a phone keeps 44 px of height',
     (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await pump(tester, TuiButton(label: 'Save', onPressed: () {}));
 
       expect(tester.getSize(find.byType(TuiButton)).height, 44);
@@ -106,6 +109,13 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+
+  testWidgets('a tablet is not a phone', (tester) async {
+    // The test's own window: 800 by 600, on Android.
+    await pump(tester, TuiButton(label: 'Save', onPressed: () {}));
+
+    expect(tester.getSize(find.byType(TuiButton)).height, 32);
+  });
 
   testWidgets('a desktop draws the three sizes', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;

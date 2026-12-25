@@ -362,17 +362,17 @@ class _Notice extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(text, style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      if (onRetry != null) ...[
+                      if (onRetry != null)
                         TuiButton(
                           label: 'Try again',
                           logName: 'Agent window retry',
                           onPressed: onRetry,
                         ),
-                        const SizedBox(width: 8),
-                      ],
                       TuiButton(
                         label: closeLabel,
                         variant: TuiButtonVariant.secondary,

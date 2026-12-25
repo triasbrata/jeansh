@@ -969,30 +969,36 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 child: _condition(i, c, columns, mono, stacked),
               ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TuiButton(
-                label: 'Apply',
-                logName: 'Apply',
-                onPressed: _running ? null : _applyFilter,
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TuiButton(
+                      label: 'Apply',
+                      logName: 'Apply',
+                      onPressed: _running ? null : _applyFilter,
+                    ),
+                    if (!_raw)
+                      TuiButton(
+                        label: 'Condition',
+                        logName: 'Add condition',
+                        prefix: '+',
+                        variant: TuiButtonVariant.secondary,
+                        onPressed: () => _upd(() => _conds.add(_Cond())),
+                      ),
+                    if (!_raw && _conds.length > 1)
+                      TuiSelect<bool>(
+                        options: const [(false, 'AND'), (true, 'OR')],
+                        value: _any,
+                        onChanged: (any) => _upd(() => _any = any),
+                      ),
+                  ],
+                ),
               ),
               const SizedBox(width: 8),
-              if (!_raw)
-                TuiButton(
-                  label: 'Condition',
-                  logName: 'Add condition',
-                  prefix: '+',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: () => _upd(() => _conds.add(_Cond())),
-                ),
-              if (!_raw && _conds.length > 1) ...[
-                const SizedBox(width: 8),
-                TuiSelect<bool>(
-                  options: const [(false, 'AND'), (true, 'OR')],
-                  value: _any,
-                  onChanged: (any) => _upd(() => _any = any),
-                ),
-              ],
-              const Spacer(),
               TuiButton(
                 label: 'Clear',
                 logName: 'Clear',

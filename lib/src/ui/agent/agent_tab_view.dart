@@ -2296,14 +2296,15 @@ class _AgentTabViewState extends State<AgentTabView> {
                   size: 11,
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     TuiButton(
                       label: 'Change project folder',
                       logName: 'Agent change folder',
                       onPressed: t.onChangeFolder,
                     ),
-                    const SizedBox(width: 8),
                     TuiButton(
                       label: 'Retry',
                       variant: TuiButtonVariant.secondary,
@@ -3235,14 +3236,15 @@ class _InstallCard extends StatelessWidget {
           size: 12,
         ),
         const SizedBox(height: 14),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             TuiButton(
               label: 'Install Claude Code',
               logName: 'Agent install claude',
               onPressed: onType == null ? null : () => _install(context),
             ),
-            const SizedBox(width: 8),
             TuiButton(
               label: 'Retry',
               variant: TuiButtonVariant.secondary,

@@ -464,10 +464,12 @@ Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
                     child: Row(
                       children: [
                         Expanded(child: Text(trustLabel(k))),
-                        TuiButton(
-                          label: 'Revoke ${trustLabel(k)}',
-                          variant: TuiButtonVariant.secondary,
-                          onPressed: () => gate.revoke(k),
+                        Flexible(
+                          child: TuiButton(
+                            label: 'Revoke ${trustLabel(k)}',
+                            variant: TuiButtonVariant.secondary,
+                            onPressed: () => gate.revoke(k),
+                          ),
                         ),
                       ],
                     ),

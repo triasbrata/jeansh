@@ -24,7 +24,8 @@ import '../../telemetry/tap_log.dart';
 
 enum TuiButtonVariant { primary, secondary, ghost, danger }
 
-/// The design's desktop sizes; a phone draws every button at its own.
+/// The design's sizes for a desktop or a tablet; a phone draws every button
+/// at its own.
 enum TuiButtonSize { small, medium, large }
 
 /// Tappable chrome control — the accent's fill on the primary one.
@@ -93,7 +94,10 @@ class _TuiButtonState extends State<TuiButton> {
     final bg = held ? colors.pressed : (hovered ? colors.hover : colors.fill);
     final fg = held || hovered ? colors.hoverInk : colors.ink;
 
-    final size = !isDesktop
+    // A touch screen narrower than a tablet, either way up.
+    final phone =
+        !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+    final size = phone
         ? TermulButtons.phone
         : switch (widget.size) {
             TuiButtonSize.small => TermulButtons.small,

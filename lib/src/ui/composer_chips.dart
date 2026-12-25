@@ -1272,7 +1272,10 @@ class _Details extends StatelessWidget {
         if (canCompact)
           Padding(
             padding: const EdgeInsets.only(top: 10),
-            child: Row(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TuiButton(
                   label: 'Compact now',
@@ -1280,7 +1283,6 @@ class _Details extends StatelessWidget {
                   logName: 'Compact',
                   onPressed: i.canCompact ? () => close('compact') : null,
                 ),
-                const SizedBox(width: 10),
                 const TuiText('/compact', size: 11, tone: TuiTextTone.dim),
               ],
             ),

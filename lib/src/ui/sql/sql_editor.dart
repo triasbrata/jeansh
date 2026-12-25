@@ -651,7 +651,9 @@ class SqlEditorState extends State<SqlEditor> {
         if (_hints.isNotEmpty) _hintRow(),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
@@ -671,8 +673,7 @@ class SqlEditorState extends State<SqlEditor> {
                   onPressed: run,
                 ),
               ),
-              if (_running && widget.engine.canCancel) ...[
-                const SizedBox(width: 8),
+              if (_running && widget.engine.canCancel)
                 forFinger(
                   TuiButton(
                     label: 'Cancel',
@@ -682,7 +683,6 @@ class SqlEditorState extends State<SqlEditor> {
                   ),
                   touch: ShellScope.phone(context),
                 ),
-              ],
             ],
           ),
         ),
