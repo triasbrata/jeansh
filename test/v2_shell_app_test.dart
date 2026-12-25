@@ -897,7 +897,7 @@ void main() {
       await tester.tap(find.text('Reach from other devices…'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
-      expect(find.textContaining('Jeansh does not turn it on.'), findsOneWidget);
+      expect(find.textContaining('Wren does not turn it on.'), findsOneWidget);
       await tester.tap(find.text('CLOSE'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsNothing);
