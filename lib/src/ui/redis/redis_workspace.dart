@@ -34,6 +34,15 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
   static const _wanted = 200;
   static const _steps = 12;
 
+  /// From this width the keys stay beside the key: the same as the database
+  /// browser's side list, so a v2 card shows them where v1 did.
+  static const _wideFrom = 640.0;
+
+  /// The list and the key move between the wide and narrow layouts with what
+  /// was typed, scrolled and not yet saved in them.
+  final _listKey = GlobalKey();
+  final _rightKey = GlobalKey();
+
   final _filter = TextEditingController();
   final _delims = TextEditingController(text: ':');
   Timer? _debounce;
@@ -295,13 +304,14 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
-        final wide = c.maxWidth >= 720;
+        final wide = c.maxWidth >= _wideFrom;
         final list = _browser();
         final right = _right(back: wide ? null : () => _select(null));
         if (wide) {
           return Row(
             children: [
-              SizedBox(width: 340, child: list),
+              // Narrower under 720, or the key gets less than a phone does.
+              SizedBox(width: c.maxWidth >= 720 ? 340 : 300, child: list),
               const VerticalDivider(width: 1),
               Expanded(child: right),
             ],
@@ -315,6 +325,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
   Widget _right({VoidCallback? back}) {
     final p = TermulThemeData.of(context).palette;
     return Column(
+      key: _rightKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -420,6 +431,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
       }
     }
     return Column(
+      key: _listKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(

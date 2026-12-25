@@ -121,6 +121,10 @@ class MongoAggregate extends StatefulWidget {
 }
 
 class _MongoAggregateState extends State<MongoAggregate> {
+  /// From this tab width the preview stands beside the stages: its 360 and
+  /// 240 for the cards.
+  static const _besideFrom = 600.0;
+
   final _stages = <TextEditingController>[];
   final _focuses = <FocusNode>[];
 
@@ -535,7 +539,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
   }
 
   /// The stage cards, with what the chosen stage produces beside them on a
-  /// wide window and under them on a narrow one.
+  /// wide tab and under them on a narrow one.
   Widget _split(bool wide, TermulPalette p, Widget list) {
     if (!wide) {
       return Flexible(
@@ -573,10 +577,14 @@ class _MongoAggregateState extends State<MongoAggregate> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    // By the tab's own width: in the v2 card it is much less than the window.
+    builder: (context, c) => _pipeline(context, c.maxWidth >= _besideFrom),
+  );
+
+  Widget _pipeline(BuildContext context, bool wide) {
     final p = TermulThemeData.of(context).palette;
     final read = _read();
-    final wide = MediaQuery.sizeOf(context).width >= 900;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
