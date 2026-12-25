@@ -843,7 +843,8 @@ void main() {
       expect(find.text('Version 9.9.8 is available'), findsNothing);
 
       await _tap(tester, avatar);
-      await _tap(tester, find.text('Settings'));
+      // The sheet's, over the Hosts page's own shortcut.
+      await _tap(tester, find.text('Settings').last);
       expect(find.byType(SettingsPage), findsOneWidget);
     });
   });
@@ -852,7 +853,7 @@ void main() {
       'the host saved there takes the message away', (tester) async {
     final rig = await _open(tester, hosts: const []);
     expect(_inSidebar('No workspace yet'), findsOneWidget);
-    await _tap(tester, find.text('Add host'));
+    await _tap(tester, _inSidebar('Add host'));
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);

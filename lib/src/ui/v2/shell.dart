@@ -896,6 +896,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       headed: chrome,
                       showGit: _showGit,
                       showFolder: _showFolder,
+                      openPalette: beside ? _palette : null,
                       toModes: _showModes,
                       child: widget.child,
                     ),

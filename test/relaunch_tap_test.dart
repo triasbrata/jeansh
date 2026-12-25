@@ -195,8 +195,11 @@ final _connectQuestion = find.byWidgetPredicate(
   (widget) => widget is TuiDialog && widget.title.startsWith('Connect to '),
 );
 
-Finder _dialogButton(String label) => find.byWidgetPredicate(
-  (widget) => widget is TuiButton && widget.label == label,
+Finder _dialogButton(String label) => find.descendant(
+  of: find.byType(TuiDialog),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is TuiButton && widget.label == label,
+  ),
 );
 
 void _savedHost() => SharedPreferences.setMockInitialValues({
@@ -449,6 +452,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
+    await tester.ensureVisible(find.text('Local shell'));
     await tester.tap(find.text('Local shell'));
     await _settle(tester);
     await tester.longPress(_onStrip(find.text('Local shell')));
