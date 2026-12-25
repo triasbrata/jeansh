@@ -111,6 +111,8 @@ class AgentWorkspaceView extends StatefulWidget {
     this.focus,
     this.chrome = AgentChrome.window,
     this.active = true,
+    this.onShowAgent,
+    this.onAgentRemoved,
     this.databases,
     this.onOpenDatabase,
     @visibleForTesting this.workspaces,
@@ -156,6 +158,13 @@ class AgentWorkspaceView extends StatefulWidget {
   /// False while the view is kept but not on show, so its chords are left to
   /// whatever is.
   final bool active;
+
+  /// The view shows another agent than before, whatever picked it: the card's
+  /// tabs follow.
+  final void Function(String workspaceId, AgentTab tab)? onShowAgent;
+
+  /// An agent went with what a sidebar menu asked for.
+  final void Function(String workspaceId, String tabId)? onAgentRemoved;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -886,6 +895,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The last one whose agent is picked: [_focused] is set on the way there.
   AgentFocus? _picked;
 
+  /// A sidebar menu's action is under way: what it selects behind its dialog
+  /// is no agent the user went to.
+  bool _acting = false;
+
   /// The agent last seen in each project, by `ws/project`: where the card
   /// goes back to when the project is picked again.
   final _lastSeen = <String, String>{};
@@ -936,7 +949,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final action = asked.action;
     if (action != null) {
       _picked = asked;
-      await _act(action, asked);
+      final had = _allAgents();
+      _acting = true;
+      try {
+        await _act(action, asked);
+      } finally {
+        _acting = false;
+      }
+      // An agent, its project or its workspace may be what was removed.
+      for (final (ws, tab) in had.difference(_allAgents())) {
+        widget.onAgentRemoved?.call(ws, tab);
+      }
       asked.done?.call();
       return;
     }
@@ -975,6 +998,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     if (asked.newAgent) await _newAgent();
   }
+
+  Set<(String, String)> _allAgents() => {
+    for (final w in _ws.workspaces)
+      for (final t in w.allTabs) (w.id, t.id),
+  };
 
   /// A project picked in the card that has no agent gets one, as the
   /// launcher makes it with nothing typed, so the card does not stay on
@@ -1108,6 +1136,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_touched != key) {
       _touched = key;
       unawaited(_recent.touch(ws.id, sel.tab.id));
+      if (!_acting) widget.onShowAgent?.call(ws.id, sel.tab);
     }
     if (_chats.containsKey(key) || _starting.containsKey(key)) return;
     if (_noWake.contains(key)) {

@@ -105,7 +105,7 @@ class _TuiButtonState extends State<TuiButton> {
             TuiButtonSize.large => TermulButtons.large,
           };
     final style = TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       color: fg,
       fontSize: size.font,
       fontWeight: TermulButtons.weight,

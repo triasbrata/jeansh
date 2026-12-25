@@ -859,7 +859,13 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// Esc, Tab and the arrows keep their meaning; so does typing in a terminal,
   /// a dialog or any other field.
   bool _onTypeKey(KeyEvent event) {
-    if (event is! KeyDownEvent || !mounted || !_composerShown) return false;
+    // Kept in the card while another tab shows: nothing is typed into it.
+    if (event is! KeyDownEvent ||
+        !mounted ||
+        !_composerShown ||
+        !TickerMode.getValuesNotifier(context).value.enabled) {
+      return false;
+    }
     final ch = event.character;
     if (ch == null ||
         ch.isEmpty ||
@@ -2200,7 +2206,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (!isDesktop) return child;
     final p = TermulThemeData.of(context).palette;
     return DropTarget(
-      enable: _attachable,
+      enable: _attachable && Visibility.of(context),
       onDragEntered: (_) => setState(() => _dropping = true),
       onDragExited: (_) => setState(() => _dropping = false),
       onDragDone: _dropped,

@@ -86,6 +86,48 @@ Color tuiContrasted(Color color, Color ground, double ratio) {
   return hsl.toColor();
 }
 
+/// The v2 design's app colours, as its tokens name them: the card, the
+/// raised panels on it, the sidebar behind it and its borders, in lavender.
+const spacesDark = TermulPalette(
+  bg: Color(0xFF1F1E26),
+  panel: Color(0xFF26252F),
+  sidebar: Color(0xFF1B1A22),
+  surface: Color(0xFF2E2D38),
+  border: Color(0xFF2E2D38),
+  text: Color(0xFFEDECF4),
+  muted: Color(0xFFB3B1C4),
+  dim: Color(0xFF8D8BA0),
+  accent: Color(0xFF9D90FF),
+  deep: Color(0xFFB3A9FF),
+  green: Color(0xFF4FD1A0),
+  yellow: Color(0xFFF2C14E),
+  red: Color(0xFFFF7A93),
+  blue: Color(0xFF7AB0FF),
+  cyan: Color(0xFF6FDDE0),
+  magenta: Color(0xFFC4A7FF),
+  selection: Color(0x299D90FF),
+);
+
+const spacesLight = TermulPalette(
+  bg: Color(0xFFFFFFFF),
+  panel: Color(0xFFFFFFFF),
+  sidebar: Color(0xFFECEAF4),
+  surface: Color(0xFFF4F3F8),
+  border: Color(0xFFE6E4EE),
+  text: Color(0xFF1B1A22),
+  muted: Color(0xFF55536A),
+  dim: Color(0xFF6E6C82),
+  accent: Color(0xFF6C5CE7),
+  deep: Color(0xFF3B2FA0),
+  green: Color(0xFF1F9D6B),
+  yellow: Color(0xFFC98A12),
+  red: Color(0xFFD64561),
+  blue: Color(0xFF3B82F6),
+  cyan: Color(0xFF0B7478),
+  magenta: Color(0xFF7A3FC4),
+  selection: Color(0x1F6C5CE7),
+);
+
 /// termul's palette for [scheme] in [brightness]; Jeansh's own theme when
 /// [scheme] is null.
 ///
@@ -101,6 +143,8 @@ TermulPalette termulPaletteOf(TerminalScheme? scheme, Brightness brightness) {
   scheme ??= terminalSchemes.first;
   final light = brightness == Brightness.light;
   final own = switch ((scheme.id, light)) {
+    ('spaces', true) => spacesLight,
+    ('spaces', false) => spacesDark,
     ('paper', true) => TermulPalette.paper,
     ('paper', false) => TermulPalette.paperDark,
     ('phosphor', false) => TermulPalette.phosphor,

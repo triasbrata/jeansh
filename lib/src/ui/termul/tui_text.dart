@@ -61,7 +61,7 @@ class TuiText extends StatelessWidget {
       maxLines: maxLines,
       overflow: overflow,
       style: TextStyle(
-        fontFamily: TermulFonts.mono,
+        fontFamily: TermulFonts.ui,
         color: color,
         fontSize: size,
         fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
