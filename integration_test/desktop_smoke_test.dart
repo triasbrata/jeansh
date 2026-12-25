@@ -9274,9 +9274,16 @@ touch '${done.path}'
         'SELECT name FROM sqlite_master',
       );
       await tester.tap(_label('Run').last);
+      // The query's own answer: the sidebar lists marker_two as soon as it
+      // reads the file again, and a test that ends on that leaves the query
+      // in flight.
+      final answer = find.descendant(
+        of: _kind('TuiDataGrid', 'TuiDataGrid'),
+        matching: find.text('marker_two'),
+      );
       await _until(
         tester,
-        () => find.text('marker_two').evaluate().isNotEmpty,
+        () => answer.evaluate().isNotEmpty,
         'the second file read after Reconnect',
       );
       expect(
