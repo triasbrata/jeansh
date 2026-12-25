@@ -356,7 +356,9 @@ class TuiRowLight extends StatelessWidget {
       builder: (context, hovered) {
         final lit =
             enabled &&
-            (selected || hovered || Focus.of(context).hasPrimaryFocus);
+            (selected ||
+                hovered ||
+                (Focus.maybeOf(context)?.hasPrimaryFocus ?? false));
         return ColoredBox(
           color: p.panel,
           child: Stack(
