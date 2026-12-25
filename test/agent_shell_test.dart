@@ -2652,6 +2652,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(docsTabs(h), hasLength(1));
       expect(find.text('VIEW docs/Agent 1'), findsOneWidget);
+      // The add and its session: no second add lost the race to the first.
+      expect(
+        h.host.commands.where((c) => c.contains(' ws put ')),
+        hasLength(2),
+      );
       final started = h.host.commands.where(
         (c) => c.contains(' start ') && c.contains('/srv/docs'),
       );
