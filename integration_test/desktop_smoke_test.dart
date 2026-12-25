@@ -333,6 +333,8 @@ Future<TerminalView> _localShell(
   // its tabs, goes first, so one failure does not become the next test's.
   await _closeTabs(tester);
   // The card, not a tab of the same name brought back from a run before.
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   // Ready once a terminal holds focus and its shell has drawn a prompt: typed
   // before that, a command can reach a terminal with no shell behind it yet.
@@ -487,7 +489,7 @@ Finder _hostField(String label) => find.descendant(
   matching: find.byType(EditableText),
 );
 
-/// Home's Add › Host, with [address] in the Host field, [label] as the name
+/// Home's Add host, with [address] in the Host field, [label] as the name
 /// and [password] on the Sign-in tab. Leaves the editor open for the caller
 /// to finish.
 Future<void> _addHostEditor(
@@ -498,12 +500,17 @@ Future<void> _addHostEditor(
 }) async {
   await _until(
     tester,
-    () => _label('Add').hitTestable().evaluate().isNotEmpty,
-    'Home\'s Add, with no dialog over it',
+    () => _addHost().evaluate().isNotEmpty,
+    'Home\'s Add host',
   );
-  await tester.tap(_label('Add'));
+  await tester.ensureVisible(_addHost());
+  await _until(
+    tester,
+    () => _addHost().hitTestable().evaluate().isNotEmpty,
+    'Home\'s Add host, with no dialog over it',
+  );
+  await tester.tap(_addHost());
   await tester.pump(const Duration(milliseconds: 600));
-  await _pick(tester, 'Host');
   await _until(
     tester,
     () => _hostField('Host').evaluate().isNotEmpty,
@@ -522,6 +529,12 @@ Future<void> _addHostEditor(
 
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
+
+/// Hosts' own Add host: the sidebar has one too while there is no host.
+Finder _addHost() => find.descendant(
+  of: _kind('HostsPage', 'HostsPage'),
+  matching: _label('Add host'),
+);
 
 /// Text on screen containing [part], whatever its case, in a Text or a RichText.
 Finder _textHas(String part) => find.byWidgetPredicate((w) {
@@ -1052,6 +1065,8 @@ Future<TerminalView> _sshTab(
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard(label));
+  await tester.pump();
   await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
@@ -1125,6 +1140,8 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard('e2e 2fa'));
+  await tester.pump();
   await tester.tap(_homeCard('e2e 2fa'));
   await _until(
     tester,
@@ -3107,8 +3124,8 @@ void main() {
 
     // If a plugin threw on the way up — secure storage with no Secret Service,
     // notifications, app_links — this is where it shows, as nothing drawn.
-    expect(_label('Wren'), findsWidgets);
-    expect(find.text('Terminal buddy in your pocket'), findsOneWidget);
+    expect(_kind('HostsPage', 'HostsPage'), findsOneWidget);
+    expect(_addHost(), findsOneWidget);
   });
 
   _test('a desktop offers a shell on the machine itself', (tester) async {
@@ -4844,6 +4861,8 @@ touch '${done.path}'
   /// The host's card tapped, the host key trusted, up to the consent question
   /// or, where it was given before, the workspaces.
   Future<void> adeTapCard(WidgetTester tester, String label) async {
+    await tester.ensureVisible(_homeCard(label));
+    await tester.pump();
     await tester.tap(_homeCard(label));
     await _until(
       tester,
@@ -5150,6 +5169,8 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 1));
       // The switch off: a tab, no Agent mode page, no second window.
       final views = ui.PlatformDispatcher.instance.views.length;
+      await tester.ensureVisible(_homeCard('e2e plain'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e plain'));
       await _until(
         tester,
@@ -8726,6 +8747,8 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
@@ -8814,6 +8837,8 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
@@ -9296,9 +9321,16 @@ touch '${done.path}'
         'SELECT name FROM sqlite_master',
       );
       await tester.tap(_label('Run').last);
+      // The query's own answer: the sidebar lists marker_two as soon as it
+      // reads the file again, and a test that ends on that leaves the query
+      // in flight.
+      final answer = find.descendant(
+        of: _kind('TuiDataGrid', 'TuiDataGrid'),
+        matching: find.text('marker_two'),
+      );
       await _until(
         tester,
-        () => find.text('marker_two').evaluate().isNotEmpty,
+        () => answer.evaluate().isNotEmpty,
         'the second file read after Reconnect',
       );
       expect(
@@ -11171,6 +11203,8 @@ touch '${done.path}'
       final binding = IntegrationTestWidgetsFlutterBinding.instance;
       binding.shouldPropagateDevicePointerEvents = true;
       try {
+        await tester.ensureVisible(_homeCard(adeLabel));
+        await tester.pump();
         await tester.tap(_homeCard(adeLabel));
         await _until(
           tester,
@@ -11917,6 +11951,8 @@ touch '${done.path}'
   /// Home's Local row, its menu's Agent mode, up to the question or the
   /// workspaces.
   Future<void> ladeOpen(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -12311,6 +12347,8 @@ touch '${done.path}'
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard('e2e lade ssh'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e lade ssh'));
       await _until(
         tester,
@@ -12758,6 +12796,8 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol up'));
       await _until(
         tester,
@@ -12786,6 +12826,8 @@ touch '${done.path}'
       expect(saved.wolFound, isNotEmpty);
       expect(saved.wol, isFalse, reason: 'on only when the user turns it on');
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e wol up')),
         buttons: kSecondaryMouseButton,
@@ -12839,6 +12881,8 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol down'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol down'));
       await _until(
         tester,
@@ -13735,6 +13779,8 @@ touch '${done.path}'
       );
       await secrets.write(SecretKeys.password(id), null);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e keygen'));
       TerminalView? shown() => find
           .byType(TerminalView)
@@ -13758,6 +13804,8 @@ touch '${done.path}'
 
       // Negative: from Home's own Edit there is no connection to install on.
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e keygen')),
         kind: PointerDeviceKind.mouse,
@@ -14002,6 +14050,8 @@ touch '${done.path}'
 
       // Home's Known hosts, Import, pasted, and the dialog that answers.
       Future<String> importText(String text) async {
+        await tester.ensureVisible(find.byTooltip('Known hosts'));
+        await tester.pump();
         await tester.tap(find.byTooltip('Known hosts'));
         await _until(
           tester,
@@ -14055,6 +14105,8 @@ touch '${done.path}'
       // no terminal.
       expect(await importText(line(wrong)), contains('1 key pinned'));
       expect(await pinned(), isNotNull);
+      await tester.ensureVisible(_homeCard('e2e known'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e known'));
       await _until(
         tester,
@@ -14080,6 +14132,8 @@ touch '${done.path}'
       // Positive: the sshd's own key pinned by an import, no Trust prompt.
       expect(await importText(line(real)), contains('1 key pinned'));
       Future<void> connectsWithoutAsking() async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tap(_homeCard('e2e known'));
         TerminalView? shown() => find
             .byType(TerminalView)
@@ -14109,6 +14163,8 @@ touch '${done.path}'
 
       // Deleting the host asks about its key: Keep leaves the pin.
       Future<void> deleteHost(String answer) async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tapAt(
           tester.getCenter(_homeCard('e2e known')),
           kind: PointerDeviceKind.mouse,
@@ -14180,15 +14236,21 @@ touch '${done.path}'
   ) async {
     await _launch(tester);
     int logged(String line) => line.allMatches(appLog.current).length;
-    final adds = logged('tap Add (home)');
+    final adds = logged('tap Add host (home)');
     final cards = logged('tap button (home)');
-    await tester.tap(_label('Add'));
+    await tester.ensureVisible(_addHost());
+    await tester.tap(_addHost());
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 1);
-    // Closed again with a second tap: one more, still the fixed name.
-    await tester.tap(_label('Add'));
+    expect(logged('tap Add host (home)'), adds + 1);
+    // Out of the editor it opened, waited for: a pushed page is offstage for
+    // its first frame, where the finder does not see it.
+    await _until(
+      tester,
+      () => _kind('HostEditPage', 'HostEditPage').evaluate().isNotEmpty,
+      'the host editor to open',
+    );
+    Navigator.of(tester.element(_kind('HostEditPage', 'HostEditPage'))).pop();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 2);
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
     expect(appLog.current, isNot(contains('tap Local shell')));
@@ -17736,6 +17798,8 @@ touch '${done.path}'
   /// A right-click on Home's Local shell row and its Resume session… item,
   /// the list waited for.
   Future<void> openResume(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -18117,6 +18181,8 @@ touch '${done.path}'
       // The same host again in this run: no second toast.
       await _closeTabs(tester);
       await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(_homeCard('Local shell'));
+      await tester.pump();
       await tester.tap(_homeCard('Local shell'));
       await _until(
         tester,
@@ -19155,6 +19221,8 @@ touch '${done.path}'
       }
 
       Future<void> connectAndRun(String label, String marker) async {
+        await tester.ensureVisible(_homeCard(label));
+        await tester.pump();
         await tester.tap(_homeCard(label));
         await _until(
           tester,
@@ -19367,6 +19435,8 @@ touch '${done.path}'
 
       await _launch(tester);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e sshd'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e sshd'));
       // The first connection of a run asks to trust the host key; one after
       // an earlier test of the shard finds it already trusted.
@@ -20332,9 +20402,13 @@ touch '${done.path}'
         await _xdo(['windowfocus', '--sync', await _window()]);
         // The real pointer, which flutter_test drops unless let through.
         await _realPointer(() async {
+          // Ctrl is held a moment before the wheel turns, as a hand does: a
+          // key reaches the app more slowly than a scroll, so a notch sent
+          // with it could arrive first and scroll the list.
           await _xdo([
             'mousemove', '$x', '$y', 'sleep', '0.2', //
-            'keydown', 'Control_L', 'click', '4', 'sleep', '0.2', 'click', '4',
+            'keydown', 'Control_L', 'sleep', '0.2', //
+            'click', '4', 'sleep', '0.2', 'click', '4',
             'sleep', '0.2', 'keyup', 'Control_L',
           ]);
           await tester.pump(const Duration(milliseconds: 400));
@@ -23726,9 +23800,9 @@ touch '${done.path}'
 
       // 3. Negative: an obscured field logs nothing, not even Backspace.
       await _closeTabs(tester);
-      await tester.tap(_label('Add'));
+      await tester.ensureVisible(_addHost());
+      await tester.tap(_addHost());
       await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
       final obscured = find.byWidgetPredicate(
         (w) => w is EditableText && w.obscureText,
       );
@@ -24740,9 +24814,7 @@ sequenceDiagram
       );
       expect(
         tester.getSemantics(canvases.at(1)).label,
-        startsWith(
-          'Sequence diagram between FCM SDK on the tablet, Wren app',
-        ),
+        startsWith('Sequence diagram between FCM SDK on the tablet, Wren app'),
       );
       semantics.dispose();
       // What a diagram's block draws as text: no diagram's source. (The

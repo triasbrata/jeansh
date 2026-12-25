@@ -46,17 +46,16 @@ env:
 # Waiting for either makes the check below immediate, and with no pager the
 # optional tap finds nothing and moves on.
 - extendedWaitUntil:
-    visible: "(Skip|Add)"
+    visible: "(Skip|Add host)"
     timeout: 15000
 - tapOn:
     text: "Skip"
     optional: true
 - extendedWaitUntil:
-    visible: "Add"
+    visible: "Add host"
     timeout: 15000
 
-- tapOn: "Add"
-- tapOn: "Host"
+- tapOn: "Add host"
 
 # The address is typed until it is seen in its field. Run 35700679458 saved a
 # host with a field lost: the first field of an editor still sliding in can

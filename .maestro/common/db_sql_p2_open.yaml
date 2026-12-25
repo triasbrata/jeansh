@@ -11,8 +11,7 @@ env:
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
-- tapOn: "Add"
-- tapOn: "Database"
+- tapOn: "Add database"
 - extendedWaitUntil:
     visible: "New database"
     timeout: 10000

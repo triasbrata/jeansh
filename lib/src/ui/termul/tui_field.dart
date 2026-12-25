@@ -114,7 +114,7 @@ class TuiField extends StatelessWidget {
             enabled: enabled,
             cursorColor: p.accent,
             style: TextStyle(
-              fontFamily: TermulFonts.mono,
+              fontFamily: TermulFonts.ui,
               fontSize: 14,
               color: p.text,
               height: 1.4,
@@ -139,7 +139,7 @@ class TuiField extends StatelessWidget {
               ),
               hintText: hint,
               hintStyle: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 14,
                 color: p.dim,
               ),

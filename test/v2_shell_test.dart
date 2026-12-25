@@ -23,6 +23,7 @@ import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
@@ -321,6 +322,33 @@ Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
 void main() {
+  testWidgets('the Spaces look tints the sidebar from the space\'s colour, '
+      'and the green one is left flat', (tester) async {
+    addTearDown(() => appTheme.value = AppTheme.defaults);
+    await _open(tester);
+    final backdrop = find.byKey(const ValueKey('space-backdrop'));
+    expect(backdrop, findsOneWidget);
+    Gradient? gradient() =>
+        (tester.widget<DecoratedBox>(backdrop).decoration as BoxDecoration)
+            .gradient;
+    expect(gradient()!.colors.first, isNot(gradient()!.colors.last));
+
+    reduceTransparency.value = true;
+    await _settle(tester);
+    expect(gradient(), isNull, reason: 'Reduce transparency: solid');
+    reduceTransparency.value = false;
+    await _settle(tester);
+    expect(gradient(), isNotNull);
+
+    appTheme.value = (
+      mode: ThemeMode.dark,
+      scheme: terminalSchemes.firstWhere((s) => s.id == 'clode'),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester);
+    expect(gradient(), isNull);
+  });
+
   testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '
       'header over them and the modes under', (tester) async {
     final rig = await _open(tester);
@@ -815,7 +843,8 @@ void main() {
       expect(find.text('Version 9.9.8 is available'), findsNothing);
 
       await _tap(tester, avatar);
-      await _tap(tester, find.text('Settings'));
+      // The sheet's, over the Hosts page's own shortcut.
+      await _tap(tester, find.text('Settings').last);
       expect(find.byType(SettingsPage), findsOneWidget);
     });
   });
@@ -824,7 +853,7 @@ void main() {
       'the host saved there takes the message away', (tester) async {
     final rig = await _open(tester, hosts: const []);
     expect(_inSidebar('No workspace yet'), findsOneWidget);
-    await _tap(tester, find.text('Add host'));
+    await _tap(tester, _inSidebar('Add host'));
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);

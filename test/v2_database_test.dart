@@ -300,6 +300,11 @@ Finder _row(String label) => find.descendant(
 Finder _said(String text) =>
     find.descendant(of: _sidebar, matching: find.text(text));
 
+/// The connection editor on a desktop: the Hosts page behind it has an Add
+/// database button of its own.
+Finder inDialog(Finder f) =>
+    find.descendant(of: find.byType(Dialog), matching: f);
+
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.tap(finder, buttons: kSecondaryMouseButton);
   await _settle(tester);
@@ -335,13 +340,13 @@ void main() {
     expect(_said('Add a database to browse its tables.'), findsOneWidget);
     expect(_row('New query'), findsNothing);
     await _tap(tester, _said('Add connection'));
-    expect(find.text('Add database'), findsOneWidget);
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
   testWidgets('the + beside Connections adds one too', (tester) async {
     await _open(tester);
     await _tap(tester, find.bySemanticsLabel('Add connection'));
-    expect(find.text('Add database'), findsOneWidget);
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
   testWidgets('with no host, a host is asked for first', (tester) async {
@@ -547,7 +552,14 @@ void main() {
   ) async {
     final rig = await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('Connect'));
+    // The host's card behind the menu says Connect too.
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is PopupMenuItem),
+        matching: find.text('Connect'),
+      ),
+    );
     expect(_row('shop'), findsOneWidget);
 
     await _rightClick(tester, _row('orders · postgres'));
@@ -614,7 +626,7 @@ void main() {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    expect(find.text('Add database'), findsNothing);
+    expect(inDialog(find.text('Add database')), findsNothing);
     expect(find.text('Edit database'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'shop'), findsOneWidget);
   });
@@ -1830,9 +1842,6 @@ void main() {
         )
         .controller!
         .text;
-    Finder inDialog(Finder f) =>
-        find.descendant(of: find.byType(Dialog), matching: f);
-
     Future<void> openAdd(WidgetTester tester) =>
         _tap(tester, find.bySemanticsLabel('Add connection'));
 

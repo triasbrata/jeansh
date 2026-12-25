@@ -198,8 +198,11 @@ final _connectQuestion = find.byWidgetPredicate(
   (widget) => widget is TuiDialog && widget.title.startsWith('Connect to '),
 );
 
-Finder _dialogButton(String label) => find.byWidgetPredicate(
-  (widget) => widget is TuiButton && widget.label == label,
+Finder _dialogButton(String label) => find.descendant(
+  of: find.byType(TuiDialog),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is TuiButton && widget.label == label,
+  ),
 );
 
 void _savedHost() => SharedPreferences.setMockInitialValues({
@@ -452,6 +455,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
+    await tester.ensureVisible(find.text('Local shell'));
     await tester.tap(find.text('Local shell'));
     await _settle(tester);
     await tester.longPress(_onStrip(find.text('Local shell')));
@@ -586,15 +590,15 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
 
-  testWidgets('Add on Home, then Host: the editor adds and connects, on a '
+  testWidgets('Add host on Home: the editor adds and connects, on a '
       'phone', (tester) async {
     _savedHost();
     _quietPlatform(tester);
     await _start(tester, over: _Box());
 
-    await tester.tap(find.bySemanticsLabel('Add'));
+    await tester.ensureVisible(find.text('Add host'));
     await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('Host'));
+    await tester.tap(find.text('Add host'));
     await _settle(tester);
     await tester.enterText(findTuiField('Host'), 'me@nas');
     await tester.tap(find.bySemanticsLabel('Add & connect'));

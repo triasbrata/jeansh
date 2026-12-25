@@ -8,6 +8,7 @@ import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/dartssh2_transport.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -178,6 +179,40 @@ Subsystem sftp ${_sftpServer()}
     },
     skip: skip,
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'a channel still being asked for when the connection closes fails with '
+    'the session\'s own error',
+    () async {
+      final session =
+          await Dartssh2Transport(
+            knownHosts: _TrustAll(asked),
+            confirmHostKey: (_) async => true,
+          ).connect(
+            host: HostProfile(
+              id: 'live',
+              label: 'live',
+              host: '127.0.0.1',
+              port: port,
+              username: Platform.environment['USER'] ?? 'claude',
+              authMethod: SshAuthMethod.privateKey,
+              installOpenCommand: false,
+            ),
+            secrets: InMemorySecretStore()
+              ..write(SecretKeys.privateKey('live'), userKey),
+            columns: 80,
+            rows: 24,
+            shell: false,
+          );
+      final refused = expectLater(
+        (session as ChannelCapable).open('true'),
+        throwsA(isA<SshSessionException>()),
+      );
+      await session.dispose();
+      await refused;
+    },
+    skip: skip,
   );
 }
 
