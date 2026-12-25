@@ -92,6 +92,8 @@ String agentDeviceName() {
 /// Agent window's own rail, header and tab strip. [card] is for a tab of the
 /// main window, where its sidebar and strip do those jobs: only the agent's
 /// conversation, its panel and the dock, the agent named by the view's focus.
+/// A focus naming only a project shows the agent last seen in it, else its
+/// first, and makes one where it has none.
 /// A phone's agent screen is the same in both.
 enum AgentChrome { window, card }
 
@@ -897,6 +899,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// is no agent the user went to.
   bool _acting = false;
 
+  /// The agent last seen in each project, by `ws/project`: where the card
+  /// goes back to when the project is picked again.
+  final _lastSeen = <String, String>{};
+
+  /// Projects, by `ws/project`, whose first agent the card is making.
+  final _makingFirst = <String>{};
+
   /// In the card the focus says which agent shows, so none is started on the
   /// way to it: not the one the first read of the host picks, nor the one a
   /// project picks before its tab is.
@@ -956,6 +965,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     _setOpen(asked.workspace, true);
     final project = asked.project;
+    final card = widget.chrome == AgentChrome.card;
     if (project == null) {
       _ws.selectWorkspace(asked.workspace);
     } else {
@@ -965,9 +975,21 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (tab != null) {
       _noWake.remove('${asked.workspace}/$tab');
       _ws.selectTab(tab);
+    } else if (card && project != null) {
+      final seen = _lastSeen['${asked.workspace}/$project'];
+      if (_ws.selectedProject?.tabs.any((t) => t.id == seen) ?? false) {
+        _ws.selectTab(seen!);
+      }
     }
     _picked = asked;
     _openSelected();
+    if (card &&
+        project != null &&
+        tab == null &&
+        asked.terminal == null &&
+        !asked.newAgent) {
+      await _makeFirst(asked.workspace, project);
+    }
     if (asked.terminal != null) {
       await agentLayout.load();
       if (agentLayout.terminal == AgentTerminalSize.folded) {
@@ -981,6 +1003,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     for (final w in _ws.workspaces)
       for (final t in w.allTabs) (w.id, t.id),
   };
+
+  /// A project picked in the card that has no agent gets one, as the
+  /// launcher makes it with nothing typed, so the card does not stay on
+  /// another project's.
+  Future<void> _makeFirst(String wsId, String projectId) async {
+    final key = '$wsId/$projectId';
+    final empty = _ws.selectedProject?.tabs.isEmpty ?? false;
+    if (!empty || !_makingFirst.add(key)) return;
+    await _guard(
+      () => _ws.addTab(
+        wsId,
+        projectId,
+        model: agentDefaults.value.model,
+        permissionMode: agentDefaults.value.permission,
+        onlyIfShown: true,
+      ),
+    );
+    _makingFirst.remove(key);
+  }
 
   /// What a menu of the sidebar asked: what the same entry of the rail or the
   /// header does.
@@ -1091,6 +1132,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final ws = _ws.selected;
     if (sel == null || ws == null) return;
     final key = '${ws.id}/${sel.tab.id}';
+    _lastSeen['${ws.id}/${sel.project.id}'] = sel.tab.id;
     if (_touched != key) {
       _touched = key;
       unawaited(_recent.touch(ws.id, sel.tab.id));
@@ -1819,7 +1861,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             actions: [
               TuiButton(
                 label: 'Cancel',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent dialog cancel',
                 onPressed: () => Navigator.pop(ctx),
               ),
@@ -1873,7 +1915,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         actions: [
           TuiButton(
             label: saved ? 'Later' : 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent dialog cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -2004,7 +2046,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         actions: [
           TuiButton(
             label: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent dialog cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -2607,7 +2649,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           TuiButton(
             key: const ValueKey('agent-details-button'),
             label: 'Details',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent details',
             onPressed: open ? _openDetails : null,
           ),
@@ -2974,7 +3016,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         child: TuiButton(
                           key: const ValueKey('agent-ssh-terminal'),
                           label: 'SSH terminal',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           logName: 'Agent ssh terminal',
                           onPressed: widget.onOpenTerminal,
                         ),
@@ -3448,7 +3490,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                           ),
                           TuiButton(
                             label: 'Show conversation',
-                            variant: TuiButtonVariant.ghost,
+                            variant: TuiButtonVariant.secondary,
                             logName: 'Agent restore terminal',
                             onPressed: () => phone
                                 ? setState(() => _phoneTerminal = false)

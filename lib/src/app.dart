@@ -1368,15 +1368,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         return;
       }
     }
-    final first = ws.allTabs.firstOrNull;
+    // No project is named where there is no agent: naming one makes one.
     _openAgentTab(
       window,
       host,
-      AgentFocus(
-        workspace: ws.id,
-        project: first == null ? ws.projects.firstOrNull?.id : null,
-        tab: first?.id,
-      ),
+      AgentFocus(workspace: ws.id, tab: ws.allTabs.firstOrNull?.id),
     );
   }
 

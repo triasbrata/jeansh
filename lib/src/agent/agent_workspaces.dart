@@ -342,13 +342,15 @@ class AgentWorkspaces extends ChangeNotifier {
   }
 
   /// Adds the agent [name] to [projectId] of [wsId] and starts it. Null when
-  /// the write lost a race.
+  /// the write lost a race. It is picked, unless [onlyIfShown] and the user
+  /// has moved off the project while it was being written.
   Future<AgentTab?> addTab(
     String wsId,
     String projectId, {
     String? name,
     String? model,
     String? permissionMode,
+    bool onlyIfShown = false,
   }) async {
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.project(projectId);
@@ -378,8 +380,10 @@ class AgentWorkspaces extends ChangeNotifier {
       ),
     );
     if (stored == null) return null;
-    _selected = wsId;
-    _selectedTab = tab.id;
+    if (!onlyIfShown || (_selected == wsId && _selectedProject == projectId)) {
+      _selected = wsId;
+      _selectedTab = tab.id;
+    }
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;

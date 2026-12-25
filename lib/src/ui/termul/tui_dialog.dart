@@ -20,8 +20,8 @@ Future<bool> showTuiConfirmDialog(
   required String title,
   required String message,
   String? detail,
-  String confirmLabel = 'confirm',
-  String cancelLabel = 'cancel',
+  String confirmLabel = 'Confirm',
+  String cancelLabel = 'Cancel',
   TuiButtonVariant confirmVariant = TuiButtonVariant.danger,
 }) async {
   final result = await showDialog<bool>(
@@ -35,7 +35,7 @@ Future<bool> showTuiConfirmDialog(
       actions: [
         TuiButton(
           label: cancelLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(

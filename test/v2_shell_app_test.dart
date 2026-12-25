@@ -174,7 +174,10 @@ Map<String, dynamic> _shop() => {
 
 /// The app with [theirs] in Agent mode, its workspace as last read, so the
 /// sidebar lists the agents without connecting.
-Future<_AgentShell> _startAgents(WidgetTester tester) async {
+Future<_AgentShell> _startAgents(
+  WidgetTester tester, {
+  Map<String, dynamic>? workspace,
+}) async {
   FlutterSecureStorage.setMockInitialValues({});
   SharedPreferences.setMockInitialValues({
     ..._prefs(active: work),
@@ -185,12 +188,13 @@ Future<_AgentShell> _startAgents(WidgetTester tester) async {
         theirs.id: {
           'ws': 'shop',
           'open': <String, String>{},
-          'cache': [_shop()],
+          'cache': [workspace ?? _shop()],
         },
       },
     }),
   });
   final shell = _AgentShell();
+  if (workspace != null) shell.host.files['shop'] = workspace;
   await _start(
     tester,
     shell,
@@ -862,7 +866,7 @@ void main() {
       // The connect sheet, which failed.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      expect(find.text('CONNECT'), findsOneWidget);
+      expect(find.text('Connect'), findsOneWidget);
       await back();
       expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
@@ -888,7 +892,7 @@ void main() {
       expect(find.byType(FileEditorPage), findsNothing);
 
       shell.refuse = false;
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       expect(find.byType(FileEditorPage), findsOneWidget);
       expect(shell.shells, [false]);
@@ -916,7 +920,7 @@ void main() {
       // Its file's tab says it is waiting, with nothing to press.
       _sessions(tester).openFile(session.id, '/home/me/notes.txt');
       await _settle(tester);
-      expect(find.text('CONNECTING…'), findsOneWidget);
+      expect(find.text('Connecting…'), findsOneWidget);
       _sessions(tester).openWeb(session.id, session.webTabs.single.url);
       await _settle(tester);
 
@@ -935,7 +939,7 @@ void main() {
       // Its sheet put away, the tab's button asks again.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       await openLink();
       expect(_sessions(tester).activeKind, TabKind.web);
@@ -1078,7 +1082,7 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
       expect(find.textContaining('Wren does not turn it on.'), findsOneWidget);
-      await tester.tap(find.text('CLOSE'));
+      await tester.tap(find.text('Close'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsNothing);
 
@@ -1462,7 +1466,7 @@ void main() {
           await real();
         }
         await _settle(tester);
-        await tester.tap(find.text('DONE'));
+        await tester.tap(find.text('Done'));
         await real();
         await _settle(tester);
       }
@@ -1494,7 +1498,7 @@ void main() {
       });
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
@@ -1517,7 +1521,7 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
       expect(_sessions(tester).sessions, hasLength(1));
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
@@ -2005,6 +2009,35 @@ void main() {
       expect(_sessions(tester).activeAgent?.agentTabId, 'two');
       expect(_sessions(tester).agentTabs, hasLength(2));
     }, variant: linux);
+
+    testWidgets(
+      'a project picked with no agent gets one, on a tab of its own',
+      (tester) async {
+        final shop = _shop();
+        (shop['projects'] as List).add({
+          'id': 'web',
+          'name': 'web',
+          'path': '/srv/web',
+          'tabs': <Map<String, dynamic>>[],
+        });
+        await _startAgents(tester, workspace: shop);
+        await _openRow(tester, 'one');
+
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SidebarRow && w.logName == 'Project' && w.label == 'web',
+          ),
+        );
+        await _settle(tester);
+
+        final tabs = _sessions(tester).agentTabs;
+        expect(tabs, hasLength(2));
+        expect(_sessions(tester).activeAgent, tabs.last);
+        expect(tabs.last.agentTabId, isNot(anyOf('', 'one', 'two')));
+      },
+      variant: linux,
+    );
 
     testWidgets('two agents of a host share one view and both stay alive', (
       tester,

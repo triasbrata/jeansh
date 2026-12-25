@@ -204,13 +204,13 @@ void main() {
         tester,
         () =>
             find.text('Trust').evaluate().isNotEmpty ||
-            find.text('TRUST').evaluate().isNotEmpty,
+            find.text('Trust').evaluate().isNotEmpty,
         "the host key's Trust",
       );
       await tester.tap(
         find.text('Trust').evaluate().isNotEmpty
             ? find.text('Trust')
-            : find.text('TRUST'),
+            : find.text('Trust'),
       );
       await shellUp('first connect');
       final r1 = KeystoreSecretStore.keychainReads;

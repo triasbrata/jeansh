@@ -260,13 +260,13 @@ class _ImportDialogState extends State<_ImportDialog> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
           label: 'Choose file',
           logName: 'Choose file',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _choose,
         ),
         TuiButton(

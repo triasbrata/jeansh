@@ -73,13 +73,13 @@ class TuiPendingBar extends StatelessWidget {
                 TuiButton(
                   label: previewLabel,
                   logName: 'Preview',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: busy ? null : onPreview,
                 ),
                 TuiButton(
                   label: 'Discard',
                   logName: 'Discard',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: busy ? null : onDiscard,
                 ),
                 TuiButton(

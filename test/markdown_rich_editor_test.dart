@@ -1434,11 +1434,11 @@ void main() {
         await _caret(tester, 2);
         await tester.pumpAndSettle();
         final before = _controller(tester).selection;
-        await tester.tap(find.text('OPEN IN MERMAID'));
+        await tester.tap(find.text('Open in Mermaid'));
         await tester.pumpAndSettle();
         expect(find.byType(MermaidView), findsOneWidget);
         expect(_controller(tester).selection, before);
-        expect(find.text('OPEN IN MERMAID'), findsOneWidget);
+        expect(find.text('Open in Mermaid'), findsOneWidget);
       }, variant: TargetPlatformVariant.only(platform));
     }
 
@@ -1478,7 +1478,7 @@ void main() {
           // and transforms it without (Flutter's own), so a click placed from
           // getCenter lands the scroll's height below the button.
           final painted =
-              tester.getCenter(find.text('OPEN IN MERMAID')) -
+              tester.getCenter(find.text('Open in Mermaid')) -
               Offset(0, scroll.pixels);
           expect(painted.dy, inInclusiveRange(0, 400));
           await tester.tapAt(painted, kind: kind);

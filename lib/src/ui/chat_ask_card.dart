@@ -228,7 +228,7 @@ class _ChatAskCardState extends State<ChatAskCard> {
                     onPressed: () => widget.onDecline(ask),
                     child: TuiButton(
                       label: 'Dismiss', logName: 'Dismiss',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => widget.onDecline(ask),
                     ),
                   ),

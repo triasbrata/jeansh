@@ -726,14 +726,14 @@ void main() {
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
       expect(_stops(wire), isEmpty);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _settle(tester);
       expect(find.text(question), findsNothing);
       expect(_stops(wire), isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
-      await tester.tap(find.text('STOP ANYWAY'));
+      await tester.tap(find.text('Stop anyway'));
       await _settle(tester);
       expect(_stops(wire), hasLength(1));
       await _close(tester, chat);
@@ -978,7 +978,6 @@ void main() {
       find.bySemanticsLabel(RegExp('always', caseSensitive: false)),
       findsNothing,
     );
-    expect(find.text('Allow'), findsNothing); // drawn in capitals by termul
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(wire.written, hasLength(1));
@@ -1259,11 +1258,11 @@ void main() {
     // Bypass: Cancel sends nothing, Turn on sends the relay's restart.
     await choose('bypass');
     expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-    await tester.tap(find.text('CANCEL'));
+    await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written, hasLength(1));
     await choose('bypass');
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written.last, {
       'type': 'jeansh_restart',
@@ -1274,7 +1273,7 @@ void main() {
     await choose('bypass');
     unawaited(wire.out.close());
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('Not changed: not attached'), findsOneWidget);
     expect(wire.written, hasLength(sent));
@@ -1410,8 +1409,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Project folder: /home/x/svc'), findsOneWidget);
-    await tester.tap(find.text('CHANGE PROJECT FOLDER'));
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Change project folder'));
+    await tester.tap(find.text('Retry'));
     expect((changed, retried), (1, 1));
   });
 
@@ -1453,21 +1452,21 @@ void main() {
     expect(find.byKey(const ValueKey('install-card')), findsOneWidget);
     expect(find.textContaining("isn't installed on"), findsOneWidget);
     expect(find.text('main did not start'), findsNothing);
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
     // The confirm names the installer and the host; nothing typed yet.
     expect(find.textContaining('https://claude.ai/install.sh'), findsWidgets);
     expect(find.textContaining(_host.displayName), findsWidgets);
     expect(typed, isEmpty);
-    await tester.tap(find.text('CANCEL'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(typed, isEmpty, reason: 'never installed without the click');
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('INSTALL'));
+    await tester.tap(find.text('Install'));
     await tester.pumpAndSettle();
     expect(typed, ['curl -fsSL https://claude.ai/install.sh | bash\r']);
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     expect(retried, 1);
   });
 
@@ -2816,7 +2815,10 @@ void main() {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
-      expect(button(tester, 'composer-send').variant, TuiButtonVariant.ghost);
+      expect(
+        button(tester, 'composer-send').variant,
+        TuiButtonVariant.secondary,
+      );
       expect(key('composer-stop'), findsNothing);
       await tester.enterText(find.byType(EditableText), 'hello');
       await tester.pump();
@@ -4989,9 +4991,9 @@ void main() {
       await enter(tester);
       expect(wire.written, isEmpty, reason: 'the picture is not in yet');
       expect(box(tester).controller.text, 'look ');
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       // Lit, and another press adds nothing.
-      await tester.tap(find.text('ATTACHING…'));
+      await tester.tap(find.text('Attaching…'));
       await tester.pump();
 
       clipboard.complete((path: shot.path, name: 'slow.png'));
@@ -5001,7 +5003,7 @@ void main() {
       expect((content[0] as Map)['type'], 'image');
       expect((content[1] as Map)['text'], 'look [image1]');
       expect(box(tester).controller.text, isEmpty);
-      expect(find.text('ATTACHING…'), findsNothing);
+      expect(find.text('Attaching…'), findsNothing);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -5020,7 +5022,7 @@ void main() {
       await tester.tap(find.byType(EditableText));
       await pressPaste(tester);
       await enter(tester);
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows');
       clipboard.complete(null);
       await realIo(tester);
@@ -5142,7 +5144,7 @@ void main() {
       await tester.tap(find.byType(EditableText));
       await enter(tester);
       expect(wire.written, isEmpty);
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       browser
         ..failWith = 'Permission denied'
         ..holdUpload!.complete();
@@ -5312,7 +5314,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
       expect(find.textContaining('Upload dump.bin (11.0 MB)'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('cancel'));
+      await tester.tap(find.bySemanticsLabel('Cancel'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(browser.uploaded, isEmpty);
       expect(find.byKey(const ValueKey('attach-dump.bin')), findsNothing);
@@ -5991,7 +5993,7 @@ void main() {
     for (final kind in ['Monitor', 'Cron', 'Loop', 'Shell', 'Sub-agent']) {
       expect(find.text(kind), findsOneWidget);
     }
-    expect(find.text("DON'T RESTART"), findsNWidgets(3));
+    expect(find.text("Don't restart"), findsNWidgets(3));
     expect(find.text("Won't restart"), findsOneWidget);
     expect(find.text("Can't be restarted"), findsOneWidget);
     now = now.add(const Duration(seconds: 4));
@@ -6002,8 +6004,8 @@ void main() {
     expect(find.text('Restarting after reload in 0 s'), findsOneWidget);
 
     final before = wire.written.length;
-    await tester.tap(find.text("DON'T RESTART").at(1));
-    await tester.tap(find.text("DON'T RESTART ANY"));
+    await tester.tap(find.text("Don't restart").at(1));
+    await tester.tap(find.text("Don't restart any"));
     await tester.pump();
     expect(wire.written.skip(before).toList(), [
       {'type': 'jeansh_restore_cancel', 'item': 'r2'},
@@ -6013,7 +6015,7 @@ void main() {
     card('waiting', ['pending', 'pending', 'skipped', 'pending', 'cant']);
     await _settle(tester);
     expect(find.text('Restarts after this turn'), findsOneWidget);
-    expect(find.text("DON'T RESTART ANY"), findsOneWidget);
+    expect(find.text("Don't restart any"), findsOneWidget);
 
     const message =
         '$restoreAskPrefix.\n1. Monitor {}\n2. CronCreate {}\n3. Bash {}';
@@ -6027,8 +6029,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Restarting after reload…'), findsOneWidget);
     expect(find.text('Starting'), findsNWidgets(3));
-    expect(find.text("DON'T RESTART"), findsNothing);
-    expect(find.text("DON'T RESTART ANY"), findsNothing);
+    expect(find.text("Don't restart"), findsNothing);
+    expect(find.text("Don't restart any"), findsNothing);
     expect(find.text('↑ Asked Claude to restart 3 items ›'), findsOneWidget);
     expect(find.textContaining('CronCreate'), findsNothing);
     await tester.tap(find.text('↑ Asked Claude to restart 3 items ›'));

@@ -749,7 +749,7 @@ class _Message extends StatelessWidget {
                 label: 'Try again',
                 logName: 'Try again',
                 prefix: '↻',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: onRetry,
               ),
             ],

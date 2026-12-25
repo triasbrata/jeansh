@@ -724,7 +724,7 @@ sequenceDiagram
       await tester.pumpWidget(host('pie\n  "a": 1\n'));
       expect(find.text('pie is not drawn natively'), findsOneWidget);
       expect(find.text('pie\n  "a": 1'), findsOneWidget);
-      await tester.tap(find.text('OPEN IN MERMAID'));
+      await tester.tap(find.text('Open in Mermaid'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<MermaidView>(find.byType(MermaidView)).source,
@@ -737,7 +737,7 @@ sequenceDiagram
       await tester.pumpWidget(host('pie\n  "a": 1'));
       expect(find.text('pie\n  "a": 1'), findsOneWidget);
       expect(find.text('pie is not drawn natively'), findsOneWidget);
-      expect(find.text('OPEN IN MERMAID'), findsNothing);
+      expect(find.text('Open in Mermaid'), findsNothing);
       expect(find.text('Open in Mermaid'), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
@@ -761,7 +761,7 @@ sequenceDiagram
       await tester.pumpAndSettle();
       expect(find.byType(TuiDialog), findsOneWidget);
       expect(find.byType(MermaidCanvas), findsOneWidget);
-      await tester.tap(find.text('CLOSE'));
+      await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       expect(find.byType(TuiDialog), findsNothing);
       expect(find.byType(MermaidCanvas), findsNothing);

@@ -58,7 +58,7 @@ Future<void> showUpdatePopover(
                 TuiButton(
                   label: 'Later',
                   logName: 'Later',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => Navigator.of(card).pop(),
                 ),
               ],

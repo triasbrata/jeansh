@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/db/mongo_engine.dart';
+import 'package:sshbox/src/ui/mongo/mongo_shell_tabs.dart';
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'support/fake_mongo.dart';
+import 'tui_finders.dart';
 
 FakeMongo seeded() => FakeMongo({
   'admin': {},
@@ -40,7 +42,7 @@ Future<void> _open(WidgetTester t, FakeMongo fake, {Size? size}) async {
   await t.pumpAndSettle();
   await t.tap(find.byKey(const ValueKey('mongo-coll-shop.orders')));
   await t.pumpAndSettle();
-  await t.tap(find.widgetWithText(TuiButton, 'AGGREGATE'));
+  await t.tap(findTuiButton('Aggregate'));
   await t.pumpAndSettle();
 }
 
@@ -250,5 +252,61 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the preview stands beside the stages only where the tab has '
+      'room, whatever the window', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.physicalSize = const Size(1300, 1100);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final card = ValueNotifier<double>(599);
+    addTearDown(card.dispose);
+    final fake = seeded();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: card,
+            builder: (context, width, child) => Center(
+              child: SizedBox(width: width, child: child),
+            ),
+            child: MongoAggregate(
+              engine: MongoEngine(fake.run, authSource: 'admin'),
+              gate: null,
+              db: 'shop',
+              collection: 'orders',
+            ),
+          ),
+        ),
+      ),
+    );
+    await _add(t, r'{"$match": {"status": "done"}}');
+    await _settle(t);
+    final panel = find.byKey(const ValueKey('stage-preview'));
+    final stage = find.byKey(const ValueKey('stage-0'));
+    expect(t.getTopLeft(panel).dy, greaterThan(t.getTopLeft(stage).dy + 40));
+
+    bool typing() => t
+        .state<EditableTextState>(
+          find.descendant(of: _stage(1), matching: find.byType(EditableText)),
+        )
+        .widget
+        .focusNode
+        .hasFocus;
+    await t.tap(_stage(1));
+    await t.pumpAndSettle();
+    expect(typing(), isTrue);
+
+    card.value = 600;
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(t.getTopLeft(panel).dx, greaterThan(t.getTopRight(stage).dx - 1));
+    expect(typing(), isTrue);
+
+    card.value = 599;
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(t.getTopLeft(panel).dx, lessThan(t.getTopRight(stage).dx));
   });
 }
