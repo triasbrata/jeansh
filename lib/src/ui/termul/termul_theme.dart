@@ -7,6 +7,7 @@
 // display alike, rather than naming bundled families: the user chose that
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
+// TermulButtons holds the shapes and colours of the v2 design's buttons.
 
 import 'package:flutter/material.dart';
 
@@ -22,6 +23,92 @@ import 'termul_palette.dart';
 abstract final class TermulFonts {
   static String get display => terminalSettings.value.fontFamily;
   static String get mono => terminalSettings.value.fontFamily;
+}
+
+/// The colours of one kind of button, at rest, under the pointer and held
+/// down.
+typedef TermulButtonColors = ({
+  Color fill,
+  Color hover,
+  Color pressed,
+  Color ink,
+  Color hoverInk,
+  Color border,
+});
+
+/// The design's buttons ("Spaces · Components", Buttons): sizes, corner and
+/// colours. Every colour is grown from the theme's own palette, so another
+/// theme keeps its colours in the same shapes.
+abstract final class TermulButtons {
+  static const radius = BorderRadius.all(Radius.circular(8));
+  static const weight = FontWeight.w600;
+  static const gap = 6.0;
+  static const icon = 16.0;
+  static const disabled = 0.4;
+
+  /// The square of an icon alone, and the one a phone keeps for a finger: the
+  /// board draws none for it, so it is the size it was.
+  static const square = 32.0;
+  static const phoneSquare = 36.0;
+
+  static const small = (height: 28.0, padding: 12.0, font: 12.0);
+  static const medium = (height: 32.0, padding: 16.0, font: 13.0);
+  static const large = (height: 40.0, padding: 20.0, font: 14.0);
+
+  /// Every button on a phone, whatever its size on a desktop.
+  static const phone = (height: 44.0, padding: 20.0, font: 16.0);
+
+  static TermulButtonColors primary(TermulPalette p) => _filled(p, p.accent);
+
+  static TermulButtonColors danger(TermulPalette p) => _filled(p, p.red);
+
+  static TermulButtonColors secondary(TermulPalette p) {
+    // A theme's hairline is often see-through: laid on the button's own fill.
+    final hover = Color.alphaBlend(p.border, p.panel);
+    return (
+      fill: p.panel,
+      hover: hover,
+      pressed: Color.alphaBlend(p.text.withValues(alpha: .07), hover),
+      ink: p.text,
+      hoverInk: p.text,
+      border: p.border,
+    );
+  }
+
+  static TermulButtonColors ghost(TermulPalette p) => (
+    fill: Colors.transparent,
+    hover: p.selection,
+    pressed: Color.alphaBlend(p.border, p.panel),
+    ink: p.muted,
+    hoverInk: p.text,
+    border: Colors.transparent,
+  );
+
+  /// What an icon alone is washed with under the pointer and held down.
+  static Color iconHover(TermulPalette p) =>
+      p.text.withValues(alpha: p.isLight ? .05 : .08);
+
+  static Color iconPressed(TermulPalette p) =>
+      p.text.withValues(alpha: p.isLight ? .10 : .14);
+
+  static TermulButtonColors _filled(TermulPalette p, Color fill) {
+    // Under the pointer a dark theme's button lights up and a light one's
+    // deepens; held down, both sink.
+    Color shade(double by) {
+      final hsl = HSLColor.fromColor(fill);
+      return hsl.withLightness((hsl.lightness + by).clamp(0, 1)).toColor();
+    }
+
+    final ink = p.isLight ? p.panel : p.bg;
+    return (
+      fill: fill,
+      hover: shade(p.isLight ? -.07 : .06),
+      pressed: shade(p.isLight ? -.14 : -.07),
+      ink: ink,
+      hoverInk: ink,
+      border: Colors.transparent,
+    );
+  }
 }
 
 class TermulTheme {
