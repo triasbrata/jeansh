@@ -255,6 +255,13 @@ final List<SettingEntry> settingsIndex = [
     ],
   ),
   const SettingEntry(
+    'terminal.ligatures',
+    'Font ligatures',
+    'terminal',
+    help: 'draw -> and != as single glyphs',
+    keywords: ['glyph', 'arrow', 'font', 'fira', 'jetbrains', 'cascadia'],
+  ),
+  const SettingEntry(
     'terminal.cursor',
     'Cursor style',
     'terminal',

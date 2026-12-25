@@ -339,6 +339,11 @@ void main() {
     await tester.pump();
 
     expect(view().cursorType, TerminalCursorType.underline);
+    expect(view().ligatures, isFalse);
+    addTearDown(() => terminalLigatures.value = false);
+    await terminalLigatures.choose(true);
+    await tester.pump();
+    expect(view().ligatures, isTrue);
   });
 
   testWidgets('a key taken off in Settings leaves the open terminal\'s bar at '

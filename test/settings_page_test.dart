@@ -263,6 +263,38 @@ void main() {
     expect(terminalScrollback.value, 50000);
   });
 
+  testWidgets('font ligatures are off to begin with, and saved once on', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await terminalSettings.load();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await terminalSettings.load();
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
+    TerminalView preview() =>
+        tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(preview().ligatures, isFalse);
+
+    final toggle = find.byWidgetPredicate(
+      (w) => w is TuiSwitch && w.semanticLabel == 'Font ligatures',
+    );
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(preview().ligatures, isTrue);
+
+    terminalLigatures.value = false;
+    await terminalSettings.load();
+    expect(terminalLigatures.value, isTrue);
+  });
+
   testWidgets('programs may copy to the clipboard: Ask to begin with, and '
       'the choice is saved', (tester) async {
     SharedPreferences.setMockInitialValues({});

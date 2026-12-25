@@ -56,3 +56,24 @@ class TerminalScrollbackSetting extends ValueNotifier<int> {
 }
 
 final terminalScrollback = TerminalScrollbackSetting();
+
+/// Whether a font's ligatures are drawn: `->` and `!=` as single glyphs.
+class TerminalLigaturesSetting extends ValueNotifier<bool> {
+  TerminalLigaturesSetting() : super(false);
+
+  static const _key = 'sshbox.terminal.ligatures';
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    value = prefs.getBool(_key) ?? false;
+  }
+
+  Future<void> choose(bool on) async {
+    value = on;
+    appLog.add('setting terminal ligatures $on');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_key, on);
+  }
+}
+
+final terminalLigatures = TerminalLigaturesSetting();

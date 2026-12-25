@@ -1235,9 +1235,9 @@ class TerminalPaneViewState extends State<TerminalPaneView>
           child: ScrollConfiguration(
             // Not the zoom's guard: here the wheel is the program's.
             behavior: const MaterialScrollBehavior(),
-            child: ValueListenableBuilder(
-              valueListenable: terminalCursor,
-              builder: (context, cursor, _) => TerminalView(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([terminalCursor, terminalLigatures]),
+              builder: (context, _) => TerminalView(
                 widget.terminal,
                 key: _viewKey,
                 controller: selection,
@@ -1263,7 +1263,8 @@ class TerminalPaneViewState extends State<TerminalPaneView>
                 // The theme picked in Settings: a new pick repaints the shell at
                 // once, with no reconnect.
                 theme: terminalThemeOf(context),
-                cursorType: cursor,
+                cursorType: terminalCursor.value,
+                ligatures: terminalLigatures.value,
               ),
             ),
           ),
