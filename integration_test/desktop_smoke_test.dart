@@ -22716,25 +22716,6 @@ touch '${done.path}'
         }
       }
 
-      // A popup on screen as the press goes, as a test before this one can
-      // leave: the suspect, made certain.
-      if (Platform.isLinux) {
-        final posted = await Process.run('gdbus', [
-          'call', '--session', //
-          '--dest', 'org.freedesktop.Notifications',
-          '--object-path', '/org/freedesktop/Notifications',
-          '--method', 'org.freedesktop.Notifications.Notify',
-          'e2e-probe', '0', '""', 'probe', 'a popup', '[]', '{}', '60000',
-        ]);
-        await Future<void>.delayed(const Duration(seconds: 1));
-        debugPrint(
-          'one-menu diag probe ${posted.stdout}${posted.stderr}'.trim(),
-        );
-        debugPrint(
-          'one-menu diag popup '
-          '${await x(['search', '--onlyvisible', '--class', 'Dunst', 'getwindowgeometry'])}',
-        );
-      }
       await snapshot('before');
       final watch = Stopwatch()..start();
 
