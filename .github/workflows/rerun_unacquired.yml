@@ -18,7 +18,7 @@ permissions:
 jobs:
   rerun:
     if: github.event.workflow_run.conclusion != 'success'
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
