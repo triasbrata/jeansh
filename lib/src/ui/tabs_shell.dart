@@ -646,7 +646,10 @@ class _TabsShellState extends State<TabsShell> {
         if (now != null && !now.shellInForeground) running = true;
       }
     }
-    if (askBeforeClosing.value || running) {
+    // Settings alone is nothing to ask about (see [_confirmClose]).
+    final always =
+        askBeforeClosing.value && ids.any((id) => id != AppPage.settings.name);
+    if (always || running) {
       final ok = await showTuiConfirmDialog(
         context,
         title: 'close tabs',
@@ -972,10 +975,16 @@ class _TabsShellState extends State<TabsShell> {
       await _closePaneOf(id, always: always);
       return;
     }
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (!mounted) return;
     await _closeById(id);
   }
+
+  /// Ask before closing's question for the tab [id]: never for Settings,
+  /// which holds nothing to lose.
+  Future<bool> _confirmClose(String id) => id == AppPage.settings.name
+      ? Future.value(true)
+      : confirmCloseTab(context);
 
   /// A tab, a database or one of the app's own tabs by its id, closed as its
   /// close button does. False when the database's tab kept itself open.
@@ -1019,7 +1028,7 @@ class _TabsShellState extends State<TabsShell> {
 
   /// The same for a tab named by its id: a database's, or the app's own.
   Future<void> _askThenCloseId(String id) async {
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (mounted) await _closeById(id);
   }
 
@@ -1061,11 +1070,8 @@ class _TabsShellState extends State<TabsShell> {
       )) {
         return false;
       }
-    } else if (!await confirmClosePane(
-      context,
-      running: false,
-      always: always,
-    )) {
+    } else if (id != AppPage.settings.name &&
+        !await confirmClosePane(context, running: false, always: always)) {
       return false;
     }
     if (!mounted) return false;
@@ -1282,7 +1288,7 @@ class _TabsShellState extends State<TabsShell> {
       appPages: appPages,
       onSelectPage: (page) => widget.sessions.showPage(page, select: true),
       onClosePage: (page) async {
-        if (!await confirmCloseTab(context)) return;
+        if (!await _confirmClose(page.name)) return;
         widget.sessions.closePage(page);
       },
       // The connect sheet, over the tab, as the terminal page's own
