@@ -12137,6 +12137,11 @@ touch '${done.path}'
           'a second window for the Agent mode host',
           timeout: const Duration(seconds: 30),
         );
+        // Let it draw and show. Closed in its first moments it can take the
+        // whole app down on Linux (#779; runs 51857681984, 51862905648).
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
       } finally {
         // Unset before the test ends: the framework checks it.
         binding.shouldPropagateDevicePointerEvents = false;
