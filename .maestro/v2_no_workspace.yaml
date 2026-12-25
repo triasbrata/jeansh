@@ -13,10 +13,10 @@ appId: cloud.brata.terminal
 # Files comes first: it must ask a host never read by itself (#771). The
 # host's key may not be trusted yet.
 - extendedWaitUntil:
-    visible: "Trust|No workspace yet"
+    visible: "Trust & connect|No workspace yet"
     timeout: 60000
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "No workspace yet"

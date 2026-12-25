@@ -40,6 +40,7 @@ import 'security/app_lock.dart';
 import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
+import 'ui/host_actions.dart';
 import 'ui/duplicate_tab.dart';
 import 'ui/file_editor_page.dart' show hasUnsavedEdits;
 import 'ui/html_outside.dart';
@@ -57,6 +58,7 @@ import 'ui/v2/followed_shell.dart';
 import 'ui/v2/home_store.dart';
 import 'ui/v2/phone_tabs.dart';
 import 'ui/v2/shell.dart';
+import 'ui/v2/shell_launcher.dart';
 import 'ui/text_size.dart';
 import 'ui/title_bar.dart';
 import 'ui/tui.dart';
@@ -514,6 +516,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onDeleteProfile: _deleteProfile,
     onOpenHost: (hostId) =>
         openHost(hostId, restoredFirst: true, window: window),
+    onAddHost: () => _addHost(window),
     home: _home,
     onOpenAgent: (host, focus) => unawaited(_openAgent(window, host, focus)),
     onOpenTerminal: (hostId) =>
@@ -586,16 +589,19 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   final _sidebarKeysTaken = <LogicalKeyboardKey>{};
 
-  /// ⌘P and ⌘K open the palette, ⌘⇧F searches the files, in the window in
-  /// front while its sidebar is what shows. On Linux and Windows a focused
-  /// terminal keeps Ctrl+P and Ctrl+K, a shell's own keys, and Ctrl+Shift+P
-  /// opens the palette from anywhere.
+  /// ⌘P and ⌘K open the palette, ⌘T on a desktop the agent launcher, ⌘⇧F
+  /// searches the files, in the window in front while its sidebar is what
+  /// shows. On Linux and Windows a focused terminal keeps Ctrl+P, Ctrl+K and
+  /// Ctrl+T, a shell's own keys, and Ctrl+Shift+P opens the palette from
+  /// anywhere.
   KeyEventResult _onSidebarKey(KeyEvent event) {
     // Locked: the app's chords do nothing; lockKeyGuard takes the key.
     if (appLock.locked) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final search = key == LogicalKeyboardKey.keyF;
+    final launch = key == LogicalKeyboardKey.keyT && isDesktop;
     if (!search &&
+        !launch &&
         key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyK) {
       return KeyEventResult.ignored;
@@ -641,17 +647,25 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final shell = _sidebarOf(window).shell;
-    // On an agent's tab ⌘P is the view's: the conversation search.
-    if (key == LogicalKeyboardKey.keyP &&
+    // On an agent's tab ⌘P is the view's: the conversation search. So is ⌘T:
+    // its own launcher.
+    if ((key == LogicalKeyboardKey.keyP || launch) &&
         !shift &&
         window.sessions.activeAgent != null &&
         !shell.tabsCovered) {
       return KeyEventResult.ignored;
     }
-    if (!(search ? shell.searchFiles() : shell.openPalette())) {
-      return KeyEventResult.ignored;
+    if (launch) {
+      final host = _home.host;
+      if (host == null) return KeyEventResult.ignored;
+      unawaited(_launchAgent(window, host));
+      appLog.add('action new agent key');
+    } else {
+      if (!(search ? shell.searchFiles() : shell.openPalette())) {
+        return KeyEventResult.ignored;
+      }
+      appLog.add(search ? 'action search files key' : 'action palette key');
     }
-    appLog.add(search ? 'action search files key' : 'action palette key');
     _sidebarKeysTaken.add(key);
     return KeyEventResult.handled;
   }
@@ -1171,6 +1185,20 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     _pendingShares.clear();
   }
 
+  /// "Add host" in [window]: the editor, and the connect that keeps the host.
+  Future<void> _addHost(AppWindow window) async {
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    await addHostAndConnect(
+      context,
+      repository: _repository,
+      secrets: _secrets,
+      sessions: window.sessions,
+      transport: widget.transport,
+      open: (hostId) => openHost(hostId, window: window),
+    );
+  }
+
   /// An Agent mode host: a window of its own on one connection, where the
   /// runner can open one. Where it cannot (a phone), the same page fills
   /// the screen, and its back goes to the host list. A window already open
@@ -1347,13 +1375,50 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     HostProfile host, [
     AgentFocus? focus,
   ]) async {
-    if (!isDesktop || debugAgentWindows || from.agentHost != null) {
+    if (focus != null &&
+        focus.newAgent &&
+        from.agentHost == null &&
+        !debugAgentWindows) {
+      await _launchAgent(from, host, project: focus.project);
+    } else if (!isDesktop || debugAgentWindows || from.agentHost != null) {
       await _openAgentWindow(from, host, focus);
     } else if (focus == null) {
       await _openHostAgents(from, host);
     } else {
       _openAgentTab(from, host, focus);
     }
+  }
+
+  bool _launching = false;
+
+  /// The launcher over what [window] shows, on [host]. What is picked is
+  /// carried out by the host's agent view: a tab in the card on a desktop,
+  /// its page on a phone.
+  Future<void> _launchAgent(
+    AppWindow window,
+    HostProfile host, {
+    String? project,
+  }) async {
+    final context = window.navigator.currentContext;
+    // Asked again while it is still coming up, it is the one launcher.
+    if (_launching || context == null || !context.mounted) return;
+    _launching = true;
+    final AgentFocus? picked;
+    try {
+      final shown = window.sessions.activeAgent;
+      picked = await launchFromShell(
+        context,
+        _home,
+        host,
+        project: project,
+        current: shown?.hostId == host.id
+            ? (shown!.workspaceId, shown.agentTabId)
+            : null,
+      );
+    } finally {
+      _launching = false;
+    }
+    if (picked != null) await _openAgent(window, host, picked);
   }
 
   /// A host's Agent mode as a whole: its workspace in the sidebar and the
@@ -1408,6 +1473,17 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       for (final t in sessions.agentTabs)
         if (t.hostId == host.id) t,
     ];
+    // The launcher's choice: a tab stands in for what it makes or picks, and
+    // goes again where that came to nothing, back to what showed before.
+    if (asked.launch case final choice?) {
+      final standIn = open('', 'New agent');
+      focus.value = AgentFocus(
+        workspace: asked.workspace,
+        launch: choice,
+        done: () => sessions.closeAgent(standIn),
+      );
+      return;
+    }
     // A tab that only stands in until the view says which agent it shows.
     OpenAgentTab? standIn;
     if (asked.tab case final tab? when asked.action == null) {
@@ -2080,6 +2156,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       restoredFirst: true,
                       window: window,
                     ),
+                    onAddHost: () => _addHost(window),
                     onOpenHostTerminal: (hostId) => openHost(
                       hostId,
                       terminal: true,

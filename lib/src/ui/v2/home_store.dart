@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart';
 import '../../agent/agent_install.dart';
+import '../../agent/agent_search.dart' show AgentSearchOpen;
 import '../../agent/agent_wake_hooks.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/agent_workspaces.dart';
@@ -35,9 +36,14 @@ class HomeLink {
     this.tmux = true,
     this.browser,
     this.commands,
+    this.open,
   });
 
   final AgentRun run;
+
+  /// A channel on the host, which the launcher's search reads; null where
+  /// there is none, and then there is no launcher.
+  final AgentSearchOpen? open;
 
   /// A command whose output is read line by line; null where there is none.
   final Stream<String> Function(String command)? commands;
@@ -177,6 +183,7 @@ _connector(
     tmux: !session.agentOnWindows,
     browser: session.canBrowseFiles ? session.fileBrowser : null,
     commands: session.commands,
+    open: session.openChannel,
   );
 };
 

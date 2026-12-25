@@ -19,7 +19,7 @@ env:
     timeout: 15000
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"

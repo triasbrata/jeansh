@@ -90,6 +90,7 @@ class V2Shell extends StatefulWidget {
     required this.sessions,
     required this.tabs,
     required this.onOpenHost,
+    this.onAddHost,
     required this.onDeleteProfile,
     required this.home,
     required this.onOpenAgent,
@@ -110,6 +111,10 @@ class V2Shell extends StatefulWidget {
   /// The [TabsShell] under [child]'s.
   final TabsShellController tabs;
   final Future<void> Function(String hostId) onOpenHost;
+
+  /// "Add host" and the connect that follows it. Left out, the host is only
+  /// saved.
+  final Future<void> Function()? onAddHost;
 
   /// Removes a profile and everything it holds, in every window.
   final Future<void> Function(String id) onDeleteProfile;
@@ -736,15 +741,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
   }
 
-  Future<void> _addHost() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => HostEditPage(
+  Future<void> _addHost() async {
+    final add = widget.onAddHost;
+    if (add != null) return add();
+    await showHostEditor(
+      context,
+      HostEditPage(
         repository: widget.repository,
         secrets: widget.secrets,
         notifyKeys: widget.sessions.notifyKeys,
       ),
-    ),
-  );
+    );
+  }
 
   void _settings() => openSettings(
     Navigator.of(context),

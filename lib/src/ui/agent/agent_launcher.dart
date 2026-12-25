@@ -7,10 +7,11 @@ import 'package:flutter/services.dart';
 
 import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_cli.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ChatModel;
+import '../../chat/claude_chat.dart' show ChatModel, ClaudeChat;
 import '../../chat/slash_commands.dart';
 import '../composer_chips.dart'
     show
@@ -142,6 +143,73 @@ Future<LauncherChoice?> showAgentLauncher(
     loadFiles: loadFiles,
   ),
 );
+
+/// [showAgentLauncher] over one host, where [run] runs a command: [cli] is its
+/// jeansh-agent and [open] the channel its conversations are searched over.
+/// The agents offered are [workspaces]', the last used ([recent]) first, each
+/// doing what [status] says.
+Future<LauncherChoice?> showHostLauncher(
+  BuildContext context, {
+  required AgentRun run,
+  required AgentCli cli,
+  required AgentSearchOpen open,
+  required AgentRecent recent,
+  required List<Workspace> Function() workspaces,
+  required String Function(String ws, String tab) status,
+  required List<AgentProject> projects,
+  AgentProject? project,
+  bool sessionsOnly = false,
+  String machine = '',
+  (String ws, String tab)? current,
+}) async {
+  final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
+  int rank(LauncherAgent a) {
+    final i = used.indexOf('${a.ws}/${a.tab}');
+    return i < 0 ? 1 << 20 : i;
+  }
+
+  final agents = <LauncherAgent>[
+    for (final w in workspaces())
+      for (final p in w.projects)
+        for (final t in p.tabs)
+          LauncherAgent(
+            ws: w.id,
+            tab: t.id,
+            name: t.name,
+            where: '${w.name} › ${p.name}',
+            status: status(w.id, t.id),
+          ),
+  ]..sort((a, b) => rank(a).compareTo(rank(b)));
+  if (!context.mounted) return null;
+  final search = AgentSearch(open);
+  try {
+    return await showAgentLauncher(
+      context,
+      loadCommands: (cwd) async {
+        final said = await run(ClaudeChat.slashCommandsCommand(cwd: cwd))
+            .timeout(const Duration(seconds: 30));
+        return SlashCommand.parse(said) ??
+            (throw const FormatException('The host listed no commands.'));
+      },
+      loadFiles: (cwd) async =>
+          ProjectFiles.parse(await run(AgentCommands.files(cwd))),
+      projects: projects,
+      project: project,
+      agents: agents,
+      search: search,
+      sessionsOnly: sessionsOnly,
+      machine: machine,
+      current: current,
+      loadSessions: () async => [
+        for (final g in await cli.importList())
+          for (final s in g.sessions)
+            if (importedInto(s.sessionId, workspaces()) == null) s,
+      ],
+    );
+  } finally {
+    search.dispose();
+  }
+}
 
 class _Item {
   const _Item(

@@ -32,7 +32,8 @@ import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
-import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
+    show AgentTabContext, AgentTabView;
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/tui.dart';
@@ -2756,6 +2757,160 @@ void main() {
       await tester.pumpAndSettle();
       await search();
       expect(find.byType(AgentPalette), findsOneWidget);
+      await _end(tester);
+    });
+
+    /// The card view with its real conversation, and each attach's relay, by
+    /// the agent it is for, to say events through.
+    Future<
+      ({
+        ValueNotifier<AgentFocus?> focus,
+        List<String> written,
+        void Function(String tab, int seq, Map<String, dynamic> ev) say,
+      })
+    >
+    pumpRelayCard(WidgetTester tester, _Harness h) async {
+      final relays = <String, StreamController<Uint8List>>{};
+      final written = <String>[];
+      h.open = (command) async {
+        final tab = command.contains('media-ui') ? 'media-ui' : 'media-tests';
+        return (
+          output: (relays[tab] = StreamController()).stream,
+          write: (Uint8List data) => written.add(utf8.decode(data)),
+          close: () {},
+        );
+      };
+      h.view = (context, t) =>
+          AgentTabView(key: ValueKey(t.tab.id), tabContext: t);
+      final focus = await pumpCard(tester, h);
+      void say(String tab, int seq, Map<String, dynamic> ev) => relays[tab]!.add(
+        utf8.encode('${jsonEncode({'seq': seq, 'ev': ev})}\n'),
+      );
+      say('media-tests', 0, {'relay': 'attached', 'protocol': 1});
+      say('media-tests', 0, {'relay': 'live', 'upto': 0});
+      return (focus: focus, written: written, say: say);
+    }
+
+    Map<String, dynamic> restore(
+      String phase,
+      List<String> states, {
+      int? left,
+      String? asked,
+    }) => {
+      'relay': 'restore',
+      'id': 'r',
+      'phase': phase,
+      'left_ms': ?left,
+      'asked': ?asked,
+      'items': [
+        for (final (i, state) in states.indexed)
+          {
+            'id': 'r${i + 1}',
+            'kind': i == 0 ? 'shell' : 'cron',
+            'label': 'item ${i + 1}',
+            'state': state,
+            if (state == 'skipped') 'reason': 'you skipped it',
+          },
+      ],
+    };
+
+    /// A few frames: a counting card never settles, its clock runs.
+    Future<void> frames(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('the restore card shows in card chrome', (tester) async {
+      final h = _Harness();
+      final r = await pumpRelayCard(tester, h);
+      expectNoWindowParts(tester);
+      r.say(
+        'media-tests',
+        1,
+        restore('counting', ['pending', 'pending'], left: 8000),
+      );
+      await frames(tester);
+      final card = find.byKey(const ValueKey('restore-r'));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Restarting after reload in'), findsOneWidget);
+      expect(find.text("Don't restart"), findsNWidgets(2));
+      await tester.tap(find.text("Don't restart").last);
+      await tester.tap(find.text("Don't restart any"));
+      expect(
+        r.written.join(),
+        allOf(
+          contains('{"type":"jeansh_restore_cancel","item":"r2"}'),
+          contains('{"type":"jeansh_restore_cancel"}'),
+        ),
+      );
+      r.say('media-tests', 2, restore('asking', ['starting', 'skipped']));
+      await frames(tester);
+      expect(find.text('Starting'), findsOneWidget);
+      expect(find.text("Won't restart"), findsOneWidget);
+      r.say(
+        'media-tests',
+        3,
+        restore(
+          'done',
+          ['restarted', 'skipped'],
+          asked: '$restoreAskPrefix.\n1. Bash {"command":"build"}',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Restarted after reload'), findsOneWidget);
+      expect(find.text('Restarted'), findsOneWidget);
+      expect(find.text('Not restarted'), findsOneWidget);
+      expect(find.text('you skipped it'), findsOneWidget);
+      await tester.tap(find.textContaining('Asked Claude to restart 1 item'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('"command":"build"'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a hidden agent tab is marked while the card waits', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      final r = await pumpRelayCard(tester, h);
+      // More than a screen of it, so the card is below what was first shown.
+      r.say('media-tests', 1, {
+        'type': 'assistant',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'line\n\n' * 60},
+          ],
+        },
+      });
+      await tester.pumpAndSettle();
+      final chat = h.chats['blur/media-tests']!;
+      await ask(tester, r.focus, 'media', 'media-ui');
+      r.say(
+        'media-tests',
+        2,
+        restore('counting', ['pending', 'pending'], left: 8000),
+      );
+      // Another device called one off meanwhile.
+      r.say(
+        'media-tests',
+        3,
+        restore('counting', ['pending', 'skipped'], left: 6000),
+      );
+      await frames(tester);
+      final card = find.byKey(const ValueKey('restore-r'));
+      expect(card, findsNothing);
+      // The mark the boards draw is the agent's ordinary state: counting is
+      // no turn and asks nothing.
+      expect(chat.working, isFalse);
+      expect(h.ws.infoOf('blur', 'media-tests')?.asking ?? 0, 0);
+      await ask(tester, r.focus, 'media', 'media-tests');
+      await frames(tester);
+      expect(h.chats['blur/media-tests'], same(chat));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Restarting after reload in'), findsOneWidget);
+      expect(find.text("Won't restart"), findsOneWidget);
       await _end(tester);
     });
 
