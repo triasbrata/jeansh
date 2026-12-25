@@ -7,6 +7,7 @@ import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../platform.dart';
 import '../db/history/last_used.dart';
 import '../db/safety/safety_settings.dart';
 import '../session/isolate_transport.dart';
@@ -213,6 +214,12 @@ class _DbEditorState extends State<_DbEditor> {
 
   static const _hostGoneText =
       'Its host was deleted. Pick another, or clear it.';
+
+  /// A phone gives an app no `sqlite3`, so its SQLite files are a host's.
+  bool get _needsHost =>
+      !isDesktop && _kind == DbKind.sqlite && _hostId == null;
+
+  static const _needsHostText = 'SQLite on a phone needs a host.';
   late final _name = TextEditingController(text: widget.existing?.name);
   late final _address = TextEditingController(
     text: widget.existing?.address ?? 'localhost',
@@ -235,8 +242,12 @@ class _DbEditorState extends State<_DbEditor> {
   /// of when it closes.
   Future<void> _browse() async {
     final host = _host;
-    if (_hostGone) {
-      showToast(context, _hostGoneText, type: TuiToastType.warning);
+    if (_hostGone || _needsHost) {
+      showToast(
+        context,
+        _hostGone ? _hostGoneText : _needsHostText,
+        type: TuiToastType.warning,
+      );
       return;
     }
     setState(() => _browsing = true);
@@ -315,8 +326,12 @@ class _DbEditorState extends State<_DbEditor> {
   Future<void> _save() async {
     if (!_form.currentState!.validate()) {
       // The field says it, and a form too long for a screen may have it off.
-      if (widget.style != DbEditorStyle.page && _hostGone) {
-        showToast(context, _hostGoneText, type: TuiToastType.warning);
+      if (widget.style != DbEditorStyle.page && (_hostGone || _needsHost)) {
+        showToast(
+          context,
+          _hostGone ? _hostGoneText : _needsHostText,
+          type: TuiToastType.warning,
+        );
       }
       return;
     }
@@ -496,16 +511,23 @@ class _DbEditorState extends State<_DbEditor> {
   List<Widget> _fields(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     const gap = SizedBox(height: 16);
-    final direct = _hostId == null;
+    // Where the fields below speak of: this machine, or a host still to pick.
+    final direct = _hostId == null && !_needsHost;
     return [
       DropdownField<String>(
         label: 'Host',
-        tag: 'optional',
-        hint: _hostGone ? 'Deleted host' : thisMachineTitle,
+        tag: _needsHost ? null : 'optional',
+        hint: _hostGone
+            ? 'Deleted host'
+            : _needsHost
+            ? 'Select…'
+            : thisMachineTitle,
         clearLabel: 'Clear host',
         enabled: widget.hosts.isNotEmpty || !direct,
         initialValue: _hostId,
-        helper: direct
+        helper: _needsHost
+            ? _needsHostText
+            : direct
             ? 'Leave empty to connect from $thisMachine.'
             : 'Reached through its SSH connection, and its jump host too.',
         options: [
@@ -516,10 +538,11 @@ class _DbEditorState extends State<_DbEditor> {
               subtitle: host.host,
             ),
         ],
-        validator: (value) =>
-            value != null && !widget.hosts.any((host) => host.id == value)
-            ? _hostGoneText
-            : null,
+        validator: (value) => value == null
+            ? (_needsHost ? _needsHostText : null)
+            : widget.hosts.any((host) => host.id == value)
+            ? null
+            : _hostGoneText,
         onChanged: (id) => setState(() => _hostId = id),
       ),
       gap,
@@ -648,7 +671,7 @@ class _DbEditorState extends State<_DbEditor> {
 
   String _reached(DbKind kind) => kind != DbKind.sqlite
       ? 'direct or via SSH host'
-      : _hostId == null
+      : _hostId == null && isDesktop
       ? 'File on $thisMachine'
       : 'file on a host';
 

@@ -26,7 +26,7 @@ env:
     timeout: 10000
 - tapOn: "SQLite.*"
 # Host starts empty: the file is on the runner's host, so pick it.
-- tapOn: "(?s)This device.*"
+- tapOn: "(?s)Select….*"
 - tapOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Name"
 - inputText: "shop"

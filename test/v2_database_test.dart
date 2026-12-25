@@ -2055,7 +2055,8 @@ void main() {
       await _tap(tester, tile('mysql'));
       expect(valueOf(tester, 'Port'), '3306');
       await _tap(tester, tile('sqlite'));
-      expect(inDialog(label('File on this device')), findsNWidgets(2));
+      // A phone's SQLite file is a host's.
+      expect(inDialog(label('File on the host')), findsOneWidget);
       expect(inDialog(label('Address')), findsNothing);
       // (`password` is also a masked column of the AI part.)
       expect(field('Password'), findsNothing);
