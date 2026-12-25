@@ -1280,6 +1280,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     bool active = true,
     void Function(String workspaceId, AgentTab tab)? onShowAgent,
     void Function(String workspaceId, String tabId)? onAgentRemoved,
+    AgentSubTabs? subTabs,
   }) => AgentWindowPage(
         host: host,
         sessions: from.sessions,
@@ -1296,6 +1297,22 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         active: active,
         onShowAgent: onShowAgent,
         onAgentRemoved: onAgentRemoved,
+        subTabs: subTabs,
+        // In the card a sub-agent and a file are the window's own tabs.
+        onOpenSubTab: chrome != AgentChrome.card
+            ? null
+            : (workspace, tab, chain, title) => from.sessions.openAgent(
+                host,
+                workspaceId: workspace,
+                agentTabId: tab,
+                title: title,
+                chain: chain,
+              ),
+        onOpenFile: chrome != AgentChrome.card
+            ? null
+            : (path, line) => unawaited(
+                _openSidebarFile(from, host, path, line: line),
+              ),
         onClose: onClose,
         phoneBar: phoneBar,
       );
@@ -1305,7 +1322,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     sessions: window.sessions,
     host: host,
     focus: _cardFocusOf(window, host.id),
-    builder: (context, active, onShowAgent, onAgentRemoved) => _agentPage(
+    builder: (context, active, subs, onShow, onRemoved) => _agentPage(
       window,
       host,
       // Closing the page closes the host's tabs; the agents stay on the host.
@@ -1317,8 +1334,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       focus: _cardFocusOf(window, host.id),
       chrome: AgentChrome.card,
       active: active,
-      onShowAgent: onShowAgent,
-      onAgentRemoved: onAgentRemoved,
+      onShowAgent: onShow,
+      onAgentRemoved: onRemoved,
+      subTabs: subs,
     ),
   );
 
@@ -1396,7 +1414,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       open(tab, _home.agentOn(host.id, asked.workspace, tab).name ?? 'Agent');
     } else if (mine.isNotEmpty) {
       if (sessions.activeAgent?.hostId != host.id) {
-        sessions.select(null, agent: mine.last);
+        sessions.select(
+          null,
+          agent: mine.where((t) => !t.isSubAgent).lastOrNull ?? mine.last,
+        );
       }
     } else {
       standIn = open('', 'New agent');
