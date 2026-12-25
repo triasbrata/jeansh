@@ -770,7 +770,9 @@ void main() {
       await _start(tester, over: _Machine());
 
       expect(_onStrip(find.text('Local shell')), findsOneWidget);
-      expect(_onStrip(find.text('Ubuntu')), findsOneWidget);
+      // Two machines: the distro's name is its tab's, then its tag.
+      expect(_onStrip(find.text('Ubuntu')), findsNWidgets(2));
+      expect(_onStrip(find.text('local')), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 

@@ -1166,6 +1166,49 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('tabs carry machine tags only when two machines are open', (
+      tester,
+    ) async {
+      await _start(tester, _Noting());
+      // A shell may be named for its host too, so the tag is found by itself.
+      final tags = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.byKey(machineTagKey),
+      );
+      Finder tag(String text) =>
+          find.descendant(of: tags, matching: find.text(text));
+      Future<int> shellOn(HostProfile host) async {
+        final session = _sessions(tester)
+            .open(host, transport: (_, _) => _Noting());
+        await _settle(tester);
+        return session.id;
+      }
+
+      // Two tabs of one machine, and the app's own, say nothing.
+      await _openTerminal(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      await shellOn(localHost().copyWith(profileId: work));
+      expect(tags, findsNothing);
+
+      final far = await shellOn(theirs);
+      expect(tag('local'), findsNWidgets(2));
+      expect(tag('work box'), findsOneWidget);
+
+      // A long name is cut at ten characters.
+      final long = await shellOn(
+        theirs.copyWith(id: 'long', label: 'production-db-01'),
+      );
+      expect(tag('productio…'), findsOneWidget);
+      expect(tag('work box'), findsOneWidget);
+
+      // Back on one machine, the tags go.
+      _sessions(tester).close(far);
+      _sessions(tester).close(long);
+      await _settle(tester);
+      expect(tags, findsNothing);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('is not there on a phone', (tester) async {
       await _start(tester, _Shell());
       expect(window(tester).home.machine!(localHostId), isNull);

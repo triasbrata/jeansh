@@ -178,8 +178,9 @@ void main() {
       final one = _Shell();
       final two = _Shell();
       for (final (id, shell) in [('one', one), ('two', two)]) {
+        // One machine for them all: no tag names a tab twice.
         final host = HostProfile(
-          id: id,
+          id: 'box',
           label: id,
           host: '10.0.2.2',
           username: 'me',
@@ -252,8 +253,9 @@ void main() {
     final manager = SessionManager();
     addTearDown(manager.closeAll);
     for (final id in ['one', 'two']) {
+      // One machine for them all: no tag names a tab twice.
       final host = HostProfile(
-        id: id,
+        id: 'box',
         label: id,
         host: '10.0.2.2',
         username: 'me',

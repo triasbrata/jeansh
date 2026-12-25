@@ -633,7 +633,10 @@ class _Model extends ChangeNotifier {
   /// The database's own browser tab, asked to show [name].
   void _browse(DbConnection db, String group, String name) {
     final host = _hosts.where((h) => h.id == db.hostId).firstOrNull;
-    _sessions.openDb(db, db.displayName(host)).show.value = (
+    _sessions
+        .openDb(db, db.displayName(host), hostName: db.hostName(host))
+        .show
+        .value = (
       group: group,
       name: name,
     );
@@ -885,6 +888,7 @@ class _Model extends ChangeNotifier {
   void _browseAll(DbConnection db) => _sessions.openDb(
     db,
     db.displayName(_hosts.where((h) => h.id == db.hostId).firstOrNull),
+    hostName: _hostName(db),
   );
 
   Future<List<HostProfile>> _profileHosts() =>
