@@ -416,8 +416,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(_dialog(), findsNothing);
     expect(_card('renamed'), findsOneWidget);
-    // What the open tab is titled by.
+    // What the open tab is titled by, the session still up.
     expect(live.host.displayName, 'renamed');
+    expect(sessions.sessionsFor('up'), [live]);
+    expect(live.isConnected, isTrue);
     await tester.pump(const Duration(seconds: 10));
   });
 
