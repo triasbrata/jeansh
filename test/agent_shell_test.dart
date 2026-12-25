@@ -2699,7 +2699,7 @@ void main() {
       focus.value = pick('docs');
       await tester.pumpAndSettle();
       expect(docsTabs(h), isEmpty);
-      expect(find.text('+ NEW AGENT'), findsOneWidget);
+      expect(find.text('+ New agent'), findsOneWidget);
       await _end(tester);
     });
 
