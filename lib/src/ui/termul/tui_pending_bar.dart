@@ -66,9 +66,10 @@ class TuiPendingBar extends StatelessWidget {
                 ),
               ],
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            // Wraps in a pane as narrow as a small phone.
+            Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: [
                 TuiButton(
                   label: previewLabel,
