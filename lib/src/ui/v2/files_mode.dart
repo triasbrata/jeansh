@@ -187,8 +187,12 @@ class _FilesModeState extends State<FilesMode> {
               if (_files.mode == FilesSearchMode.name) ...[
                 _header(),
                 Expanded(child: _tree()),
-              ] else
+              ] else ...[
+                // The phone's scope line: the tree's own header, so the
+                // project and the folder searched are seen and changed there.
+                if (widget.phone) _header(),
                 Expanded(child: _results()),
+              ],
             ],
           ),
   );
@@ -317,8 +321,13 @@ class _FilesModeState extends State<FilesMode> {
     );
   }
 
-  Widget _iconButton(IconData icon, String name, VoidCallback? onTap) {
-    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : _p.dim;
+  Widget _iconButton(
+    IconData icon,
+    String name,
+    VoidCallback? onTap, {
+    Color? ink,
+  }) {
+    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : ink ?? _p.dim;
     return Tooltip(
       message: name,
       child: InkResponse(
@@ -358,14 +367,14 @@ class _FilesModeState extends State<FilesMode> {
   /// The project's name, which switches project; ‹ while the tree was moved;
   /// and the folder it hangs from, which opens everything about that folder.
   /// The tree's toolbar is under it on a desktop. A phone has none: ⋮ in this
-  /// row opens the same in a sheet.
+  /// row opens the same in a sheet, and the row stays over a content search.
   Widget _header() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
-    final style = _text(
-      10,
-      color: _p.dim,
-    ).copyWith(fontFamily: TermulFonts.mono);
+    // A phone's row reads in the UI's own font, larger than the sidebar's.
+    final style = widget.phone
+        ? _text(12, color: _p.dim)
+        : _text(10, color: _p.dim).copyWith(fontFamily: TermulFonts.mono);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -393,15 +402,18 @@ class _FilesModeState extends State<FilesMode> {
                                   project.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: _text(
-                                    widget.phone ? 14 : 12,
-                                    weight: FontWeight.w700,
-                                  ),
+                                  style: widget.phone
+                                      ? _text(
+                                          13,
+                                          color: _p.muted,
+                                          weight: FontWeight.w600,
+                                        )
+                                      : _text(12, weight: FontWeight.w700),
                                 ),
                               ),
                               Icon(
                                 Icons.keyboard_arrow_down,
-                                size: 14,
+                                size: widget.phone ? 12 : 14,
                                 color: _p.dim,
                               ),
                             ],
@@ -483,6 +495,7 @@ class _FilesModeState extends State<FilesMode> {
                     _files.root == null
                         ? null
                         : () => unawaited(_treeMenu(button, project.name)),
+                    ink: _p.muted,
                   ),
                 ),
               ],
@@ -680,7 +693,11 @@ class _FilesModeState extends State<FilesMode> {
     // Taken now: the view may be gone when the host answers.
     final files = _files;
     final before = files.root;
-    await move(files);
+    final moving = move(files);
+    // The move dropped the results, made against the old folder: the words in
+    // the box are searched for from the new one.
+    if (files.mode == FilesSearchMode.content) unawaited(files.search());
+    await moving;
     final root = files.root;
     if (mounted && root != null && root != before && files.failure == null) {
       _follow(root);
@@ -1027,21 +1044,32 @@ class _FilesModeState extends State<FilesMode> {
     _item(
       Icons.insert_drive_file_outlined,
       'New file…',
-      () => unawaited(_files.startNew(FilesEditKind.newFile, folder)),
+      _inTree(() => unawaited(_files.startNew(FilesEditKind.newFile, folder))),
     ),
     _item(
       Icons.folder_outlined,
       'New folder…',
-      () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+      _inTree(
+        () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+      ),
     ),
     _item(
       Icons.upload_outlined,
       'Upload here…',
-      () => unawaited(
-        pickAndUpload(context, _files, folder, sheet: widget.phone),
+      _inTree(
+        () => unawaited(
+          pickAndUpload(context, _files, folder, sheet: widget.phone),
+        ),
       ),
     ),
   ];
+
+  /// What is made shows in the tree, so a content search gives way to it: the
+  /// name field and the upload's progress are its rows.
+  VoidCallback _inTree(VoidCallback make) => () {
+    _files.setMode(FilesSearchMode.name);
+    make();
+  };
 
   Future<void> _rootMenu(Offset at) async {
     final root = _files.root;
