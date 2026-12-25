@@ -11201,6 +11201,63 @@ touch '${done.path}'
     },
   );
 
+  // #938: a selection in a reply, quoted into the box and sent as it stands.
+  _test(
+    'agent mode: a reply quoted with Quote reaches the agent as > Markdown',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        message: 'the limiter is in `limiter.go`',
+        answer: 'echo: the limiter is in limiter.go',
+      );
+      // The line saying so would move the conversation under the drag.
+      await _until(
+        tester,
+        () => _textHas('Sleeping.').evaluate().isNotEmpty,
+        'the agent to sleep',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      final reply = tester.getRect(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is RichText &&
+                  w.text.toPlainText().startsWith('echo: the limiter'),
+            )
+            .last,
+      );
+      final drag = await tester.startGesture(
+        reply.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.moveTo(reply.bottomRight - const Offset(1, 4));
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.up();
+      final quote = find.byKey(const ValueKey('quote-button'));
+      await adeWait(tester, quote, 'Quote above the selection');
+      await tester.tap(quote);
+      await tester.pump(const Duration(milliseconds: 500));
+      const quoted = '> echo: the limiter is in `limiter.go`';
+      final box = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(AgentComposer),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(box.controller!.text, '$quoted\n\n');
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      var received = '';
+      for (var i = 0; i < 100 && !received.contains(quoted); i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+        received = await adeSh('cat $adeState/*.txt 2>/dev/null || true');
+      }
+      expect(received, contains(quoted), reason: 'what claude was given');
+    },
+  );
+
   // ---- #573: the terminal under an agent is the main terminal's pane ----------
   // Real X input (xdotool) and the clipboard (xclip) as in the Local shell
   // tests, on the job's own sshd with tmux: the ADE dock's terminal must have
