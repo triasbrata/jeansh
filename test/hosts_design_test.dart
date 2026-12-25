@@ -460,8 +460,19 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await closed();
 
-    // A tap beside the dialog still keeps what was typed.
+    // An open list takes Esc first, and the dialog stays.
     await add();
+    await tester.tap(
+      find.descendant(of: _dialog(), matching: find.text('Dev')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Staging'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Staging'), findsNothing);
+    expect(_dialog(), findsOneWidget);
+
+    // A tap beside the dialog still keeps what was typed.
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(_dialog(), findsOneWidget);
