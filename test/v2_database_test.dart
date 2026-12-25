@@ -300,6 +300,11 @@ Finder _row(String label) => find.descendant(
 Finder _said(String text) =>
     find.descendant(of: _sidebar, matching: find.text(text));
 
+/// The connection editor on a desktop: the Hosts page behind it has an Add
+/// database button of its own.
+Finder inDialog(Finder f) =>
+    find.descendant(of: find.byType(Dialog), matching: f);
+
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.tap(finder, buttons: kSecondaryMouseButton);
   await _settle(tester);
@@ -335,19 +340,68 @@ void main() {
     expect(_said('Add a database to browse its tables.'), findsOneWidget);
     expect(_row('New query'), findsNothing);
     await _tap(tester, _said('Add connection'));
-    expect(find.text('Add database'), findsOneWidget);
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
   testWidgets('the + beside Connections adds one too', (tester) async {
     await _open(tester);
     await _tap(tester, find.bySemanticsLabel('Add connection'));
-    expect(find.text('Add database'), findsOneWidget);
+    expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
-  testWidgets('with no host, a host is asked for first', (tester) async {
+  testWidgets('with no host saved, a connection is still added', (
+    tester,
+  ) async {
     await _open(tester, hosts: [], databases: []);
-    expect(_said('Add a host, then a database on it.'), findsOneWidget);
-    expect(_said('CONNECTIONS'), findsNothing);
+    expect(_said('CONNECTIONS'), findsOneWidget);
+    expect(_said('Add a database to browse its tables.'), findsOneWidget);
+    await _tap(tester, _said('Add connection'));
+    await _tap(tester, inDialog(find.text('Save')));
+    expect((await loadDatabases()).single.direct, isTrue);
+    expect(_row('postgres'), findsOneWidget);
+  });
+
+  testWidgets('connections with no host are grouped under This computer', (
+    tester,
+  ) async {
+    const local = DbConnection(
+      id: 'local-pg',
+      kind: DbKind.postgres,
+      hostId: '',
+      port: 5432,
+      name: 'dev',
+    );
+    final rig = await _open(tester, databases: const [orders, local]);
+    final group = _row('This computer');
+    expect(group, findsOneWidget);
+    Offset at(Finder f) => tester.getTopLeft(f);
+    // Saved last, its group comes first, the host's connection after it.
+    expect(at(group).dy, lessThan(at(_row('dev · postgres')).dy));
+    expect(
+      at(_row('dev · postgres')).dy,
+      lessThan(at(_row('orders · postgres')).dy),
+    );
+    // Indented under the group; the host's is under none.
+    expect(at(_row('dev · postgres')).dx, greaterThan(at(group).dx));
+    expect(at(_row('orders · postgres')).dx, at(group).dx);
+    // Its row says where it dials, no host, and connects with none.
+    expect(_said('localhost:5432'), findsOneWidget);
+    expect(_said('my box · Not connected'), findsOneWidget);
+    // Closed, the group hides its own only.
+    await _tap(tester, group);
+    expect(_row('dev · postgres'), findsNothing);
+    expect(_row('orders · postgres'), findsOneWidget);
+    await _tap(tester, group);
+    await _tap(tester, _row('dev · postgres'));
+    expect(rig.server.dialed.single.direct, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('with every connection through a host there is no such group', (
+    tester,
+  ) async {
+    await _open(tester);
+    expect(_row('This device'), findsNothing);
+    expect(_row('This computer'), findsNothing);
   });
 
   testWidgets('a connection connects at a click and lists what it holds', (
@@ -547,7 +601,14 @@ void main() {
   ) async {
     final rig = await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('Connect'));
+    // The host's card behind the menu says Connect too.
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is PopupMenuItem),
+        matching: find.text('Connect'),
+      ),
+    );
     expect(_row('shop'), findsOneWidget);
 
     await _rightClick(tester, _row('orders · postgres'));
@@ -614,7 +675,7 @@ void main() {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
     await _tap(tester, find.text('Edit…'));
-    expect(find.text('Add database'), findsNothing);
+    expect(inDialog(find.text('Add database')), findsNothing);
     expect(find.text('Edit database'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'shop'), findsOneWidget);
   });
@@ -1265,11 +1326,12 @@ void main() {
       host: box,
       address: '10.0.0.5',
       fingerprint: 'SHA256:abc',
+      keyType: 'ssh-ed25519',
       pinned: null,
       otherAddress: null,
     );
     await _tap(tester, _row('orders · postgres'));
-    await _tap(tester, find.text('Trust'));
+    await _tap(tester, find.text('Trust & connect'));
     expect(rig.server.trusted, isTrue);
     expect(_row('shop'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
@@ -1627,7 +1689,10 @@ void main() {
 
     testWidgets('with no host, its button too', (tester) async {
       await _open(tester, size: phone, hosts: [], databases: []);
-      expect(height(tester, button('Add host')), greaterThanOrEqualTo(44));
+      expect(
+        height(tester, button('Add connection')),
+        greaterThanOrEqualTo(44),
+      );
     });
 
     testWidgets('the tree and the list under them are on a desktop as before', (
@@ -1829,9 +1894,6 @@ void main() {
         )
         .controller!
         .text;
-    Finder inDialog(Finder f) =>
-        find.descendant(of: find.byType(Dialog), matching: f);
-
     Future<void> openAdd(WidgetTester tester) =>
         _tap(tester, find.bySemanticsLabel('Add connection'));
 
@@ -1962,7 +2024,7 @@ void main() {
       expect(find.byType(Dialog), findsOneWidget);
       expect(inDialog(find.text('Add database')), findsOneWidget);
       expect(
-        inDialog(find.textContaining('Reached through a saved host')),
+        inDialog(find.text('Reached directly or through a saved host.')),
         findsOneWidget,
       );
       expect(inDialog(find.text('Import URI')), findsOneWidget);
@@ -1993,6 +2055,7 @@ void main() {
       await _tap(tester, tile('mysql'));
       expect(valueOf(tester, 'Port'), '3306');
       await _tap(tester, tile('sqlite'));
+      // A phone's SQLite file is a host's.
       expect(inDialog(label('File on the host')), findsOneWidget);
       expect(inDialog(label('Address')), findsNothing);
       // (`password` is also a masked column of the AI part.)
@@ -2004,17 +2067,22 @@ void main() {
       expect(inDialog(label('Database number')), findsOneWidget);
     });
 
-    testWidgets('Save with no host picked says so, in a toast and the field', (
-      tester,
-    ) async {
-      await _open(tester, hosts: [box, second]);
-      await openAdd(tester);
-      await _tap(tester, inDialog(find.text('Save')));
-      expect(find.text('Pick the host first.'), findsOneWidget);
-      expect(find.text('Pick a host'), findsWidgets);
-      expect(find.byType(Dialog), findsOneWidget);
-      expect(await loadDatabases(), hasLength(1));
-    });
+    testWidgets(
+      'Save with its host deleted says so, in a toast and the field',
+      (tester) async {
+        await _open(tester, hosts: [second]);
+        await tester.longPress(_row('orders · postgres'));
+        await _settle(tester);
+        await _tap(tester, find.text('Edit…'));
+        await _tap(tester, inDialog(find.text('Save')));
+        expect(
+          find.text('Its host was deleted. Pick another, or clear it.'),
+          findsNWidgets(2),
+        );
+        expect(find.byType(Dialog), findsOneWidget);
+        expect((await loadDatabases()).single.hostId, 'mine');
+      },
+    );
 
     testWidgets('a bad port and a bad Redis number are named under theirs', (
       tester,

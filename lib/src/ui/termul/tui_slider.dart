@@ -489,7 +489,7 @@ class _StepButtonState extends State<_StepButton> {
             child: Text(
               widget.glyph,
               style: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: fg,

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart';
 import '../../agent/agent_install.dart';
+import '../../agent/agent_search.dart' show AgentSearchOpen;
 import '../../agent/agent_wake_hooks.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/agent_workspaces.dart';
@@ -35,9 +36,14 @@ class HomeLink {
     this.tmux = true,
     this.browser,
     this.commands,
+    this.open,
   });
 
   final AgentRun run;
+
+  /// A channel on the host, which the launcher's search reads; null where
+  /// there is none, and then there is no launcher.
+  final AgentSearchOpen? open;
 
   /// A command whose output is read line by line; null where there is none.
   final Stream<String> Function(String command)? commands;
@@ -78,7 +84,6 @@ HomeConnect homeConnect(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) {
@@ -98,7 +103,6 @@ HomeConnectUi homeConnectUi(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) => _connector(
@@ -179,6 +183,7 @@ _connector(
     tmux: !session.agentOnWindows,
     browser: session.canBrowseFiles ? session.fileBrowser : null,
     commands: session.commands,
+    open: session.openChannel,
   );
 };
 
@@ -729,6 +734,12 @@ class HomeStore extends ChangeNotifier {
 
   // ---- the host -------------------------------------------------------------
 
+  /// Picks another host, connecting nothing.
+  void reveal(String id) {
+    _picked[_profile] = id;
+    _changed();
+  }
+
   /// Picks another host and connects it.
   Future<void> pickHost(BuildContext context, String id) async {
     _picked[_profile] = id;
@@ -748,6 +759,10 @@ class HomeStore extends ChangeNotifier {
 
   /// Whether [hostId] was read, as it was last time, and had no workspace.
   bool knownEmpty(String hostId) => _memos[hostId]?.cache?.isEmpty ?? false;
+
+  /// Whether [hostId] was read, as it was last time, and had a workspace.
+  bool hadWorkspaces(String hostId) =>
+      _memos[hostId]?.cache?.isNotEmpty ?? false;
 
   /// Whether the connected [hostId] has a workspace.
   bool hasWorkspaces(String hostId) =>

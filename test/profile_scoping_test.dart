@@ -25,6 +25,8 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'tui_finders.dart';
+
 const work = 'work';
 
 const mine = HostProfile(
@@ -375,11 +377,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Connection');
     await tester.tap(find.text('None, connect directly'));
     await tester.pumpAndSettle();
     expect(find.text('work box'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Sign-in');
 
     final useOther = find.bySemanticsLabel("Use another host's key");
     await tester.ensureVisible(useOther);

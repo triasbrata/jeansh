@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
-import '../../app_name.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
+import '../../app_name.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
@@ -78,7 +78,10 @@ class HomeMode extends StatelessWidget {
     final listed = {for (final (tab, _) in shells) tab.id};
     final others = [
       for (final tab in all)
-        if ((listShells || !tab.terminal) && !listed.contains(tab.id)) tab,
+        if (tab.listed &&
+            (listShells || !tab.terminal) &&
+            !listed.contains(tab.id))
+          tab,
     ];
     final rows = [
       for (final (tab, session) in shells)
@@ -493,7 +496,16 @@ class HomeMode extends StatelessWidget {
         badge: project.id == store.defaultProject ? 'default' : null,
         bold: open,
         logName: 'Project',
-        onTap: () => store.openProject(project.id),
+        onTap: () {
+          store.openProject(project.id);
+          // An agent's card on show follows to the project.
+          if (sessions.activeAgent?.hostId == host.id) {
+            onOpenAgent(
+              host,
+              AgentFocus(workspace: ws.id, project: project.id),
+            );
+          }
+        },
       ),
     );
   }
@@ -579,12 +591,17 @@ class HomeMode extends StatelessWidget {
         ),
       ]),
     );
+    final showing = sessions.activeAgent;
     return GestureDetector(
       onSecondaryTapUp: (d) => menu(d.globalPosition),
       onLongPressStart: (d) => menu(d.globalPosition),
       child: SidebarRow(
         label: tab.name,
         icon: Icons.auto_awesome,
+        selected:
+            showing?.hostId == host.id &&
+            showing?.workspaceId == ws.id &&
+            showing?.agentTabId == tab.id,
         subtitle: _Under(status.label, dot: colour),
         logName: 'Agent',
         onTap: open,

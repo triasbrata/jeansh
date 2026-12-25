@@ -2526,10 +2526,12 @@ void main() {
         machine: true,
       );
       await _tap(tester, _named('Home').first);
-      expect(_button('Add host'), findsOneWidget);
+      // The sidebar's and the Hosts page's beside it.
+      expect(_button('Add host'), findsNWidgets(2));
       await shell(tester, rig, rig.host.path('api'));
 
       expect(find.text('This machine'), findsOneWidget);
+      // The page's alone, under the shell's tab.
       expect(_button('Add host'), findsNothing);
       expect(find.text('TERMINALS'), findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);
@@ -2541,9 +2543,10 @@ void main() {
       expect(noWorkspace, findsNothing);
       await _tap(tester, _named('Git').first);
       expect(_in('Git · api'), findsOneWidget);
-      // A database is reached through a saved host, and there is none.
+      // A database needs no saved host: one with none is dialled from here.
       await _tap(tester, _named('Database').first);
-      expect(_button('Add host'), findsOneWidget);
+      expect(_button('Add connection'), findsOneWidget);
+      expect(_button('Add host'), findsNothing);
       expect(rig.connects, 0);
 
       // Closed from its row, there is nothing left to follow.

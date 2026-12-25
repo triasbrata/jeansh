@@ -20,68 +20,46 @@ env:
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "(Skip|Add)"
+    visible: "(Skip|Add host)"
     timeout: 15000
 - tapOn:
     text: "Skip"
     optional: true
 - extendedWaitUntil:
-    visible: "Add"
+    visible: "Add host"
     timeout: 15000
-- tapOn: "Add"
-- tapOn: "Host"
+- tapOn: "Add host"
 
 - waitForAnimationToEnd
 - retry:
     maxRetries: 2
     commands:
-      - tapOn: "Label"
+      - tapOn: "Host"
       - eraseText
-      - inputText: "${HOST_LABEL}"
-      - assertVisible: "(?s).*${HOST_LABEL}.*"
-
-- scrollUntilVisible:
-    element:
-      text: "Host"
-    direction: DOWN
-- tapOn: "Host"
-- inputText: "${SSH_HOST}"
-- scrollUntilVisible:
-    element:
-      text: "Port"
-    direction: DOWN
-- tapOn: "Port"
-- eraseText
-- inputText: "${SSH_PORT}"
-- scrollUntilVisible:
-    element:
-      text: "Username"
-    direction: DOWN
-- tapOn: "Username"
-- inputText: "${SSH_USER}"
+      - inputText: "${SSH_USER}@${SSH_HOST}:${SSH_PORT}"
+      - assertVisible: "(?s).*${SSH_USER}@${SSH_HOST}.*"
+- tapOn: "Name"
+- inputText: "${HOST_LABEL}"
+- assertVisible: "(?s).*${HOST_LABEL}.*"
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      text: "Key"
+      text: "(?s)Host options.*"
     direction: DOWN
-    centerElement: true
+- tapOn: "(?s)Host options.*"
+- tapOn: "(?s)Sign-in.*"
 - tapOn:
     text: "Password"
     index: 1
 - inputText: "${SSH_PASSWORD}"
+- hideKeyboard
 - takeScreenshot: ssh_2fa_before_save
-- tapOn: "Save"
-- waitForAnimationToEnd
-- takeScreenshot: ssh_2fa_after_save
+- tapOn: "Add & connect"
 - extendedWaitUntil:
-    visible: '(?s).*${HOST_LABEL}.*\n.*'
-    timeout: 15000
-
-- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
-- extendedWaitUntil:
-    visible: "Trust"
+    visible: "Trust & connect"
     timeout: 20000
-- tapOn: "Trust"
+- takeScreenshot: ssh_2fa_after_save
+- tapOn: "Trust & connect"
 
 # The sheet, with the one question the server has left.
 - extendedWaitUntil:

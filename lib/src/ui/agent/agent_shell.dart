@@ -8,14 +8,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../agent/agent_attach.dart' show AttachedImage, ProjectFiles;
+import '../../agent/agent_attach.dart' show AttachedImage;
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../app_name.dart';
-import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
-import '../../chat/slash_commands.dart';
+import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
@@ -88,6 +87,15 @@ String agentDeviceName() {
   return clean.isEmpty ? defaultTargetPlatform.name : clean;
 }
 
+/// Shows the card's tab of the sub-agent at the end of [chain], named [title],
+/// or with an empty chain the agent's own.
+typedef OpenSubTab = void Function(
+  String workspaceId,
+  String tabId,
+  List<String> chain,
+  String title,
+);
+
 /// What an [AgentWorkspaceView] draws around the picked agent. [window] is an
 /// Agent window's own rail, header and tab strip. [card] is for a tab of the
 /// main window, where its sidebar and strip do those jobs: only the agent's
@@ -111,6 +119,11 @@ class AgentWorkspaceView extends StatefulWidget {
     this.focus,
     this.chrome = AgentChrome.window,
     this.active = true,
+    this.onShowAgent,
+    this.onAgentRemoved,
+    this.subTabs,
+    this.onOpenSubTab,
+    this.onOpenFile,
     this.databases,
     this.onOpenDatabase,
     @visibleForTesting this.workspaces,
@@ -156,6 +169,22 @@ class AgentWorkspaceView extends StatefulWidget {
   /// False while the view is kept but not on show, so its chords are left to
   /// whatever is.
   final bool active;
+
+  /// The view shows another agent than before, whatever picked it: the card's
+  /// tabs follow.
+  final void Function(String workspaceId, AgentTab tab)? onShowAgent;
+
+  /// An agent went with what a sidebar menu asked for.
+  final void Function(String workspaceId, String tabId)? onAgentRemoved;
+
+  /// In the card: the host's sub-agent tabs, drawn here since the agents'
+  /// conversations are read here.
+  final AgentSubTabs? subTabs;
+
+  /// In the card a sub-agent and a file opened in full are tabs of the
+  /// window's own strip, this view having none.
+  final OpenSubTab? onOpenSubTab;
+  final void Function(String path, int? line)? onOpenFile;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -373,6 +402,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   @visibleForTesting
   void peekForTest(String path, int? line) => _peekPath(path, line);
 
+  /// Whether what opens beside an agent goes on the window's strip. A phone's
+  /// agent screen keeps its pages.
+  bool get _inCard => widget.chrome == AgentChrome.card && !_phone(context);
+
   bool _wide(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
 
@@ -380,6 +413,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// beside the agents, one tab to a file: a file already open is shown, not
   /// opened a second time. On a phone it is the editor's own page.
   void _openFull(String path, int? line) {
+    if (widget.onOpenFile case final open? when _inCard) {
+      return open(path, line);
+    }
     if (_browser == null && widget.editor == null) return;
     if (!_wide(context)) {
       unawaited(
@@ -471,6 +507,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   void _openSubTab(String wsId, String tabId, List<String> chain) {
+    if (widget.onOpenSubTab case final open?) {
+      final chat = _chats['$wsId/$tabId'];
+      final name = chat == null ? 'agent' : subNameOf(chat, chain.last);
+      return open(wsId, tabId, chain, name);
+    }
     final tab = _SubTab(wsId, tabId, chain);
     setState(() {
       final at = _subTabs.indexWhere((t) => t.key == tab.key);
@@ -504,6 +545,48 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!chat.stopBackground(sub.taskId!)) {
       showToast(context, 'Not stopped: no link to the agent just now.');
     }
+  }
+
+  /// The card shows a sub-agent's tab and an agent is wanted: its tab takes
+  /// the sub-agent's place.
+  void _leaveSubTab(String wsId, String tabId) {
+    if (widget.subTabs?.shown == null) return;
+    widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
+  }
+
+  /// A sub-agent's tab in the card. No panel stands beside it, so a path in
+  /// it opens as a file tab.
+  Widget _cardSubView(OpenAgentTab t) {
+    final key = '${t.workspaceId}/${t.agentTabId}';
+    final chat = _chats[key];
+    if (chat == null) {
+      return const Center(
+        child: TuiText('Reading the agent…', tone: TuiTextTone.muted),
+      );
+    }
+    final agent = _agentName(t.workspaceId, t.agentTabId);
+    void open(List<String> chain) =>
+        _openSubTab(t.workspaceId, t.agentTabId, chain);
+    return SubAgentTabView(
+      chat: chat,
+      agent: agent,
+      chain: t.chain,
+      onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
+      onLevel: (i) => open(t.chain.sublist(0, i + 1)),
+      onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
+      onTapLink: (text, href, title) {
+        final file = parseFileLink(href);
+        final project = _ws.workspaces
+            .where((w) => w.id == t.workspaceId)
+            .firstOrNull
+            ?.projectOfTab(t.agentTabId);
+        if (file == null || project == null) {
+          return _subLink(text, href, title);
+        }
+        _openFull(resolveAgentPath(file.path, project.path), file.line);
+      },
+      onOpenSub: (id) => open([...t.chain, id]),
+    );
   }
 
   /// A link in a sub-agent's conversation: a path is peeked, the web opened.
@@ -564,7 +647,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                 fullPage: true,
                 onOpenFull: (path, line) {
                   // In a wide window the file is a tab under this page.
-                  if (_wide(context)) Navigator.of(ctx).pop();
+                  if (_wide(context) || _inCard) Navigator.of(ctx).pop();
                   _openFull(path, line);
                 },
               ) ??
@@ -614,6 +697,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _setOpen(agent.ws, true);
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
+    _leaveSubTab(agent.ws, agent.tab);
   }
 
   /// Puts a closed panel back.
@@ -782,6 +866,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final panel = key == LogicalKeyboardKey.keyB;
     final terminal = key == LogicalKeyboardKey.keyJ;
     if (!terminal && panel != keys.isShiftPressed) return false;
+    // A sub-agent's tab has neither to show.
+    if ((panel || terminal) && widget.subTabs?.shown != null) return false;
     if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (_phone(context)) {
@@ -886,6 +972,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The last one whose agent is picked: [_focused] is set on the way there.
   AgentFocus? _picked;
 
+  /// A sidebar menu's action is under way: what it selects behind its dialog
+  /// is no agent the user went to.
+  bool _acting = false;
+
   /// The agent last seen in each project, by `ws/project`: where the card
   /// goes back to when the project is picked again.
   final _lastSeen = <String, String>{};
@@ -930,13 +1020,44 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         _noWake.add('${_ws.selectedId}/${_ws.selectedTabId}');
       }
       _picked = asked;
+      // Nothing to carry the launcher's choice out on: its tab goes.
+      if (asked.launch != null) asked.done?.call();
       return;
     }
     setState(_showAgent);
+    if (asked.launch case final choice?) {
+      // The card's tab standing in shows first, so that what is opened takes
+      // its place. Until the choice is carried out nothing else is opened.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final ws = _ws.workspaces.firstWhere((w) => w.id == asked.workspace);
+      _ws.selectWorkspace(ws.id);
+      final show = await _carryOut(ws, choice);
+      if (!mounted) return;
+      if (identical(asked, _focused)) {
+        _picked = asked;
+        if (show) {
+          _touched = null;
+          _openSelected();
+        }
+      }
+      asked.done?.call();
+      return;
+    }
     final action = asked.action;
     if (action != null) {
       _picked = asked;
-      await _act(action, asked);
+      final had = _allAgents();
+      _acting = true;
+      try {
+        await _act(action, asked);
+      } finally {
+        _acting = false;
+      }
+      // An agent, its project or its workspace may be what was removed.
+      for (final (ws, tab) in had.difference(_allAgents())) {
+        widget.onAgentRemoved?.call(ws, tab);
+      }
       asked.done?.call();
       return;
     }
@@ -960,6 +1081,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     _picked = asked;
     _openSelected();
+    // A project picked over a sub-agent's tab shows its agent.
+    if (tab == null && _ws.selectedTab != null) {
+      _leaveSubTab(asked.workspace, _ws.selectedTab!.tab.id);
+    }
     if (card &&
         project != null &&
         tab == null &&
@@ -975,6 +1100,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     if (asked.newAgent) await _newAgent();
   }
+
+  Set<(String, String)> _allAgents() => {
+    for (final w in _ws.workspaces)
+      for (final t in w.allTabs) (w.id, t.id),
+  };
 
   /// A project picked in the card that has no agent gets one, as the
   /// launcher makes it with nothing typed, so the card does not stay on
@@ -1108,6 +1238,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_touched != key) {
       _touched = key;
       unawaited(_recent.touch(ws.id, sel.tab.id));
+      if (!_acting) widget.onShowAgent?.call(ws.id, sel.tab);
     }
     if (_chats.containsKey(key) || _starting.containsKey(key)) return;
     if (_noWake.contains(key)) {
@@ -1535,72 +1666,47 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (ws == null) return;
     if (ws.projects.isEmpty && !sessionsOnly) return _newProject(ws.id);
     _launcherOpen = true;
-    final search = AgentSearch(widget.searchOpen ?? widget.session.openChannel);
     try {
-      final recent = [for (final r in await _recent.load()) '${r.ws}/${r.tab}'];
-      final agents =
-          <LauncherAgent>[
-            for (final w in _ws.workspaces)
-              for (final p in w.projects)
-                for (final t in p.tabs)
-                  LauncherAgent(
-                    ws: w.id,
-                    tab: t.id,
-                    name: t.name,
-                    where: '${w.name} › ${p.name}',
-                    status: _word(statusOf(w.id, t.id)),
-                  ),
-          ]..sort((a, b) {
-            int rank(LauncherAgent x) {
-              final i = recent.indexOf('${x.ws}/${x.tab}');
-              return i < 0 ? 1 << 20 : i;
-            }
-
-            return rank(a).compareTo(rank(b));
-          });
-      if (!mounted) return;
-      final run = widget.gitRun ?? LiveAgentRemote(widget.session).exec;
-      final choice = await showAgentLauncher(
+      final choice = await showHostLauncher(
         context,
-        loadCommands: (cwd) async {
-          final said = await run(ClaudeChat.slashCommandsCommand(cwd: cwd))
-              .timeout(const Duration(seconds: 30));
-          return SlashCommand.parse(said) ??
-              (throw const FormatException('The host listed no commands.'));
-        },
-        loadFiles: (cwd) async =>
-            ProjectFiles.parse(await run(AgentCommands.files(cwd))),
+        run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
+        cli: _ws.cli,
+        open: widget.searchOpen ?? widget.session.openChannel,
+        recent: _recent,
+        workspaces: () => _ws.workspaces,
+        status: (ws, tab) => _word(statusOf(ws, tab)),
         projects: ws.projects,
         project: _ws.selectedProject,
-        agents: agents,
-        search: search,
         sessionsOnly: sessionsOnly,
         machine: widget.session.host.displayName,
         current: switch (_ws.selectedTabId) {
           final id? => (ws.id, id),
           null => null,
         },
-        loadSessions: () async => [
-          for (final g in await _ws.cli.importList())
-            for (final s in g.sessions)
-              if (importedInto(s.sessionId, _ws.workspaces) == null) s,
-        ],
       );
       if (choice == null || !mounted) return;
-      switch (choice) {
-        case LaunchNew():
-          await _startNew(ws, choice);
-        case LaunchSwitch():
-          openAgent(choice.ws, choice.tab, null);
-        case LaunchImport():
-          await _importOne(ws, choice.session);
-        case LaunchImportSeveral():
-          await showImportSessions(context, ws: _ws);
-      }
+      await _carryOut(ws, choice);
     } finally {
-      search.dispose();
       _launcherOpen = false;
     }
+  }
+
+  /// Does what the launcher was answered with, in [ws]; true where there is
+  /// now an agent to show.
+  Future<bool> _carryOut(Workspace ws, LauncherChoice choice) async {
+    final before = _ws.selectedTabId;
+    switch (choice) {
+      case LaunchNew():
+        await _startNew(ws, choice);
+      case LaunchSwitch():
+        openAgent(choice.ws, choice.tab, null);
+        return _ws.selectedTabId == choice.tab;
+      case LaunchImport():
+        await _importOne(ws, choice.session);
+      case LaunchImportSeveral():
+        await showImportSessions(context, ws: _ws);
+    }
+    return _ws.selectedTabId != before;
   }
 
   bool _launcherOpen = false;
@@ -2471,6 +2577,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _setOpen(wsId, true);
     _ws.selectProject(wsId, project.id);
     _ws.selectTab(tabId);
+    _leaveSubTab(wsId, tabId);
   }
 
   @visibleForTesting
@@ -3176,7 +3283,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     for (final v in _ws.visibleTabs) (project: v.project, tab: v.tab),
   ];
 
+  /// The picked agent, with the card's sub-agent tabs stacked over it: each
+  /// keeps its place, and the hidden conversation takes no typing.
   Widget _main({required bool strip}) {
+    final body = _body(strip: strip);
+    final subs = widget.subTabs;
+    if (widget.chrome != AgentChrome.card || subs == null) return body;
+    final at = subs.shown == null ? 0 : subs.open.indexOf(subs.shown!) + 1;
+    return IndexedStack(
+      index: at,
+      sizing: StackFit.expand,
+      children: [
+        TickerMode(enabled: at == 0, child: body),
+        for (final t in subs.open)
+          KeyedSubtree(
+            key: ValueKey('card-sub-${t.id}'),
+            child: _cardSubView(t),
+          ),
+      ],
+    );
+  }
+
+  Widget _body({required bool strip}) {
     final ws = _ws.selected;
     if (!_ws.loaded) {
       return const Center(

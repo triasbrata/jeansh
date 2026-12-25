@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -258,8 +259,11 @@ void main() {
     // From outside the app, so it asks first.
     expect(shell.connected, isEmpty);
     await tester.tap(
-      find.byWidgetPredicate(
-        (widget) => widget is TuiButton && widget.label == 'Connect',
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
       ),
     );
     await _settle(tester);
@@ -275,8 +279,11 @@ void main() {
     final shell = _Shell();
     final runner = await _start(tester, shell, initialLink: 'sshbox://host/h1');
     await tester.tap(
-      find.byWidgetPredicate(
-        (widget) => widget is TuiButton && widget.label == 'Connect',
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
       ),
     );
     await _settle(tester);
@@ -303,6 +310,10 @@ void main() {
           _host.copyWith(agentMode: true).toJson(),
         ]),
       });
+      // A desktop opens agents in the card: this is the window's page, which
+      // a tab's "Open in new window" still makes.
+      debugAgentWindows = true;
+      addTearDown(() => debugAgentWindows = false);
       _quiet(tester, initialLink: 'sshbox://host/h1');
       final runner = _Runner();
       final extra = _ExtraView(tester.view, viewId: 1);
@@ -318,8 +329,11 @@ void main() {
       );
       await _settle(tester);
       await tester.tap(
-        find.byWidgetPredicate(
-          (widget) => widget is TuiButton && widget.label == 'Connect',
+        find.descendant(
+          of: find.byType(TuiDialog),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is TuiButton && widget.label == 'Connect',
+          ),
         ),
       );
       await _settle(tester);
@@ -352,8 +366,11 @@ void main() {
     );
     await _settle(tester);
     await tester.tap(
-      find.byWidgetPredicate(
-        (widget) => widget is TuiButton && widget.label == 'Connect',
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is TuiButton && widget.label == 'Connect',
+        ),
       ),
     );
     await _settle(tester);
@@ -368,12 +385,12 @@ void main() {
       final runner = await _start(tester, shell);
 
       // A live shell in the first window: the Local card's.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          matching: find.text('Local shell'),
-        ),
+      final local = find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
       );
+      await tester.ensureVisible(local);
+      await tester.tap(local);
       await _settle(tester);
 
       // A second window, so the first is not the last.
@@ -409,12 +426,12 @@ void main() {
     (tester) async {
       final shell = _Shell();
       final runner = await _start(tester, shell);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          matching: find.text('Local shell'),
-        ),
+      final local = find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Local shell'),
       );
+      await tester.ensureVisible(local);
+      await tester.tap(local);
       await _settle(tester);
       // The toast the shell's start leaves is over the menu's place.
       await tester.pump(const Duration(seconds: 10));
@@ -481,12 +498,12 @@ void main() {
   }
 
   Future<void> openLocalShell(WidgetTester tester) async {
-    await tester.tap(
-      find.descendant(
-        of: find.byType(HostsPage),
-        matching: find.text('Local shell'),
-      ),
+    final local = find.descendant(
+      of: find.byType(HostsPage),
+      matching: find.text('Local shell'),
     );
+    await tester.ensureVisible(local);
+    await tester.tap(local);
     await _settle(tester);
   }
 
@@ -605,10 +622,13 @@ void main() {
       await tester.tap(find.byTooltip('Hosts').first);
       await tester.pump();
       await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          matching: find.text('box via tailnet'),
-        ),
+        find
+            .descendant(
+              of: find.byType(HostsPage),
+              // The card's, above its row in Recent sessions.
+              matching: find.text('box via tailnet'),
+            )
+            .first,
       );
       await _settle(tester);
       expect(find.text(_signInUrl), findsOneWidget);

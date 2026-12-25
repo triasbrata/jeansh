@@ -18,6 +18,10 @@ env:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
 
+- scrollUntilVisible:
+    element:
+      text: "Logs"
+    direction: DOWN
 - tapOn: "Logs"
 
 # "Save" is the bookmark on each entry, and it exists nowhere on Home and not

@@ -14,18 +14,28 @@
 import 'package:flutter/material.dart';
 
 import '../../platform.dart';
-import '../settings_page.dart' show terminalSettings;
+import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
 
-/// The font families: in Jeansh, both are the one the user picked in
-/// Settings, a bundled font or one installed on the machine.
+/// The font families. Code is in the one the user picked for the terminal in
+/// Settings, a bundled font or one installed on the machine; the app around
+/// it in [ui], which Settings' UI font picks.
 ///
 /// - Display: termul's Space Grotesk
 /// - Mono: termul's JetBrains Mono
 abstract final class TermulFonts {
-  static String get display => terminalSettings.value.fontFamily;
   static String get mono => terminalSettings.value.fontFamily;
+
+  /// Menus, tabs, buttons, labels and chat's words: Inter, or the terminal's
+  /// font as Jeansh had it.
+  static String get ui => uiFont.value == UiFont.inter ? 'Inter' : mono;
+
+  static String get display => ui;
+
+  /// termul's tracking is a monospace's; Inter wants none.
+  static double tracking(double mono) =>
+      uiFont.value == UiFont.inter ? 0 : mono;
 }
 
 /// The colours of one kind of button, at rest, under the pointer and held
@@ -161,7 +171,7 @@ abstract final class TermulCards {
       : Colors.black.withValues(alpha: .64);
 
   static TextStyle title(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 17,
     fontWeight: FontWeight.w600,
     height: 1.35,
@@ -169,7 +179,7 @@ abstract final class TermulCards {
   );
 
   static TextStyle body(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 14,
     height: 1.5,
     color: p.muted,
@@ -181,7 +191,7 @@ abstract final class TermulCards {
   );
 
   static TextStyle tooltipText(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 12,
     fontWeight: FontWeight.w500,
     height: 1.25,
@@ -215,19 +225,19 @@ abstract final class TermulInputs {
   static Color ring(TermulPalette p) => p.accent.withValues(alpha: .4);
 
   static TextStyle label(TermulPalette p) =>
-      _mono(12, p.muted, weight: FontWeight.w600);
+      _words(12, p.muted, weight: FontWeight.w600);
 
-  static TextStyle text(TermulPalette p) => _mono(14, p.text);
+  static TextStyle text(TermulPalette p) => _words(14, p.text);
 
   static TextStyle note(TermulPalette p, [Color? color]) =>
-      _mono(12, color ?? p.dim);
+      _words(12, color ?? p.dim);
 
-  static TextStyle _mono(
+  static TextStyle _words(
     double size,
     Color color, {
     FontWeight weight = FontWeight.w400,
   }) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: size,
     fontWeight: weight,
     height: 1.4,
@@ -356,11 +366,11 @@ class TermulTheme {
       double tracking = 0.2,
       Color? color,
     }) => TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       fontSize: size,
       fontWeight: weight,
       height: height,
-      letterSpacing: tracking,
+      letterSpacing: TermulFonts.tracking(tracking),
       color: color ?? palette.text,
     );
 
@@ -395,7 +405,7 @@ class TermulTheme {
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: palette.bg,
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: palette.accent,

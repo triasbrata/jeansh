@@ -46,99 +46,66 @@ env:
 # Waiting for either makes the check below immediate, and with no pager the
 # optional tap finds nothing and moves on.
 - extendedWaitUntil:
-    visible: "(Skip|Add)"
+    visible: "(Skip|Add host)"
     timeout: 15000
 - tapOn:
     text: "Skip"
     optional: true
 - extendedWaitUntil:
-    visible: "Add"
+    visible: "Add host"
     timeout: 15000
 
-- tapOn: "Add"
-- tapOn: "Host"
+- tapOn: "Add host"
 
-# The label is typed until it is seen in its field. Run 35700679458 saved the
-# host with no label at all -- the card read e2e@10.0.2.2 -- while Maestro
-# reported the text typed, and every field after it landed: the first field of
-# an editor still sliding in can take the tap and lose the text. With no label
-# no flow finds the host, so one lost keystroke failed the release gate. A
-# label that cannot be typed at all still fails here, after the retries.
+# The address is typed until it is seen in its field. Run 35700679458 saved a
+# host with a field lost: the first field of an editor still sliding in can
+# take the tap and lose the text. A field that cannot be typed at all still
+# fails here, after the retries.
+#
+# The user and the port go in with the address: the editor takes
+# user@host:port apart once the field is left.
 - waitForAnimationToEnd
 - retry:
     maxRetries: 2
     commands:
-      - tapOn: "Label"
+      - tapOn: "Host"
       - eraseText
-      - inputText: "${HOST_LABEL} tailnet"
-      - assertVisible: "(?s).*${HOST_LABEL} tailnet.*"
+      - inputText: "${SSH_USER}@${SSH_HOST}:${SSH_PORT}"
+      - assertVisible: "(?s).*${SSH_USER}@${SSH_HOST}.*"
 
-# Each field is scrolled to before it is tapped. The keyboard is up from here
-# on: the redesign's editor opens under a tall "Add host" heading, and with the
-# label typed its Host is already beneath the keyboard. Whatever sits under
-# Host decides whether Port is still above it too: run
-# 35760501957 lost Port behind the keyboard once the Alternative address helper
-# grew to a paragraph. Where a field is already in view, this scrolls nothing.
-- scrollUntilVisible:
-    element:
-      text: "Host"
-    direction: DOWN
-- tapOn: "Host"
-- inputText: "${SSH_HOST}"
+- tapOn: "Name"
+- inputText: "${HOST_LABEL} tailnet"
+- assertVisible: "(?s).*${HOST_LABEL} tailnet.*"
 
-- scrollUntilVisible:
-    element:
-      text: "Port"
-    direction: DOWN
-- tapOn: "Port"
-- eraseText
-- inputText: "${SSH_PORT}"
-
-- scrollUntilVisible:
-    element:
-      text: "Username"
-    direction: DOWN
-- tapOn: "Username"
-- inputText: "${SSH_USER}"
-
-# The keyboard is up from typing the username and covers the lower half of a
-# long form; the whole auth section sits below it, so Maestro -- which sees
-# only what is on screen -- found no "Password" at all. Put the keyboard away
-# and bring the method's segments to the middle, which leaves the field just
-# beneath them in view. "Key" is the anchor because on this screen, in password
-# mode, it names only that segment.
+# The keyboard covers the lower half of the sheet, and Maestro sees only what
+# is on screen.
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      text: "Key"
+      text: "(?s)Host options.*"
     direction: DOWN
-    centerElement: true
+- tapOn: "(?s)Host options.*"
+- tapOn: "(?s)Sign-in.*"
 
-# "Password" names two things here: the auth method's segment and, below it,
-# the field itself. Maestro takes the first match, so a plain tapOn "Password"
-# lands on the segment and the text goes nowhere. Password is already the
-# default method, so the segment needs no tap; the field is the second match.
+# "Password" names two things here: the Method's segment and, below it, the
+# field itself. Password is already the default method, so the segment needs no
+# tap; the field is the second match.
 - tapOn:
     text: "Password"
     index: 1
 - inputText: "${SSH_PASSWORD}"
+- hideKeyboard
 
-- tapOn: "Save"
-
-# The row now exists, which is the whole point of the flow.
+# Adds and connects: the host is saved the moment its key is trusted, and the
+# key is pinned here so the prompt never interrupts a later flow. Not optional:
+# on a clean device this prompt MUST appear, and if it does not, something is
+# wrong with the host key check that the other flows would then silently skip
+# past.
+- tapOn: "Add & connect"
 - extendedWaitUntil:
-    visible: '(?s).*${HOST_LABEL}.*\n.*'
-    timeout: 15000
-
-# Connect once so the key is pinned and the prompt never interrupts a later
-# flow. Not optional here: on a clean device this prompt MUST appear, and if it
-# does not, something is wrong with the host key check that the other flows
-# would then silently skip past.
-- tapOn: '(?s).*${HOST_LABEL}.*\n.*'
-- extendedWaitUntil:
-    visible: "Trust"
+    visible: "Trust & connect"
     timeout: 20000
-- tapOn: "Trust"
+- tapOn: "Trust & connect"
 
 # A live session: the key bar only renders once the session reports connected,
 # so this doubles as proof the credential works before any other flow leans on
