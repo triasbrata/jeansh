@@ -239,12 +239,6 @@ class HomeMode extends StatelessWidget {
           logName: 'Rename workspace',
         ),
         item(
-          'Database access…',
-          Icons.storage_outlined,
-          () => _ask(host, ws, AgentMenuAction.databaseAccess),
-          logName: 'Database access',
-        ),
-        item(
           'Import Claude sessions…',
           Icons.download_outlined,
           () => _ask(host, ws, AgentMenuAction.importSessions),
