@@ -1404,7 +1404,7 @@ void main() {
       );
     });
 
-    testWidgets('Stop ends a running search and keeps results and query', (
+    testWidgets('Stop ends the search and keeps what was found', (
       tester,
     ) async {
       final host = _Host()..holdSearches = true;
@@ -1418,12 +1418,17 @@ void main() {
       // More is typed, and its search not yet begun.
       await _type(tester, 'rateL');
 
-      fixture.controller.stopSearch();
-      await _frames(tester);
+      await _tap(tester, find.text('Stop'));
       await tester.pump(FilesModeController.debounce);
       await _frames(tester);
 
       expect(fixture.controller.searching, isFalse);
+      expect([
+        for (final run in host.held) run.hasListener,
+      ], everyElement(false));
+      expect(find.text('1 result so far · stopped'), findsOneWidget);
+      expect(find.text('Search again'), findsOneWidget);
+      expect(find.text('Stop'), findsNothing);
       expect(find.textContaining('Searching'), findsNothing);
       expect(host.held, hasLength(3));
       expect(fixture.controller.total, 1);
@@ -1431,6 +1436,90 @@ void main() {
       expect(fixture.controller.contentText.text, 'rateL');
       expect(fixture.controller.searched, 'rate');
       expect(find.text('Search stopped'), findsNothing);
+
+      // A new query is a new search, no longer a stopped one.
+      await _type(tester, 'limit');
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+      expect(find.textContaining('stopped'), findsNothing);
+      expect(find.text('Searching 3 projects…'), findsOneWidget);
+    });
+
+    testWidgets('stopped with nothing found says so', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rate');
+
+      await _tap(tester, find.text('Stop'));
+
+      expect(find.text('Search stopped'), findsOneWidget);
+      expect(find.text('Nothing found before you stopped.'), findsOneWidget);
+      expect(find.text('Search again'), findsOneWidget);
+      expect(find.text('No results'), findsNothing);
+
+      // Emptying the box leaves nothing to have stopped.
+      await _tap(tester, find.byTooltip('Clear'));
+      expect(find.text('Search stopped'), findsNothing);
+      expect(fixture.controller.stopped, isFalse);
+    });
+
+    testWidgets('Search again runs the query again', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rateLimit');
+      await _tap(tester, find.text('Stop'));
+
+      host.holdSearches = false;
+      final asked = host.commands.length;
+      await _tap(tester, find.bySemanticsLabel('Search again'));
+
+      expect(host.commands.length, asked + 3);
+      expect(host.commands.last, contains('rateLimit'));
+      expect(find.text('3 results in 2 projects'), findsOneWidget);
+      expect(fixture.controller.stopped, isFalse);
+      expect(find.text('Search again'), findsNothing);
+    });
+
+    testWidgets('a stopped search past the cap still says so', (tester) async {
+      final host = _Host()..holdSearches = true;
+      await _pump(tester, host: host);
+      await _search(tester, 'x');
+      host.held[0].add('./f.go:1:x');
+      host.held[0].add('JEND 450');
+      unawaited(host.held[0].close());
+      await _frames(tester);
+
+      await _tap(tester, find.text('Stop'));
+
+      expect(find.text('450 results so far · stopped'), findsOneWidget);
+      expect(
+        find.text('Showing first 200 results · refine your search'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("on a phone Stop and Search again are a finger's size", (
+      tester,
+    ) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      fixture
+        ..phone = true
+        ..width = 393;
+      await _show(tester, fixture);
+      await _search(tester, 'rate');
+
+      Size sizeOf(String label) => tester.getSize(find.bySemanticsLabel(label));
+      double topOf(String label) =>
+          tester.getTopLeft(find.bySemanticsLabel(label)).dy;
+      final box = tester.getBottomLeft(find.byType(TextField)).dy;
+
+      expect(sizeOf('Stop').height, SidebarRow.touchHeight);
+      // Its target starts below the box and what is above it.
+      expect(topOf('Stop'), greaterThan(box));
+      await _tap(tester, find.text('Stop'));
+      expect(sizeOf('Search again').height, SidebarRow.touchHeight);
+      expect(topOf('Search again'), greaterThan(box));
     });
 
     testWidgets('a stopped search leaves no process (the fake host sees the '

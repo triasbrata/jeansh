@@ -125,6 +125,28 @@ to children", which keeps the app out of the Families policy.
 | Data type | Collected | Shared | Ephemeral | Required | Purpose |
 |---|---|---|---|---|---|
 | Device or other IDs (the FCM registration token, stored on the jeansh-notify relay with the public half of each host's key, and the Firebase installation ID used by FCM) | Yes | No (Google and Cloudflare are service providers) | No | Yes (registered at launch, no switch) | App functionality |
+| Audio files → Voice or sound recordings (dictation) | No | No | n/a | No: dictation is optional | n/a |
+
+**Audio, and why the answer is No.** Play's definition: "collect" means
+transmitting data from your app off a user's device, by the app or a library in
+it, to the developer or anyone else.
+
+- **On this device:** the system's on-device recogniser turns the speech into
+  text. Play says data processed only on the device doesn't need to be
+  disclosed.
+- **System service:** on Android the recogniser reads the microphone. Wren gets
+  only the loudness and the words, and never records, stores or sends audio.
+  The device's speech service, not Wren, may send it off the device under its
+  own terms. That happens only after the user picks it, where the app says the
+  audio may leave the device, and taps the microphone. Play doesn't count as
+  "sharing" a transfer made on a specific user action where the user expects
+  it.
+- **The developer** receives no audio with either engine.
+
+Play's help page says nothing about system speech recognisers, so this is our
+reading. For the most conservative answer, declare Voice or sound recordings as
+collected, not shared, not ephemeral (we can't say what the service keeps),
+optional, for app functionality.
 
 **Not declared, and why:**
 
@@ -136,6 +158,31 @@ to children", which keeps the app out of the Families policy.
   keeps none of it. For the most conservative answer, declare "Messages → Other
   in-app messages", processed ephemerally, for app functionality.
 - **Web tab pages:** these are sites the user opens, as in a browser.
+
+### Microphone permission
+
+`RECORD_AUDIO`, for dictating a message. It is asked for the first time the
+user dictates, not at launch, and listening stops when the app goes to the
+background. `android.hardware.microphone` is not required, so devices without
+a microphone can still install Wren.
+
+**If the Console or a reviewer asks:**
+
+> Wren is an SSH client. The microphone is used only for optional dictation:
+> the user taps the microphone in a message box, speaks, and the words are put
+> into that box. The app keeps no recording and the developer receives no
+> audio. The user chooses the device's on-device recogniser or the system's
+> speech service.
+
+**Apple builds** (not part of Play) ask with these strings, in both
+`ios/Runner/Info.plist` and `macos/Runner/Info.plist`:
+
+- `NSMicrophoneUsageDescription`: "Wren listens only while you dictate a
+  message."
+- `NSSpeechRecognitionUsageDescription`: "Wren turns what you dictate into
+  text."
+
+macOS also needs the `com.apple.security.device.audio-input` entitlement.
 
 ### Foreground service permissions
 
