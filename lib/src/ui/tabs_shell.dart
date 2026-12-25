@@ -439,13 +439,17 @@ class _TabsShellState extends State<TabsShell> {
 
   /// What moving the tab [id] takes along: the shell it hangs off with every
   /// tab of it, and every tab grouped with any of those, so a group moves as
-  /// one. The app's own tabs, Transfers and Settings, stay.
+  /// one. An agent's tab goes alone. The app's own tabs, Transfers and
+  /// Settings, stay.
   TabMove? _moveOf(String id) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
     final byId = {for (final tab in tabs) _idOf(tab): tab};
     final dbById = {for (final tab in databases) _dbIdOf(tab): tab};
-    if (!byId.containsKey(id) && !dbById.containsKey(id)) return null;
+    final agent = _agentTabOf(id);
+    if (!byId.containsKey(id) && !dbById.containsKey(id) && agent == null) {
+      return null;
+    }
     final ids = <String>{id};
     var grew = true;
     while (grew) {
@@ -514,6 +518,7 @@ class _TabsShellState extends State<TabsShell> {
         for (final tab in databases)
           if (ids.contains(_dbIdOf(tab))) tab,
       ],
+      agents: [?agent],
       groups: [
         for (final group in {for (final i in ids) ?_groups.of(i)})
           group.copyOnly(ids),
@@ -526,6 +531,9 @@ class _TabsShellState extends State<TabsShell> {
               web: chosen.web,
               db: null,
             )
+          // An agent's tab is showing once it is taken in.
+          : agent != null
+          ? null
           : (
               id: null,
               kind: TabKind.terminal,
@@ -3567,6 +3575,7 @@ class _TabStripState extends State<TabStrip> {
           ('Open in new window', () => window(tab)),
         if (lost) ('Close tab', close),
         ..._tagMenu(id, tab.title),
+        if (tab.agentTabId.isNotEmpty) ..._moveMenu(id),
       ];
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),

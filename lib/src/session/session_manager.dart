@@ -2307,6 +2307,16 @@ class OpenAgentTab {
 
   /// What its order, tag and title are kept under.
   String get stableKey => 'agent:$hostId/$workspaceId/$agentTabId';
+
+  bool _arrived = false;
+
+  /// Whether another window just moved the tab here, said once: the view
+  /// that takes it over shows the agent as it is, and starts nothing.
+  bool takeArrived() {
+    final arrived = _arrived;
+    _arrived = false;
+    return arrived;
+  }
 }
 
 /// A tab of the app's own, on no host and in every profile. After every other
@@ -3203,6 +3213,17 @@ class SessionManager extends ChangeNotifier {
     final own = _dbTabs.where((t) => t._shows(tab.db.id, tab.view)).firstOrNull;
     if (own == null) _dbTabs.add(tab);
     select(null, db: own ?? tab);
+  }
+
+  /// Takes an agent's tab in from another window, and shows it. An agent
+  /// already open here just goes back to its tab.
+  void adoptAgent(OpenAgentTab tab) {
+    var own = _agentTabs.where((t) => t.stableKey == tab.stableKey).firstOrNull;
+    if (own == null) {
+      appLog.add('tab: took in agent tab');
+      _agentTabs.add(own = tab.._arrived = true);
+    }
+    select(null, agent: own);
   }
 
   /// Hands an edited profile to every session open on its host, so their

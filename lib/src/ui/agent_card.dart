@@ -71,12 +71,14 @@ class _AgentCardState extends State<AgentCard> {
     final tab = _tab;
     // An empty id is a tab still waiting for the view to name its agent.
     if (tab == null || tab.agentTabId.isEmpty) return;
+    final arrived = tab.takeArrived();
     if (_shown == (tab.workspaceId, tab.agentTabId)) return;
     _shown = (tab.workspaceId, tab.agentTabId);
     _later = null;
     widget.focus.value = AgentFocus(
       workspace: tab.workspaceId,
       tab: tab.agentTabId,
+      wake: !arrived,
     );
   }
 

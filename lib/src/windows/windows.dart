@@ -381,6 +381,7 @@ class TabMove {
   const TabMove({
     this.sessionIds = const [],
     this.databases = const [],
+    this.agents = const [],
     this.groups = const [],
     this.titles = const {},
     this.tags = const [],
@@ -406,6 +407,10 @@ class TabMove {
 
   /// The databases' tabs that move.
   final List<DbTab> databases;
+
+  /// The agents' tabs that move. The agents run on their host, so only the
+  /// tab goes: the window it goes to reads the host over its own connection.
+  final List<OpenAgentTab> agents;
 
   /// The groups that move, each made new for the window it goes to, holding
   /// only the tabs that move.
@@ -640,6 +645,10 @@ class WindowSet extends ChangeNotifier {
     for (final tab in move.databases) {
       from.sessions.closeDb(tab);
       target.sessions.adoptDb(tab);
+    }
+    for (final tab in move.agents) {
+      from.sessions.closeAgent(tab);
+      target.sessions.adoptAgent(tab);
     }
     from.sessions.forgetTabs(move.keys);
     target.sessions.adoptTabState(

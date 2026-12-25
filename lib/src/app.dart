@@ -195,11 +195,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// The windows other than [from], each named by the tab it is showing,
-  /// numbered where two share a name.
+  /// numbered where two share a name. An Agent mode window has no tabs of its
+  /// own to take one into.
   List<MoveTarget> _moveTargets(AppWindow from) {
     final others = [
       for (final window in _windowSet.windows)
-        if (!identical(window, from)) window,
+        if (!identical(window, from) && window.agentHost == null) window,
     ];
     final names = windowNames([
       for (final window in others) activeTabName(window.sessions),
