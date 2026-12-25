@@ -3405,6 +3405,12 @@ EOS
   return "$JO2_STATUS"
 }
 
+# How many public key logins sshd has logged for the test user.
+pubkey_logins() {
+  "$ROOT/tools/e2e_sshd_service.sh" log 2>/dev/null |
+    grep -c "Accepted publickey for $SSH_USER" || true
+}
+
 # #434: a key made in Edit session is installed on the host, tried, and
 # installing it again changes nothing. ~/.ssh is left loose beforehand, as a
 # careless setup leaves it: sshd's StrictModes refuses a world-writable
@@ -3413,10 +3419,10 @@ EOS
 ssh_keygen() {
   local home=/home/$SSH_USER st=0 modes lines
   sudo -u "$SSH_USER" -H sh -c 'rm -rf "$HOME/.ssh"; mkdir -m 777 "$HOME/.ssh"; : > "$HOME/.ssh/authorized_keys"; chmod 666 "$HOME/.ssh/authorized_keys"'
-  local t0; t0=$(date +%s)
+  local before; before=$(pubkey_logins)
   flow ssh_keygen || { echo "::error::ssh_keygen: the flow failed"; st=1; }
   local logins
-  logins=$(sudo journalctl --since "@$t0" --no-pager 2>/dev/null | grep -c "Accepted publickey for $SSH_USER")
+  logins=$(($(pubkey_logins) - before))
   if [ "${logins:-0}" -ge 1 ]; then echo "✅ the key signed in ($logins public key login)"
   else echo "::error::ssh_keygen: sshd logged no public key login for $SSH_USER"; st=1; fi
   modes=$(sudo stat -c '%a' "$home/.ssh" "$home/.ssh/authorized_keys" 2>&1 | tr '\n' ' ')
@@ -4573,7 +4579,7 @@ ob_step6() {
 ob_drop_ssh() {
   # OpenSSH 9.8 names a connection's processes sshd-session:, not sshd:.
   local conn="sshd(-session)?: $SSH_USER" i left
-  sudo systemctl stop ssh
+  "$ROOT/tools/e2e_sshd_service.sh" stop
   sudo pkill -f "$conn" || true
   for i in $(seq 10); do
     left=$(pgrep -fc "$conn" || true)
@@ -4585,13 +4591,7 @@ ob_drop_ssh() {
 }
 # The host back, answering.
 ob_restore_ssh() {
-  sudo systemctl start ssh
-  local i
-  for i in $(seq 20); do
-    (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && return 0
-    sleep 1
-  done
-  ob_fail "sshd did not come back"
+  "$ROOT/tools/e2e_sshd_service.sh" start || ob_fail "sshd did not come back"
 }
 
 # How many entries of the outbox are marked as waiting for something that may

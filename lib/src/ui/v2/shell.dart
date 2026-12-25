@@ -29,6 +29,7 @@ import '../termul/termul_theme.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
+import '../tui.dart' show spacesBackdrop;
 import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
@@ -89,6 +90,7 @@ class V2Shell extends StatefulWidget {
     required this.sessions,
     required this.tabs,
     required this.onOpenHost,
+    this.onAddHost,
     required this.onDeleteProfile,
     required this.home,
     required this.onOpenAgent,
@@ -109,6 +111,10 @@ class V2Shell extends StatefulWidget {
   /// The [TabsShell] under [child]'s.
   final TabsShellController tabs;
   final Future<void> Function(String hostId) onOpenHost;
+
+  /// "Add host" and the connect that follows it. Left out, the host is only
+  /// saved.
+  final Future<void> Function()? onAddHost;
 
   /// Removes a profile and everything it holds, in every window.
   final Future<void> Function(String id) onDeleteProfile;
@@ -251,10 +257,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       confirmHostKey: confirmHostKey,
                       onSignIn: onSignIn,
                     ),
-            // A connection is made through a saved host, so this computer
-            // does not stand in for one here.
+            // This computer's header stands for no saved host here: a
+            // connection to it is listed under its own heading.
             noHosts: () => _hosts?.isEmpty ?? false,
-            onAddHost: _addHost,
           ),
           _ => PlaceholderModeBody(mode),
         },
@@ -617,12 +622,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         title: 'Database',
         entries: [
           for (final db in databases)
-            if (hosts[db.hostId] case final h?)
+            if (db.direct || hosts.containsKey(db.hostId))
               (
-                label: db.displayName(h),
-                detail: h.displayName,
+                label: db.displayName(hosts[db.hostId]),
+                detail: db.hostName(hosts[db.hostId]),
                 icon: Icons.storage,
-                run: () => widget.sessions.openDb(db, db.displayName(h)),
+                run: () => widget.sessions.openDb(
+                  db,
+                  db.displayName(hosts[db.hostId]),
+                ),
               ),
         ],
       ),
@@ -735,15 +743,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
   }
 
-  Future<void> _addHost() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => HostEditPage(
+  Future<void> _addHost() async {
+    final add = widget.onAddHost;
+    if (add != null) return add();
+    await showHostEditor(
+      context,
+      HostEditPage(
         repository: widget.repository,
         secrets: widget.secrets,
         notifyKeys: widget.sessions.notifyKeys,
       ),
-    ),
-  );
+    );
+  }
 
   void _settings() => openSettings(
     Navigator.of(context),
@@ -827,7 +838,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 (_tabsShown ? _activeTab().isEmpty : _from == null) ||
                 _drawerOpen(context),
             onPopInvokedWithResult: _back,
-            child: _backdrop(p, row),
+            child: _backdrop(p, row, beside: beside),
           ),
         );
         // The sidebar and the strip are the title bar's own. Always wrapped:
@@ -842,34 +853,27 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
-  /// Behind the sidebar and the card, in the Spaces look: the sidebar's
-  /// colour, tinted from the top by the space's own, unless Settings asks for
-  /// solid panels. Always the one box, so switching never rebuilds the tabs.
-  Widget _backdrop(TermulPalette p, Widget child) => ListenableBuilder(
-    listenable: Listenable.merge([reduceTransparency, profileStore]),
-    child: child,
-    builder: (context, child) {
-      final space = profileStore.active.colour.color;
-      final tinted =
-          appTheme.value.scheme.id == 'spaces' && !reduceTransparency.value;
-      return DecoratedBox(
-        key: const ValueKey('space-backdrop'),
-        decoration: tinted
-            ? BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color.alphaBlend(space.withValues(alpha: .16), p.sidebar),
-                    p.sidebar,
-                  ],
-                ),
-              )
-            : const BoxDecoration(),
+  /// Behind the sidebar and the card, in the Spaces look: the window tinted
+  /// by the space's own colour, flat when Settings asks for solid panels. A
+  /// phone has no sidebar and none of it; another colour theme keeps its
+  /// sidebar's colour. Always the one box, so switching never rebuilds the
+  /// tabs.
+  Widget _backdrop(TermulPalette p, Widget child, {required bool beside}) =>
+      ListenableBuilder(
+        listenable: Listenable.merge([reduceTransparency, profileStore]),
         child: child,
+        builder: (context, child) => DecoratedBox(
+          key: const ValueKey('space-backdrop'),
+          decoration: beside && appTheme.value.scheme.id == 'spaces'
+              ? spacesBackdrop(
+                  p,
+                  profileStore.active.colour.color,
+                  solid: reduceTransparency.value,
+                )
+              : const BoxDecoration(),
+          child: child,
+        ),
       );
-    },
-  );
 
   /// The tabs, and on a phone the mode screen in their place, with the header
   /// and the mode bar round it and round Hosts. The tabs stay at the same
@@ -1115,10 +1119,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     onPressed: _settings,
   );
 
-  BoxDecoration _well(BuildContext context) => BoxDecoration(
-    color: TermulThemeData.of(context).palette.surface.withValues(alpha: 0.5),
-    borderRadius: BorderRadius.circular(10),
-  );
+  /// A well on the sidebar: white on the light glass, whose own colour the
+  /// surface is.
+  BoxDecoration _well(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return BoxDecoration(
+      color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(10),
+    );
+  }
 
   Widget _sidebar(BuildContext context) {
     final body = _modeBody(context);
@@ -1320,7 +1329,10 @@ class Breadcrumb extends StatelessWidget {
       label: 'Search, ${crumbs.join(' › ')}',
       excludeSemantics: true,
       child: Material(
-        color: p.surface.withValues(alpha: 0.7),
+        // White on the light glass, as the sidebar's wells are.
+        color: (p.isLight && colour != null ? p.panel : p.surface).withValues(
+          alpha: 0.7,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: focused

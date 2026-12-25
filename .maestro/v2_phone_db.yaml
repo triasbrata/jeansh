@@ -22,6 +22,9 @@ env:
     visible: "Add database"
     timeout: 10000
 - tapOn: "SQLite.*"
+# Host starts empty: the file is on the runner's host, so pick it.
+- tapOn: "(?s)Select….*"
+- tapOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Name"
 - inputText: "e2e v2 db"
 - hideKeyboard
@@ -41,7 +44,7 @@ env:
 - takeScreenshot: v2-db-row
 - tapOn: "(?s)e2e v2 db .*"
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "(?s)people.*"

@@ -28,6 +28,11 @@ class TerminalTab {
   String get label => title.isEmpty ? 'Terminal $n' : title;
 }
 
+/// tmux 3.4 (Ubuntu 24.04's) hands a `$` in an option's value back as `\$` where
+/// a name or `{` follows; 3.6 and later do not. Undone here, so a title reads as
+/// it was typed. ponytail: a title really typed as `\$x` loses its backslash.
+final _escapedDollar = RegExp(r'\\\$(?=[A-Za-z_{])');
+
 /// The terminal tabs of [ws]'s [project] in [out], the answer of
 /// [terminalListCommand]: sessions named `ade_<ws>_<project>_<n>`, by number.
 /// A name is split on its underscores into exactly four parts, so a name that
@@ -44,7 +49,9 @@ List<TerminalTab> parseTerminalList(String out, String ws, String project) {
     if (parts[1] != ws || parts[2] != project) continue;
     final n = int.tryParse(parts[3]);
     if (n == null || n < 1 || '$n' != parts[3]) continue;
-    final title = space < 0 ? '' : line.substring(space + 1).trim();
+    final title = space < 0
+        ? ''
+        : line.substring(space + 1).trim().replaceAll(_escapedDollar, r'$');
     tabs.add(TerminalTab(n, name, title));
   }
   return tabs..sort((a, b) => a.n.compareTo(b.n));

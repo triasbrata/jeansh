@@ -37,6 +37,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Wake-on-LAN');
     return repo;
   }
 
@@ -55,7 +56,6 @@ void main() {
     tester,
   ) async {
     await open(tester, _box);
-    expect(find.text('Wake-on-LAN'.toUpperCase()), findsWidgets);
     expect(
       find.text('No MAC address yet. Connect once, and Wren finds it.'),
       findsOneWidget,
@@ -84,7 +84,7 @@ void main() {
     await tapSwitch(tester);
     await tester.pump();
     expect(switchOn(tester), isTrue);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect(
@@ -103,7 +103,7 @@ void main() {
     await tester.enterText(findTuiField('MAC address'), 'not a mac');
     await tester.pump();
     expect(switchEnabled(tester), isFalse);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(find.text('That is not a MAC address.'), findsOneWidget);
     expect((await repo.load()).single.wolMac, '', reason: 'not saved');
@@ -113,7 +113,7 @@ void main() {
     expect(switchEnabled(tester), isTrue);
     await tapSwitch(tester);
     await tester.pump();
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect(
@@ -131,7 +131,7 @@ void main() {
     await tester.enterText(findTuiField('MAC address'), '');
     await tester.pump();
     expect(switchEnabled(tester), isFalse);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect((saved.wol, saved.wolMac), (false, ''));
