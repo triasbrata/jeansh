@@ -24,6 +24,7 @@ import 'package:sshbox/src/ui/tui.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
+import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -146,7 +147,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder button(String label) => find.bySemanticsLabel(label);
+  // The button, not the dialog's title, which may read the same.
+  Finder button(String label) => findTuiButton(label);
 
   testWidgets("the chord on Hosts goes to no other profile's tab, and leaves "
       'their window open', (tester) async {

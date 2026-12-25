@@ -272,7 +272,10 @@ class _TabsShellState extends State<TabsShell> {
   void _onAgents() {
     for (final tab in widget.sessions.agentTabs) {
       final name = _agentOf(tab).name;
-      if (name != null) widget.sessions.renameAgent(tab, name);
+      // A sub-agent's tab is named for the sub-agent.
+      if (name != null && !tab.isSubAgent) {
+        widget.sessions.renameAgent(tab, name);
+      }
     }
     final now = widget.sessions.agentTabs.map(_agentOf).toList();
     if (mounted && !listEquals(now, _agentsDrawn)) setState(() {});
@@ -444,18 +447,31 @@ class _TabsShellState extends State<TabsShell> {
 
   /// What moving the tab [id] takes along: the shell it hangs off with every
   /// tab of it, and every tab grouped with any of those, so a group moves as
-  /// one. An agent's tab goes alone. The app's own tabs, Transfers and
-  /// Settings, stay.
+  /// one. An agent's tab takes its sub-agents' tabs with it, and none of
+  /// those moves on its own. The app's own tabs, Transfers and Settings,
+  /// stay.
   TabMove? _moveOf(String id) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
     final byId = {for (final tab in tabs) _idOf(tab): tab};
     final dbById = {for (final tab in databases) _dbIdOf(tab): tab};
-    final agent = _agentTabOf(id);
+    final picked = _agentTabOf(id);
+    final agent = (picked?.isSubAgent ?? true) ? null : picked;
     if (!byId.containsKey(id) && !dbById.containsKey(id) && agent == null) {
       return null;
     }
-    final ids = <String>{id};
+    // The agent's own tab first, its sub-agents' after it.
+    final agents = [
+      ?agent,
+      if (agent != null)
+        for (final tab in widget.sessions.agentTabs)
+          if (tab.isSubAgent &&
+              tab.hostId == agent.hostId &&
+              tab.workspaceId == agent.workspaceId &&
+              tab.agentTabId == agent.agentTabId)
+            tab,
+    ];
+    final ids = <String>{id, for (final tab in agents) _agentIdOf(tab)};
     var grew = true;
     while (grew) {
       grew = false;
@@ -523,7 +539,7 @@ class _TabsShellState extends State<TabsShell> {
         for (final tab in databases)
           if (ids.contains(_dbIdOf(tab))) tab,
       ],
-      agents: [?agent],
+      agents: agents,
       groups: [
         for (final group in {for (final i in ids) ?_groups.of(i)})
           group.copyOnly(ids),
@@ -719,7 +735,7 @@ class _TabsShellState extends State<TabsShell> {
     if (always || running) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'close tabs',
+        title: 'Close tabs',
         message: ids.length == 1
             ? 'Close this tab?'
             : 'Close ${ids.length} tabs?',
@@ -1786,6 +1802,9 @@ typedef ShellTab = ({
   bool database,
   bool settings,
 
+  /// Whether Open tabs lists it: a sub-agent's tab it does not.
+  bool listed,
+
   /// The host of a file's tab, and the file.
   String? hostId,
   String? path,
@@ -1830,6 +1849,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: tab.kind == TabKind.terminal,
         database: false,
         settings: false,
+        listed: true,
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
         select: () => sessions.select(
@@ -1848,6 +1868,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: true,
         settings: false,
+        listed: true,
         hostId: null,
         path: null,
         select: () => sessions.select(null, db: tab),
@@ -1861,6 +1882,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: false,
         settings: false,
+        listed: !tab.isSubAgent,
         hostId: tab.hostId,
         path: null,
         select: () => sessions.select(null, agent: tab),
@@ -1874,6 +1896,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: false,
         settings: page == AppPage.settings,
+        listed: true,
         hostId: null,
         path: null,
         select: () => sessions.showPage(page, select: true),
@@ -3576,17 +3599,19 @@ class _TabStripState extends State<TabStrip> {
       final select = selects[id] = () => widget.onSelectAgent?.call(tab);
       final now = widget.agentOn?.call(tab);
       final lost = now?.lost ?? false;
-      final status = now?.status;
+      // The state known is the agent's, not its sub-agent's.
+      final status = tab.isSubAgent ? null : now?.status;
       void close() => widget.onCloseAgent?.call(tab);
       final reconnect = lost ? () => widget.onReconnectAgent?.call(tab) : null;
       final window = widget.onAgentWindow;
       final menu = menus[id] = [
         // A tab still waiting for its agent has none to show elsewhere.
-        if (window != null && tab.agentTabId.isNotEmpty)
+        // Nor a sub-agent: the window would open on its agent.
+        if (window != null && tab.agentTabId.isNotEmpty && !tab.isSubAgent)
           ('Open in new window', () => window(tab)),
         if (lost) ('Close tab', close),
         ..._tagMenu(id, tab.title),
-        if (tab.agentTabId.isNotEmpty) ..._moveMenu(id),
+        if (tab.agentTabId.isNotEmpty && !tab.isSubAgent) ..._moveMenu(id),
       ];
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),

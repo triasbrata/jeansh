@@ -46,7 +46,7 @@ class DbCellEditorState extends State<DbCellEditor> {
     // box takes line breaks out of what is edited in it.
     final lines = widget.value?.contains('\n') ?? false;
     return TuiDialog(
-      title: 'edit cell',
+      title: 'Edit cell',
       maxWidth: 420,
       actions: [
         TuiButton(

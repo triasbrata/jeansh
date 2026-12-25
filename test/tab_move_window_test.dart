@@ -931,6 +931,42 @@ void main() {
       expect(shell.asked('start', 'two', from: ran), isEmpty);
     }, variant: linux);
 
+    testWidgets("a sub-agent's tab goes with its agent's, and not alone", (
+      tester,
+    ) async {
+      final runner = _Runner();
+      await _startApp(tester, runner);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+      final first = _tabsOf(tester, 0);
+      final mine = first.activeAgent!;
+      final sub = first.openAgent(
+        mine.host,
+        workspaceId: mine.workspaceId,
+        agentTabId: mine.agentTabId,
+        title: 'Explore',
+        chain: ['s1'],
+      );
+      await _settle(tester);
+      first.select(null, agent: mine);
+      await _settle(tester);
+
+      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
+      final entries = [
+        for (final e in shell.controller!.menuOf('agent:${sub.id}')) e.$1,
+      ];
+      expect(entries, isNot(contains('Move to new window')));
+
+      await _chipMenu(tester, 'one', 'Move to new window');
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+
+      expect(_agents(first), ['two']);
+      final moved = _tabsOf(tester, 1);
+      expect(moved.agentTabs, [mine, sub]);
+      expect(moved.activeAgent, same(mine));
+    }, variant: linux);
+
     test('one the other window has already is one tab there', () async {
       final set = _set(_Runner());
       await set.start();

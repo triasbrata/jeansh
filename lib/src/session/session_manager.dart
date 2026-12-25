@@ -2284,11 +2284,18 @@ class DbTab {
   };
 }
 
-/// An agent of a host open in a tab of its own. It hangs off no session: the
+/// An agent of a host open in a tab of its own, or with a [chain] one of its
+/// sub-agents. It hangs off no session: the
 /// agent runs on the host, so closing the tab stops nothing. Not saved with
 /// the tabs, as the Agent window was never brought back after a restart.
 class OpenAgentTab {
-  OpenAgentTab._(this.host, this.workspaceId, this.agentTabId, this.title);
+  OpenAgentTab._(
+    this.host,
+    this.workspaceId,
+    this.agentTabId,
+    this.title, [
+    this.chain = const [],
+  ]);
 
   /// Names the tab for as long as it is open.
   final int id = _nextId++;
@@ -2300,13 +2307,20 @@ class OpenAgentTab {
   /// The agent's id in the workspace, as the host keeps it.
   final String agentTabId;
 
-  /// The agent's name, as last known.
+  /// The agent's name, as last known; a sub-agent's for a tab of one.
   String title;
+
+  /// The sub-agents from the agent's own down to the one the tab shows; empty
+  /// for the agent's own tab.
+  List<String> chain;
+
+  bool get isSubAgent => chain.isNotEmpty;
 
   String get hostId => host.id;
 
   /// What its order, tag and title are kept under.
-  String get stableKey => 'agent:$hostId/$workspaceId/$agentTabId';
+  String get stableKey =>
+      ['agent:$hostId/$workspaceId/$agentTabId', ?chain.lastOrNull].join('/');
 
   bool _arrived = false;
 
@@ -2318,6 +2332,10 @@ class OpenAgentTab {
     return arrived;
   }
 }
+
+/// A host's sub-agent tabs, and the one the card shows: the one last picked,
+/// while the card is out of sight.
+typedef AgentSubTabs = ({List<OpenAgentTab> open, OpenAgentTab? shown});
 
 /// A tab of the app's own, on no host and in every profile. After every other
 /// tab, in this order, and never saved with them.
@@ -2759,31 +2777,35 @@ class SessionManager extends ChangeNotifier {
 
   /// Opens the agent [agentTabId] of [host] in a tab, and shows it. One
   /// already open here just goes back to its tab, under the name given now.
+  /// With a [chain] the tab is its sub-agent's, beside the agent's own.
   OpenAgentTab openAgent(
     HostProfile host, {
     required String workspaceId,
     required String agentTabId,
     required String title,
+    List<String> chain = const [],
   }) {
     // This machine is no profile's own: its agent's tab is the showing one's.
     final of = isLocalHostId(host.id)
         ? host.copyWith(profileId: profileStore.activeId)
         : host;
+    bool ofAgent(OpenAgentTab tab) =>
+        tab.hostId == host.id &&
+        tab.workspaceId == workspaceId &&
+        tab.agentTabId == agentTabId;
     var tab = _agentTabs
-        .where(
-          (tab) =>
-              tab.hostId == host.id &&
-              tab.workspaceId == workspaceId &&
-              tab.agentTabId == agentTabId,
-        )
+        .where((t) => ofAgent(t) && t.chain.lastOrNull == chain.lastOrNull)
         .firstOrNull;
     if (tab == null) {
-      appLog.add('tab: opened agent tab');
-      _agentTabs.add(tab = OpenAgentTab._(of, workspaceId, agentTabId, title));
+      appLog.add('tab: opened ${chain.isEmpty ? 'agent' : 'sub-agent'} tab');
+      tab = OpenAgentTab._(of, workspaceId, agentTabId, title, chain);
+      final beside = chain.isEmpty ? -1 : _agentTabs.lastIndexWhere(ofAgent);
+      _agentTabs.insert(beside < 0 ? _agentTabs.length : beside + 1, tab);
     } else {
       tab
         ..host = of
-        ..title = title;
+        ..title = title
+        ..chain = chain;
     }
     select(null, agent: tab);
     // Selecting the tab already showing tells no one of the new name.
@@ -2805,6 +2827,22 @@ class SessionManager extends ChangeNotifier {
     appLog.add('tab: closed agent tab');
     if (_activeAgent != tab) {
       notifyListeners();
+      return;
+    }
+    // A sub-agent's tab closes back to its agent's.
+    final parent = tab.isSubAgent
+        ? _agentTabs
+              .where(
+                (t) =>
+                    !t.isSubAgent &&
+                    t.hostId == tab.hostId &&
+                    t.workspaceId == tab.workspaceId &&
+                    t.agentTabId == tab.agentTabId,
+              )
+              .firstOrNull
+        : null;
+    if (parent != null) {
+      select(null, agent: parent);
     } else if (!_landOnRecent()) {
       select(null);
     }
@@ -3216,15 +3254,19 @@ class SessionManager extends ChangeNotifier {
     select(null, db: own ?? tab);
   }
 
-  /// Takes an agent's tab in from another window, and shows it. An agent
-  /// already open here just goes back to its tab.
-  void adoptAgent(OpenAgentTab tab) {
+  /// Takes an agent's tab in from another window, and shows it unless [show]
+  /// is false. An agent already open here just goes back to its tab.
+  void adoptAgent(OpenAgentTab tab, {bool show = true}) {
     var own = _agentTabs.where((t) => t.stableKey == tab.stableKey).firstOrNull;
     if (own == null) {
       appLog.add('tab: took in agent tab');
       _agentTabs.add(own = tab.._arrived = true);
     }
-    select(null, agent: own);
+    if (show) {
+      select(null, agent: own);
+    } else {
+      notifyListeners();
+    }
   }
 
   /// Hands an edited profile to every session open on its host, so their

@@ -37,7 +37,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('HOST KEY'), findsOneWidget);
+    expect(find.text('host key'), findsOneWidget);
     expect(find.text('Trust 10.0.0.12?'), findsOneWidget);
     expect(find.byType(TuiSheetHandle), findsOneWidget);
 

@@ -646,10 +646,15 @@ class WindowSet extends ChangeNotifier {
       from.sessions.closeDb(tab);
       target.sessions.adoptDb(tab);
     }
-    for (final tab in move.agents) {
+    // Sub-agents' tabs close first: the one left showing would be read, and
+    // its agent started, by the window the agent is leaving.
+    for (final tab in move.agents.reversed) {
       from.sessions.closeAgent(tab);
-      target.sessions.adoptAgent(tab);
     }
+    for (final tab in move.agents) {
+      target.sessions.adoptAgent(tab, show: false);
+    }
+    if (move.agents case [final agent, ...]) target.sessions.adoptAgent(agent);
     from.sessions.forgetTabs(move.keys);
     target.sessions.adoptTabState(
       titles: move.titles,

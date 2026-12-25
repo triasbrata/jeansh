@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart'
@@ -87,6 +89,16 @@ void main() {
   testWidgets('the first run\'s word about telemetry waits until the slides '
       'are done, rather than lying over them', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    // What is measured below is how tall the words make the notice. The test
+    // font is far wider than the app's, so load the app's own.
+    final inter = FontLoader('Inter');
+    for (final weight in const ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      final bytes = File('assets/fonts/inter/Inter-$weight.ttf');
+      inter.addFont(
+        Future.value(ByteData.sublistView(bytes.readAsBytesSync())),
+      );
+    }
+    await inter.load();
     final messenger = tester.binding.defaultBinaryMessenger;
     for (final name in [
       'sshbox/share',
