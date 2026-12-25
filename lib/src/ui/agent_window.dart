@@ -375,7 +375,7 @@ class _Notice extends StatelessWidget {
                       ],
                       TuiButton(
                         label: closeLabel,
-                        variant: TuiButtonVariant.ghost,
+                        variant: TuiButtonVariant.secondary,
                         logName: 'Agent window close',
                         onPressed: onClose,
                       ),

@@ -51,13 +51,13 @@ class DbCellEditorState extends State<DbCellEditor> {
       actions: [
         TuiButton(
           label: 'Cancel', logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         if (widget.nulls)
           TuiButton(
             label: 'Set NULL', logName: 'Set NULL',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop((null,)),
           ),
         TuiButton(label: 'OK', logName: 'OK', onPressed: _ok),

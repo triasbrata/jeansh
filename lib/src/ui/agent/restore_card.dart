@@ -89,7 +89,7 @@ class _RestoreCardState extends State<RestoreCard> {
             const SizedBox(height: 10),
             TuiButton(
               label: "Don't restart any",
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               logName: 'Agent restore cancel all',
               onPressed: () => widget.onCancel(),
             ),
@@ -114,7 +114,7 @@ class _RestoreCardState extends State<RestoreCard> {
     final Widget end = switch (item.state) {
       'pending' => TuiButton(
         label: "Don't restart",
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         logName: 'Agent restore cancel',
         onPressed: () => widget.onCancel(item.id),
       ),

@@ -234,7 +234,7 @@ Future<int?> showTuiGoToLineDialog(
         actions: [
           TuiButton(
             label: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.pop(ctx),
           ),
           TuiButton(

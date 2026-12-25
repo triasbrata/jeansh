@@ -409,7 +409,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 key: const ValueKey('history-close'),
                 label: 'Close',
                 logName: 'Mongo history close',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(ctx).pop(),
               ),
             ],
@@ -566,7 +566,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
         actions: [
           TuiButton(
             label: 'Close',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(ctx).pop(),
           ),
         ],
@@ -897,7 +897,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             TuiButton(
               key: const ValueKey('mongo-back'),
               label: '‹ Collections',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () async {
                 if (await mayDrop()) setState(() => _phoneList = true);
               },
@@ -942,7 +942,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
               key: const ValueKey('mongo-insert'),
               label: '+ Document',
               logName: 'Mongo insert document',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _readOnly ? null : _insert,
             ),
           ],
@@ -1007,7 +1007,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                     key: const ValueKey('mongo-history'),
                     label: '◷ ▾',
                     logName: 'Mongo history',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _openHistory,
                   ),
                 ),
@@ -1095,7 +1095,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                     TuiButton(
                       key: const ValueKey('mongo-options'),
                       label: 'Options',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => setState(() => _options = !_options),
                     ),
                   ],
@@ -1293,17 +1293,17 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 if (rows[sel].state == DocState.plain && !_readOnly) ...[
                   TuiButton(
                     label: 'Edit',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _edit(rows[sel].original!),
                   ),
                   TuiButton(
                     label: 'Clone',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _clone(rows[sel].doc),
                   ),
                   TuiButton(
                     label: 'Delete',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(
                       () => _pending.flagDelete(rows[sel].original!),
                     ),
@@ -1370,13 +1370,13 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
               TuiButton(
                 key: const ValueKey('mongo-prev'),
                 label: '‹ Prev',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: page.skip > 0 ? () => _go(page.skip - _size) : null,
               ),
               TuiButton(
                 key: const ValueKey('mongo-next'),
                 label: 'Next ›',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: page.hasMore ? () => _go(page.skip + _size) : null,
               ),
             ],

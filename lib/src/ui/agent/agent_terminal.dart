@@ -730,7 +730,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           const SizedBox(height: 8),
           TuiButton(
             label: 'New terminal',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent new terminal',
             onPressed: () => unawaited(_add()),
           ),
@@ -968,7 +968,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             TuiButton(
               key: const ValueKey('process-stop'),
               label: 'Stop process',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               logName: 'Agent stop process',
               onPressed: process.stopping
                   ? null

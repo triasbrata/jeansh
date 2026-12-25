@@ -1790,7 +1790,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             actions: [
               TuiButton(
                 label: 'Cancel',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent dialog cancel',
                 onPressed: () => Navigator.pop(ctx),
               ),
@@ -1844,7 +1844,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         actions: [
           TuiButton(
             label: saved ? 'Later' : 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent dialog cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -1975,7 +1975,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         actions: [
           TuiButton(
             label: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent dialog cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -2578,7 +2578,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           TuiButton(
             key: const ValueKey('agent-details-button'),
             label: 'Details',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent details',
             onPressed: open ? _openDetails : null,
           ),
@@ -2945,7 +2945,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                         child: TuiButton(
                           key: const ValueKey('agent-ssh-terminal'),
                           label: 'SSH terminal',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           logName: 'Agent ssh terminal',
                           onPressed: widget.onOpenTerminal,
                         ),
@@ -3419,7 +3419,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                           ),
                           TuiButton(
                             label: 'Show conversation',
-                            variant: TuiButtonVariant.ghost,
+                            variant: TuiButtonVariant.secondary,
                             logName: 'Agent restore terminal',
                             onPressed: () => phone
                                 ? setState(() => _phoneTerminal = false)

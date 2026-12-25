@@ -438,7 +438,7 @@ class _DbEditorState extends State<_DbEditor> {
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                     TuiButton(
@@ -683,7 +683,7 @@ class _DbEditorState extends State<_DbEditor> {
           TuiButton(
             label: 'Cancel',
             logName: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(),
           ),
           TuiButton(
@@ -788,7 +788,7 @@ class _DbEditorState extends State<_DbEditor> {
                     TuiButton(
                       label: 'Import URI',
                       logName: 'Import URI',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: _importUri,
                     ),
                   ],
@@ -834,7 +834,7 @@ class _DbEditorState extends State<_DbEditor> {
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 8),
@@ -907,7 +907,7 @@ class _DbEditorState extends State<_DbEditor> {
                         child: TuiButton(
                           label: 'Import URI',
                           logName: 'Import URI',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _importUri,
                         ),
                       ),
@@ -1022,7 +1022,7 @@ class _DbEditorState extends State<_DbEditor> {
                           label: 'Import URI',
                           logName: 'Import URI',
                           prefix: '↓',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _importUri,
                         ),
                       ),

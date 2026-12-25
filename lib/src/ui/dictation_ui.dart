@@ -249,7 +249,11 @@ class _Actions extends StatelessWidget {
     spacing: 8,
     runSpacing: 8,
     children: [
-      TuiButton(label: no, variant: TuiButtonVariant.ghost, onPressed: onNo),
+      TuiButton(
+        label: no,
+        variant: TuiButtonVariant.secondary,
+        onPressed: onNo,
+      ),
       TuiButton(label: yes, onPressed: onYes),
     ],
   );

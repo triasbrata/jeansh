@@ -221,7 +221,7 @@ class _GateConfirmViewState extends State<GateConfirmView> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => widget.done(GateAnswer.cancel),
         ),
         TuiButton(
@@ -341,7 +341,7 @@ class _AllowWritesView extends StatelessWidget {
       actions: [
         TuiButton(
           label: 'Keep read-only',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => done(false),
         ),
         TuiButton(
@@ -404,7 +404,7 @@ class _TypedViewState extends State<_TypedView> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => widget.done(false),
         ),
         TuiButton(

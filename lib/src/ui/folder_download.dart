@@ -101,7 +101,7 @@ Future<void> _noTool(
     TuiButton(
       label: onPlain == null ? 'OK' : 'Cancel',
       logName: 'Close',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(),
     ),
     if (onPlain != null)

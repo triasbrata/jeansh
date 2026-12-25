@@ -978,7 +978,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
                                     : null,
                                 variant: _sendable && !_dictation.busy
                                     ? TuiButtonVariant.primary
-                                    : TuiButtonVariant.ghost,
+                                    : TuiButtonVariant.secondary,
                                 onPressed: _sendable && !_dictation.busy
                                     ? _send
                                     : null,

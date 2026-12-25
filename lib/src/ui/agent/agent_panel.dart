@@ -597,7 +597,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
             TuiButton(
               key: const ValueKey('sub-open'),
               label: 'Open',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               logName: 'Agent open sub-agent tab',
               onPressed: () => widget.onOpenSubTab!(List.of(_subs)),
             ),
@@ -838,7 +838,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
             ? TuiButton(
                 key: ValueKey('sub-stop-${a.id}'),
                 label: 'Stop',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent stop sub-agent',
                 onPressed: () => widget.onStopSub!(a),
               )
@@ -1237,14 +1237,14 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
               ),
               TuiButton(
                 label: 'Open full',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent open full',
                 onPressed: () => widget.onOpenFull(peek.path, peek.line),
               ),
               if (widget.onOpenInGit case final open? when changed != null)
                 TuiButton(
                   label: 'Open in Git',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Agent open in Git',
                   onPressed: () => open(changed.path),
                 ),
@@ -1267,7 +1267,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                 ),
                 TuiButton(
                   label: 'Reload',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Agent reload peek',
                   onPressed: () => setState(() {
                     peek
@@ -1285,7 +1285,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   Widget _toggle(String label, bool on, VoidCallback onTap) => TuiButton(
     label: label,
-    variant: on ? TuiButtonVariant.primary : TuiButtonVariant.ghost,
+    variant: on ? TuiButtonVariant.primary : TuiButtonVariant.secondary,
     logName: 'Agent peek view',
     onPressed: onTap,
   );

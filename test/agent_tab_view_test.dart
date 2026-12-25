@@ -2816,7 +2816,10 @@ void main() {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
-      expect(button(tester, 'composer-send').variant, TuiButtonVariant.ghost);
+      expect(
+        button(tester, 'composer-send').variant,
+        TuiButtonVariant.secondary,
+      );
       expect(key('composer-stop'), findsNothing);
       await tester.enterText(find.byType(EditableText), 'hello');
       await tester.pump();

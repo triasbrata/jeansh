@@ -237,24 +237,24 @@ class _RunDialogState extends State<_RunDialog> {
     actions: [
       TuiButton(
         label: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => _pop(DuplicateAnswer.cancel),
       ),
       TuiButton(
         label: 'Just open the folder',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => _pop(DuplicateAnswer.folderOnly),
       ),
       if (widget.canTrust)
         TuiButton(
           label: 'Trust all on this host',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => _pop(DuplicateAnswer.trustAll),
         ),
       if (widget.canTrust)
         TuiButton(
           label: 'Trust',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => _pop(DuplicateAnswer.trust),
         ),
       TuiButton(

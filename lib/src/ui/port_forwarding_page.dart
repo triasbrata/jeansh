@@ -775,7 +775,7 @@ class _ForwardEditorState extends State<_ForwardEditor> {
                   child: TuiButton(
                     label: 'Add port', logName: 'Add port',
                     prefix: '+',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(() => _mappings.add(_Mapping())),
                   ),
                 ),

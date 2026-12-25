@@ -18,7 +18,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, ghost, danger }
+enum TuiButtonVariant { primary, secondary, danger }
 
 /// Tappable chrome control — paper primary on light themes.
 class TuiButton extends StatefulWidget {
@@ -99,7 +99,7 @@ class _TuiButtonState extends State<TuiButton> {
               : p.dim;
           border = bg;
         }
-      case TuiButtonVariant.ghost:
+      case TuiButtonVariant.secondary:
         fg = enabled ? (p.isLight ? p.accent : p.text) : p.dim;
         bg = _hover && enabled ? p.selection : Colors.transparent;
         border = p.border;

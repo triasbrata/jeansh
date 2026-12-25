@@ -131,13 +131,13 @@ class _MongoIndexesState extends State<MongoIndexes> {
                 key: const ValueKey('mongo-create-index'),
                 label: '+ Index',
                 logName: 'Mongo create index',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _readOnly ? null : _create,
               ),
               const SizedBox(width: 8),
               TuiButton(
                 label: 'Refresh',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _load,
               ),
               if (_readOnly)
@@ -194,7 +194,7 @@ class _MongoIndexesState extends State<MongoIndexes> {
                 TuiButton(
                   label: 'Drop',
                   logName: 'Mongo drop index',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: _readOnly ? null : () => _drop(i),
                 ),
             ],
@@ -351,7 +351,7 @@ class _CreateIndexDialogState extends State<_CreateIndexDialog> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
@@ -443,7 +443,7 @@ class _DropIndexDialogState extends State<_DropIndexDialog> {
     actions: [
       TuiButton(
         label: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.of(context).pop(false),
       ),
       TuiButton(

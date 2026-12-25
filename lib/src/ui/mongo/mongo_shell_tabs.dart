@@ -379,7 +379,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
               TuiButton(
                 label: '✕',
                 logName: 'Remove stage',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () {
                   _stages.removeAt(i).dispose();
                   _focuses.removeAt(i).dispose();
@@ -619,7 +619,7 @@ class _MongoAggregateState extends State<MongoAggregate> {
                   label: 'Add stage',
                   logName: 'Add stage',
                   prefix: '+',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () async {
                     final template = await showTuiMenu<String>(
                       context,

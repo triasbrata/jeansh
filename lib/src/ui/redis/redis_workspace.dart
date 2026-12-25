@@ -464,7 +464,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                 children: [
                   TuiButton(
                     label: _tree ? 'Tree' : 'List',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(() => _tree = !_tree),
                   ),
                   if (_tree) ...[
@@ -540,7 +540,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
               else if (_cursor != '0')
                 TuiButton(
                   label: 'Load more',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: _more,
                 ),
             ],
@@ -610,7 +610,7 @@ class _ProgressDialog extends StatelessWidget {
     actions: [
       TuiButton(
         label: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => cancel.value = true,
       ),
     ],
@@ -739,7 +739,7 @@ class _NewKeyDialogState extends State<_NewKeyDialog> {
       actions: [
         TuiButton(
           label: 'Preview',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _busy
               ? null
               : () {
@@ -753,7 +753,7 @@ class _NewKeyDialogState extends State<_NewKeyDialog> {
         ),
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(label: 'Create', onPressed: _busy ? null : _create),

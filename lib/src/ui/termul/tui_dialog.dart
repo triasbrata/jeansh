@@ -35,7 +35,7 @@ Future<bool> showTuiConfirmDialog(
       actions: [
         TuiButton(
           label: cancelLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(

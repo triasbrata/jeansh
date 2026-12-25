@@ -433,7 +433,7 @@ class SqlEditorState extends State<SqlEditor> {
             TuiButton(
               label: 'Copy',
               logName: 'Copy',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () {
                 unawaited(Clipboard.setData(ClipboardData(text: text)));
                 showToast(context, 'Copied');
@@ -524,14 +524,14 @@ class SqlEditorState extends State<SqlEditor> {
                       TuiButton(
                         label: 'Run all',
                         logName: 'Run all',
-                        variant: TuiButtonVariant.ghost,
+                        variant: TuiButtonVariant.secondary,
                         onPressed: _running ? null : () => run(all: true),
                       ),
                       if (_running && widget.engine.canCancel)
                         TuiButton(
                           label: 'Cancel',
                           logName: 'Cancel run',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: cancel,
                         ),
                       if (widget.favorites != null) ...[
@@ -539,13 +539,13 @@ class SqlEditorState extends State<SqlEditor> {
                           label: 'Save',
                           prefix: '★',
                           logName: 'Save favorite',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _saveFavorite,
                         ),
                         TuiButton(
                           label: 'Favorites',
                           logName: 'Favorites',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _favorites,
                         ),
                       ],
@@ -553,7 +553,7 @@ class SqlEditorState extends State<SqlEditor> {
                         TuiButton(
                           label: 'History',
                           logName: 'History',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: history,
                         ),
                     ],
@@ -632,7 +632,7 @@ class SqlEditorState extends State<SqlEditor> {
               key: ValueKey('hint-$h'),
               label: h,
               logName: 'Complete',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => accept(h),
             ),
           ),
@@ -677,7 +677,7 @@ class SqlEditorState extends State<SqlEditor> {
                   TuiButton(
                     label: 'Cancel',
                     logName: 'Cancel run',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: cancel,
                   ),
                   touch: ShellScope.phone(context),
@@ -882,7 +882,7 @@ class SqlEditorState extends State<SqlEditor> {
                   TuiButton(
                     label: 'Export',
                     logName: 'Export',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => unawaited(
                       exportResult(
                         context,
@@ -1222,7 +1222,7 @@ class _FavoriteNameDialogState extends State<_FavoriteNameDialog> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
@@ -1402,13 +1402,13 @@ class _FavoritesDialogState extends State<_FavoritesDialog> {
                               TuiButton(
                                 label: 'Rename',
                                 logName: 'Rename favorite',
-                                variant: TuiButtonVariant.ghost,
+                                variant: TuiButtonVariant.secondary,
                                 onPressed: () => _rename(f),
                               ),
                               TuiButton(
                                 label: 'Delete',
                                 logName: 'Delete favorite',
-                                variant: TuiButtonVariant.ghost,
+                                variant: TuiButtonVariant.secondary,
                                 onPressed: () => _delete(f),
                               ),
                             ],

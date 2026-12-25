@@ -1276,7 +1276,7 @@ class _Details extends StatelessWidget {
               children: [
                 TuiButton(
                   label: 'Compact now',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Compact',
                   onPressed: i.canCompact ? () => close('compact') : null,
                 ),
@@ -1322,7 +1322,7 @@ class ContextFullBar extends StatelessWidget {
           ),
           TuiButton(
             label: 'Compact',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Compact bar',
             onPressed: onCompact,
           ),

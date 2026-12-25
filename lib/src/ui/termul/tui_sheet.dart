@@ -298,7 +298,7 @@ Future<bool?> showTuiConfirmSheet(
       actions: [
         TuiButton(
           label: cancelLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(
@@ -330,7 +330,7 @@ Future<bool?> showTuiErrorSheet(
       actions: [
         TuiButton(
           label: dismissLabel,
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(
