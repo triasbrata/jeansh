@@ -15,6 +15,7 @@ import '../db_session.dart';
 import '../safety/safety_gate.dart';
 import '../wire.dart' show DbException;
 import 'db_identity.dart';
+import 'db_ai_policy.dart';
 import 'db_result.dart';
 import 'db_runner.dart';
 
@@ -34,7 +35,10 @@ class DbLocal {
   final String? fp;
   final String? hostPin;
 
-  bool get never => db.aiAccess == DbAiAccess.never;
+  /// The database's own Never, or what Settings says of its host.
+  bool get never =>
+      db.aiAccess == DbAiAccess.never ||
+      dbAiPolicy.of(db.hostId) == DbAiAccess.never;
 
   DbGrant get descriptor =>
       DbGrant.of(db, fp: fp!, name: name, hostPin: hostPin);

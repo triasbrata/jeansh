@@ -112,7 +112,7 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'database',
     title: 'Database',
-    summary: 'Safe mode and biometrics.',
+    summary: 'What agents may do with your databases, and safe mode.',
     icon: Icons.storage_outlined,
   ),
   const SettingsSection(
@@ -364,6 +364,13 @@ final List<SettingEntry> settingsIndex = [
     'git',
     help: 'a tab beside the shell or a drawer over the terminal',
     keywords: ['tab', 'drawer', 'repository', 'diff', 'commit'],
+  ),
+  const SettingEntry(
+    'database.ai_access',
+    'AI database access',
+    'database',
+    help: 'whether an agent may ask to use a database, or never',
+    keywords: ['agent', 'ask', 'never', 'claude', 'permission', 'host'],
   ),
   const SettingEntry(
     'database.biometrics',

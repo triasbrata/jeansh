@@ -12,6 +12,7 @@ import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
+import 'package:sshbox/src/db/ai/db_ai_policy.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart';
 import 'package:sshbox/src/db/ai/db_identity.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -178,6 +179,31 @@ final _openButton = find.textContaining(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('a Never picked for the database\'s host in Settings reaches the '
+      'helper at once', () async {
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await dbAiPolicy.load();
+    });
+    await dbAiPolicy.load();
+    final rig = _Rig();
+    await rig.save([_db('orders')]);
+    await rig.hub.start();
+    await _wait();
+    expect(rig.channel.written.first['connections'], hasLength(1));
+
+    await dbAiPolicy.setHost(_box.id, DbAiAccess.never);
+    await _wait();
+    expect(rig.last['t'], 'connections');
+    expect(rig.last['connections'], isEmpty);
+    expect(rig.last['never'], hasLength(1));
+
+    rig.hub.dispose();
+    await dbAiPolicy.setHost(_box.id, DbAiAccess.ask);
+    await _wait();
+    expect(rig.channel.written, hasLength(2));
+  });
 
   test('it opens the bridge, offers this profile\'s connections and says so '
       'again when they change', () async {
