@@ -379,7 +379,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
     expect(find.text('KEYS BLOCKS THE SERVER'), findsOneWidget);
-    await tester.tap(findTuiButton('cancel'));
+    await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
     expect(ops.cliRan, isNot(contains('KEYS *')));
     await tester.enterText(box, 'KEYS *');
@@ -431,7 +431,7 @@ void main() {
       await tester.enterText(box, 'SET a b');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      await tester.tap(findTuiButton('cancel'));
+      await tester.tap(findTuiButton('Cancel'));
       await tester.pumpAndSettle();
       expect(ops.cliRan, isEmpty);
       tester.testTextInput.enterText('SET a c');
@@ -439,7 +439,7 @@ void main() {
       expect(tester.widget<TextField>(box).controller!.text, 'SET a c');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      await tester.tap(findTuiButton('send'));
+      await tester.tap(findTuiButton('Send'));
       await tester.pumpAndSettle();
       expect(ops.cliRan, ['SET a c']);
       tester.testTextInput.enterText('GET a');
@@ -464,7 +464,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('DELETE 3 KEYS?'), findsOneWidget);
     // Cancel: nothing asked, nothing deleted.
-    await tester.tap(findTuiButton('cancel'));
+    await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
     expect(gate.checked, isEmpty);
     expect(ops.unlinked, isEmpty);

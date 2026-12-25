@@ -367,7 +367,7 @@ void main() {
       unawaitedDialog(tester);
       await _settle(tester);
       expect(find.byType(TuiDialog), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _settle(tester);
 
       await tester.tap(find.byTooltip('Settings'));

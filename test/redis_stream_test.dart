@@ -517,7 +517,7 @@ void main() {
       await t.pumpAndSettle();
       // The first consumer that is not the holder is suggested.
       expect(find.text('worker-1'), findsWidgets);
-      await t.tap(find.widgetWithText(TuiButton, 'NEXT'));
+      await t.tap(find.widgetWithText(TuiButton, 'Next'));
       await t.pumpAndSettle();
       expect(
         t
