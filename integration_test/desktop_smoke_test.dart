@@ -105,7 +105,9 @@ import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
 import 'package:sshbox/src/ui/agent/agent_panel.dart' show AgentRightPanel;
-import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
+import 'package:sshbox/src/app.dart' show debugAgentWindows;
+import 'package:sshbox/src/ui/agent/agent_shell.dart'
+    show AgentChrome, AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
@@ -4688,6 +4690,10 @@ touch '${done.path}'
   // "sshbox/windows supported" with false and the app does what a phone does:
   // the Agent window is a page over Home, which a WidgetTester can drive. The
   // last test is the one that asks for a real second window.
+  //
+  // A desktop opens an agent as a tab in the card (#869), which has no rail or
+  // header: these tests are the window's, so they ask for it
+  // (debugAgentWindows), all but the card's own.
   final adeSkip = !Platform.isLinux
       ? "the job's own sshd is the Linux job's"
       : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
@@ -4790,6 +4796,8 @@ touch '${done.path}'
         null,
       ),
     );
+    debugAgentWindows = true;
+    addTearDown(() => debugAgentWindows = false);
     await _launch(tester);
     await _closeTabs(tester);
   }
@@ -11145,6 +11153,8 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
       await adeForgetConsent(host);
       // No mock here: the runner answers whether it opens windows.
+      debugAgentWindows = true;
+      addTearDown(() => debugAgentWindows = false);
       await _launch(tester);
       await _closeTabs(tester);
       final before = ui.PlatformDispatcher.instance.views.length;
@@ -11182,6 +11192,40 @@ touch '${done.path}'
         tester,
         () => ui.PlatformDispatcher.instance.views.length == before,
         'the second window to close',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: an agent opens as a tab in the card and answers',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      // Back at Home, with the app as a user has it from here on.
+      await adeRestart(tester);
+      debugAgentWindows = false;
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () => adeWorkspaceView().evaluate().isNotEmpty,
+        "the agent's card",
+        timeout: const Duration(seconds: 70),
+      );
+      expect(
+        tester.widget<AgentWorkspaceView>(adeWorkspaceView()).chrome,
+        AgentChrome.card,
+      );
+      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
+      expect(shell.sessions.activeAgent, isNotNull);
+      expect(find.byType(TabStrip), findsOneWidget);
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'from the card');
+      await adeAnswer(tester, 'echo: from the card');
+      expect(shell.sessions.agentTabs, hasLength(1));
+      expect(
+        adeAgents(await adeWsFile()),
+        hasLength(1),
+        reason: 'the agent it already had, not a second one',
       );
     },
   );
