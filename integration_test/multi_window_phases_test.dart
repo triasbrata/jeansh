@@ -345,6 +345,35 @@ List<Element> _in(Finder finder, int viewId) => [
     if (View.of(e).viewId == viewId) e,
 ];
 
+/// What holds a terminal tab's [action] in a window: the key bar's button, or
+/// beside the sidebar the header's ⋮.
+Finder _actionHolder(String action) => find.byWidgetPredicate(
+  (w) => w is Tooltip && (w.message == action || w.message == 'Terminal menu'),
+);
+
+/// Real clicks on [action] of the terminal tab in [view].
+Future<void> _clickAction(
+  WidgetTester tester,
+  String window,
+  int view,
+  String action,
+) async {
+  final holder = await _first(tester, _actionHolder(action), view, action);
+  await _click(tester, window, view, holder);
+  if ((holder.widget as Tooltip).message == action) return;
+  await _first(tester, find.text(action), view, '$action in the menu');
+  // It is still fading in.
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await _click(
+    tester,
+    window,
+    view,
+    await _first(tester, find.text(action), view, '$action in the menu'),
+  );
+}
+
 Future<Element> _first(
   WidgetTester tester,
   Finder f,
@@ -1896,12 +1925,7 @@ Future<(String, int)> _mcSetup(
     addTearDown(() {
       if (f.existsSync()) f.deleteSync();
     });
-    await _click(
-      tester,
-      ids[0],
-      a,
-      await _first(tester, find.byTooltip('Browse files'), a, 'Browse files'),
-    );
+    await _clickAction(tester, ids[0], a, 'Browse files');
     final row = find.text(name);
     await _until(
       tester,
@@ -2163,12 +2187,7 @@ Future<void> _wfChat(
     await _first(tester, _card, view, 'the card'),
   );
   await _until(tester, () => _in(_tabClose, view).length == 1, '$name shell');
-  await _click(
-    tester,
-    xid,
-    view,
-    await _first(tester, find.byTooltip('Chat with Claude'), view, 'Chat'),
-  );
+  await _clickAction(tester, xid, view, 'Chat with Claude');
   await _until(
     tester,
     () => _in(_wfComposer, view).isNotEmpty,
@@ -3064,6 +3083,9 @@ Future<void> _mButtons(WidgetTester tester) async {
   await tabPosition.choose(TabPosition.left);
   await tester.pump(const Duration(seconds: 1));
   final ids = await _windowsAre(tester, 1);
+  // The side list is for a window without the sidebar, under 720 wide.
+  await _xdo(['windowsize', ids[0], '700', '700']);
+  await tester.pump(const Duration(seconds: 1));
   final a = _views().single;
   // A shell tab, so the list has something in it to drag.
   await _click(tester, ids[0], a, await _first(tester, _card, a, 'the card'));
