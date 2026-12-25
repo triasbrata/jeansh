@@ -7,8 +7,9 @@
 // display alike, rather than naming bundled families: the user chose that
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
-// TermulButtons holds the shapes and colours of the v2 design's buttons, and
-// TermulCards those of its dialogs, sheets, toasts and tooltips.
+// TermulButtons holds the shapes and colours of the v2 design's buttons,
+// TermulCards those of its dialogs, sheets, toasts and tooltips, and
+// TermulInputs those of its fields, controls and menus.
 
 import 'package:flutter/material.dart';
 
@@ -185,6 +186,132 @@ abstract final class TermulCards {
     fontWeight: FontWeight.w500,
     height: 1.25,
     color: p.bg,
+  );
+}
+
+/// The design's fields, controls and menus ("Spaces · Components"): their
+/// shapes and type are the design's, their colours the theme's own.
+abstract final class TermulInputs {
+  static const radius = BorderRadius.all(Radius.circular(8));
+  static const phoneRadius = BorderRadius.all(Radius.circular(10));
+  static const height = 36.0;
+  static const phoneHeight = 44.0;
+
+  /// What a control that is off is seen through.
+  static const disabled = .4;
+
+  /// A shade up from the hairline: a box under the pointer, a checkbox's
+  /// edge, and the track of a switch or slider that is off.
+  static Color strong(TermulPalette p) => Color.alphaBlend(
+    p.text.withValues(alpha: .07),
+    Color.alphaBlend(p.border, p.panel),
+  );
+
+  /// The wash behind a menu row under the pointer or the keyboard.
+  static Color lit(TermulPalette p, {bool danger = false}) => danger
+      ? p.red.withValues(alpha: .14)
+      : p.accent.withValues(alpha: p.isLight ? .12 : .16);
+
+  static Color ring(TermulPalette p) => p.accent.withValues(alpha: .4);
+
+  static TextStyle label(TermulPalette p) =>
+      _mono(12, p.muted, weight: FontWeight.w600);
+
+  static TextStyle text(TermulPalette p) => _mono(14, p.text);
+
+  static TextStyle note(TermulPalette p, [Color? color]) =>
+      _mono(12, color ?? p.dim);
+
+  static TextStyle _mono(
+    double size,
+    Color color, {
+    FontWeight weight = FontWeight.w400,
+  }) => TextStyle(
+    fontFamily: TermulFonts.mono,
+    fontSize: size,
+    fontWeight: weight,
+    height: 1.4,
+    color: color,
+  );
+
+  /// A text field's edge in each of its states, the focused one in its ring.
+  static InputBorder field(TermulPalette p, BorderRadius radius) =>
+      WidgetStateInputBorder.resolveWith((states) {
+        final focused = states.contains(WidgetState.focused);
+        final side = BorderSide(
+          color: states.contains(WidgetState.error)
+              ? p.red
+              : focused
+              ? p.accent
+              : states.contains(WidgetState.hovered)
+              ? strong(p)
+              : p.border,
+        );
+        return focused
+            ? _RingedBorder(
+                borderRadius: radius,
+                borderSide: side,
+                ring: ring(p),
+              )
+            : OutlineInputBorder(borderRadius: radius, borderSide: side);
+      });
+}
+
+/// An outline with the design's focus ring, 2 wide, 1 clear of it.
+class _RingedBorder extends OutlineInputBorder {
+  const _RingedBorder({
+    super.borderRadius,
+    super.borderSide,
+    required this.ring,
+  });
+
+  final Color ring;
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0,
+    double gapPercentage = 0,
+    TextDirection? textDirection,
+  }) {
+    super.paint(
+      canvas,
+      rect,
+      gapStart: gapStart,
+      gapExtent: gapExtent,
+      gapPercentage: gapPercentage,
+      textDirection: textDirection,
+    );
+    canvas.drawRRect(
+      borderRadius.toRRect(rect).inflate(2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = ring,
+    );
+  }
+}
+
+/// [builder], told whether the pointer is over it.
+class TuiHover extends StatefulWidget {
+  const TuiHover({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, bool hovered) builder;
+
+  @override
+  State<TuiHover> createState() => _TuiHoverState();
+}
+
+class _TuiHoverState extends State<TuiHover> {
+  var _hovered = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: widget.builder(context, _hovered),
   );
 }
 

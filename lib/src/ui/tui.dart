@@ -234,7 +234,7 @@ ThemeData jeanshTheme(TermulPalette p) {
   const square = RoundedRectangleBorder();
   final edged = RoundedRectangleBorder(side: BorderSide(color: p.border));
   OutlineInputBorder hairline([Color? color]) => OutlineInputBorder(
-    borderRadius: BorderRadius.zero,
+    borderRadius: TermulInputs.radius,
     borderSide: BorderSide(color: color ?? p.border),
   );
   final label = text.labelSmall!.copyWith(

@@ -271,7 +271,7 @@ void main() {
       of: find.widgetWithText(TuiField, label),
       matching: find.byType(TextField),
     );
-    await tester.enterText(field('TABLET PORT'), '5432');
+    await tester.enterText(field('Tablet port'), '5432');
     await tester.tap(find.byTooltip('Save'));
     await tester.pumpAndSettle();
     expect(forwards.runs.last.setting.profileId, work);

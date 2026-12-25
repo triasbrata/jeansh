@@ -6,6 +6,7 @@
 // A control's Semantics is its own node (container: true), so its word is
 // not merged into whatever is around it: a screen reader, an e2e flow and a
 // finder can each reach it by that word.
+// Its label is written and set as [TuiField]'s.
 
 import 'package:flutter/material.dart';
 
@@ -120,14 +121,11 @@ class TuiDropdown<T> extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            label.toUpperCase(),
-            style: Theme.of(context).textTheme.labelSmall!.copyWith(
-              color: hasError ? p.red : p.accent,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0.4,
-            ),
+            label,
+            style: TermulInputs.label(p)
+                .copyWith(color: hasError ? p.red : null),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Material(
             color: Colors.transparent,
             child: InkWell(

@@ -1027,7 +1027,7 @@ class _DbEditorState extends State<_DbEditor> {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      const TuiSectionLabel('Database'),
+                      const TuiSectionLabel('Database', caps: true),
                       const SizedBox(height: 10),
                       Wrap(
                         key: const ValueKey('engine-picker'),
@@ -1053,7 +1053,7 @@ class _DbEditorState extends State<_DbEditor> {
                       gap,
                       ..._fields(context),
                       const SizedBox(height: 20),
-                      const TuiSectionLabel('Safety'),
+                      const TuiSectionLabel('Safety', caps: true),
                       const SizedBox(height: 10),
                       DbSafetyForm(
                         safety: _safety,

@@ -9,11 +9,12 @@ import 'package:sshbox/src/session/port_forwards.dart';
 import 'package:sshbox/src/ui/port_forwarding_page.dart';
 
 import 'tui_finders.dart';
+
 import 'package:sshbox/src/ui/tui.dart';
 
 /// termul's field labelled [label], its text box.
 Finder _field(String label) => find.descendant(
-  of: find.widgetWithText(TuiField, label.toUpperCase()),
+  of: find.widgetWithText(TuiField, label),
   matching: find.byType(TextField),
 );
 
@@ -196,10 +197,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(textOf(tester, remotePort), '8000');
       expect(textOf(tester, listenOn), '0.0.0.0');
-      expect(
-        textOf(tester, _field('Tablet host')),
-        '127.0.0.1',
-      );
+      expect(textOf(tester, _field('Tablet host')), '127.0.0.1');
       expect(textOf(tester, tabletPort), '9000');
     });
   }
@@ -251,10 +249,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(textOf(tester, tabletPort), '5432');
     expect(textOf(tester, remotePort), '5432');
-    expect(
-      textOf(tester, _field('Remote host')),
-      'localhost',
-    );
+    expect(textOf(tester, _field('Remote host')), 'localhost');
 
     await tester.enterText(tabletPort, '6000');
     await tester.pump();
@@ -280,14 +275,8 @@ void main() {
     await tester.enterText(remotePort, '7000');
     await tester.tap(find.bySemanticsLabel('Remote → Tablet'));
     await tester.pumpAndSettle();
-    expect(
-      textOf(tester, _field('Remote listens on')),
-      'localhost',
-    );
-    expect(
-      textOf(tester, _field('Tablet host')),
-      '127.0.0.1',
-    );
+    expect(textOf(tester, _field('Remote listens on')), 'localhost');
+    expect(textOf(tester, _field('Tablet host')), '127.0.0.1');
     expect(textOf(tester, remotePort), '6379');
     expect(textOf(tester, tabletPort), '6379');
     expect(tester.takeException(), isNull);

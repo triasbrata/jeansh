@@ -134,7 +134,7 @@ void main() {
       await tester.pumpAndSettle();
       // Hosts alone read as they always have: no headings.
       expect(find.text('db box'), findsOneWidget);
-      expect(find.text('HOSTS'), findsNothing);
+      expect(find.widgetWithText(TuiSectionLabel, 'Hosts'), findsNothing);
 
       // Add stacks Database over Host over itself; a tap elsewhere puts
       // them away.
@@ -175,8 +175,8 @@ void main() {
       await tester.tap(find.byTooltip('Save'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Hosts'), findsOneWidget);
-      expect(find.text('DATABASES'), findsOneWidget);
+      expect(find.widgetWithText(TuiSectionLabel, 'Hosts'), findsOneWidget);
+      expect(find.text('Databases'), findsOneWidget);
       expect(card, findsOneWidget);
       expect(find.text('PostgreSQL · ann@localhost:5432/shop'), findsOneWidget);
       final saved = (await loadDatabases()).single;
@@ -226,7 +226,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Delete'));
       await tester.pumpAndSettle();
-      expect(find.text('DATABASES'), findsNothing);
+      expect(find.text('Databases'), findsNothing);
       expect(await loadDatabases(), isEmpty);
       expect(await secrets.read(DbConnection.passwordKey(saved.id)), isNull);
       expect(link(), DbLinkState.off);

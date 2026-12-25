@@ -50,13 +50,9 @@ Finder _field(String label) => find.byWidgetPredicate(
 );
 
 /// Picks [option] in the dropdown whose label reads [label], the [nth] such.
-Future<void> _pick(
-  WidgetTester tester,
-  String label,
-  String option, {
-  int nth = 0,
-}) async {
-  await dbTap(tester, find.text(label).at(nth), 'the $label dropdown');
+Future<void> _pick(WidgetTester tester, String label, String option) async {
+  // The last of them: a filter row's caption reads as its empty box does.
+  await dbTap(tester, find.text(label).last, 'the $label dropdown');
   // The open list is the topmost one; a plain select's is no ListView.
   await tester.pump(const Duration(milliseconds: 300));
   final inList = find.descendant(
@@ -220,7 +216,7 @@ void main() {
     await dbTap(tester, dbButton('Raw'), 'Raw');
     await dbUntil(tester, () => dbOn(_key('raw-filter')), 'the raw box');
     // The Builder's rows are gone while Raw shows.
-    expect(dbOn(find.text('OPERATOR')), isFalse);
+    expect(dbOn(find.text('Operator')), isFalse);
 
     await tester.enterText(_key('raw-filter'), "age > 30 AND city = 'Oslo'");
     await dbTap(tester, dbButton('Apply'), 'Apply');
@@ -267,7 +263,7 @@ void main() {
     // Wide: the bar is inline, no sheet.
     await dbTap(tester, dbButton('Filter'), 'Filter');
     expect(dbOn(_key('filter-sheet')), isFalse);
-    expect(dbOn(find.text('OPERATOR')), isTrue);
+    expect(dbOn(find.text('Operator')), isTrue);
     await dbTap(tester, dbButton('Filter'), 'Filter off');
 
     tester.view.physicalSize = const Size(400, 800);

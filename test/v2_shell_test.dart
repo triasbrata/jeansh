@@ -1055,7 +1055,7 @@ void main() {
     await pick('switch work');
     expect(profileStore.activeId, work);
     await pick('New profile');
-    expect(find.text('NAME'), findsOneWidget);
+    expect(find.widgetWithText(TuiField, 'Name'), findsWidgets);
     await _tap(tester, find.bySemanticsLabel('Cancel'));
     await pick('Add host');
     expect(find.byType(HostEditPage), findsOneWidget);
@@ -1429,7 +1429,7 @@ void main() {
     await menu('Work', 'Rename');
     expect(find.text('Enter to save · Esc to cancel'), findsOneWidget);
     await enter('  ');
-    expect(find.text('RENAME PROFILE'), findsOneWidget, reason: 'blank');
+    expect(find.text('Rename profile'), findsOneWidget, reason: 'blank');
     await enter('personal');
     expect(
       find.text("A profile named 'personal' already exists"),
@@ -1438,13 +1438,13 @@ void main() {
     expect(profileStore.profiles.last.name, 'Work');
     // Its own name is not taken.
     await enter('Work');
-    expect(find.text('RENAME PROFILE'), findsNothing);
+    expect(find.text('Rename profile'), findsNothing);
 
     await menu('Work', 'Rename');
     await tester.enterText(find.byType(TextField), 'Gone');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
-    expect(find.text('RENAME PROFILE'), findsNothing);
+    expect(find.text('Rename profile'), findsNothing);
     expect(profileStore.profiles.last.name, 'Work');
 
     await menu('Work', 'Rename');
