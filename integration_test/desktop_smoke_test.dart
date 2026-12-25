@@ -5202,6 +5202,15 @@ touch '${done.path}'
     );
   }
 
+  /// The app started for a saved host whose agent opens in the card.
+  Future<void> adeCardLaunch(WidgetTester tester) async {
+    await agentConsent.record(adeHostId, null);
+    // The setup card adds the wake hooks, and says so here.
+    final prefs = await SharedPreferences.getInstance();
+    addTearDown(() => prefs.remove(AgentWakeHooks.key(adeHostId)));
+    await adeLaunch(tester, card: true);
+  }
+
   /// A host with the agent installed, a workspace "alpha" on a folder, and
   /// "hello" answered: what most tests begin from. With [card] through the
   /// setup card and a tab in the card, else through the Agent window.
@@ -5221,16 +5230,11 @@ touch '${done.path}'
     final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
     await adeForgetConsent(host);
     if (card) {
-      await agentConsent.record(adeHostId, null);
-      // The setup card adds the wake hooks, and says so here.
-      final prefs = await SharedPreferences.getInstance();
-      addTearDown(() => prefs.remove(AgentWakeHooks.key(adeHostId)));
-    }
-    await adeLaunch(tester, card: card);
-    if (card) {
+      await adeCardLaunch(tester);
       await adeSetUp(tester);
       await adeNewAgent(tester, message);
     } else {
+      await adeLaunch(tester);
       await adeTapCard(tester, adeLabel);
       await adeInstall(tester);
       await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
@@ -5461,6 +5465,7 @@ touch '${done.path}'
           (await adeSh('sqlite3 $file "select count(*) from orders"')).trim();
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeHome/e2e-ai && rm -f $file && sqlite3 $file '
             '"create table orders(id integer primary key, email text); '
@@ -5578,6 +5583,7 @@ touch '${done.path}'
   Future<void> adeShopStart(WidgetTester tester) async {
     await adeStart(
       tester,
+      card: true,
       prep:
           'mkdir -p $adeHome/e2e-ai && rm -f $adeShop && sqlite3 $adeShop '
           '"create table orders(id integer primary key, email text); '
@@ -5630,10 +5636,7 @@ touch '${done.path}'
       final choice = adeKeyed('db-choice-');
       final granted = adeKeyed('db-grant-');
       Future<void> openList() async {
-        await tester.tap(
-          adeKeyed('workspace-').first,
-          buttons: kSecondaryMouseButton,
-        );
+        await tester.tap(sidebarSwitcher);
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
         await adeWait(tester, find.text('Database access · alpha'), 'the list');
@@ -5747,7 +5750,7 @@ touch '${done.path}'
     'closes the other with "Answered on", and the host got one answer',
     skip: adeSkip,
     (tester) async {
-      final host = await adeStart(tester);
+      final host = await adeStart(tester, card: true);
       await adeSend(tester, 'ASK');
       final card = adeKeyed('permission-');
       await _until(
@@ -5770,6 +5773,7 @@ touch '${done.path}'
               host: host,
               sessions: shell.sessions,
               secrets: KeystoreSecretStore(),
+              chrome: AgentChrome.card,
               onClose: () => Navigator.of(page).maybePop(),
             ),
           ),
@@ -5839,7 +5843,7 @@ touch '${done.path}'
     'Enter is a new line, a paste keeps its lines, and Ctrl+Enter sends them',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'QUESTION');
       final field = find.descendant(
         of: find.byType(ChatAskCard),
@@ -6223,7 +6227,7 @@ touch '${done.path}'
     'and then the answer',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await _until(
         tester,
         () => adeStatus('Sleeping. A message wakes it.').evaluate().isNotEmpty,
@@ -7019,7 +7023,7 @@ touch '${done.path}'
     (tester) async {
       addTearDown(() => copyOnSelect.value = true);
       copyOnSelect.value = true;
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(
         tester,
         'compare these limiters\n\n| File | Change |\n|---|---|\n'
@@ -7291,11 +7295,15 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
-      // The workspace's first agent starts at once, and cannot.
+      await adeCardLaunch(tester);
+      await adeSetUp(tester);
+      // The project picked gets its first agent at once, and it cannot start.
+      await adeWait(
+        tester,
+        sidebarProject('alpha'),
+        'the project in the sidebar',
+      );
+      await tester.tap(sidebarProject('alpha'));
       final card = find.byKey(const ValueKey('install-card'));
       await adeWait(tester, card, 'the install card');
       expect(find.textContaining("isn't installed on"), findsOneWidget);
@@ -7339,7 +7347,7 @@ touch '${done.path}'
     'Retry restarts it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       Future<String> relayPid() async => (await adeSh(
         '$adeHome/.local/share/jeansh/jeansh-agent list | '
         '''grep -o '"pid": *[0-9]*' | head -1''',
@@ -7999,7 +8007,7 @@ touch '${done.path}'
     'relay, and Bypass asks first and restarts Claude with --resume',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'remember pineapple');
       await adeAnswer(tester, 'echo: remember pineapple');
       final modeChip = find.byKey(const ValueKey('mode-chip'));
@@ -8110,7 +8118,7 @@ touch '${done.path}'
     'Stop while a turn runs',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       final folder = find.byKey(const ValueKey('composer-folder'));
       final machine = find.byKey(const ValueKey('composer-machine'));
       final composerBox = find.byKey(const ValueKey('composer-box'));
@@ -10650,10 +10658,10 @@ touch '${done.path}'
         (path: picture.path, name: 'ade-shot.png'),
       ];
       addTearDown(() => agentPickFilesOverride = null);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh('printf x > $adeHome/work/alpha/ade-notes.txt');
       final field = find.byKey(const ValueKey('launcher-field'));
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
+      await tester.tap(sidebarNewAgent);
       await adeWait(tester, field, 'the launcher');
       await tester.enterText(field, 'zz-new');
       await tester.pump(const Duration(milliseconds: 300));
@@ -10708,8 +10716,8 @@ touch '${done.path}'
     'agent mode: a narrow window has the phone composer, and its card compacts',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      // A phone's width; beside this window's buttons the header gives way.
+      await adeStart(tester, card: true);
+      // A phone's width, too narrow for the sidebar too.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
       final model = find.byKey(const ValueKey('model-chip'));
@@ -11094,10 +11102,7 @@ touch '${done.path}'
     'under it and the context ring above',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
+      await adeStart(tester, card: true);
       final chip = find.byKey(const ValueKey('model-chip'));
       final ring = find.byKey(const ValueKey('info-chip'));
       // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
@@ -11106,15 +11111,15 @@ touch '${done.path}'
       tester.view.physicalSize = const Size(1000, 720);
       await _until(
         tester,
-        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        () => chip.evaluate().isNotEmpty && agentComposer.evaluate().isNotEmpty,
         'the composer at 1000 px',
       );
       await tester.enterText(
-        find.descendant(of: box, matching: find.byType(EditableText)),
+        agentInput,
         'why does the export of a long video stop halfway through ' * 3,
       );
       await tester.pump(const Duration(milliseconds: 300));
-      final field = tester.getRect(box);
+      final field = tester.getRect(agentComposer);
       debugPrint(
         'composer at 1000 px: view ${tester.view.physicalSize}, '
         'field $field, chip ${tester.getRect(chip)}',
@@ -11130,15 +11135,12 @@ touch '${done.path}'
     'opens as a page',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       tester.view.physicalSize = const Size(650, 720);
       final rail = find.byKey(const ValueKey('agent-panel-rail'));
       await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
       await tester.pump(const Duration(milliseconds: 600));
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final field = tester.getRect(box);
+      final field = tester.getRect(agentComposer);
       debugPrint('shell at 650 px: field $field');
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
       expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
@@ -11148,24 +11150,23 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pageBack();
       await _until(tester, () => page.evaluate().isEmpty, 'the window again');
-      // The top bar's actions, on it or in its menu.
-      final more = find.byKey(const ValueKey('agent-header-more'));
-      debugPrint('shell at 650 px: menu ${more.evaluate().isNotEmpty}');
-      if (more.evaluate().isNotEmpty) {
-        await tester.tap(more);
-        await tester.pump(const Duration(milliseconds: 600));
-        expect(find.text('Wake sleeping agents…'), findsOneWidget);
-        expect(find.text('SSH terminal'), findsOneWidget);
-        await _escape(tester);
-      } else {
-        for (final key in ['agent-wake-hooks', 'agent-ssh-terminal']) {
-          expect(
-            find.byKey(ValueKey(key)).hitTestable(),
-            findsOneWidget,
-            reason: key,
-          );
-        }
-      }
+      // What the window's top bar held is in the menu of the sidebar's
+      // workspace switcher, which a window this narrow keeps on Home.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Hosts'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Home mode'));
+      await adeWait(tester, sidebarSwitcher, 'the narrow window\'s Home');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(sidebarSwitcher);
+      await adeWait(tester, find.text('Wake sleeping agents…'), 'the menu');
+      expect(find.text('Wake sleeping agents…'), findsOneWidget);
+      expect(find.text('SSH terminal'), findsOneWidget);
+      await _escape(tester);
     },
   );
 
