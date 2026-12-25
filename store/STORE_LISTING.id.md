@@ -1,7 +1,7 @@
 # Wren: listing Play Store (id-ID)
 
-Aplikasi ini bernama Jeansh sampai Desember 2026. Hanya fitur yang sudah
-lolos uji pengguna ("UAT passed" di CLAUDE.md, Features) yang disebut.
+Aplikasi ini bernama Jeansh sampai Desember 2026. Hanya yang ada di Wren 2.0
+yang disebut, dan pemilik menyetujui teksnya sebelum diterbitkan.
 Deskripsi lengkap dibuka dengan pola And–But–Therefore, lalu daftar fitur.
 `.github/workflows/store-listing.yml` mengirim ketiga teks di bawah ke
 Google Play.
@@ -24,13 +24,13 @@ Karena itu Wren menaruh agen AI dan terminal Anda di saku, dengan langganan yang
 
 Pakai langganan Anda sendiri
 • Tanpa paket Wren untuk agen, tanpa API key, tanpa tagihan tambahan: agen berjalan dengan paket AI yang sudah Anda bayar (saat ini: Claude Pro atau Max)
-• Agen berjalan di server Anda sendiri, jadi kode tetap di mesin Anda
+• Agen berjalan di server Anda, di samping kode Anda: ponsel menjangkaunya lewat SSH, tanpa server Wren di tengah
 
 Agen AI
 • Ngobrol dengan agen AI yang berjalan di server mana pun yang bisa Anda SSH
-• Jawab permintaan izinnya dari ponsel: izinkan, atau tolak dengan alasan
+• Jawab permintaan izinnya dari ponsel: izinkan atau tolak
 • Lihat sekilas agen mana yang sedang bekerja, menunggu Anda, atau sudah selesai
-• Pesan yang Anda kirim diantrekan di ponsel dan dicoba ulang, tidak pernah terkirim dua kali
+• Pesan chat yang belum sampai disimpan di ponsel dan dicoba ulang, tidak pernah terkirim dua kali
 
 Terminal
 • Tab untuk setiap sesi, beberapa per host; tekan lama sebuah tab untuk menggandakan sesi
@@ -62,6 +62,6 @@ Keamanan
 • Host key baru hanya dipercaya setelah Anda melihat fingerprint-nya, dan host key yang berubah ditampilkan lama di samping yang baru
 • Known hosts menampilkan setiap fingerprint yang Anda percayai, dan bisa melupakan salah satunya
 • Kata sandi, private key, dan passphrase dienkripsi dengan Android Keystore, dan tidak ada data aplikasi yang ikut ke cadangan Google atau transfer perangkat
-• Tanpa akun, tanpa iklan, tanpa analitik
+• Tanpa akun dan iklan. Laporan crash tersaring dan hitungan instalasi harian dimatikan dengan satu sakelar di Pengaturan
 
 Wren adalah klien: servernya milik Anda sendiri.
