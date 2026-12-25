@@ -6316,10 +6316,11 @@ touch '${done.path}'
     },
   );
 
-  // Ctrl+T (⌘T on a Mac) opens New agent in the window, and the + sits right
-  // of the last tab, as a browser's does.
+  // Ctrl+T (⌘T on a Mac) opens New agent in the window and in the main
+  // window, and the window's + sits right of the last tab, as a browser's does.
   _test(
-    'agent mode: Ctrl+T opens New agent and the + sits right of the last tab',
+    'agent mode: Ctrl+T opens New agent in the window and the main window, and '
+    'the + sits right of the last tab',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -6332,20 +6333,55 @@ touch '${done.path}'
         reason: 'right of the last tab',
       );
       expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
-      expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('launcher-field')),
-        'the launcher',
-      );
+      final field = find.byKey(const ValueKey('launcher-field'));
+      expect(field, findsNothing);
+      Future<void> launcher() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await adeWait(tester, field, 'the launcher');
+      }
+
+      await launcher();
       // Nothing typed: Go, and no new-agent row.
       expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
       expect(find.textContaining('New agent'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
+
+      // The main window, at Hosts: over it, and Escape leaves it as it was.
+      await adeRestart(tester);
+      debugAgentWindows = false;
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () => adeWorkspaceView().evaluate().isNotEmpty,
+        "the agent's card",
+        timeout: const Duration(seconds: 70),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      final sessions = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions;
+      sessions.select(null);
+      await tester.pump(const Duration(milliseconds: 600));
+      await launcher();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(field, findsNothing);
+      expect(sessions.activeAgent, isNull);
+      expect(sessions.agentTabs, hasLength(1));
+
+      // A message typed there starts an agent, in a tab of the card.
+      await launcher();
+      await tester.enterText(field, 'from hosts');
+      await tester.pump();
+      await adeWrite(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await adeAnswer(tester, 'echo: from hosts');
+      expect(sessions.activeAgent, isNotNull);
+      expect(sessions.agentTabs, hasLength(2));
+      expect(adeAgents(await adeWsFile()), hasLength(2));
     },
   );
 
