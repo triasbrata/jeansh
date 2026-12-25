@@ -16,7 +16,12 @@ LOG=/var/log/e2e_sshd.log
 
 booted_with_systemd() { [ -d /run/systemd/system ]; }
 
-listeners() { sudo ss -H -ltnp "sport = :$PORT"; }
+# The listeners that would keep ours from 127.0.0.1. A Namespace runner has one
+# of its own on its network address, out of this job's reach: it stays.
+listeners() {
+  sudo ss -H -ltnp "sport = :$PORT" |
+    awk -v p=":$PORT" '$4 == "127.0.0.1" p || $4 == "0.0.0.0" p || $4 == "*" p || $4 == "[::]" p'
+}
 
 answers() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
 
@@ -32,8 +37,8 @@ wait_answers() {
   return 1
 }
 
-# Every sshd that listens on the port, whoever started it: an image's own would
-# keep ours from binding, and answer in its place with another config.
+# Every sshd among them, whoever started it: an image's own would keep ours from
+# binding, and answer in its place with another config.
 stop_direct() {
   local pids _
   pids=$(listeners | grep -o '"sshd",pid=[0-9]*' | grep -o '[0-9]*$' | sort -u || true)
