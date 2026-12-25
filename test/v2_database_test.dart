@@ -1137,6 +1137,30 @@ void main() {
     expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
   });
 
+  testWidgets('a desktop window made narrow keeps the tab it had', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    rig.server.listed = const {
+      'public': [(name: 'orders', type: 'BASE TABLE')],
+    };
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+    final page = find.byType(DbBrowserPage);
+    await _tap(
+      tester,
+      find.descendant(of: page, matching: find.text('orders')).last,
+    );
+    final state = tester.state(page);
+
+    for (final size in const [Size(400, 800), Size(1300, 900)]) {
+      tester.view.physicalSize = size;
+      await _settle(tester);
+      expect(tester.state(page), same(state), reason: '$size');
+    }
+    expect(rig.server.sessions, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('the sidebar keeps its connection across modes', (tester) async {
     final rig = await _open(tester);
     await _tap(tester, _row('orders · postgres'));
