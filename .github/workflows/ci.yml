@@ -54,7 +54,7 @@ jobs:
   # job's time: analyze and the script checks, jeansh-agent's Go tests, and
   # the Flutter tests in four shards at once.
   analyze:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +98,7 @@ jobs:
       - run: flutter analyze
 
   agent:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -130,7 +130,7 @@ jobs:
           cd agent && JEANSH_AGENT_BIN="$bin" CGO_ENABLED=0 go test -count=1 ./...
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 30
     strategy:
       # Every shard's failures at once, not the first shard's alone.
@@ -168,7 +168,7 @@ jobs:
   check:
     needs: [analyze, agent, test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 10
     outputs:
       coverage: ${{ steps.coverage.outputs.pct }}
@@ -229,7 +229,7 @@ jobs:
   badge:
     needs: check
     if: github.event_name == 'push' && needs.check.outputs.coverage != ''
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 5
     permissions:
       contents: write
@@ -267,7 +267,7 @@ jobs:
   # does not make android/gradlew (git ignores it), so Gradle is the version
   # gradle-wrapper.properties names, unpacked here.
   android-unit:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7

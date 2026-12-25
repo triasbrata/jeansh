@@ -80,7 +80,7 @@ jobs:
   # unit is in exactly one shard. A hand run naming one `block` is one shard.
   android-plan:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'android' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 10
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -135,7 +135,7 @@ jobs:
   # Flutter, no Java and no Gradle of its own.
   android-build:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'android' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -217,7 +217,7 @@ jobs:
 
   android:
     needs: [android-plan, android-build]
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     # A shard is about 24 minutes of flows (e2e/android_durations.tsv) and a
     # few of setup. 90 leaves room for a slow runner and for flows that fail
     # by timing out, which take far longer than they pass.
@@ -429,7 +429,7 @@ jobs:
   # builds its own AAB rather than the shards' APK.
   android-api30:
     if: ${{ inputs.only == 'android-api30' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -494,7 +494,7 @@ jobs:
   run:
     needs: [android-plan, android-build, android]
     if: ${{ always() && (!inputs.only || inputs.only == 'all' || inputs.only == 'android') }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 5
     outputs:
       coverage: ${{ steps.coverage.outputs.pct }}
@@ -802,7 +802,7 @@ jobs:
   # own, against this runner's sshd.
   android-link:
     if: ${{ inputs.only == 'android-link' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -875,7 +875,7 @@ jobs:
   # read off the window, idle locking. A job of its own.
   android-lock:
     if: ${{ inputs.only == 'android-lock' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -1050,7 +1050,7 @@ jobs:
   # xdotool under a window manager, tmux asked what it holds. Report-only.
   desktop-panes:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1088,7 +1088,7 @@ jobs:
   # manager. Report-only.
   desktop-strip:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1123,7 +1123,7 @@ jobs:
 
   desktop-close:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1202,7 +1202,7 @@ jobs:
   # the app started again for h5. Report-only.
   desktop-resume:
     if: ${{ inputs.only == 'linux-resume' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1240,7 +1240,7 @@ jobs:
   # shell, mouse and key events through the binding. Report-only.
   desktop-paths:
     if: ${{ inputs.only == 'linux-paths' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1275,7 +1275,7 @@ jobs:
   # Report-only; dispatch only=linux-menu (windows-menu is the same on Windows).
   desktop-menu:
     if: ${{ inputs.only == 'linux-menu' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1313,7 +1313,7 @@ jobs:
   # only=linux-composer.
   desktop-composer:
     if: ${{ inputs.only == 'linux-composer' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1375,7 +1375,7 @@ jobs:
   # handed over, saved, and moved to a new window. Report-only.
   desktop-movewin:
     if: ${{ inputs.only == 'linux-movewin' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2115,7 +2115,7 @@ jobs:
   # E2E_STRIP_PHASES names the phases; empty is g1 to g4. Report-only.
   desktop-strip-tags:
     if: ${{ inputs.only == 'linux-strip' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2154,7 +2154,7 @@ jobs:
   # desktop and a Mac, the one test 'tab names:'. Report-only.
   desktop-names:
     if: ${{ inputs.only == 'linux-names' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2215,7 +2215,7 @@ jobs:
   # Report-only.
   desktop-wrap:
     if: ${{ inputs.only == 'linux-wrap' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2254,7 +2254,7 @@ jobs:
   # only=linux-db.
   desktop-db:
     if: ${{ inputs.only == 'linux-db' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -2396,7 +2396,7 @@ jobs:
   # Local shell in tmux against the run's own tmux server. Report-only.
   desktop-detach:
     if: ${{ inputs.only == 'linux-detach' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2456,7 +2456,7 @@ jobs:
   # Report-only.
   desktop-settings-nav:
     if: ${{ inputs.only == 'linux-settings-nav' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2538,7 +2538,7 @@ jobs:
   # the tests 'duplicate run:'. Report-only.
   desktop-dup:
     if: ${{ inputs.only == 'linux-dup' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2603,7 +2603,7 @@ jobs:
   # the host read from /proc, claude without --resume. Report-only.
   desktop-dupssh:
     if: ${{ inputs.only == 'linux-dupssh' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2650,7 +2650,7 @@ jobs:
   # stopped. Report-only.
   desktop-splitssh:
     if: ${{ inputs.only == 'linux-splitssh' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2697,7 +2697,7 @@ jobs:
   # Report-only.
   desktop-agent:
     if: ${{ inputs.only == 'linux-agent' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2756,7 +2756,7 @@ jobs:
   # time cut to 3 s through the sshd's SetEnv. Report-only.
   desktop-ade:
     if: ${{ inputs.only == 'linux-ade' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 50
     continue-on-error: true
     steps:
@@ -2939,7 +2939,7 @@ jobs:
   # there, not to the broadcast address). No packet leaves the runner.
   desktop-wol:
     if: ${{ inputs.only == 'linux-wol' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2981,7 +2981,7 @@ jobs:
   # listener on the runner. Not a real broadcast: the emulator is behind NAT.
   android-wol:
     if: ${{ inputs.only == 'android-wol' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 50
     continue-on-error: true
     steps:
