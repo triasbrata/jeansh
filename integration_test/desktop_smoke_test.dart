@@ -14194,9 +14194,7 @@ touch '${done.path}'
       () => _kind('HostEditPage', 'HostEditPage').evaluate().isNotEmpty,
       'the host editor to open',
     );
-    Navigator.of(
-      tester.element(_kind('HostEditPage', 'HostEditPage')),
-    ).pop();
+    Navigator.of(tester.element(_kind('HostEditPage', 'HostEditPage'))).pop();
     await tester.pump(const Duration(milliseconds: 600));
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
@@ -20346,9 +20344,13 @@ touch '${done.path}'
         await _xdo(['windowfocus', '--sync', await _window()]);
         // The real pointer, which flutter_test drops unless let through.
         await _realPointer(() async {
+          // Ctrl is held a moment before the wheel turns, as a hand does: a
+          // key reaches the app more slowly than a scroll, so a notch sent
+          // with it could arrive first and scroll the list.
           await _xdo([
             'mousemove', '$x', '$y', 'sleep', '0.2', //
-            'keydown', 'Control_L', 'click', '4', 'sleep', '0.2', 'click', '4',
+            'keydown', 'Control_L', 'sleep', '0.2', //
+            'click', '4', 'sleep', '0.2', 'click', '4',
             'sleep', '0.2', 'keyup', 'Control_L',
           ]);
           await tester.pump(const Duration(milliseconds: 400));
@@ -24746,9 +24748,7 @@ sequenceDiagram
       );
       expect(
         tester.getSemantics(canvases.at(1)).label,
-        startsWith(
-          'Sequence diagram between FCM SDK on the tablet, Wren app',
-        ),
+        startsWith('Sequence diagram between FCM SDK on the tablet, Wren app'),
       );
       semantics.dispose();
       // What a diagram's block draws as text: no diagram's source. (The
