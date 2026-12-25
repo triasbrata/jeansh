@@ -80,10 +80,10 @@ final _sendMessage = _user32
       int Function(int, int, int, int)
     >('SendMessageW');
 
-/// Jeansh's visible top-level windows, oldest handle first.
+/// Wren's visible top-level windows, oldest handle first.
 List<String> winWindows() {
   final cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
-  final title = 'Jeansh'.toNativeUtf16();
+  final title = 'Wren'.toNativeUtf16();
   try {
     final found = <int>[];
     var at = 0;

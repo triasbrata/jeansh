@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../agent/agent_background.dart';
 import '../../agent/agent_processes.dart';
+import '../copy_on_select.dart';
 import '../settings_page.dart' show terminalSettings;
 import '../tui.dart';
 import 'sub_agent_view.dart' show shortSpan;
@@ -157,26 +158,28 @@ class _ProcessOutputState extends State<ProcessOutput> {
 
   @override
   Widget build(BuildContext context) {
-    return SelectionArea(
-      child: ListView(
-        key: const ValueKey('process-output'),
-        // Its end is what is read, and stays in view as it grows.
-        reverse: true,
-        padding: const EdgeInsets.all(10),
-        children: [
-          if (_lines.isEmpty)
-            const TuiText('No output yet.', size: 11, tone: TuiTextTone.dim)
-          else
-            Text(
-              _lines.join('\n'),
-              style: TextStyle(
-                fontFamily: terminalSettings.value.fontFamily,
-                fontFamilyFallback: terminalSettings.value.fontFamilyFallback,
-                fontSize: 12,
-                color: TermulThemeData.of(context).palette.text,
+    return CopyOnSelect(
+      child: SelectionArea(
+        child: ListView(
+          key: const ValueKey('process-output'),
+          // Its end is what is read, and stays in view as it grows.
+          reverse: true,
+          padding: const EdgeInsets.all(10),
+          children: [
+            if (_lines.isEmpty)
+              const TuiText('No output yet.', size: 11, tone: TuiTextTone.dim)
+            else
+              Text(
+                _lines.join('\n'),
+                style: TextStyle(
+                  fontFamily: terminalSettings.value.fontFamily,
+                  fontFamilyFallback: terminalSettings.value.fontFamilyFallback,
+                  fontSize: 12,
+                  color: TermulThemeData.of(context).palette.text,
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

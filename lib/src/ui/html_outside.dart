@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../files/file_browser.dart';
 import '../files/html_site.dart';
 import 'terminal_page.dart' show openUrl;
@@ -61,10 +62,10 @@ Future<void> openHtmlOutside(
   await showDialog<void>(
     context: context,
     builder: (context) => TuiDialog(
-      title: 'opens outside Jeansh',
+      title: 'opens outside $appName',
       message: '${RemotePath.basename(path)} is shown in your browser',
       detail:
-          'This build has no browser tab on this system. Jeansh serves the '
+          'This build has no browser tab on this system. $appName serves the '
           'file, and the files beside it, to this computer only, while this '
           'window is open. Done stops it.',
       maxWidth: 440,

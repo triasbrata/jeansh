@@ -10,11 +10,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app_name.dart';
 import '../../security/app_lock.dart';
 import '../db_session.dart';
 import '../safety/safety_gate.dart';
 import '../wire.dart' show DbException;
 import 'db_identity.dart';
+import 'db_ai_policy.dart';
 import 'db_result.dart';
 import 'db_runner.dart';
 
@@ -34,7 +36,10 @@ class DbLocal {
   final String? fp;
   final String? hostPin;
 
-  bool get never => db.aiAccess == DbAiAccess.never;
+  /// The database's own Never, or what Settings says of its host.
+  bool get never =>
+      db.aiAccess == DbAiAccess.never ||
+      dbAiPolicy.of(db.hostId) == DbAiAccess.never;
 
   DbGrant get descriptor =>
       DbGrant.of(db, fp: fp!, name: name, hostPin: hostPin);
@@ -416,10 +421,10 @@ class DbBridge extends ChangeNotifier {
       return "Not available: this database's settings aren't on this device.";
     }
     if (local.never) {
-      return 'Jeansh refused: ${local.name} is hidden from agents';
+      return '$appName refused: ${local.name} is hidden from agents';
     }
     if (write && local.db.safety.readOnly) {
-      return 'Jeansh refused: ${local.name} is read-only';
+      return '$appName refused: ${local.name} is read-only';
     }
     return '';
   }
@@ -517,7 +522,7 @@ class DbBridge extends ChangeNotifier {
   /// go to Anthropic.
   static String _said(Object error) => error is DbException
       ? error.message
-      : 'Jeansh could not run it on this device.';
+      : '$appName could not run it on this device.';
 
   void _ok(String id, DbAiResult result) =>
       _send({'t': 'result', 'id': id, 'ok': true, 'result': result.toJson()});

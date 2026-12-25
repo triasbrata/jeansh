@@ -263,10 +263,17 @@ void main() {
     await _open(tester);
     final backdrop = find.byKey(const ValueKey('space-backdrop'));
     expect(backdrop, findsOneWidget);
-    final gradient =
+    Gradient? gradient() =>
         (tester.widget<DecoratedBox>(backdrop).decoration as BoxDecoration)
-            .gradient!;
-    expect(gradient.colors.first, isNot(gradient.colors.last));
+            .gradient;
+    expect(gradient()!.colors.first, isNot(gradient()!.colors.last));
+
+    reduceTransparency.value = true;
+    await _settle(tester);
+    expect(gradient(), isNull, reason: 'Reduce transparency: solid');
+    reduceTransparency.value = false;
+    await _settle(tester);
+    expect(gradient(), isNotNull);
 
     appTheme.value = (
       mode: ThemeMode.dark,
@@ -274,7 +281,7 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     await _open(tester);
-    expect(backdrop, findsNothing);
+    expect(gradient(), isNull);
   });
 
   testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '

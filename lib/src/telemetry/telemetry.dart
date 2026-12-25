@@ -7,6 +7,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../app_name.dart';
 import 'app_log.dart';
 import 'scrub.dart';
 
@@ -240,7 +241,7 @@ class Telemetry {
   static Future<({int status, String body})> _send(Uri url, String body) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'Jeansh';
+      ..userAgent = appName;
     try {
       final request = await client.postUrl(url);
       request.headers.contentType = ContentType.json;

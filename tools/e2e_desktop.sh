@@ -281,7 +281,7 @@ mw_phases_windows() {
   for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn last}; do
     echo "experiment: windows phase: $phase"
     # No window of a phase before is left on the screen to be counted.
-    taskkill //F //IM Jeansh.exe >/dev/null 2>&1
+    taskkill //F //IM Wren.exe >/dev/null 2>&1
     # The app's saved windows and tabs live in the user's own profile, whatever
     # APPDATA says: a phase that is not the second half of one starts without
     # them.
@@ -306,10 +306,10 @@ mw_phases_windows() {
     echo "--- runner.log after phase $phase:"
     tail -n 80 "$runner_log" 2>&1 | cut -c1-240
     echo "--- end of runner.log"
-    # What Windows says of a Jeansh.exe that crashed in this phase: an
+    # What Windows says of a Wren.exe that crashed in this phase: an
     # Application Error event carries the exception code (0xc0000005 is an
     # access violation); no event means the process left by itself.
-    powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-8)} -ErrorAction SilentlyContinue | Where-Object { \$_.Id -in 1000,1001,1002 -or \$_.Message -match 'Jeansh' } | ForEach-Object { \$m = (\$_.Message -replace '\\s+',' '); 'event: ' + \$_.TimeCreated.ToString('HH:mm:ss') + ' id ' + \$_.Id + ' ' + \$_.ProviderName + ' ' + \$m.Substring(0, [Math]::Min(700, \$m.Length)) }" 2>&1 | head -12
+    powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-8)} -ErrorAction SilentlyContinue | Where-Object { \$_.Id -in 1000,1001,1002 -or \$_.Message -match 'Wren|Jeansh' } | ForEach-Object { \$m = (\$_.Message -replace '\\s+',' '); 'event: ' + \$_.TimeCreated.ToString('HH:mm:ss') + ' id ' + \$_.Id + ' ' + \$_.ProviderName + ' ' + \$m.Substring(0, [Math]::Min(700, \$m.Length)) }" 2>&1 | head -12
     echo "bad state: $(grep "phase $phase .*bad state tolerated" "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -1)"
     echo "trace tail: $(tail -n 14 "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' '|' | cut -c1-1800)"
     case "$phase" in

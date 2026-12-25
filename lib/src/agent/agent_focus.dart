@@ -1,18 +1,41 @@
+/// What the sidebar's menus ask an Agent mode window to do: the actions of the
+/// window's own rail and header, run by it so their dialogs, and what they
+/// know of each agent, are the window's.
+enum AgentMenuAction {
+  renameWorkspace,
+  databaseAccess,
+  deleteWorkspace,
+  importSessions,
+  wakeHooks,
+  changeFolder,
+  removeProject,
+  renameAgent,
+  resetAgentName,
+  sleepWhenIdle,
+  reloadAgent,
+  removeAgent,
+}
+
 /// What the sidebar asks an Agent mode window to show. Each request is its
 /// own object, so asking for the same agent again shows it again.
 class AgentFocus {
   AgentFocus({
     required this.workspace,
-    required this.project,
+    this.project,
     this.tab,
     this.terminal,
     this.newAgent = false,
+    this.action,
+    this.done,
   });
 
   final String workspace;
-  final String project;
 
-  /// The agent's tab to show, and start as a tap on it does.
+  /// The project to show; null for an [action] on the workspace itself.
+  final String? project;
+
+  /// The agent's tab to show, and start as a tap on it does. With an [action]
+  /// on an agent, the agent it is for, which is neither shown nor started.
   final String? tab;
 
   /// The number of the project's terminal to show.
@@ -20,4 +43,11 @@ class AgentFocus {
 
   /// The launcher for a new agent, on this project.
   final bool newAgent;
+
+  /// What to do there rather than to show it.
+  final AgentMenuAction? action;
+
+  /// Called once an [action] is over, so what the asker lists can be read
+  /// again.
+  final void Function()? done;
 }

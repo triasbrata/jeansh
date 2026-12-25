@@ -181,7 +181,7 @@ Future<String> _xdo(List<String> args) async {
 }
 
 Future<void> _focusWindow() async {
-  final id = (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+  final id = (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
       .split('\n')
       .first;
   await _xdo(['windowfocus', id]);
@@ -267,6 +267,9 @@ Future<void> _backHome(WidgetTester tester) async {
         : find.bySemanticsLabel('Back').last,
   );
   await tester.pump(const Duration(milliseconds: 800));
+  // Settings holds nothing to lose: Ask before closing leaves its ✕ alone.
+  expect(_asking, isFalse, reason: 'closing Settings asked');
+  expect(close, findsNothing, reason: 'the ✕ left Settings open');
 }
 
 /// Settings' Ask before closing, set to [on] by its switch.
@@ -401,7 +404,7 @@ Future<void> _k3(WidgetTester tester) async {
     'search',
     '--onlyvisible',
     '--name',
-    r'^Jeansh$',
+    r'^Wren$',
   ])).split('\n').first;
   await _xdo(['windowsize', window, '700', '700']);
   await _until(
@@ -507,7 +510,7 @@ Future<void> _focusPane(WidgetTester tester, String marker) async {
   final at = tester.getCenter(find.byWidget(view));
   _binding.shouldPropagateDevicePointerEvents = true;
   try {
-    final id = (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+    final id = (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
         .split('\n')
         .first;
     final ratio = tester.view.devicePixelRatio;

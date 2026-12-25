@@ -129,7 +129,7 @@ Future<void> _start(WidgetTester tester, _Release release) async {
   );
   await tester.pumpWidget(SshboxApp(transport: (_, _) => _NoShell()));
   await _settle(tester);
-  expect(find.text('Jeansh 1.0.63 is out'), findsOneWidget);
+  expect(find.text('Wren 1.0.63 is out'), findsOneWidget);
 }
 
 /// Download pressed, and half the build in.
@@ -138,7 +138,7 @@ Future<void> _downloadHalf(WidgetTester tester, _Release release) async {
   await tester.pump();
   release.half();
   await _settle(tester);
-  expect(find.text('Downloading Jeansh 1.0.63'), findsOneWidget);
+  expect(find.text('Downloading Wren 1.0.63'), findsOneWidget);
 }
 
 /// Settings, scrolled to its Updates.
@@ -171,8 +171,8 @@ void main() {
   });
 
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
-  final downloading = find.text('Jeansh 1.0.63 is downloading');
-  final checked = find.text('Jeansh 1.0.63 is downloaded and checked.');
+  final downloading = find.text('Wren 1.0.63 is downloading');
+  final checked = find.text('Wren 1.0.63 is downloaded and checked.');
 
   testWidgets('a click outside the dialog leaves the download running, and '
       'Settings shows it and then Restart to update', (tester) async {
@@ -183,7 +183,7 @@ void main() {
     // The barrier, well away from the dialog.
     await tester.tapAt(const Offset(4, 4));
     await _settle(tester);
-    expect(find.text('Downloading Jeansh 1.0.63'), findsNothing);
+    expect(find.text('Downloading Wren 1.0.63'), findsNothing);
 
     await _openSettingsAt(tester, downloading);
     expect(downloading, findsOneWidget);
@@ -212,11 +212,11 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
-    expect(find.text('Downloading Jeansh 1.0.63'), findsNothing);
+    expect(find.text('Downloading Wren 1.0.63'), findsNothing);
 
     await tester.tap(findTuiButton('Update 1.0.63'));
     await _settle(tester);
-    expect(find.text('Downloading Jeansh 1.0.63'), findsOneWidget);
+    expect(find.text('Downloading Wren 1.0.63'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
 
@@ -228,12 +228,12 @@ void main() {
       (_) {},
     );
     await _settle(tester);
-    expect(find.text('Downloading Jeansh 1.0.63'), findsOneWidget);
+    expect(find.text('Downloading Wren 1.0.63'), findsOneWidget);
     expect(find.bySemanticsLabel('Download'), findsNothing);
 
     await release.rest();
     await _settle(tester);
-    expect(find.text('Jeansh 1.0.63 is ready'), findsOneWidget);
+    expect(find.text('Wren 1.0.63 is ready'), findsOneWidget);
     expect(release.fetches, 1);
   }, variant: linux);
 
@@ -249,7 +249,7 @@ void main() {
     // The cancel lands with the next chunk.
     await release.rest();
     await _settle(tester);
-    expect(find.text('Downloading Jeansh 1.0.63'), findsNothing);
+    expect(find.text('Downloading Wren 1.0.63'), findsNothing);
     expect(updateDownload.value, isNull);
     expect(release.downloads.listSync(), isEmpty);
   }, variant: linux);

@@ -246,9 +246,9 @@ void main() {
     );
     expect(rig.last['never'], [_fp('two')]);
     await rig.line(rig.call('check', '1', 'same', _update));
-    expect(rig.last['refused'], 'Jeansh refused: strict is read-only');
+    expect(rig.last['refused'], 'Wren refused: strict is read-only');
     await rig.line(rig.call('check', '2', 'two', 'SELECT 1'));
-    expect(rig.last['refused'], 'Jeansh refused: hidden is hidden from agents');
+    expect(rig.last['refused'], 'Wren refused: hidden is hidden from agents');
   });
 
   test('a check: this device must have granted it itself; a write asks and is '
@@ -289,8 +289,8 @@ void main() {
     expect((rig.last['class'], rig.last['ask']), ('read', false));
 
     for (final (name, statement, said) in [
-      ('frozen', _update, 'Jeansh refused: frozen is read-only'),
-      ('secret', 'SELECT 1', 'Jeansh refused: secret is hidden from agents'),
+      ('frozen', _update, 'Wren refused: frozen is read-only'),
+      ('secret', 'SELECT 1', 'Wren refused: secret is hidden from agents'),
       (
         'gone',
         'SELECT 1',
@@ -337,14 +337,14 @@ void main() {
     await rig.line(rig.call('run', '5', 'safe', 'SELECT 1'));
     expect(rig.last['t'], 'needs_ask');
     await rig.line(rig.call('run', '6', 'frozen', _update));
-    expect(rig.last['error'], 'Jeansh refused: frozen is read-only');
+    expect(rig.last['error'], 'Wren refused: frozen is read-only');
 
     rig.engine.failure = const DbException('column "nope" does not exist');
     await rig.line(rig.call('run', '7', 'orders', 'SELECT nope'));
     expect(rig.last['error'], 'column "nope" does not exist');
     rig.engine.failure = StateError('db.example.com:5432 refused');
     await rig.line(rig.call('run', '8', 'orders', 'SELECT 2'));
-    expect(rig.last['error'], 'Jeansh could not run it on this device.');
+    expect(rig.last['error'], 'Wren could not run it on this device.');
   });
 
   test('a write runs only from a tap here, on the statement shown, and only '

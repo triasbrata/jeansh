@@ -6,6 +6,7 @@ import '../../agent/agent_background.dart';
 import '../../agent/agent_chat.dart';
 import '../../chat/claude_chat.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../copy_on_select.dart';
 import '../tui.dart';
 
 /// `41s`, `1m12s`, `1h02m`: how long something ran.
@@ -160,43 +161,45 @@ class _SubAgentViewState extends State<SubAgentView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: SelectionArea(
-            child: ListView(
-              key: const ValueKey('sub-view'),
-              controller: _scroll,
-              padding: const EdgeInsets.all(12),
-              children: [
-                if (prompt is String && prompt.trim().isNotEmpty)
-                  Container(
-                    key: const ValueKey('sub-prompt'),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: p.border),
-                    ),
-                    child: TuiText(stripControls(prompt.trim()), size: 12),
-                  ),
-                if (entries.isEmpty)
-                  const TuiText(
-                    'Nothing yet.',
-                    size: 11,
-                    tone: TuiTextTone.dim,
-                  ),
-                for (final e in entries) ...[
-                  drawAgentEntry(e, onTapLink: widget.onTapLink),
-                  if (e is ChatToolRun && e.isSubAgentCall)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TuiButton(
-                        key: ValueKey('sub-open-${e.id}'),
-                        label: 'Open sub-agent',
-                        variant: TuiButtonVariant.ghost,
-                        logName: 'Agent open nested sub-agent',
-                        onPressed: () => widget.onOpenSub(e.id),
+          child: CopyOnSelect(
+            child: SelectionArea(
+              child: ListView(
+                key: const ValueKey('sub-view'),
+                controller: _scroll,
+                padding: const EdgeInsets.all(12),
+                children: [
+                  if (prompt is String && prompt.trim().isNotEmpty)
+                    Container(
+                      key: const ValueKey('sub-prompt'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: p.border),
                       ),
+                      child: TuiText(stripControls(prompt.trim()), size: 12),
                     ),
+                  if (entries.isEmpty)
+                    const TuiText(
+                      'Nothing yet.',
+                      size: 11,
+                      tone: TuiTextTone.dim,
+                    ),
+                  for (final e in entries) ...[
+                    drawAgentEntry(e, onTapLink: widget.onTapLink),
+                    if (e is ChatToolRun && e.isSubAgentCall)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TuiButton(
+                          key: ValueKey('sub-open-${e.id}'),
+                          label: 'Open sub-agent',
+                          variant: TuiButtonVariant.ghost,
+                          logName: 'Agent open nested sub-agent',
+                          onPressed: () => widget.onOpenSub(e.id),
+                        ),
+                      ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

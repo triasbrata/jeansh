@@ -1,4 +1,4 @@
-# Privacy Policy for Jeansh
+# Privacy Policy for Wren
 
 **Effective date:** September 14, 2026
 
@@ -6,7 +6,7 @@
 
 ## Summary
 
-Jeansh is an SSH client. It connects from your device straight to the servers
+Wren is an SSH client. It connects from your device straight to the servers
 you add. Nothing you type, read, upload or edit in a session passes through a
 server of ours.
 
@@ -17,7 +17,7 @@ accounts, ads, analytics or crash reports.
 
 ## What stays on your device
 
-Jeansh keeps the following in its private app storage on your device:
+Wren keeps the following in its private app storage on your device:
 
 - **Hosts:** for each saved host, its name, address, port, user name, sign-in
   method, jump host, file-tree folder, tmux and tailnet-forwarding switches,
@@ -132,18 +132,18 @@ the relay) process it only to deliver notifications.
 - **Receive push messages** (`com.google.android.c2dm.permission.RECEIVE`):
   FCM delivery.
 - **Run at startup** (`RECEIVE_BOOT_COMPLETED`): declared by the
-  foreground-service library for a restart-at-boot option that Jeansh leaves
+  foreground-service library for a restart-at-boot option that Wren leaves
   off. Nothing starts when the phone boots.
 - **Vibration:** declared by the notification library, for notifications.
 - **Microphone:** dictating a message, only after you tap the microphone and
   only while it listens. The audio never reaches us. You choose who turns it
   into text: your device's own recogniser, where the audio stays on the
   device, or the system's speech service, which may send it to Google or
-  Apple under their terms. Jeansh keeps no recording.
+  Apple under their terms. Wren keeps no recording.
 
 ## Children
 
-Jeansh is a tool for people who look after servers. It isn't directed at
+Wren is a tool for people who look after servers. It isn't directed at
 children.
 
 ## Security

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../app_name.dart';
 import 'tui.dart';
 
 /// A named theme, as Settings offers it: the accent the app's colours grow
@@ -114,7 +115,7 @@ final terminalSchemes = [
   // Light+ on light.
   TerminalScheme(
     'clode',
-    'Jeansh',
+    appName,
     const Color(0xFF4CC38A),
     // red cd3131 → d85a5a, blue 2472c8 → 3685db, magenta bc3fbc → c656c6,
     // bright black 666666 → 676767.

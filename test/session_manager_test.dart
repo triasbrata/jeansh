@@ -11,6 +11,7 @@ import 'package:sshbox/src/notifications/notify_key.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/terminal_prefs.dart';
 
 import 'fake_relay.dart';
 
@@ -67,6 +68,7 @@ class _Host
       close: () {},
     );
   }
+
   final reply = Completer<List<String>>();
 
   /// What the last connect was asked to send with the shell, with what its
@@ -213,6 +215,18 @@ void main() {
     late SessionManager manager;
 
     setUp(() => manager = SessionManager());
+
+    test('a session\'s terminal keeps as many lines as Settings says when it '
+        'is opened', () {
+      addTearDown(
+        () => terminalScrollback.value = TerminalScrollbackSetting.standard,
+      );
+      expect(manager.open(_host).terminal.maxLines, 10000);
+      terminalScrollback.value = 1000;
+      manager.dispose();
+      manager = SessionManager();
+      expect(manager.open(_host).terminal.maxLines, 1000);
+    });
 
     test('returns the same session for a host that is already open', () {
       final first = manager.open(_host);
@@ -406,8 +420,7 @@ void main() {
       expect(manager.sessions, [other]);
     });
 
-    test('an edited host reaches every session open on it, and no other',
-        () {
+    test('an edited host reaches every session open on it, and no other', () {
       manager.open(_host);
       manager.open(_host);
       final other = manager.open(_otherHost);
@@ -416,10 +429,10 @@ void main() {
       // any tab on that host should open.
       manager.updateHost(_host.copyWith(fileRoot: '/srv'));
 
-      expect(
-        manager.sessionsFor(_host.id).map((s) => s.host.fileRoot),
-        ['/srv', '/srv'],
-      );
+      expect(manager.sessionsFor(_host.id).map((s) => s.host.fileRoot), [
+        '/srv',
+        '/srv',
+      ]);
       expect(other.host.fileRoot, isEmpty);
     });
 
@@ -479,15 +492,17 @@ void main() {
       expect(session.openFiles, ['/etc/hosts', '/var/log/syslog']);
     });
 
-    test('a file tab is named host · file, by the host list until connected',
-        () {
-      final session = manager.open(_host);
+    test(
+      'a file tab is named host · file, by the host list until connected',
+      () {
+        final session = manager.open(_host);
 
-      expect(
-        session.fileTabTitle('/etc/nginx/nginx.conf'),
-        'box · nginx.conf',
-      );
-    });
+        expect(
+          session.fileTabTitle('/etc/nginx/nginx.conf'),
+          'box · nginx.conf',
+        );
+      },
+    );
 
     test('closing a session takes its file tabs with it', () async {
       final session = manager.open(_host);
@@ -547,8 +562,7 @@ void main() {
       expect(session.webTabs.length, 2);
     });
 
-    test('a web tab is named by its page title, and by its host till then',
-        () {
+    test('a web tab is named by its page title, and by its host till then', () {
       final session = manager.open(_host);
       final page = session.openWeb(Uri.parse('https://vitejs.dev/guide/'));
       expect(page.title, 'vitejs.dev');
@@ -747,14 +761,16 @@ void main() {
     // refused, which would cost every variable here. So the host is told by
     // an LC_ name, which Debian, Ubuntu and macOS let through, for a
     // profile to turn FORCE_HYPERLINK on from.
-    test('that its terminal shows hyperlinks, by a name sshd lets through',
-        () async {
-      final environment = await sent(
-        SessionManager(notifyKeys: await withToken(FakeRelay())),
-      );
-      expect(environment, containsPair('LC_SSHBOX_HYPERLINKS', '1'));
-      expect(environment!.keys, everyElement(startsWith('LC_')));
-    });
+    test(
+      'that its terminal shows hyperlinks, by a name sshd lets through',
+      () async {
+        final environment = await sent(
+          SessionManager(notifyKeys: await withToken(FakeRelay())),
+        );
+        expect(environment, containsPair('LC_SSHBOX_HYPERLINKS', '1'));
+        expect(environment!.keys, everyElement(startsWith('LC_')));
+      },
+    );
 
     group('straight down the connection', () {
       late List<({String hostId, String title, String body})> shown;

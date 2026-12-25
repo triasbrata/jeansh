@@ -1002,7 +1002,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('even when Jeansh is closed', findRichText: true),
+        find.textContaining('even when Wren is closed', findRichText: true),
         findsOneWidget,
       );
       expect(

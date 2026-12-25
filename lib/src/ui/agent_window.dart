@@ -7,6 +7,7 @@ import '../agent/agent_cli.dart';
 import '../agent/agent_ensure.dart';
 import '../agent/agent_focus.dart';
 import '../agent/agent_install.dart';
+import '../app_name.dart';
 import '../data/secret_store.dart';
 import '../db/ai/ade_databases.dart';
 import '../db/ai/db_bridge.dart' show dbTapGate;
@@ -428,7 +429,7 @@ class OtherDevicesInfo extends StatelessWidget {
           ),
           for (var i = 0; i < steps.length; i++)
             TextSpan(text: '${i + 1}. ${steps[i]}\n'),
-          const TextSpan(text: 'Jeansh does not turn it on.'),
+          const TextSpan(text: '$appName does not turn it on.'),
         ],
       ),
       child: Padding(

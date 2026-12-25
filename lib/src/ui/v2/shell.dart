@@ -16,7 +16,12 @@ import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../settings_page.dart'
-    show SettingsTabHost, appTheme, openSettings, settingsTabHosts;
+    show
+        SettingsTabHost,
+        appTheme,
+        openSettings,
+        reduceTransparency,
+        settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_palette.dart';
@@ -78,6 +83,7 @@ class V2Shell extends StatefulWidget {
     required this.onOpenFile,
     required this.onOpenDiff,
     this.onOpenGitTerminal,
+    this.onOpenTerminal,
     this.fileActions,
     required this.child,
     this.controller,
@@ -100,6 +106,9 @@ class V2Shell extends StatefulWidget {
 
   /// Shows an agent or a terminal of a host in its Agent mode window.
   final void Function(HostProfile host, AgentFocus focus) onOpenAgent;
+
+  /// A plain shell on a host, from Home's menu; null leaves it out.
+  final void Function(String hostId)? onOpenTerminal;
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
@@ -822,25 +831,33 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   /// Behind the sidebar and the card, in the Spaces look: the sidebar's
-  /// colour, tinted from the top by the space's own.
-  Widget _backdrop(TermulPalette p, Widget child) {
-    if (appTheme.value.scheme.id != 'spaces') return child;
-    final space = profileStore.active.colour.color;
-    return DecoratedBox(
-      key: const ValueKey('space-backdrop'),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color.alphaBlend(space.withValues(alpha: .16), p.sidebar),
-            p.sidebar,
-          ],
-        ),
-      ),
-      child: child,
-    );
-  }
+  /// colour, tinted from the top by the space's own, unless Settings asks for
+  /// solid panels. Always the one box, so switching never rebuilds the tabs.
+  Widget _backdrop(TermulPalette p, Widget child) => ListenableBuilder(
+    listenable: Listenable.merge([reduceTransparency, profileStore]),
+    child: child,
+    builder: (context, child) {
+      final space = profileStore.active.colour.color;
+      final tinted =
+          appTheme.value.scheme.id == 'spaces' && !reduceTransparency.value;
+      return DecoratedBox(
+        key: const ValueKey('space-backdrop'),
+        decoration: tinted
+            ? BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color.alphaBlend(space.withValues(alpha: .16), p.sidebar),
+                    p.sidebar,
+                  ],
+                ),
+              )
+            : const BoxDecoration(),
+        child: child,
+      );
+    },
+  );
 
   /// The tabs, and on a phone the mode screen in their place, with the header
   /// and the mode bar round it and round Hosts. The tabs stay at the same
@@ -985,6 +1002,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             tabs: widget.tabs,
             store: widget.home,
             onOpenAgent: widget.onOpenAgent,
+            onOpenTerminal: widget.onOpenTerminal,
             noHosts: _noHosts(),
             onAddHost: _addHost,
             listShells: phone,

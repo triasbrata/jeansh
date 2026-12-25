@@ -1191,7 +1191,7 @@ jobs:
 
       - name: Start it in clean containers
         timeout-minutes: 10
-        run: tools/e2e_tarball.sh "$(ls dist/*/Jeansh-*-linux-*.tar.gz | head -1)"
+        run: tools/e2e_tarball.sh "$(ls dist/*/Wren-*-linux-*.tar.gz | head -1)"
 
   # Linux, Resume session… on the Local shell's row (#393): a private tmux
   # server, real X clicks under a window manager, tmux asked what it holds, and

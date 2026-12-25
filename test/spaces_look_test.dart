@@ -37,7 +37,7 @@ void main() {
   test('the green theme and the monospace UI font are still there to pick, '
       'and are kept', () async {
     final green = terminalSchemes.firstWhere((s) => s.id == 'clode');
-    expect(green.name, 'Jeansh');
+    expect(green.name, 'Wren');
     expect(green.accent, const Color(0xFF4CC38A));
 
     await uiFont.choose(UiFont.mono);

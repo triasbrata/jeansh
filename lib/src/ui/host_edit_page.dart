@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import '../net/wol.dart' show normaliseMac;
 import 'dart:convert';
@@ -425,7 +426,7 @@ class _HostEditPageState extends State<HostEditPage> {
       title: 'Test the key',
       message: 'Sign in with this key now?',
       detail:
-          'Jeansh opens one more connection with only the key. Save the host '
+          '$appName opens one more connection with only the key. Save the host '
           'afterwards to sign in with it from now on.',
       confirmLabel: 'Test',
       confirmVariant: TuiButtonVariant.primary,
@@ -592,7 +593,7 @@ class _HostEditPageState extends State<HostEditPage> {
             padding: const EdgeInsets.only(bottom: 4),
             child: TuiText(
               known == null
-                  ? 'No MAC address yet. Connect once, and Jeansh finds it.'
+                  ? 'No MAC address yet. Connect once, and $appName finds it.'
                   : '$known${existing != null && existing.wolFound.isNotEmpty ? ' · found ${existing.wolFound}' : ''}',
               tone: known == null ? TuiTextTone.muted : TuiTextTone.normal,
               size: 13,
@@ -802,7 +803,7 @@ class _HostEditPageState extends State<HostEditPage> {
                         helper:
                             'Optional. Another address for the same machine, '
                             'such as its LAN IP when you usually reach it over '
-                            'Tailscale. Jeansh tries both and uses whichever '
+                            'Tailscale. $appName tries both and uses whichever '
                             'answers first, with the same port, user and '
                             'sign-in.',
                         autocorrect: false,
