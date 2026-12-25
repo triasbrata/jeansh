@@ -87,7 +87,7 @@ String privateKeyFromFile(List<int> bytes) {
 
 /// Opens [editor] as the design draws it: a dialog of one size in a wide
 /// window, a sheet on a narrow one. The host it saved, or null when it was
-/// closed without one.
+/// closed without one. Esc closes either, as Cancel does.
 Future<HostProfile?> showHostEditor(BuildContext context, HostEditPage editor) {
   final p = TermulThemeData.of(context).palette;
   final size = MediaQuery.sizeOf(context);
@@ -103,15 +103,27 @@ Future<HostProfile?> showHostEditor(BuildContext context, HostEditPage editor) {
     // A tap beside it must not throw away what was typed.
     barrierDismissible: false,
     barrierColor: p.text.withValues(alpha: 0.35),
-    builder: (context) => Dialog(
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      insetPadding: const EdgeInsets.all(24),
-      // One height whichever tab shows, so the tabs do not jump about.
-      child: SizedBox(
-        width: 560,
-        height: math.min(600, MediaQuery.sizeOf(context).height - 48),
-        child: editor,
+    // The route answers Esc only where a tap beside it closes too.
+    builder: (context) => Actions(
+      actions: {
+        DismissIntent: CallbackAction<DismissIntent>(
+          onInvoke: (_) => Navigator.of(context).maybePop(),
+        ),
+      },
+      // Holds the keys while no field does, for Esc to be heard.
+      child: FocusScope(
+        autofocus: true,
+        child: Dialog(
+          backgroundColor: p.panel,
+          shape: const RoundedRectangleBorder(),
+          insetPadding: const EdgeInsets.all(24),
+          // One height whichever tab shows, so the tabs do not jump about.
+          child: SizedBox(
+            width: 560,
+            height: math.min(600, MediaQuery.sizeOf(context).height - 48),
+            child: editor,
+          ),
+        ),
       ),
     ),
   );
@@ -624,7 +636,10 @@ class _HostEditPageState extends State<HostEditPage> {
 
   /// Shows [panel], as a tab or a sheet's row does.
   void _show(HostPanel panel) {
-    FocusManager.instance.primaryFocus?.unfocus();
+    final focus = FocusManager.instance.primaryFocus;
+    // A field lets go. A scope holding the keys keeps them: unfocused, it
+    // passes them out of the dialog, and Esc is no longer heard.
+    if (focus is! FocusScopeNode) focus?.unfocus();
     setState(() => _panel = panel);
   }
 

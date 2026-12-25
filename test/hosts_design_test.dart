@@ -15,6 +15,7 @@ import 'package:sshbox/src/models/profile.dart';
 import 'package:sshbox/src/session/session_log.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/host_actions.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/hosts_cards.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
@@ -25,6 +26,8 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/profile_bar.dart' show ProfileColourLook;
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
+
+import 'tui_finders.dart';
 
 /// A shell that is up the moment it is asked for.
 class _Shell implements SessionTransport, TerminalSession {
@@ -77,6 +80,7 @@ Future<(SessionManager, List<String>)> _pump(
   VoidCallback? palette,
   List<DbConnection> databases = const [],
   Map<String, DateTime> used = const {},
+  bool connects = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -103,6 +107,16 @@ Future<(SessionManager, List<String>)> _pump(
     secrets: secrets,
     sessions: manager,
     onOpenHost: (id) async => opened.add(id),
+    // Add host as the app wires it, for a test that asks.
+    onAddHost: connects
+        ? () => addHostAndConnect(
+            tester.element(find.byType(HostsPage)),
+            repository: repository,
+            secrets: secrets,
+            sessions: manager,
+            open: (id) async => opened.add(id),
+          )
+        : null,
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -117,6 +131,29 @@ Future<(SessionManager, List<String>)> _pump(
 
 Finder _card(String name) =>
     find.ancestor(of: find.text(name), matching: find.byType(HomeRow)).first;
+
+/// The host editor, when it is in a dialog.
+Finder _dialog() => find.ancestor(
+  of: find.byType(HostEditPage),
+  matching: find.byType(Dialog),
+);
+
+/// The one card's menu, then Edit.
+Future<void> _edit(WidgetTester tester) async {
+  await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Edit'));
+  await tester.pumpAndSettle();
+}
+
+/// What the dialog's field captioned [label] holds.
+String _field(WidgetTester tester, String label) =>
+    tester.widget<TextField>(findTuiField(label)).controller!.text;
+
+Future<List<String>> _saved() async => [
+  for (final host in await HostRepository(InMemorySecretStore()).load())
+    '${host.label}@${host.host}',
+];
 
 /// The colour of a wide card's header.
 Color _headerColour(WidgetTester tester, String name) {
@@ -341,6 +378,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HostEditPage), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Add host opens the dialog, not a page', (tester) async {
+    // The header's button, then the empty state's.
+    for (final hosts in [
+      [_host('a')],
+      <HostProfile>[],
+    ]) {
+      await _pump(tester, hosts, connects: true);
+      await tester.tap(find.bySemanticsLabel('Add host'));
+      await tester.pumpAndSettle();
+      expect(_dialog(), findsOneWidget);
+      // Still on screen behind it: a pushed page would have hidden it.
+      expect(find.byType(HostsPage), findsOneWidget);
+      // The app's add, which connects.
+      expect(find.bySemanticsLabel('Add & connect'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('Edit opens it filled in', (tester) async {
+    final sessions = SessionManager();
+    final host = _host('up', port: 2222);
+    final live = sessions.open(host, transport: (_, _) => _Shell());
+    await live.connect(secrets: InMemorySecretStore());
+    await _pump(tester, [host], sessions: sessions);
+
+    await _edit(tester);
+    expect(_dialog(), findsOneWidget);
+    expect(find.text('Edit host · up'), findsOneWidget);
+    expect(_field(tester, 'Name'), 'up');
+    expect(_field(tester, 'Host'), 'up.example');
+
+    await tester.enterText(findTuiField('Name'), 'renamed');
+    await tester.tap(find.bySemanticsLabel('Save'));
+    await tester.pumpAndSettle();
+    expect(_dialog(), findsNothing);
+    expect(_card('renamed'), findsOneWidget);
+    // What the open tab is titled by.
+    expect(live.host.displayName, 'renamed');
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('Cancel saves nothing', (tester) async {
+    await _pump(tester, [_host('a')], connects: true);
+    Future<void> closed() async {
+      await tester.pumpAndSettle();
+      expect(find.byType(HostEditPage), findsNothing);
+      expect(await _saved(), ['a@a.example']);
+    }
+
+    Future<void> add() async {
+      await tester.tap(find.bySemanticsLabel('Add host'));
+      await tester.pumpAndSettle();
+      await tester.enterText(findTuiField('Host'), 'me@new.example');
+    }
+
+    await add();
+    await tester.tap(find.bySemanticsLabel('Cancel'));
+    await closed();
+
+    // Esc is Cancel, from a field being typed in.
+    await add();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await closed();
+
+    await _edit(tester);
+    await tester.enterText(findTuiField('Name'), 'changed');
+    await tester.tap(find.bySemanticsLabel('Cancel'));
+    await closed();
+
+    // And with no field focused: as Edit opens, and after a tab is picked.
+    await _edit(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await closed();
+    await _edit(tester);
+    await openHostTab(tester, 'Sign-in');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await closed();
+
+    // A tap beside the dialog still keeps what was typed.
+    await add();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(_dialog(), findsOneWidget);
   });
 
   test('the greeting follows the time of day', () {
