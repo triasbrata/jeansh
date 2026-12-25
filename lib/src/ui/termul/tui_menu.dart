@@ -10,6 +10,8 @@
 // rows, for a field's contextMenuBuilder.
 // A menu item can carry a leading widget, such as a colour's dot.
 // TuiMenuSwatches: a row of colours, each picked with one tap.
+// The panel, its rows, headers and dividers are drawn as the v2 design's
+// menus (TermulInputs).
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +43,7 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
   final T value;
   final String label;
 
-  /// Jeansh: drawn where the check mark goes, such as a colour's dot.
+  /// Jeansh: drawn before the label, 16 square, such as an icon.
   final Widget? leading;
 
   /// The name a tap is logged under: a fixed word from code, never a label
@@ -55,7 +57,7 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
   /// Uses deep/danger ink instead of accent hover.
   final bool destructive;
 
-  /// When non-null, draws a leading check mark when true.
+  /// When true, draws a check mark at the right.
   final bool? checked;
 }
 
@@ -122,7 +124,7 @@ Future<T?> showTuiMenu<T>(
   RelativeRect? position,
   BuildContext? anchor,
   required List<TuiMenuEntry<T>> entries,
-  double minWidth = 180,
+  double minWidth = TermulInputs.menuWidth,
   double maxWidth = 280,
 }) {
   assert(
@@ -149,6 +151,13 @@ Future<T?> showTuiMenu<T>(
     );
   }
 
+  // Every row keeps the icon's room once one of them has an icon, so their
+  // words line up.
+  final icons = entries.any(
+    (e) =>
+        (e is TuiMenuItem<T> && e.leading != null) ||
+        (e is TuiMenuSwatches<T> && e.leading != null),
+  );
   closeOpenMenus();
   final navigator = Navigator.of(context);
   final future = showMenu<T>(
@@ -158,9 +167,15 @@ Future<T?> showTuiMenu<T>(
     color: p.panel,
     surfaceTintColor: Colors.transparent,
     shadowColor: Colors.transparent,
-    shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
+    shape: _RaisedBorder(
+      borderRadius: TermulInputs.radius,
+      side: BorderSide(color: p.border),
+    ),
+    menuPadding: const EdgeInsets.symmetric(vertical: 6),
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
-    items: [for (final entry in entries) _toPopupEntry(entry, p, context)],
+    items: [
+      for (final entry in entries) _toPopupEntry(entry, p, context, icons),
+    ],
   );
   // showMenu pushes its route at once, so it is the top one now; popUntil
   // stops on the first route it is given and pops nothing.
@@ -174,26 +189,56 @@ Future<T?> showTuiMenu<T>(
   return future.whenComplete(() => _openMenus.remove(open));
 }
 
+/// The design's shadow on [showMenu]'s panel, which takes an elevation but no
+/// shadow of the caller's: its hairline paints it too, outside itself.
+class _RaisedBorder extends RoundedRectangleBorder {
+  const _RaisedBorder({super.side, super.borderRadius});
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
+    final panel = borderRadius.resolve(textDirection).toRRect(rect);
+    canvas.save();
+    canvas.clipPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect.inflate(64))
+        ..addRRect(panel),
+    );
+    for (final shadow in TermulCards.shadow) {
+      canvas.drawRRect(panel.shift(shadow.offset), shadow.toPaint());
+    }
+    canvas.restore();
+    super.paint(canvas, rect, textDirection: textDirection);
+  }
+}
+
 PopupMenuEntry<T> _toPopupEntry<T>(
   TuiMenuEntry<T> entry,
   TermulPalette p,
   BuildContext opener,
+  bool icons,
 ) {
   return switch (entry) {
-    TuiMenuDivider() => PopupMenuDivider(height: 9, color: p.border),
+    TuiMenuDivider() => PopupMenuDivider(
+      height: 9,
+      indent: 10,
+      endIndent: 10,
+      color: p.border,
+    ),
     TuiMenuSwatches() => _TuiSwatchEntry<T>(entry, opener),
     TuiMenuHeader(:final label) => PopupMenuItem<T>(
       enabled: false,
       height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Text(
         label.toUpperCase(),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontFamily: TermulFonts.mono,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: .4,
           color: p.muted,
         ),
       ),
@@ -212,7 +257,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
         value: value,
         enabled: enabled,
         onTap: () => logTap(opener, logName, 'menu item'),
-        height: 36,
+        height: TermulInputs.rowHeight,
         padding: EdgeInsets.zero,
         child: _TuiMenuRow(
           label: label,
@@ -221,6 +266,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
           destructive: destructive,
           checked: checked,
           leading: leading,
+          icons: icons,
         ),
       ),
   };
@@ -250,22 +296,12 @@ class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
     final p = TermulThemeData.of(context).palette;
     final entry = widget.entry;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       child: Row(
         children: [
-          SizedBox(width: 16, child: Center(child: entry.leading)),
-          const SizedBox(width: 6),
-          Text(
-            entry.label,
-            style: TextStyle(
-              fontFamily: TermulFonts.mono,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: p.text,
-              height: 1.25,
-              letterSpacing: 0.2,
-            ),
-          ),
+          _menuIcon(p, entry.leading),
+          const SizedBox(width: 10),
+          Text(entry.label, style: TermulInputs.row(p)),
           const SizedBox(width: 16),
           // Onto a second line when they are more than the menu is wide.
           Flexible(
@@ -291,6 +327,17 @@ class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
   }
 }
 
+/// The 16 square before a row's label.
+Widget _menuIcon(TermulPalette p, Widget? icon) => SizedBox(
+  width: 16,
+  child: Center(
+    child: IconTheme.merge(
+      data: IconThemeData(size: 16, color: p.muted),
+      child: icon ?? const SizedBox.shrink(),
+    ),
+  ),
+);
+
 class _TuiMenuRow extends StatelessWidget {
   const _TuiMenuRow({
     required this.label,
@@ -299,6 +346,7 @@ class _TuiMenuRow extends StatelessWidget {
     required this.destructive,
     this.checked,
     this.leading,
+    this.icons = false,
   });
 
   final String label;
@@ -308,65 +356,47 @@ class _TuiMenuRow extends StatelessWidget {
   final bool? checked;
   final Widget? leading;
 
+  /// Whether the menu's rows keep room for an icon.
+  final bool icons;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final Color fg;
-    if (!enabled) {
-      fg = p.dim;
-    } else if (destructive) {
-      fg = p.isLight ? p.deep : p.red;
-    } else {
-      fg = p.text;
-    }
+    final fg = destructive ? (p.isLight ? p.deep : p.red) : p.text;
+    // Some callers say ✓ as a shortcut, for a phone's sheet: one mark here.
+    final ticked = checked == true || shortcut == '✓';
+    final hint = shortcut == '✓' ? null : shortcut;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 16,
-            child: leading != null
-                ? Center(child: leading)
-                : checked == null
-                ? null
-                : Text(
-                    checked! ? '✓' : '',
-                    style: TextStyle(
-                      fontFamily: TermulFonts.mono,
-                      fontSize: 12,
-                      color: p.accent,
-                      height: 1,
-                    ),
+    return TuiRowLight(
+      danger: destructive,
+      enabled: enabled,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: TermulInputs.rowHeight),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Row(
+            children: [
+              if (icons) ...[_menuIcon(p, leading), const SizedBox(width: 10)],
+              Expanded(child: Text(label, style: TermulInputs.row(p, fg))),
+              if (hint != null) ...[
+                const SizedBox(width: 16),
+                Text(hint, style: TermulInputs.note(p)),
+              ],
+              if (ticked) ...[
+                const SizedBox(width: 10),
+                Text(
+                  '✓',
+                  style: TextStyle(
+                    fontFamily: TermulFonts.mono,
+                    fontSize: 14,
+                    color: p.accent,
+                    height: 1,
                   ),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: TermulFonts.mono,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: fg,
-                height: 1.25,
-                letterSpacing: 0.2,
-              ),
-            ),
-          ),
-          if (shortcut != null) ...[
-            const SizedBox(width: 16),
-            Text(
-              shortcut!,
-              style: TextStyle(
-                fontFamily: TermulFonts.mono,
-                fontSize: 11,
-                color: p.dim,
-                height: 1.25,
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -518,7 +548,10 @@ PopupMenuThemeData tuiPopupMenuTheme(TermulPalette p) => PopupMenuThemeData(
     }
     return TextStyle(fontFamily: TermulFonts.mono, fontSize: 12, color: p.text);
   }),
-  shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
+  shape: RoundedRectangleBorder(
+    borderRadius: TermulInputs.radius,
+    side: BorderSide(color: p.border),
+  ),
 );
 
 /// One row of a [TuiTextMenu]: a word, an optional mono shortcut hint, and
@@ -583,12 +616,16 @@ class TuiTextMenu extends StatelessWidget {
     );
     final decoration = BoxDecoration(
       color: p.panel,
+      borderRadius: TermulInputs.radius,
       border: Border.all(color: p.border),
-      boxShadow: const [BoxShadow(blurRadius: 8, color: Color(0x33000000))],
+      boxShadow: TermulCards.shadow,
     );
     final Widget body = panel
         ? ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 180, maxWidth: 280),
+            constraints: const BoxConstraints(
+              minWidth: TermulInputs.menuWidth,
+              maxWidth: 280,
+            ),
             child: IntrinsicWidth(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -598,7 +635,10 @@ class TuiTextMenu extends StatelessWidget {
                     item == null
                         ? Container(
                             height: 1,
-                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
                             color: p.border,
                           )
                         : tap(
@@ -643,7 +683,11 @@ class TuiTextMenu extends StatelessWidget {
           );
     final menu = Material(
       type: MaterialType.transparency,
-      child: DecoratedBox(decoration: decoration, child: body),
+      child: Container(
+        decoration: decoration,
+        padding: panel ? const EdgeInsets.symmetric(vertical: 6) : null,
+        child: body,
+      ),
     );
     final padding = MediaQuery.paddingOf(context);
     return Padding(

@@ -7,11 +7,11 @@
 // not merged into whatever is around it: a screen reader, an e2e flow and a
 // finder can each reach it by that word.
 // Its label is written and set as [TuiField]'s.
+// The box and the open list are drawn as the v2 design's (TermulInputs).
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
-import 'tui_text.dart';
 
 /// One row in [TuiDropdown] / [showTuiDropdownMenu].
 class TuiDropdownOption<T> {
@@ -33,9 +33,9 @@ const tuiDropdownSearchThreshold = 8;
 
 /// Form dropdown for long lists (jump host, DB type, port-forward host).
 ///
-/// Closed state matches [TuiField]. Opens a sharp panel with optional search
+/// Closed state matches [TuiField]. Opens a raised panel with optional search
 /// and a scrollable list. Prefer [TuiSelect] for a handful of choices.
-class TuiDropdown<T> extends StatelessWidget {
+class TuiDropdown<T> extends StatefulWidget {
   const TuiDropdown({
     super.key,
     required this.label,
@@ -67,135 +67,146 @@ class TuiDropdown<T> extends StatelessWidget {
   final String emptyLabel;
   final bool allowClear;
 
-  bool get _searchable =>
-      searchable ?? options.length >= tuiDropdownSearchThreshold;
+  @override
+  State<TuiDropdown<T>> createState() => _TuiDropdownState<T>();
+}
+
+class _TuiDropdownState<T> extends State<TuiDropdown<T>> {
+  var _open = false;
+  var _hovered = false;
+  var _focused = false;
 
   TuiDropdownOption<T>? get _selected {
-    if (value == null) return null;
-    for (final o in options) {
-      if (o.value == value) return o;
+    if (widget.value == null) return null;
+    for (final o in widget.options) {
+      if (o.value == widget.value) return o;
     }
     return null;
   }
 
-  Future<void> _open(BuildContext context) async {
-    if (!enabled || onChanged == null) return;
+  Future<void> _pick() async {
+    if (!widget.enabled || widget.onChanged == null) return;
+    setState(() => _open = true);
     final picked = await showTuiDropdownMenu<T>(
       context,
       anchor: context,
-      options: options,
-      value: value,
-      searchable: _searchable,
-      maxHeight: maxMenuHeight,
-      allowClear: allowClear,
-      emptyLabel: emptyLabel,
+      options: widget.options,
+      value: widget.value,
+      searchable:
+          widget.searchable ??
+          widget.options.length >= tuiDropdownSearchThreshold,
+      maxHeight: widget.maxMenuHeight,
+      allowClear: widget.allowClear,
+      emptyLabel: widget.emptyLabel,
     );
+    if (mounted) setState(() => _open = false);
     if (picked == _DropdownSentinel.clear) {
-      onChanged!(null);
+      widget.onChanged!(null);
     } else if (picked is T) {
-      onChanged!(picked);
+      widget.onChanged!(picked);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final hasError = errorText != null && errorText!.isNotEmpty;
+    final error = widget.errorText;
+    final hasError = error != null && error.isNotEmpty;
     final selected = _selected;
-    final active = enabled && onChanged != null;
+    final active = widget.enabled && widget.onChanged != null;
 
-    final display = selected?.label ?? hint;
-    final displayTone = !active
-        ? TuiTextTone.dim
-        : selected == null
-        ? TuiTextTone.dim
-        : TuiTextTone.normal;
+    final edge = hasError
+        ? p.red
+        : active && (_open || _focused)
+        ? p.accent
+        : active && _hovered
+        ? TermulInputs.strong(p)
+        : p.border;
 
     return Semantics(
       container: true,
       button: true,
       enabled: active,
-      label: label,
+      label: widget.label,
       value: selected?.label,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            label,
-            style: TermulInputs.label(p)
-                .copyWith(color: hasError ? p.red : null),
-          ),
-          const SizedBox(height: 6),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: active ? () => _open(context) : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 80),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: p.panel,
-                  border: Border.all(
-                    color: hasError
-                        ? p.red
-                        : active
-                        ? p.border
-                        : p.border.withValues(alpha: 0.6),
+      child: Opacity(
+        opacity: active ? 1 : TermulInputs.disabled,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.label,
+              style: TermulInputs.label(p)
+                  .copyWith(color: hasError ? p.red : null),
+            ),
+            const SizedBox(height: 6),
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: active ? _pick : null,
+                onHover: (on) => setState(() => _hovered = on),
+                onFocusChange: (on) => setState(() => _focused = on),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 80),
+                  constraints: BoxConstraints(
+                    minHeight: TermulCards.phone(context)
+                        ? TermulInputs.phoneHeight
+                        : TermulInputs.height,
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TuiText(
-                            display,
-                            size: 13,
-                            tone: displayTone,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (selected?.subtitle != null)
-                            TuiText(
-                              selected!.subtitle!,
-                              size: 11,
-                              tone: TuiTextTone.dim,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.panel,
+                    borderRadius: TermulInputs.radius,
+                    border: Border.all(color: edge),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              selected?.label ?? widget.hint,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: TermulInputs.text(p).copyWith(
+                                color: selected == null ? p.dim : null,
+                              ),
                             ),
-                        ],
+                            if (selected?.subtitle != null)
+                              Text(
+                                selected!.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TermulInputs.note(p),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                    Text(
-                      '▾',
-                      style: TextStyle(
-                        fontFamily: TermulFonts.mono,
-                        fontSize: 12,
-                        color: active ? p.dim : p.dim.withValues(alpha: 0.5),
+                      const SizedBox(width: 8),
+                      Icon(
+                        _open
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        size: 14,
+                        color: p.dim,
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          if (hasError)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                errorText!,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 11,
-                  color: p.red,
-                ),
+            if (hasError)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(error, style: TermulInputs.note(p, p.red)),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -226,7 +237,6 @@ Future<Object?> showTuiDropdownMenu<T>(
     'showTuiDropdownMenu needs at or anchor',
   );
 
-  final p = TermulThemeData.of(context).palette;
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
 
   late final RelativeRect position;
@@ -258,9 +268,6 @@ Future<Object?> showTuiDropdownMenu<T>(
           width: fieldWidth,
           maxHeight: maxHeight,
           maxWidth: maxWidth,
-          barrierFill: Colors.transparent,
-          paletteBorder: p.border,
-          panel: p.panel,
           child: _DropdownPanel<T>(
             options: options,
             value: value,
@@ -285,9 +292,6 @@ class _TuiDropdownRoute extends PopupRoute<_DropdownResult> {
     required this.width,
     required this.maxHeight,
     required this.maxWidth,
-    required this.barrierFill,
-    required this.paletteBorder,
-    required this.panel,
     required this.child,
   });
 
@@ -295,13 +299,10 @@ class _TuiDropdownRoute extends PopupRoute<_DropdownResult> {
   final double width;
   final double maxHeight;
   final double maxWidth;
-  final Color barrierFill;
-  final Color paletteBorder;
-  final Color panel;
   final Widget child;
 
   @override
-  Color? get barrierColor => barrierFill;
+  Color? get barrierColor => Colors.transparent;
 
   @override
   bool get barrierDismissible => true;
@@ -322,12 +323,7 @@ class _TuiDropdownRoute extends PopupRoute<_DropdownResult> {
       delegate: _DropdownLayout(position, width, maxWidth),
       child: FadeTransition(
         opacity: animation,
-        child: Material(
-          color: panel,
-          elevation: 0,
-          shape: RoundedRectangleBorder(side: BorderSide(color: paletteBorder)),
-          child: child,
-        ),
+        child: TuiRaised(radius: TermulInputs.radius, child: child),
       ),
     );
   }
@@ -437,94 +433,92 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: widget.maxHeight),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.searchable)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-              child: TextField(
-                controller: _filter,
-                focusNode: _focus,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 13,
-                  color: p.text,
-                ),
-                cursorColor: p.accent,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Filter…',
-                  hintStyle: TextStyle(
+      // The same room above the first row and under the last as at the sides.
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: TermulInputs.rowInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.searchable)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                child: TextField(
+                  controller: _filter,
+                  focusNode: _focus,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: TextStyle(
                     fontFamily: TermulFonts.mono,
                     fontSize: 13,
-                    color: p.dim,
+                    color: p.text,
                   ),
-                  border: InputBorder.none,
-                  prefixText: '/ ',
-                  prefixStyle: TextStyle(
+                  cursorColor: p.accent,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Filter…',
+                    hintStyle: TextStyle(
+                      fontFamily: TermulFonts.mono,
+                      fontSize: 13,
+                      color: p.dim,
+                    ),
+                    border: InputBorder.none,
+                    prefixText: '/ ',
+                    prefixStyle: TextStyle(
+                      fontFamily: TermulFonts.mono,
+                      color: p.dim,
+                    ),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+            if (widget.searchable)
+              Divider(height: 1, thickness: 1, color: p.border),
+            if (widget.allowClear)
+              _Row(
+                label: widget.emptyLabel,
+                selected: widget.value == null,
+                onTap: () => _pick(_DropdownSentinel.clear),
+              ),
+            if (shown.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'No matches',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
                     fontFamily: TermulFonts.mono,
+                    fontSize: 12,
                     color: p.dim,
                   ),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          if (widget.searchable)
-            Divider(height: 1, thickness: 1, color: p.border),
-          if (widget.allowClear)
-            _Row(
-              label: widget.emptyLabel,
-              selected: widget.value == null,
-              onTap: () => _pick(_DropdownSentinel.clear),
-            ),
-          if (shown.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'No matches',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 12,
-                  color: p.dim,
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  itemCount: shown.length,
+                  itemBuilder: (context, i) {
+                    final o = shown[i];
+                    return _Row(
+                      label: o.label,
+                      subtitle: o.subtitle,
+                      selected: o.value == widget.value,
+                      enabled: o.enabled,
+                      onTap: o.enabled ? () => _pick(o.value) : null,
+                    );
+                  },
                 ),
               ),
-            )
-          else
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight:
-                    widget.maxHeight -
-                    (widget.searchable ? 48 : 0) -
-                    (widget.allowClear ? 40 : 0),
-              ),
-              child: ListView.builder(
-                padding: EdgeInsets.zero,
-                shrinkWrap: true,
-                itemCount: shown.length,
-                itemBuilder: (context, i) {
-                  final o = shown[i];
-                  return _Row(
-                    label: o.label,
-                    subtitle: o.subtitle,
-                    selected: o.value == widget.value,
-                    enabled: o.enabled,
-                    onTap: o.enabled ? () => _pick(o.value) : null,
-                  );
-                },
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _Row extends StatefulWidget {
+class _Row extends StatelessWidget {
   const _Row({
     required this.label,
     this.subtitle,
@@ -540,69 +534,48 @@ class _Row extends StatefulWidget {
   final VoidCallback? onTap;
 
   @override
-  State<_Row> createState() => _RowState();
-}
-
-class _RowState extends State<_Row> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final active = widget.enabled && widget.onTap != null;
 
-    return MouseRegion(
-      onEnter: active ? (_) => setState(() => _hover = true) : null,
-      onExit: active ? (_) => setState(() => _hover = false) : null,
-      child: InkWell(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          color: widget.selected
-              ? p.selection
-              : _hover
-              ? p.selection.withValues(alpha: 0.5)
-              : Colors.transparent,
-          child: Row(
-            children: [
-              SizedBox(
-                width: 16,
-                child: widget.selected
-                    ? Text(
-                        '✓',
-                        style: TextStyle(
-                          fontFamily: TermulFonts.mono,
-                          fontSize: 12,
-                          color: p.accent,
+    return InkWell(
+      onTap: onTap,
+      child: TuiRowLight(
+        selected: selected,
+        enabled: enabled && onTap != null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: TermulInputs.rowHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: TermulInputs.row(p)),
+                      if (subtitle != null)
+                        Text(
+                          subtitle!,
+                          style: TermulInputs.note(p).copyWith(fontSize: 11),
                         ),
-                      )
-                    : null,
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.label,
-                      style: TextStyle(
-                        fontFamily: TermulFonts.mono,
-                        fontSize: 13,
-                        color: active ? p.text : p.dim,
-                      ),
-                    ),
-                    if (widget.subtitle != null)
-                      Text(
-                        widget.subtitle!,
-                        style: TextStyle(
-                          fontFamily: TermulFonts.mono,
-                          fontSize: 11,
-                          color: p.dim,
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                if (selected) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    '✓',
+                    style: TextStyle(
+                      fontFamily: TermulFonts.mono,
+                      fontSize: 14,
+                      color: p.accent,
+                      height: 1,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

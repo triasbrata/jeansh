@@ -392,7 +392,7 @@ class _GitModeState extends State<GitMode> {
     required bool Function(GitBranch branch) chosen,
     required String logName,
   }) {
-    final icon = Icon(Icons.account_tree_outlined, size: 14, color: _p.dim);
+    final icon = Icon(Icons.account_tree_outlined, color: _p.dim);
     final remote = [
       for (final branch in _git.branches)
         if (branch.ref.startsWith('refs/remotes/')) branch,
@@ -429,7 +429,7 @@ class _GitModeState extends State<GitMode> {
       TuiMenuItem(
         value: _git.startBranch,
         label: 'New branch…',
-        leading: Icon(Icons.add, size: 14, color: _p.dim),
+        leading: Icon(Icons.add, color: _p.dim),
         logName: 'New branch',
       ),
     ]);
@@ -447,7 +447,7 @@ class _GitModeState extends State<GitMode> {
         TuiMenuItem(
           value: () => unawaited(_git.view(null)),
           label: '${_git.branch} (checked out)',
-          leading: Icon(Icons.commit, size: 14, color: _p.dim),
+          leading: Icon(Icons.commit, color: _p.dim),
           shortcut: viewed == null ? '✓' : null,
           checked: viewed == null,
           logName: 'View branch',
@@ -723,20 +723,20 @@ class _GitModeState extends State<GitMode> {
       TuiMenuItem(
         value: open,
         label: 'Open diff',
-        leading: Icon(Icons.description_outlined, size: 14, color: _p.dim),
+        leading: Icon(Icons.description_outlined, color: _p.dim),
         logName: 'Open diff',
       ),
       TuiMenuItem(
         value: stage,
         label: 'Stage',
-        leading: Icon(Icons.add, size: 14, color: _p.dim),
+        leading: Icon(Icons.add, color: _p.dim),
         logName: 'Stage',
       ),
       const TuiMenuDivider(),
       TuiMenuItem(
         value: () => unawaited(_discard(entry)),
         label: 'Discard changes…',
-        leading: Icon(Icons.delete_outline, size: 14, color: _p.dim),
+        leading: Icon(Icons.delete_outline, color: _p.dim),
         // A conflict is settled by hand: there is no one version to go back to.
         enabled: entry.worktree != GitChange.conflicted,
         logName: 'Discard',

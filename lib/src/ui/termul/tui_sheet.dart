@@ -4,8 +4,8 @@
 //
 // Jeansh: TuiSheetOption takes an optional [TuiSheetOption.leading] and
 // [TuiSheetOption.minHeight], and a sheet keeps clear of the system bar at
-// the foot of a phone. The sheet and its title, text and buttons are drawn
-// as the v2 design draws them (TermulCards); otherwise as upstream.
+// the foot of a phone. The sheet, its title, text, buttons and option rows
+// are drawn as the v2 design draws them (TermulCards); otherwise as upstream.
 
 import 'package:flutter/material.dart';
 
@@ -188,8 +188,9 @@ class TuiSheetOption extends StatelessWidget {
     this.enabled = true,
     this.onTap,
     this.leading,
-    this.minHeight = 0,
-    this.mark = '▸',
+    this.minHeight = TermulCards.optionHeight,
+    this.inset = 4,
+    this.mark = '✓',
     this.destructive = false,
   });
 
@@ -199,11 +200,15 @@ class TuiSheetOption extends StatelessWidget {
   final bool enabled;
   final VoidCallback? onTap;
 
-  /// Jeansh: drawn before the label, such as a menu row's icon.
+  /// Jeansh: drawn before the label, 20 square, such as a menu row's icon.
   final Widget? leading;
 
   /// Jeansh: the least height of the row, for a finger.
   final double minHeight;
+
+  /// Jeansh: how far in from the row's sides the [selected] highlight starts,
+  /// the words standing 8 further in: more for a row as wide as its sheet.
+  final double inset;
 
   /// Jeansh: what marks the [selected] row, such as a menu's tick.
   final String mark;
@@ -221,16 +226,37 @@ class TuiSheetOption extends StatelessWidget {
         : p.text;
 
     return Material(
-      color: selected ? p.selection : Colors.transparent,
+      color: Colors.transparent,
       child: InkWell(
         onTap: enabled ? onTap : null,
         hoverColor: p.selection,
         child: Container(
           constraints: BoxConstraints(minHeight: minHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          margin: EdgeInsets.symmetric(horizontal: inset),
+          decoration: selected
+              ? BoxDecoration(
+                  color: TermulInputs.lit(p),
+                  borderRadius: TermulCards.optionRadius,
+                )
+              : null,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Row(
             children: [
-              if (leading != null) ...[leading!, const SizedBox(width: 12)],
+              if (leading != null) ...[
+                SizedBox.square(
+                  dimension: TermulCards.optionIcon,
+                  child: Center(
+                    child: IconTheme.merge(
+                      data: IconThemeData(
+                        size: TermulCards.optionIcon,
+                        color: p.muted,
+                      ),
+                      child: leading!,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,8 +265,8 @@ class TuiSheetOption extends StatelessWidget {
                       label,
                       style: TextStyle(
                         fontFamily: TermulFonts.mono,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w400,
                         color: fg,
                         height: 1.3,
                       ),
@@ -266,7 +292,7 @@ class TuiSheetOption extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: TermulFonts.mono,
                     color: p.accent,
-                    fontSize: 14,
+                    fontSize: 16,
                   ),
                 ),
             ],

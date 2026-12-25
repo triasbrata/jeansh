@@ -135,6 +135,11 @@ abstract final class TermulCards {
   static const buttonGap = 10.0;
 
   static const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
+
+  /// A choice's row in a sheet, and the square of its icon.
+  static const optionHeight = 42.0;
+  static const optionIcon = 20.0;
+  static const optionRadius = BorderRadius.all(Radius.circular(10));
   static const sheetPadding = EdgeInsets.fromLTRB(20, 13, 20, 20);
 
   static const toastRadius = BorderRadius.all(Radius.circular(8));
@@ -206,6 +211,17 @@ abstract final class TermulInputs {
     p.text.withValues(alpha: .07),
     Color.alphaBlend(p.border, p.panel),
   );
+
+  /// A menu's and a dropdown's open list: the panel's corner, a row's height,
+  /// and how far in from its edges the highlight is drawn.
+  static const rowHeight = 32.0;
+  static const rowInset = 4.0;
+  static const rowRadius = BorderRadius.all(Radius.circular(6));
+  static const menuWidth = 240.0;
+
+  /// A row of a menu or of a dropdown's list.
+  static TextStyle row(TermulPalette p, [Color? color]) =>
+      _mono(13, color ?? p.text, weight: FontWeight.w500);
 
   /// The wash behind a menu row under the pointer or the keyboard.
   static Color lit(TermulPalette p, {bool danger = false}) => danger
@@ -313,6 +329,59 @@ class _TuiHoverState extends State<TuiHover> {
     onExit: (_) => setState(() => _hovered = false),
     child: widget.builder(context, _hovered),
   );
+}
+
+/// The ground of a row in a menu or a dropdown's list, lit inset from the
+/// list's edges while the row is under the pointer, holds the keyboard or is
+/// [selected]. It paints over the whole row, so the full-width wash of the
+/// [InkWell] around it does not show.
+class TuiRowLight extends StatelessWidget {
+  const TuiRowLight({
+    super.key,
+    this.selected = false,
+    this.enabled = true,
+    this.danger = false,
+    required this.child,
+  });
+
+  final bool selected;
+  final bool enabled;
+  final bool danger;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return TuiHover(
+      builder: (context, hovered) {
+        final lit =
+            enabled &&
+            (selected || hovered || Focus.of(context).hasPrimaryFocus);
+        return ColoredBox(
+          color: p.panel,
+          child: Stack(
+            children: [
+              if (lit)
+                Positioned.fill(
+                  left: TermulInputs.rowInset,
+                  right: TermulInputs.rowInset,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: TermulInputs.lit(p, danger: danger),
+                      borderRadius: TermulInputs.rowRadius,
+                    ),
+                  ),
+                ),
+              Opacity(
+                opacity: enabled ? 1 : TermulInputs.disabled,
+                child: child,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// A raised card: the theme's panel in a hairline, over the design's shadow.
