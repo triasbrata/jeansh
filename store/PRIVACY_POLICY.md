@@ -2,7 +2,7 @@
 
 **Effective date:** September 14, 2026
 
-**Last updated:** December 24, 2026
+**Last updated:** December 25, 2026
 
 ## Summary
 
@@ -14,6 +14,9 @@ Only your device's push-notification token reaches us, with the public half
 of a key for each server you connect to: the app registers them with our
 notification relay, so that your servers can notify you. There are no
 accounts, ads, analytics or crash reports.
+
+Dictation is optional. Wren uses the microphone only while it is listening to
+a message you dictate, and we never receive the audio.
 
 ## What stays on your device
 
@@ -41,6 +44,12 @@ Wren keeps the following in its private app storage on your device:
 The app turns off Google's cloud backup and device-to-device transfer, so
 none of this leaves your device that way. Clearing the app's storage, or
 uninstalling it, deletes all of it.
+
+**Dictation.** With your device's own recogniser (**On this device** in the
+app), your speech is turned into text on the device and the audio doesn't
+leave it. Not every device has one. Wren keeps no recording: the words go into
+the message box, to be sent like anything you type. Of dictation itself, Wren
+saves only which of the two you chose.
 
 ## What goes to your servers
 
@@ -120,6 +129,11 @@ in a web tab.
 
 We don't sell or share your data. Google (for FCM) and Cloudflare (which hosts
 the relay) process it only to deliver notifications.
+
+Dictation is different if you choose **System service**: the speech service of
+your system receives the audio. It may send it to Apple or Google (on Android,
+to whoever makes the speech service your device uses), which handle it under
+their own terms. Wren uses that service only after you pick it.
 
 ## Android permissions
 

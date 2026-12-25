@@ -1289,18 +1289,23 @@ Future<void> _bugFlow(WidgetTester tester, String side) async {
 /// and the bug icon stay in view while the list scrolls under them.
 Future<void> _n1(WidgetTester tester) async {
   await _threeShells(tester, 3);
-  // The top strip first: its + and no New tab row, as before.
+  // The top strip first, beside the sidebar: tabs alone (#859).
   expect(
     _plusButton.evaluate(),
-    isNotEmpty,
-    reason: 'top: no + in the top strip',
+    isEmpty,
+    reason: 'top: a + beside the sidebar',
+  );
+  expect(
+    _bugIcon.evaluate(),
+    isEmpty,
+    reason: 'top: a bug icon beside the sidebar',
   );
   expect(
     _newTabRow.evaluate(),
     isEmpty,
     reason: 'top: a New tab row in the top strip',
   );
-  _ok('n top: the top strip keeps its + and has no New tab row');
+  _ok('n top: beside the sidebar no +, no bug icon and no New tab row');
   await _choose(tester, 'Left');
   await _noSidebar(tester);
   await _until(
@@ -1445,9 +1450,12 @@ Future<void> _n2(WidgetTester tester) async {
     () => !_isVertical(tester),
     'the strip to go back to the top',
   );
-  await _widen(tester);
   expect(_plusButton.evaluate(), isNotEmpty, reason: 'top again: no +');
   expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
   expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
   _ok('n top again: the + and the bug icon are back, with no New tab row');
+  await _widen(tester);
+  expect(_plusButton.evaluate(), isEmpty, reason: 'wide again: a +');
+  expect(_bugIcon.evaluate(), isEmpty, reason: 'wide again: a bug icon');
+  _ok('n wide again: beside the sidebar both are gone');
 }

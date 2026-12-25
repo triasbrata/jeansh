@@ -20620,15 +20620,15 @@ touch '${done.path}'
     },
   );
 
-  // #187: Report a bug, after + in the strip. Its icon alone until a first
-  // click slides "Report a bug" out, which folds back by itself after 4 s or
-  // on a click elsewhere; a click on it then opens the report. CI's builds
-  // carry no Sentry DSN, so the dialog says the log can't go, offers no
-  // private route, and "Under my name" hands the browser a GitHub link that
-  // holds what was written and none of the log. The browser is the link-key
-  // test's stand-in, on CI alone for the same reason.
+  // #187, #859: Report a bug. Beside the sidebar the strip has no bug button,
+  // so the report opens from Settings › Privacy; the button's own fold-out is
+  // the strip phases' (n1, n2) and bug_button_test's. CI's builds carry no
+  // Sentry DSN, so the dialog says the log can't go, offers no private route,
+  // and "Under my name" hands the browser a GitHub link that holds what was
+  // written and none of the log. The browser is the link-key test's stand-in,
+  // on CI alone for the same reason.
   _test(
-    'Report a bug folds out on a click, opens on the next, and links no log',
+    'Report a bug from Settings opens the report, which links no log',
     skip: !Platform.isLinux
         ? 'the stand-in browser is registered through XDG mime handlers, '
               'which only Linux reads'
@@ -20659,52 +20659,24 @@ touch '${done.path}'
       appLog.add(marker);
 
       await _launch(tester);
-      final bug = find.byIcon(Icons.bug_report_outlined);
-      final label = find.text('Report a bug');
-      Future<void> settle() => tester.pump(const Duration(milliseconds: 400));
-
-      // 1. Right after +, folded to its icon.
-      expect(bug, findsOneWidget, reason: 'no bug icon in the strip');
-      final plus = tester.getRect(
-        find
-            .byWidgetPredicate(
-              (w) => w is Semantics && w.properties.label == 'New tab',
-            )
-            .first,
-      );
-      final icon = tester.getRect(bug);
       expect(
-        icon.left >= plus.right - 1 && icon.left - plus.right < 48,
-        isTrue,
-        reason: 'the bug icon at $icon is not right after + at $plus',
+        find.byIcon(Icons.bug_report_outlined),
+        findsNothing,
+        reason: 'a bug button in the strip beside the sidebar',
       );
-      expect(label, findsNothing, reason: 'the label showed before a click');
-
-      // 2. One click: the label, and no dialog.
-      await tester.tap(bug);
-      await settle();
-      expect(label, findsOneWidget, reason: 'a click did not show the label');
-      expect(find.byType(TuiDialog), findsNothing, reason: 'a dialog opened');
-
-      // 3. It folds back by itself, and on a click elsewhere.
-      await _until(
-        tester,
-        () => label.evaluate().isEmpty,
-        'the label to fold back by itself',
-        timeout: const Duration(seconds: 8),
+      Future<void> settle() => tester.pump(const Duration(milliseconds: 400));
+      await _settings(tester, 'privacy');
+      final report = find.descendant(
+        of: find.byType(SettingsPage),
+        matching: _label('Report a bug'),
       );
-      await tester.tap(bug);
+      await tester.scrollUntilVisible(
+        report,
+        300,
+        scrollable: _settingsScroll('privacy'),
+      );
       await settle();
-      expect(label, findsOneWidget);
-      final window = tester.view.physicalSize / tester.view.devicePixelRatio;
-      await tester.tapAt(Offset(window.width / 2, window.height - 8));
-      await settle();
-      expect(label, findsNothing, reason: 'a click elsewhere left it out');
-
-      // 4. Out, then on it: the report, with no log to attach in this build.
-      await tester.tap(bug);
-      await settle();
-      await tester.tap(label);
+      await tester.tap(report);
       await _until(
         tester,
         () => find.byType(TuiDialog).evaluate().isNotEmpty,
