@@ -181,6 +181,10 @@ mw_phases() {
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ')"
         echo "--- the last phase's output, its tail:"
         tail -n 80 "$data/last.log"
+        # An app that died under the test says so to the kernel alone (#779).
+        echo "--- the kernel on a crash, if it saw one:"
+        sudo -n dmesg 2>/dev/null |
+          grep -iE 'segfault|general protection|traps:' | tail -n 5
         rc=1
       fi
     elif [ "$phase" = bisect ]; then
