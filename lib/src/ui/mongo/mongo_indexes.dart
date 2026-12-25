@@ -129,15 +129,15 @@ class _MongoIndexesState extends State<MongoIndexes> {
             children: [
               TuiButton(
                 key: const ValueKey('mongo-create-index'),
-                label: '+ index',
+                label: '+ Index',
                 logName: 'Mongo create index',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _readOnly ? null : _create,
               ),
               const SizedBox(width: 8),
               TuiButton(
-                label: 'refresh',
-                variant: TuiButtonVariant.ghost,
+                label: 'Refresh',
+                variant: TuiButtonVariant.secondary,
                 onPressed: _load,
               ),
               if (_readOnly)
@@ -192,9 +192,9 @@ class _MongoIndexesState extends State<MongoIndexes> {
               ),
               if (!i.isId)
                 TuiButton(
-                  label: 'drop',
+                  label: 'Drop',
                   logName: 'Mongo drop index',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: _readOnly ? null : () => _drop(i),
                 ),
             ],
@@ -350,12 +350,12 @@ class _CreateIndexDialogState extends State<_CreateIndexDialog> {
       maxWidth: 560,
       actions: [
         TuiButton(
-          label: 'cancel',
-          variant: TuiButtonVariant.ghost,
+          label: 'Cancel',
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
-          label: 'create',
+          label: 'Create',
           onPressed: r.command == null
               ? null
               : () => Navigator.of(context).pop(r.command),
@@ -442,12 +442,12 @@ class _DropIndexDialogState extends State<_DropIndexDialog> {
     maxWidth: 520,
     actions: [
       TuiButton(
-        label: 'cancel',
-        variant: TuiButtonVariant.ghost,
+        label: 'Cancel',
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.of(context).pop(false),
       ),
       TuiButton(
-        label: 'drop',
+        label: 'Drop',
         variant: TuiButtonVariant.danger,
         onPressed: _ok ? () => Navigator.of(context).pop(true) : null,
       ),

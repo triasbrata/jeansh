@@ -378,7 +378,7 @@ void main() {
       await _tap(tester, find.byTooltip('Settings'));
       final report = find.descendant(
         of: find.byType(SettingsPage),
-        matching: find.text('REPORT A BUG'),
+        matching: find.text('Report a bug'),
       );
       await tester.ensureVisible(report);
       await _settle(tester);
@@ -782,7 +782,7 @@ void main() {
       await tester.longPress(find.text('Work'));
       await _settle(tester);
       await _tap(tester, find.text('Delete').last);
-      await _tap(tester, find.text('DELETE'));
+      await _tap(tester, find.text('Delete'));
       expect(rig.deleted, [work]);
       // The sheet is still up, with what is left.
       expect(find.text('Work'), findsNothing);
@@ -811,7 +811,7 @@ void main() {
       expect(find.text('9.9.8'), findsOneWidget);
       await _tap(tester, find.text('Updates'));
       expect(find.text('Version 9.9.8 is available'), findsOneWidget);
-      await _tap(tester, find.text('LATER'));
+      await _tap(tester, find.text('Later'));
       expect(find.text('Version 9.9.8 is available'), findsNothing);
 
       await _tap(tester, avatar);
@@ -824,7 +824,7 @@ void main() {
       'the host saved there takes the message away', (tester) async {
     final rig = await _open(tester, hosts: const []);
     expect(_inSidebar('No workspace yet'), findsOneWidget);
-    await _tap(tester, find.text('ADD HOST'));
+    await _tap(tester, find.text('Add host'));
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);

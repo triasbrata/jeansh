@@ -13,6 +13,7 @@ import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'db_safety/fakes.dart';
 import 'support/fake_mongo.dart';
+import 'tui_finders.dart';
 
 Map<String, Object?> order(int i, {String? status}) => {
   '_id': {r'$oid': i.toRadixString(16).padLeft(24, '0')},
@@ -36,7 +37,7 @@ Finder _field(String label) => find.byWidgetPredicate(
 );
 
 final _bar = find.byKey(const ValueKey('mongo-pending-bar'));
-Finder btn(String label) => find.widgetWithText(TuiButton, label.toUpperCase());
+Finder btn(String label) => findTuiButtonAnyCase(label);
 Finder get range => find.byKey(const ValueKey('mongo-range'));
 String rangeText(WidgetTester t) => (t.widget<Text>(range)).data!;
 
@@ -564,7 +565,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('mongo-next')));
       await t.pumpAndSettle();
-      expect(find.text('Keep editing'.toUpperCase()), findsOneWidget);
+      expect(find.text('Keep editing'), findsOneWidget);
       await t.tap(btn('Keep editing'));
       await t.pumpAndSettle();
       expect(rangeText(t), startsWith('1–25'));

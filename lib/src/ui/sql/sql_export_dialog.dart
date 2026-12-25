@@ -26,7 +26,7 @@ Future<void> exportResult(
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],
@@ -41,7 +41,7 @@ Future<void> exportResult(
                 key: ValueKey('export-${f.name}'),
                 label: f.label,
                 logName: 'Export ${f.label}',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(context).pop(f),
               ),
             ),
@@ -98,7 +98,7 @@ class _TableNameState extends State<_TableName> {
       TuiButton(
         label: 'Cancel',
         logName: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.of(context).pop(),
       ),
       TuiButton(

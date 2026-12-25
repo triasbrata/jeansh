@@ -6,6 +6,7 @@ import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'support/fake_mongo.dart';
+import 'tui_finders.dart';
 
 FakeMongo seeded() => FakeMongo({
   'admin': {},
@@ -40,7 +41,7 @@ Future<void> _open(WidgetTester t, FakeMongo fake, {Size? size}) async {
   await t.pumpAndSettle();
   await t.tap(find.byKey(const ValueKey('mongo-coll-shop.orders')));
   await t.pumpAndSettle();
-  await t.tap(find.widgetWithText(TuiButton, 'AGGREGATE'));
+  await t.tap(findTuiButton('Aggregate'));
   await t.pumpAndSettle();
 }
 

@@ -1129,7 +1129,7 @@ class ConnectionError extends StatelessWidget {
                   TuiButton(
                     label: 'Close',
                     logName: 'Close',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: onClose,
                   ),
                 if (onWake != null)

@@ -1559,7 +1559,7 @@ void main() {
         );
         expect(find.byType(MermaidCanvas), findsOneWidget);
         expect(find.byType(MermaidView), findsNothing);
-        await tester.tap(find.text('COPY SOURCE'));
+        await tester.tap(find.text('Copy source'));
         await tester.pumpAndSettle();
         expect(copied, [
           {'text': 'graph TD\n  A --> B\n'},

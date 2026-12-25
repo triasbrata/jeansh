@@ -1509,7 +1509,7 @@ class _FilesModeState extends State<FilesMode> {
               TuiButton(
                 label: 'Retry',
                 logName: 'Retry',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => unawaited(retry()),
               ),
             ),

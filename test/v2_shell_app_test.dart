@@ -765,7 +765,7 @@ void main() {
       // The connect sheet, which failed.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      expect(find.text('CONNECT'), findsOneWidget);
+      expect(find.text('Connect'), findsOneWidget);
       await back();
       expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
@@ -791,7 +791,7 @@ void main() {
       expect(find.byType(FileEditorPage), findsNothing);
 
       shell.refuse = false;
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       expect(find.byType(FileEditorPage), findsOneWidget);
       expect(shell.shells, [false]);
@@ -819,7 +819,7 @@ void main() {
       // Its file's tab says it is waiting, with nothing to press.
       _sessions(tester).openFile(session.id, '/home/me/notes.txt');
       await _settle(tester);
-      expect(find.text('CONNECTING…'), findsOneWidget);
+      expect(find.text('Connecting…'), findsOneWidget);
       _sessions(tester).openWeb(session.id, session.webTabs.single.url);
       await _settle(tester);
 
@@ -838,7 +838,7 @@ void main() {
       // Its sheet put away, the tab's button asks again.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       await openLink();
       expect(_sessions(tester).activeKind, TabKind.web);
@@ -981,7 +981,7 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
       expect(find.textContaining('Wren does not turn it on.'), findsOneWidget);
-      await tester.tap(find.text('CLOSE'));
+      await tester.tap(find.text('Close'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsNothing);
 
@@ -1365,7 +1365,7 @@ void main() {
           await real();
         }
         await _settle(tester);
-        await tester.tap(find.text('DONE'));
+        await tester.tap(find.text('Done'));
         await real();
         await _settle(tester);
       }
@@ -1397,7 +1397,7 @@ void main() {
       });
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
@@ -1420,7 +1420,7 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
       expect(_sessions(tester).sessions, hasLength(1));
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
