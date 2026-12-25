@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -1462,6 +1464,142 @@ void main() {
         await _end(tester);
       });
     }
+  });
+
+  group('selecting in the read-only views', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final copied = <String>[];
+    setUp(() {
+      copied.clear();
+      copyOnSelect.value = true;
+    });
+
+    /// A sub-agent that has said something, and a background command that has
+    /// written something.
+    Future<void> show(WidgetTester tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final h = _Harness()..taskOutput = 'ready on port 3000\n';
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      await _frames(tester);
+    }
+
+    /// Drags the mouse over [words], shown in [view].
+    Future<void> drag(WidgetTester tester, Finder view, String words) async {
+      final para = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: view,
+          matching: find.textContaining(words, findRichText: true),
+        ),
+      );
+      final from = para.text.toPlainText().indexOf(words);
+      Rect box(int at) => para
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 1),
+          )
+          .first
+          .toRect()
+          .shift(para.localToGlobal(Offset.zero));
+      final start = box(from).centerLeft + const Offset(1, 0);
+      final end = box(from + words.length - 1).centerRight - const Offset(1, 0);
+      final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.moveTo(Offset.lerp(start, end, 0.5)!);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.moveTo(end);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.up();
+      await tester.pump();
+      await g.removePointer();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    /// Until the "Copied" toast is gone, so the next one is told apart.
+    Future<void> toastGone(WidgetTester tester) async {
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Copied'), findsNothing);
+    }
+
+    Future<void> end(WidgetTester tester) async {
+      await _end(tester);
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('a selection in a sub-agent view is copied on mouse-up', (
+      tester,
+    ) async {
+      await show(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      // A click selects nothing: nothing is copied and nothing said.
+      await tester.tap(
+        find.descendant(of: _k('sub-view'), matching: _k('sub-prompt')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _frames(tester);
+      expect(copied, isEmpty);
+      expect(find.text('Copied'), findsNothing);
+      await drag(tester, _k('sub-view'), 'at the tests');
+      expect(copied, ['at the tests']);
+      expect(find.text('Copied'), findsOneWidget);
+      // And in a tab of its own.
+      copied.clear();
+      await toastGone(tester);
+      await tester.tap(_k('sub-open'));
+      await _frames(tester);
+      await drag(tester, find.byType(SubAgentTabView), 'Looking at');
+      expect(copied, ['Looking at']);
+      expect(find.text('Copied'), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a selection in a process\'s output is copied', (tester) async {
+      await show(tester);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      await drag(tester, _k('process-output'), 'on port');
+      expect(copied, ['on port']);
+      expect(find.text('Copied'), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('with the setting off nothing is copied', (tester) async {
+      copyOnSelect.value = false;
+      addTearDown(() => copyOnSelect.value = true);
+      await show(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      for (final (view, words) in [
+        ('sub-view', 'at the tests'),
+        ('process-output', 'on port'),
+      ]) {
+        copied.clear();
+        await drag(tester, _k(view), words);
+        expect(copied, isEmpty, reason: view);
+        expect(find.text('Copied'), findsNothing);
+        // The chord still copies what was selected.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(copied, [words], reason: view);
+      }
+      await end(tester);
+    }, variant: mac);
   });
 
   group('the processes of an agent', () {

@@ -5,6 +5,8 @@
 // Changed for Jeansh:
 // The switch is a node of its own, so its label is not run together with
 // the text beside it.
+// A [TuiSwitch.semanticLabel] names a switch drawn without a label of its own,
+// beside a name the page draws.
 
 import 'package:flutter/material.dart';
 
@@ -22,6 +24,7 @@ class TuiSwitch extends StatelessWidget {
     this.label,
     this.hint,
     this.logName,
+    this.semanticLabel,
   });
 
   final bool value;
@@ -32,6 +35,9 @@ class TuiSwitch extends StatelessWidget {
   final String? label;
   final String? hint;
 
+  /// Said by a screen reader when there is no [label] drawn.
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -41,7 +47,7 @@ class TuiSwitch extends StatelessWidget {
       container: true,
       toggled: value,
       enabled: enabled,
-      label: label,
+      label: label ?? semanticLabel,
       child: GestureDetector(
         onTap: enabled
             ? () {

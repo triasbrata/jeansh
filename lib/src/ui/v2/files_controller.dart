@@ -714,8 +714,9 @@ class FilesModeController extends ChangeNotifier {
     _changed();
   }
 
-  /// Sends [job]'s file up, its folder opened so the row is in sight.
-  Future<void> upload(FilesJob job) async {
+  /// Sends [job]'s file up, its folder opened so the row is in sight. True
+  /// once it is on the host.
+  Future<bool> upload(FilesJob job) async {
     // As for a new file: its row and what arrives are to be seen.
     nameText.clear();
     job
@@ -747,6 +748,7 @@ class FilesModeController extends ChangeNotifier {
     final arrived = job.transfer?.state == TransferState.done;
     settle(job);
     if (arrived) await reload(folder);
+    return arrived;
   }
 
   // --- the name filter ------------------------------------------------
@@ -921,6 +923,12 @@ class FilesModeController extends ChangeNotifier {
 
   bool get searching => _pending.isNotEmpty;
 
+  var _stopped = false;
+
+  /// The search was ended by hand: what is listed is what it had found. The
+  /// next search, or the results going, clears it.
+  bool get stopped => _stopped;
+
   /// The result last tapped.
   SearchHit? selectedHit;
 
@@ -997,12 +1005,23 @@ class FilesModeController extends ChangeNotifier {
 
   void _stop() {
     _generation++;
+    _stopped = false;
     _pending.clear();
     for (final MapEntry(key: run, value: done) in _running.entries.toList()) {
       unawaited(run.cancel());
       done.complete(null);
     }
     _running.clear();
+  }
+
+  /// Ends the search under way, on the host too, and any about to start. What
+  /// was found stays listed, and the words stay in the box.
+  void stopSearch() {
+    final stopped = searching || _stopped;
+    _wait?.cancel();
+    _stop();
+    _stopped = stopped;
+    _changed();
   }
 
   /// Searches every project of the workspace for what is in the box, each

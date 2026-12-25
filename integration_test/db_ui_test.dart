@@ -589,7 +589,7 @@ void main() {
       }
       return dbOn(dbHas('people', exact: true));
     }, 'the tables');
-    await dbTap(tester, find.byTooltip('Home'), 'the Home tab');
+    await dbTap(tester, find.byTooltip('Hosts'), 'the Hosts tab');
     await dbUntil(
       tester,
       () => dbHas('last used').evaluate().length > before,

@@ -4,6 +4,8 @@ import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 
+import '../app_name.dart';
+
 // Plain dart:io and the archive package, nothing of Flutter's: so the same
 // file runs under a bare Dart VM, which is how its Windows half is tried on
 // Windows itself.
@@ -23,10 +25,20 @@ class UpdateException implements Exception {
 /// again at the next start (see [Install.cleanUp]).
 const stagePrefix = '.jeansh-update-';
 
-/// Where this copy of Jeansh is installed: the folder a desktop build unpacks
+/// The program's file name on Linux and Windows.
+final _exe = appName.toLowerCase();
+
+/// Where this copy of the app is installed: the folder a desktop build unpacks
 /// to on Linux and Windows, and the .app on macOS. An update replaces it
 /// whole, under the same name, so a launcher or a shortcut pointing at it
 /// keeps working.
+///
+/// A copy from before 2.0 is Jeansh: it puts a build in place only if the
+/// build holds `jeansh`, `Jeansh.exe` or `Contents/MacOS/Jeansh`, and starts
+/// it by that name. So the Linux and Windows builds carry both names (see
+/// their CMakeLists.txt), and the Mac's program keeps the old one inside
+/// Wren.app (macos/Runner/Configs/AppInfo.xcconfig). Its folder, or .app,
+/// keeps the name it had.
 class Install {
   Install(this.platform, this.root);
 
@@ -41,9 +53,12 @@ class Install {
     final program = File(executable);
     final name = _name(executable);
     switch (platform) {
-      case 'linux' when name == 'jeansh':
+      case 'linux' when name == _exe:
         return Install(platform, program.parent);
-      case 'windows' when name.toLowerCase() == 'jeansh.exe':
+      // Jeansh.exe too: a shortcut made before 2.0 starts that one.
+      case 'windows'
+          when name.toLowerCase() == '$_exe.exe' ||
+              name.toLowerCase() == 'jeansh.exe':
         return Install(platform, program.parent);
       case 'macos':
         final contents = program.parent.parent;
@@ -59,9 +74,9 @@ class Install {
 
   /// The program inside a build's own folder.
   String get program => switch (platform) {
-    'windows' => 'Jeansh.exe',
+    'windows' => '$appName.exe',
     'macos' => 'Contents/MacOS/Jeansh',
-    _ => 'jeansh',
+    _ => _exe,
   };
 
   static String get _sep => Platform.pathSeparator;
@@ -80,7 +95,7 @@ class Install {
   }
 
   String get _unwritable =>
-      'Jeansh cannot write to ${root.parent.path}, where it is installed, '
+      '$appName cannot write to ${root.parent.path}, where it is installed, '
       'so it cannot replace itself.';
 
   /// Unpacks [archive] — which the updater has already held to the feed's
@@ -266,7 +281,7 @@ Never _refuse(String why) =>
 
 /// The parts of [name], an archive entry, or a refusal: a name that is
 /// absolute, walks upwards, names a drive, or holds anything but printable
-/// ASCII. Jeansh's builds hold nothing else, and ASCII leaves a case-blind
+/// ASCII. The app's builds hold nothing else, and ASCII leaves a case-blind
 /// comparison as the only one two filesystems could disagree on.
 List<String> _parts(String name) {
   final bad =
@@ -435,7 +450,7 @@ Directory checkUnpacked(
 /// every path comes in as an argument and is only ever expanded inside
 /// double quotes, so none is read as code.
 const posixHelper = r'''#!/bin/sh
-# Finishes a Jeansh update once the copy that downloaded it has quit, from
+# Finishes an update once the copy that downloaded it has quit, from
 # lib/src/update/install.dart. Every path is an argument, and each is only
 # ever expanded inside double quotes:
 #   $1  the process id of that copy, which must quit first
@@ -455,7 +470,7 @@ while kill -0 "$pid" 2>/dev/null; do
   [ "$tries" -lt 600 ] || exit 1
   sleep 0.2
 done
-# Called off: Jeansh stopped waiting for this script and took its folder.
+# Called off: the app stopped waiting for this script and took its folder.
 [ -e "$dir/ready" ] || exit 0
 # The swap, last: the old install aside, the new one into its place, and the
 # old one back if that fails. The old one goes at the next start.
@@ -466,7 +481,7 @@ rm -rf -- "$dir"
 cd / || exit 1
 case $6 in
   macos) exec /usr/bin/open "$install" ;;
-  *) exec "$install/jeansh" </dev/null >/dev/null 2>&1 ;;
+  *) exec "$install/wren" </dev/null >/dev/null 2>&1 ;;
 esac
 ''';
 
@@ -475,7 +490,8 @@ esac
 /// command line, never to a cmdlet that reads wildcards — so no `%`, `^`,
 /// `$( )` or backtick in one is read as anything. ASCII, since Windows
 /// PowerShell reads a script with no BOM in the ANSI code page.
-const windowsHelper = r'''# Finishes a Jeansh update once the copy that downloaded it has quit, from
+const windowsHelper =
+    r'''# Finishes an update once the copy that downloaded it has quit, from
 # lib/src/update/install.dart. Every path is a parameter, and is only ever
 # handed to .NET as a string.
 param(
@@ -490,7 +506,7 @@ $ready = [IO.Path]::Combine($Dir, 'ready')
 [IO.File]::WriteAllText($ready, '')
 $running = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
 if ($running -and -not $running.WaitForExit(120000)) { exit 1 }
-# Called off: Jeansh stopped waiting for this script and took its folder.
+# Called off: the app stopped waiting for this script and took its folder.
 if (-not [IO.File]::Exists($ready)) { exit 0 }
 # Windows can hold a folder for a moment after the program in it has quit,
 # for an antivirus scan or the search indexer, so each move is retried.
@@ -509,7 +525,7 @@ if (Move-Folder $Install $old) {
 }
 try { [IO.Directory]::Delete($Dir, $true) } catch {}
 $start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = [IO.Path]::Combine($Install, 'Jeansh.exe')
+$start.FileName = [IO.Path]::Combine($Install, 'Wren.exe')
 $start.WorkingDirectory = $Install
 # Through the shell, as a double-click starts it: nothing of this script's own
 # pipes, which went with the copy that started it, is handed on.

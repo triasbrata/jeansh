@@ -13,6 +13,7 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
+import '../../app_name.dart';
 import '../../chat/claude_chat.dart' show ChatSaid, ClaudeChat;
 import '../../chat/slash_commands.dart';
 import '../../agent/agent_cli.dart';
@@ -48,6 +49,7 @@ import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
+import 'agent_composer.dart' show agentColumnWidth;
 import 'agent_dialogs.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
@@ -86,6 +88,13 @@ String agentDeviceName() {
   return clean.isEmpty ? defaultTargetPlatform.name : clean;
 }
 
+/// What an [AgentWorkspaceView] draws around the picked agent. [window] is an
+/// Agent window's own rail, header and tab strip. [card] is for a tab of the
+/// main window, where its sidebar and strip do those jobs: only the agent's
+/// conversation, its panel and the dock, the agent named by the view's focus.
+/// A phone's agent screen is the same in both.
+enum AgentChrome { window, card }
+
 /// The window's body once jeansh-agent is on the host: the workspace rail,
 /// the agent tabs, and the picked agent's view.
 class AgentWorkspaceView extends StatefulWidget {
@@ -98,6 +107,8 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onOpenGit,
     this.phoneBar,
     this.focus,
+    this.chrome = AgentChrome.window,
+    this.active = true,
     this.databases,
     this.onOpenDatabase,
     @visibleForTesting this.workspaces,
@@ -138,6 +149,11 @@ class AgentWorkspaceView extends StatefulWidget {
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
+  final AgentChrome chrome;
+
+  /// False while the view is kept but not on show, so its chords are left to
+  /// whatever is.
+  final bool active;
 
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
@@ -732,7 +748,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// (an agent that stops takes its composer along) and the focus falls to
   /// the route's own scope. Only this window's, only its topmost page.
   bool _onKey(KeyEvent event) {
-    if (event is! KeyDownEvent) return false;
+    if (!widget.active || event is! KeyDownEvent) return false;
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyB &&
@@ -865,6 +881,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The last [AgentFocus] shown.
   AgentFocus? _focused;
 
+  /// The last one whose agent is picked: [_focused] is set on the way there.
+  AgentFocus? _picked;
+
+  /// In the card the focus says which agent shows, so none is started on the
+  /// way to it: not the one the first read of the host picks, nor the one a
+  /// project picks before its tab is.
+  bool get _picking {
+    final asked = widget.focus?.value;
+    return widget.chrome == AgentChrome.card &&
+        asked != null &&
+        !identical(asked, _picked);
+  }
+
   void _focusAsked() => unawaited(_showFocus());
 
   Future<void> _showFocus() async {
@@ -872,10 +901,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (asked == null || identical(asked, _focused) || !_ws.loaded) return;
     _focused = asked;
     bool known() {
-      final project = _ws.workspaces
+      final w = _ws.workspaces
           .where((w) => w.id == asked.workspace)
-          .firstOrNull
-          ?.project(asked.project);
+          .firstOrNull;
+      final id = asked.project;
+      if (id == null) return w != null;
+      final project = w?.project(id);
       return project != null &&
           (asked.tab == null || project.tabs.any((t) => t.id == asked.tab));
     }
@@ -885,16 +916,35 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!mounted || !identical(asked, _focused)) return;
     if (!known()) {
       showToast(context, 'That is gone.', type: TuiToastType.warning);
+      // The card stands for that one agent: no other is woken in its place.
+      if (widget.chrome == AgentChrome.card) {
+        _noWake.add('${_ws.selectedId}/${_ws.selectedTabId}');
+      }
+      _picked = asked;
       return;
     }
     setState(_showAgent);
+    final action = asked.action;
+    if (action != null) {
+      _picked = asked;
+      await _act(action, asked);
+      asked.done?.call();
+      return;
+    }
     _setOpen(asked.workspace, true);
-    _ws.selectProject(asked.workspace, asked.project);
+    final project = asked.project;
+    if (project == null) {
+      _ws.selectWorkspace(asked.workspace);
+    } else {
+      _ws.selectProject(asked.workspace, project);
+    }
     final tab = asked.tab;
     if (tab != null) {
       _noWake.remove('${asked.workspace}/$tab');
       _ws.selectTab(tab);
     }
+    _picked = asked;
+    _openSelected();
     if (asked.terminal != null) {
       await agentLayout.load();
       if (agentLayout.terminal == AgentTerminalSize.folded) {
@@ -902,6 +952,47 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       }
     }
     if (asked.newAgent) await _newAgent();
+  }
+
+  /// What a menu of the sidebar asked: what the same entry of the rail or the
+  /// header does.
+  Future<void> _act(AgentMenuAction action, AgentFocus asked) async {
+    final w = _ws.workspaces.firstWhere((w) => w.id == asked.workspace);
+    final project = asked.project == null ? null : w.project(asked.project!);
+    final tab = project?.tabs.where((t) => t.id == asked.tab).firstOrNull;
+    // Asked about an agent, not to start it: it stays as it is.
+    if (tab != null) _noWake.add('${w.id}/${tab.id}');
+    // The workspace the question is about is the one behind it.
+    if (_ws.selectedId != w.id) _ws.selectWorkspace(w.id);
+    final databases = widget.databases;
+    switch (action) {
+      case AgentMenuAction.renameWorkspace:
+        await _renameWorkspace(w);
+      case AgentMenuAction.databaseAccess:
+        if (databases != null) await showDbAccess(context, databases, w);
+      case AgentMenuAction.deleteWorkspace:
+        await _deleteWorkspace(w);
+      case AgentMenuAction.importSessions:
+        await _importSessions();
+      case AgentMenuAction.wakeHooks:
+        await _wakeHooksDialog();
+      case AgentMenuAction.changeFolder:
+        if (project != null) await _changeFolder(w, project);
+      case AgentMenuAction.removeProject:
+        if (project != null) await _removeProject(w, project);
+      case AgentMenuAction.renameAgent:
+        if (tab != null) {
+          await _renameTabDialog((project: project!, tab: tab));
+        }
+      case AgentMenuAction.resetAgentName:
+        if (tab != null) await _resetTabName((project: project!, tab: tab));
+      case AgentMenuAction.sleepWhenIdle:
+        if (tab != null) await _idleDialog((project: project!, tab: tab));
+      case AgentMenuAction.reloadAgent:
+        if (tab != null) await _reloadDialog(w.id, tab.id);
+      case AgentMenuAction.removeAgent:
+        if (tab != null) await _removeTab(w, tab);
+    }
   }
 
   /// Whether each project's folder is on the host, by path: false is a folder
@@ -967,6 +1058,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// Starts and attaches the picked agent, once.
   void _openSelected() {
+    if (_picking) return;
     final sel = _ws.selectedTab;
     final ws = _ws.selected;
     if (sel == null || ws == null) return;
@@ -2679,11 +2771,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final wide =
         MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
     final side = wide && agentLayout.place == AgentTabsPlace.side;
+    final card = widget.chrome == AgentChrome.card;
     return Focus(
       autofocus: true,
       child: Scaffold(
         backgroundColor: p.bg,
-        drawer: wide
+        drawer: card || wide
             ? null
             : Drawer(
                 backgroundColor: p.sidebar,
@@ -2695,11 +2788,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           top: !drawsInTitleBar,
           child: Column(
             children: [
-              _header(wide),
+              if (!card) _header(wide),
               if (widget.onReconnect != null && !widget.session.isConnected)
                 _reconnectBar(),
               Expanded(
-                child: wide
+                child: card
+                    ? _main(strip: false)
+                    : wide
                     ? Row(
                         children: [
                           SizedBox(width: 248, child: _rail(showAgents: side)),
@@ -2821,7 +2916,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               if (tight)
                 Expanded(child: host)
               else ...[
-                const TuiText('Jeansh', tone: TuiTextTone.green, bold: true),
+                const TuiText(appName, tone: TuiTextTone.green, bold: true),
                 const SizedBox(width: 12),
                 Flexible(child: host),
                 const SizedBox(width: 10),
@@ -2956,8 +3051,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     // The name, enough of the host to tell it by and the badge.
-    final name =
-        text('Jeansh', 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
+    final name = text(appName, 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
     if (!wide) {
       // Workspaces, Files and Search, each an icon.
       const icons = 3 * 40.0;
@@ -3128,6 +3222,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             ),
           );
     // 0 is the agent's conversation, then the file tabs, then the sub-agents'.
+    // The card has no header to hold the button that brings a closed panel
+    // back, so it lies on the conversation.
+    final shownView = widget.chrome == AgentChrome.card && !_phone(context)
+        ? _withPanelButton(agentView)
+        : agentView;
     final fileAt = _activeFile == null
         ? -1
         : _fileTabs.indexWhere((t) => t.path == _activeFile);
@@ -3138,11 +3237,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ? _fileTabs.length + subAt + 1
         : 0;
     final content = _fileTabs.isEmpty && _subTabs.isEmpty
-        ? agentView
+        ? shownView
         : IndexedStack(
             index: shown,
             children: [
-              KeyedSubtree(key: const ValueKey('agent-view'), child: agentView),
+              KeyedSubtree(key: const ValueKey('agent-view'), child: shownView),
               for (final f in _fileTabs)
                 KeyedSubtree(
                   key: ValueKey('file-${f.path}'),
@@ -3210,6 +3309,48 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       },
     );
   }
+
+  /// [view] with the closed panel's button in its top corner.
+  Widget _withPanelButton(Widget view) => LayoutBuilder(
+    builder: (context, box) {
+      final p = TermulThemeData.of(context).palette;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          view,
+          if (_wide(context) &&
+              agentLayout.panel == AgentPanelState.closed &&
+              _browser != null &&
+              _ws.selectedTab != null)
+            Positioned(
+              // Under the pinned prompt's arrows where the conversation's
+              // column reaches this corner.
+              top: box.maxWidth < agentColumnWidth + 88 ? 34 : 17,
+              right: 12,
+              child: IconButton(
+                key: const ValueKey('panel-reopen'),
+                tooltip: 'Show the panel',
+                iconSize: 16,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size(32, 30),
+                  minimumSize: const Size(32, 30),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: p.sidebar,
+                  side: BorderSide(color: p.border),
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(6)),
+                  ),
+                ),
+                icon: const Icon(Icons.view_sidebar_outlined),
+                onPressed: _reopenPanel,
+              ),
+            ),
+        ],
+      );
+    },
+  );
 
   /// The agent's view with the project's terminal under it, at the size this
   /// device keeps it: folded to its bar, its own height, or nearly all of the

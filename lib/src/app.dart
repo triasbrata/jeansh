@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:ui' show FlutterView;
 
+import 'app_name.dart';
 import 'session/open_command.dart' show localHome, writeOpenSecret;
 
 import 'package:app_links/app_links.dart';
@@ -505,6 +506,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     home: _home,
     onOpenAgent: (host, focus) =>
         unawaited(_openAgentWindow(window, host, focus)),
+    onOpenTerminal: (hostId) =>
+        unawaited(openHost(hostId, terminal: true, window: window)),
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
@@ -808,7 +811,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (context == null || !context.mounted) return;
     showToast(
       context,
-      'Jeansh reports crashes\nIt also counts this install once a day. '
+      '$appName reports crashes\nIt also counts this install once a day. '
       'Neither report carries a hostname, login, path or command. You can '
       'turn both off in Settings.',
       action: (label: 'Settings', onPressed: _openSettings),
@@ -844,7 +847,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (context == null || !context.mounted) return;
     showToast(
       context,
-      'Jeansh hit an error',
+      '$appName hit an error',
       type: TuiToastType.error,
       action: (
         label: 'Report',
@@ -864,7 +867,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       if (context != null && context.mounted) {
         showToast(
           context,
-          'The last update did not go in, so this is still Jeansh '
+          'The last update did not go in, so this is still $appName '
           '${updater.version}.',
           type: TuiToastType.warning,
         );
@@ -999,7 +1002,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       case 'notify' when kDebugMode:
         await _notifications.showForHost(
           hostId: hostId,
-          title: uri.queryParameters['title'] ?? 'Jeansh',
+          title: uri.queryParameters['title'] ?? appName,
           body: uri.queryParameters['body'] ?? 'Tap to return to your session',
         );
     }
@@ -1025,7 +1028,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     return showTuiConfirmDialog(
       context,
       title: 'Connect to $name?',
-      message: 'A link outside Jeansh asked to open $name.',
+      message: 'A link outside $appName asked to open $name.',
       confirmLabel: 'Connect',
       confirmVariant: TuiButtonVariant.primary,
     );
@@ -1790,7 +1793,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             jeanshTheme(look.scheme.palette(brightness));
 
         return MaterialApp(
-          title: 'Jeansh',
+          title: appName,
           debugShowCheckedModeBanner: false,
           scrollBehavior: const ZoomScrollBehavior(),
           navigatorKey: window.navigator,
@@ -1970,9 +1973,9 @@ LocalShell? localShellFor(
   if (!isLocalHostId(hostId)) return null;
   final windows = defaultTargetPlatform == TargetPlatform.windows;
   final refused = !isDesktop
-      ? 'A shell on this machine needs a desktop build of Jeansh.'
+      ? 'A shell on this machine needs a desktop build of $appName.'
       : distro != null && !windows
-      ? 'A WSL shell needs the Windows build of Jeansh.'
+      ? 'A WSL shell needs the Windows build of $appName.'
       : null;
   final binary = distro == null && tmux.path.isNotEmpty ? tmux.path : null;
   return (

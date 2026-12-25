@@ -570,6 +570,46 @@ void main() {
     expect(find.byType(DbQueryPage), findsOneWidget);
   });
 
+  testWidgets('the connection menu matches the board', (tester) async {
+    await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _rightClick(tester, _row('orders · postgres'));
+    expect(
+      [
+        for (final entry in tester.widgetList(
+          find.byWidgetPredicate((w) => w is PopupMenuEntry),
+        ))
+          entry is PopupMenuItem
+              ? (entry.child as dynamic).label as String
+              : '—',
+      ],
+      ['New query', 'Disconnect', 'Edit…', '—', 'Remove…'],
+    );
+  });
+
+  testWidgets("on a phone, the connection's sheet matches the board", (
+    tester,
+  ) async {
+    await _open(tester, size: const Size(390, 844));
+    await _tap(tester, _row('orders · postgres'));
+    await tester.longPress(_row('orders · postgres'));
+    await _settle(tester);
+    final sheet = find.byType(BottomSheet);
+    expect(
+      [
+        for (final option in tester.widgetList<TuiSheetOption>(
+          find.descendant(of: sheet, matching: find.byType(TuiSheetOption)),
+        ))
+          option.label,
+      ],
+      ['New query', 'Disconnect', 'Edit…', 'Remove…'],
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Divider)),
+      findsNothing,
+    );
+  });
+
   testWidgets('Edit… opens the editor on the connection', (tester) async {
     await _open(tester);
     await _rightClick(tester, _row('orders · postgres'));
@@ -754,7 +794,97 @@ void main() {
     await _tap(tester, find.text('RUN'));
     expect(rig.server.engine.runs, contains('SELECT 7'));
     await menu('History');
-    expect(find.byTooltip('Save to favorites'), findsWidgets);
+    // Kept as 'seven', so its star is filled.
+    expect(find.byTooltip('In favorites'), findsOneWidget);
+  });
+
+  Future<void> more(WidgetTester tester, String entry) async {
+    await _tap(tester, find.bySemanticsLabel('More'));
+    await _tap(tester, find.text(entry));
+  }
+
+  testWidgets("a query tab has Favorites and it lists the connection's saved "
+      'queries', (tester) async {
+    final rig = await _open(tester, saved: const [('daily', 'SELECT 1')]);
+    await PrefsFavoriteQueries().add('another', 'not mine', 'SELECT 9');
+    // With no connection there is no box yet: both lists still open.
+    rig.server.refuses = const DbException('connection refused');
+    await _tap(tester, _row('New query'));
+    expect(find.byKey(const ValueKey('sql-box')), findsNothing);
+
+    await more(tester, 'History');
+    expect(find.text('Nothing here yet'), findsOneWidget);
+    await _tap(tester, find.text('CLOSE'));
+
+    await more(tester, 'Favorites');
+    final list = find.byKey(const ValueKey('favorites'));
+    expect(
+      find.descendant(of: list, matching: find.text('daily')),
+      findsOneWidget,
+    );
+    expect(find.text('not mine'), findsNothing);
+    // A pick waits in the box, and nothing runs.
+    await _tap(tester, find.text('RUN'));
+    expect(rig.sessions.dbTabs.single.draft, 'SELECT 1');
+    expect(rig.server.engine.runs, isEmpty);
+    expect(
+      find.text('Not connected: the query waits in the box'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+
+    // Save keeps it under a name though no box was built.
+    await _tap(tester, find.text('SAVE'));
+    expect(find.byKey(const ValueKey('favorite-sql')), findsOneWidget);
+    await _tap(tester, find.text('CANCEL'));
+
+    await _tap(tester, find.text('RETRY'));
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('sql-box')))
+          .controller!
+          .text,
+      'SELECT 1',
+    );
+    expect(rig.server.engine.runs, isEmpty);
+  });
+
+  testWidgets('a starred History entry appears in Favorites and in the '
+      "sidebar's Saved queries", (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('New query'));
+    await _type(tester, 'SELECT 42');
+    await _tap(tester, find.text('RUN'));
+    expect(_row('answer'), findsNothing);
+
+    await more(tester, 'History');
+    expect(find.byIcon(Icons.star), findsNothing);
+    await _tap(tester, find.byIcon(Icons.star_border));
+    await tester.enterText(
+      find.byKey(const ValueKey('favorite-name')),
+      'answer',
+    );
+    await tester.pump();
+    await _tap(
+      tester,
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == 'Save').last,
+    );
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byIcon(Icons.star_border), findsNothing);
+    await _tap(tester, find.text('CLOSE'));
+    await tester.pump(const Duration(seconds: 5));
+
+    expect(_row('answer'), findsOneWidget);
+    await more(tester, 'Favorites');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('favorites')),
+        matching: find.text('answer'),
+      ),
+      findsOneWidget,
+    );
+    await _tap(tester, find.text('RUN').last);
+    expect(rig.server.engine.runs, ['SELECT 42', 'SELECT 42']);
   });
 
   testWidgets('a query: running, its rows, then an error on its line', (
@@ -954,6 +1084,169 @@ void main() {
     await _tap(tester, find.text('Open').last);
     expect(rig.sessions.dbTabs, hasLength(1));
   });
+
+  testWidgets("the browser's side list shows when the card has room", (
+    tester,
+  ) async {
+    // v1's own threshold window.
+    final rig = await _open(tester, size: const Size(720, 900));
+    rig.server.listed = const {
+      'public': [
+        (name: 'orders', type: 'BASE TABLE'),
+        (name: 'customers', type: 'BASE TABLE'),
+      ],
+    };
+    if (find.byTooltip('Hide sidebar').evaluate().isNotEmpty) {
+      await _tap(tester, find.byTooltip('Hide sidebar'));
+    }
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+
+    final page = find.byType(DbBrowserPage);
+    Finder inPage(Finder of) => find.descendant(of: page, matching: of);
+    final filter = inPage(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Filter') ?? false),
+      ),
+    );
+    // A phone's one-panel flow, in place of the list beside the workspace.
+    final phone = inPage(find.byKey(const ValueKey('phone-engine')));
+
+    // Collapsed: the list and the grid side by side.
+    expect(phone, findsNothing);
+    expect(filter.hitTestable(), findsOneWidget);
+    expect(inPage(find.byType(SqlWorkspace)).hitTestable(), findsOneWidget);
+    await tester.enterText(filter, 'cust');
+    await _tap(tester, inPage(find.text('SQL')));
+    await _type(tester, 'SELECT 42');
+
+    // Open: the card is too narrow, and the SQL box stays with its text.
+    await _tap(tester, find.byTooltip('Show sidebar'));
+    expect(inPage(find.byTooltip('Back')).hitTestable(), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+    await _tap(tester, inPage(find.byTooltip('Back')));
+    expect(phone, findsOneWidget);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('customers')), findsOneWidget);
+
+    await _tap(tester, find.byTooltip('Hide sidebar'));
+    expect(phone, findsNothing);
+    expect(inPage(find.text('cust')), findsOneWidget);
+    expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
+  });
+
+  Finder detail(String key) => find.byKey(ValueKey('detail-$key'));
+  final grid = find.byType(TuiDataGrid);
+  final detailButton = find.byWidgetPredicate(
+    (w) => w is TuiButton && w.label == 'Detail',
+  );
+  String? detailName(WidgetTester tester) => tester
+      .widget<SelectableText>(find.byKey(const ValueKey('detail-value-name')))
+      .data;
+
+  /// The browser's page on a table, the side list beside it.
+  Future<void> openTable(WidgetTester tester, {required Size size}) async {
+    final rig = await _open(tester, size: size);
+    // Not the connection's own name, which the page's head has too.
+    rig.server.listed = const {
+      'public': [(name: 'customers', type: 'BASE TABLE')],
+    };
+    if (size.width < 1000 &&
+        find.byTooltip('Hide sidebar').evaluate().isNotEmpty) {
+      await _tap(tester, find.byTooltip('Hide sidebar'));
+    }
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byType(DbBrowserPage),
+        matching: find.text('customers'),
+      ),
+    );
+  }
+
+  testWidgets('in a narrow card the row detail opens over the grid', (
+    tester,
+  ) async {
+    // The side list shows and leaves the grid a few hundred pixels.
+    await openTable(tester, size: const Size(720, 900));
+    final workspace = tester.getRect(find.byType(SqlWorkspace));
+    expect(workspace.width, lessThan(600));
+
+    await tester.longPress(find.text('second'));
+    await _settle(tester);
+    await _tap(tester, find.text('Show details'));
+    expect(detail('drawer'), findsOneWidget);
+    expect(detail('slot'), findsNothing);
+    expect(tester.getSize(grid).width, workspace.width);
+    expect(tester.getRect(detail('drawer')).right, workspace.right);
+    expect(detailName(tester), 'second');
+
+    // A wider card docks it, and a narrow one puts it back over the grid,
+    // with the same row and the same grid.
+    final rows = tester.element(grid);
+    tester.view.physicalSize = const Size(1300, 900);
+    await _settle(tester);
+    expect(detail('slot'), findsOneWidget);
+    expect(detail('drawer'), findsNothing);
+    expect(detailName(tester), 'second');
+    expect(tester.element(grid), same(rows));
+    tester.view.physicalSize = const Size(720, 900);
+    await _settle(tester);
+    expect(detail('drawer'), findsOneWidget);
+    expect(detailName(tester), 'second');
+    expect(tester.element(grid), same(rows));
+
+    await _tap(tester, find.byTooltip('Close detail'));
+    expect(detail('panel'), findsNothing);
+    await _tap(tester, detailButton);
+    expect(detailName(tester), 'second');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(detail('panel'), findsNothing);
+  });
+
+  testWidgets('in a wide card it docks and the grid keeps its minimum width', (
+    tester,
+  ) async {
+    await openTable(tester, size: const Size(1300, 900));
+    await _tap(tester, detailButton);
+    expect(detail('slot'), findsOneWidget);
+    expect(detail('drawer'), findsNothing);
+    expect(tester.getRect(grid).right, tester.getRect(detail('divider')).left);
+
+    // Dragged as wide as it goes, the detail leaves the grid its width.
+    await tester.drag(detail('divider'), const Offset(-1000, 0));
+    await _settle(tester);
+    expect(tester.getSize(grid).width, 340);
+  });
+
+  testWidgets('a desktop window made narrow keeps the tab it had', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    rig.server.listed = const {
+      'public': [(name: 'orders', type: 'BASE TABLE')],
+    };
+    rig.sessions.openDb(orders, 'orders');
+    await _settle(tester);
+    final page = find.byType(DbBrowserPage);
+    await _tap(
+      tester,
+      find.descendant(of: page, matching: find.text('orders')).last,
+    );
+    final state = tester.state(page);
+
+    for (final size in const [Size(400, 800), Size(1300, 900)]) {
+      tester.view.physicalSize = size;
+      await _settle(tester);
+      expect(tester.state(page), same(state), reason: '$size');
+    }
+    expect(rig.server.sessions, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('the sidebar keeps its connection across modes', (tester) async {
     final rig = await _open(tester);

@@ -37,6 +37,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     required FocusNode focusNode,
     required TerminalCursorType cursorType,
     required bool alwaysShowCursor,
+    bool ligatures = false,
     int? activeHyperlinkId,
     EditableRectCallback? onEditableRect,
     String? composingText,
@@ -56,7 +57,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           theme: theme,
           textStyle: textStyle,
           textScaler: textScaler,
-        );
+        ) {
+    _painter.ligatures = ligatures;
+  }
 
   Terminal _terminal;
   set terminal(Terminal terminal) {
@@ -139,6 +142,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   set cursorType(TerminalCursorType value) {
     if (value == _cursorType) return;
     _cursorType = value;
+    markNeedsPaint();
+  }
+
+  set ligatures(bool value) {
+    if (value == _painter.ligatures) return;
+    _painter.ligatures = value;
     markNeedsPaint();
   }
 
@@ -816,6 +825,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               false => null,
             },
             cursorForeground: cursorForeground,
+            ligatureBreaks: _ligatureBreaks(i, selection, shouldPaintCursor),
           ) ||
           hasBlinkingText;
     }
@@ -834,6 +844,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           false => null,
         },
         cursorForeground: cursorForeground,
+        showCursor: shouldPaintCursor,
       );
     }
 
@@ -1017,6 +1028,26 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     }
   }
 
+  /// The columns of line [y] a ligature must not cross: either side of the
+  /// cursor, so the character it is on shows, and where the selection begins
+  /// and ends. Both passes over a line take the same, or one would draw a
+  /// ligature under the other's single characters.
+  Set<int> _ligatureBreaks(int y, BufferRange? selection, bool showCursor) {
+    if (!_painter.ligatures) return const {};
+    return {
+      if (showCursor && y == _terminal.buffer.absoluteCursorY) ...[
+        _cursorRenderColumn(),
+        _cursorRenderColumn() + 1,
+      ],
+      if (selection != null)
+        for (final segment in selection.toSegments())
+          if (segment.line == y) ...[
+            segment.start ?? 0,
+            segment.end ?? _terminal.viewWidth,
+          ],
+    };
+  }
+
   void _paintSelectionForegrounds(
     Canvas canvas,
     Offset offset,
@@ -1026,6 +1057,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     Color? foreground, {
     int? cursorColumn,
     Color? cursorForeground,
+    bool showCursor = false,
   }) {
     for (final segment in selection.toSegments()) {
       if (segment.line >= _terminal.buffer.lines.length) {
@@ -1069,6 +1101,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         cursorForeground: cursorForeground,
         foregroundOverride: foreground,
         ensureSelectionContrast: true,
+        ligatureBreaks: _ligatureBreaks(segment.line, selection, showCursor),
       );
       canvas.restore();
     }

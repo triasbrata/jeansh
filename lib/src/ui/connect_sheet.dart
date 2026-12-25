@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
@@ -1003,7 +1004,7 @@ class TmuxSessionList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('Resume a tmux session', style: theme.textTheme.titleMedium),
-        if (headings) heading("Jeansh's own"),
+        if (headings) heading("$appName's own"),
         for (final session in mine) row(session),
         if (headings) heading('Started on the host'),
         for (final session in theirs) row(session),

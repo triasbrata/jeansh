@@ -433,7 +433,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Check for updates'));
     await tester.pumpAndSettle();
     expect(net.asked, [_feed]);
-    expect(find.text('Jeansh 1.0.63 is out'), findsOneWidget);
+    expect(find.text('Wren 1.0.63 is out'), findsOneWidget);
     expect(find.bySemanticsLabel('Download'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -471,7 +471,7 @@ void main() {
     await pumpTile(tester, updater);
 
     await checkAndDownload(tester);
-    expect(find.text('Jeansh 1.0.63 is ready'), findsOneWidget);
+    expect(find.text('Wren 1.0.63 is ready'), findsOneWidget);
     expect(find.textContaining('in your Downloads'), findsNothing);
 
     await tester.tap(find.bySemanticsLabel('Restart to update'));
@@ -480,7 +480,7 @@ void main() {
       '${downloads.path}${Platform.pathSeparator}'
           'Jeansh-1.0.63+67-linux-x64.tar.gz',
     ]);
-    expect(find.text('Installing Jeansh 1.0.63'), findsOneWidget);
+    expect(find.text('Installing Wren 1.0.63'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a copy that cannot replace itself hands the file over and '
@@ -499,7 +499,7 @@ void main() {
     await pumpTile(tester, updater);
 
     await checkAndDownload(tester);
-    expect(find.text('Jeansh 1.0.63 is in your Downloads'), findsOneWidget);
+    expect(find.text('Wren 1.0.63 is in your Downloads'), findsOneWidget);
     expect(find.bySemanticsLabel('Restart to update'), findsNothing);
     expect(find.textContaining('cannot replace itself'), findsOneWidget);
     await tester.pumpAndSettle();
@@ -520,7 +520,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Restart to update'));
     await showToasts(tester);
 
-    expect(find.text('Jeansh 1.0.63 is in your Downloads'), findsOneWidget);
+    expect(find.text('Wren 1.0.63 is in your Downloads'), findsOneWidget);
     expect(
       find.textContaining(
         'Could not unpack the update: no room. It is in your Downloads '

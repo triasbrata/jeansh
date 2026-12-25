@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_name.dart';
 import '../data/host_repository.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
@@ -655,7 +656,10 @@ class _TabsShellState extends State<TabsShell> {
         if (now != null && !now.shellInForeground) running = true;
       }
     }
-    if (askBeforeClosing.value || running) {
+    // Settings alone is nothing to ask about (see [_confirmClose]).
+    final always =
+        askBeforeClosing.value && ids.any((id) => id != AppPage.settings.name);
+    if (always || running) {
       final ok = await showTuiConfirmDialog(
         context,
         title: 'close tabs',
@@ -981,10 +985,16 @@ class _TabsShellState extends State<TabsShell> {
       await _closePaneOf(id, always: always);
       return;
     }
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (!mounted) return;
     await _closeById(id);
   }
+
+  /// Ask before closing's question for the tab [id]: never for Settings,
+  /// which holds nothing to lose.
+  Future<bool> _confirmClose(String id) => id == AppPage.settings.name
+      ? Future.value(true)
+      : confirmCloseTab(context);
 
   /// A tab, a database or one of the app's own tabs by its id, closed as its
   /// close button does. False when the database's tab kept itself open.
@@ -1028,7 +1038,7 @@ class _TabsShellState extends State<TabsShell> {
 
   /// The same for a tab named by its id: a database's, or the app's own.
   Future<void> _askThenCloseId(String id) async {
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (mounted) await _closeById(id);
   }
 
@@ -1070,11 +1080,8 @@ class _TabsShellState extends State<TabsShell> {
       )) {
         return false;
       }
-    } else if (!await confirmClosePane(
-      context,
-      running: false,
-      always: always,
-    )) {
+    } else if (id != AppPage.settings.name &&
+        !await confirmClosePane(context, running: false, always: always)) {
       return false;
     }
     if (!mounted) return false;
@@ -1097,7 +1104,7 @@ class _TabsShellState extends State<TabsShell> {
     if (foreign) {
       showToast(
         context,
-        'Left $name running on $host: Jeansh did not start it, so closing '
+        'Left $name running on $host: $appName did not start it, so closing '
         'its tab does not end it.',
       );
     } else if (kept) {
@@ -1291,7 +1298,7 @@ class _TabsShellState extends State<TabsShell> {
       appPages: appPages,
       onSelectPage: (page) => widget.sessions.showPage(page, select: true),
       onClosePage: (page) async {
-        if (!await confirmCloseTab(context)) return;
+        if (!await _confirmClose(page.name)) return;
         widget.sessions.closePage(page);
       },
       // The connect sheet, over the tab, as the terminal page's own
@@ -3254,6 +3261,10 @@ class _TabStripState extends State<TabStrip> {
     final single =
         ids.length == 1 && (tagging == null || tagging.tagOf.isEmpty);
 
+    // Beside the sidebar the top row is tabs alone, each at its own width:
+    // the sidebar has Hosts, and Settings reports a bug.
+    final beside = ShellScope.besideSidebar(context);
+    final stretched = single && !beside;
     // + and then the bug button, both at the strip's left, as one unit.
     final addTab = Row(
       mainAxisSize: MainAxisSize.min,
@@ -3301,7 +3312,7 @@ class _TabStripState extends State<TabStrip> {
             : null,
         selected: id == active,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
         onReconnect: _lost(tab) ? () => widget.onReconnect(tab.session) : null,
@@ -3361,7 +3372,7 @@ class _TabStripState extends State<TabStrip> {
         mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
         selected: id == active,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
         onClose: () => widget.onCloseDatabase?.call(tab),
         menu: menus[id] = [
@@ -3400,7 +3411,7 @@ class _TabStripState extends State<TabStrip> {
         label: name,
         selected: id == active,
         connected: connected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, page.label),
         onClose: () => widget.onClosePage?.call(page),
         menu: menu,
@@ -3470,7 +3481,6 @@ class _TabStripState extends State<TabStrip> {
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
     // Beside the sidebar the window's buttons are over that, not the strip.
-    final beside = ShellScope.besideSidebar(context);
     // Under the narrow window's header, its buttons are not over the strip.
     final headed = ShellScope.underHeader(context);
     final inset = drawsInTitleBar && !beside && !headed
@@ -3516,7 +3526,7 @@ class _TabStripState extends State<TabStrip> {
                 onTap: () => widget.onSelect(null),
               ),
               Expanded(
-                child: single
+                child: stretched
                     ? strip.single
                     // The room the tabs are shown in, so that no chip is
                     // wider than it: a phone's strip is narrower than a
@@ -3533,13 +3543,16 @@ class _TabStripState extends State<TabStrip> {
                             // the title bar behind the strip on a Mac.
                             hitTestBehavior: HitTestBehavior.translucent,
                             child: Row(
-                              children: [...strip, if (followsTabs) addTab],
+                              children: [
+                                ...strip,
+                                if (followsTabs && !beside) addTab,
+                              ],
                             ),
                           ),
                         ),
                       ),
               ),
-              if (!followsTabs) addTab,
+              if (!followsTabs && !beside) addTab,
             ],
           );
         },

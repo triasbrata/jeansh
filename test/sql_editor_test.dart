@@ -282,7 +282,7 @@ void main() {
       expect(find.text('Not mine'), findsNothing);
     });
 
-    testWidgets('a history row can be kept with its bookmark', (tester) async {
+    testWidgets('a history row can be kept with its star', (tester) async {
       final store = InMemoryFavoriteQueries();
       final h = InMemoryQueryHistory();
       await _open(
@@ -296,7 +296,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_btn('History'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.bookmark_border));
+      await tester.tap(find.byIcon(Icons.star_border));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('favorite-name')),
@@ -306,6 +306,15 @@ void main() {
       await tester.tap(_btn('Save').last);
       await tester.pumpAndSettle();
       expect((await store.list('db')).single.sql, 'SELECT 7');
+
+      // The star fills, and a press on it keeps nothing again and does not
+      // pick the row under it.
+      expect(find.byIcon(Icons.star_border), findsNothing);
+      await tester.tap(find.byIcon(Icons.star));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('favorite-name')), findsNothing);
+      expect(find.byKey(const ValueKey('history-search')), findsOneWidget);
+      expect((await store.list('db')).length, 1);
     });
 
     testWidgets('neither the name nor the query reaches the app log', (

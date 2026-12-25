@@ -1733,7 +1733,7 @@ single_instance() {
   echo "The second launch, as am start answers it:"
   adb shell am start -W -n "$main" -f 0x18000000 || return 1
   sleep 5
-  echo "Tasks and activities holding Jeansh:"
+  echo "Tasks and activities holding Wren:"
   adb shell dumpsys activity activities |
     grep -E "\* Task\{|Hist #|ActivityRecord\{" | grep -E "brata|Task\{" | head -30
   records=$(adb shell dumpsys activity activities |
@@ -3355,8 +3355,8 @@ EOS
   jo2_expect "1: and printed nothing" "$(jo2_cat jo1.err)" ""
   jo2_expect "1: without its key file it exited 1" "$(jo2_cat jo1n.rc)" 1
   case $(jo2_cat jo1n.err) in
-    *"not running in a Jeansh terminal"*) echo "ok: 1: and said it is not in a Jeansh terminal" ;;
-    *) jo2_fail "1: without its key file it did not say it is not in a Jeansh terminal: [$(jo2_cat jo1n.err)]" ;;
+    *"not running in a Wren terminal"*) echo "ok: 1: and said it is not in a Wren terminal" ;;
+    *) jo2_fail "1: without its key file it did not say it is not in a Wren terminal: [$(jo2_cat jo1n.err)]" ;;
   esac
   jo2_expect "2: seven files exit 1" "$(jo2_cat jo2.rc)" 1
   case $(jo2_cat jo2.err) in
@@ -5209,7 +5209,8 @@ v2_phone_git() {
     echo new >new.txt
   ' _ "$origin"
   flow v2_phone_git -e STEP=git || status=1
-  # The diff is left open: a finger's swipe must move the long line sideways.
+  # The diff is left open, its long lines wrapped: a finger's swipe sideways
+  # must move nothing.
   local w h moved
   read -r w h < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
   adb exec-out screencap >/tmp/v2-git-before.raw
@@ -5219,11 +5220,11 @@ v2_phone_git() {
   adb exec-out screencap -p >"$EVIDENCE/v2-git-diff-swiped.png"
   moved=$(python3 tools/e2e_band_shift.py /tmp/v2-git-before.raw \
     /tmp/v2-git-after.raw $((h / 2)) $((h / 4)) | cut -d' ' -f3)
-  # A still screen reads 0.00; only the two long lines move.
-  if awk -v d="${moved:-0}" 'BEGIN { exit !(d > 0.3) }'; then
-    echo "ok: the diff scrolled sideways (the band differs by $moved)"
+  # A still screen reads 0.00.
+  if awk -v d="${moved:-1}" 'BEGIN { exit !(d <= 0.3) }'; then
+    echo "ok: the diff does not scroll sideways (the band differs by $moved)"
   else
-    echo "::error::v2_phone_git: a swipe did not move the diff (the band differs by $moved)"
+    echo "::error::v2_phone_git: a sideways swipe moved the diff (the band differs by $moved)"
     status=1
   fi
   local staged

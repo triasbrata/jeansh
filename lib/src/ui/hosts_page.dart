@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/secret_store.dart';
@@ -586,11 +587,11 @@ class _HomeHeader extends StatelessWidget {
               const SizedBox(width: 10),
               Semantics(
                 container: true,
-                label: 'Jeansh',
+                label: appName,
                 header: true,
                 excludeSemantics: true,
                 child: Text(
-                  'JEANSH',
+                  appName.toUpperCase(),
                   style: theme.textTheme.labelSmall!.copyWith(
                     color: p.deep,
                     fontWeight: FontWeight.w500,
@@ -1043,7 +1044,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Save a server once and open a shell on it with one tap. Jeansh '
+            'Save a server once and open a shell on it with one tap. $appName '
             'signs in with a password, a private key or Tailscale.',
             style: theme.textTheme.titleMedium!.copyWith(
               color: p.text,
@@ -1069,7 +1070,7 @@ class _EmptyState extends StatelessWidget {
                 Text(
                   'Tap Add, then Host, and fill in the address, port, '
                   'username and how you sign in. Your shells run on that '
-                  'machine, and Jeansh keeps them open in tabs.',
+                  'machine, and $appName keeps them open in tabs.',
                   style: theme.textTheme.bodyMedium!.copyWith(
                     color: p.isLight ? p.panel : p.bg,
                     height: 1.5,

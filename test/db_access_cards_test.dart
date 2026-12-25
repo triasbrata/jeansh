@@ -129,7 +129,7 @@ void main() {
     expect(find.byKey(const ValueKey('db-production-note')), findsNothing);
     expect(
       find.text(
-        'Your choice is saved on dev-box (your server), not on a Jeansh '
+        'Your choice is saved on dev-box (your server), not on a Wren '
         'server.',
       ),
       findsOneWidget,
@@ -264,7 +264,7 @@ void main() {
       find.text("backend can't use orders · postgres. Nothing was sent."),
       findsOneWidget,
     );
-    expect(find.text('Jeansh is not connected'), findsOneWidget);
+    expect(find.text('Wren is not connected'), findsOneWidget);
     expect(find.byType(TuiButton), findsOneWidget);
     await _tap(tester, _button('Choose databases…'));
     expect(chosen, 1);

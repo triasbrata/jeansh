@@ -888,7 +888,7 @@ class _FilesModeState extends State<FilesMode> {
     touch: widget.phone,
     onRetry: () => unawaited(
       job.upload
-          ? _files.upload(job)
+          ? retryUpload(context, _files, job)
           : runDownload(context, _files, job, sheet: widget.phone),
     ),
   );
@@ -898,7 +898,7 @@ class _FilesModeState extends State<FilesMode> {
     // Taken now: the view may be gone when the host answers.
     final open = widget.onOpenFile;
     final renamed = widget.onRenamed;
-    final path = await _files.commitEdit();
+    final path = await commitName(context, _files);
     if (path == null || edit == null) return;
     switch (edit.kind) {
       case FilesEditKind.newFile:
@@ -1207,6 +1207,7 @@ class _FilesModeState extends State<FilesMode> {
     if (_files.searched.isEmpty) return _list(_searchHelp());
     final groups = _files.groups;
     final total = _files.total;
+    final stopped = _files.stopped;
     if (!_files.searching && total == 0) {
       return _list([
         Padding(
@@ -1215,36 +1216,77 @@ class _FilesModeState extends State<FilesMode> {
             children: [
               Icon(Icons.search, size: 15, color: _p.dim),
               const SizedBox(width: 8),
-              Text('No results', style: _text(13, weight: FontWeight.w600)),
+              Text(
+                stopped ? 'Search stopped' : 'No results',
+                style: _text(13, weight: FontWeight.w600),
+              ),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.only(left: 4),
           child: _note(
-            "Nothing matches '${_files.searched}' in "
-            '${_files.loose ? _files.project!.name : 'any project of '
-                      '${_files.workspaceName}'}.',
+            size: stopped && widget.phone ? 12 : 11,
+            stopped
+                ? 'Nothing found before you stopped.'
+                : "Nothing matches '${_files.searched}' in "
+                      '${_files.loose ? _files.project!.name : 'any project of '
+                                '${_files.workspaceName}'}.',
           ),
         ),
+        if (stopped)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _link('Search again', _files.retrySearch, _p.accent, 12),
+            ),
+          ),
       ]);
     }
     final projects = _files.projects.length;
+    final capNote = _note(
+      'Showing first $searchCap results · refine your search',
+      color: _p.yellow,
+    );
+    final count = '$total ${total == 1 ? 'result' : 'results'}';
     return _list([
       if (_files.searching)
-        _busy(
-          _files.loose
-              ? 'Searching…'
-              : 'Searching $projects ${projects == 1 ? 'project' : 'projects'}…',
+        _status(
+          _busy(
+            _files.loose
+                ? 'Searching…'
+                : 'Searching $projects '
+                      '${projects == 1 ? 'project' : 'projects'}…',
+            size: widget.phone ? 13 : 12,
+          ),
+          _link(
+            'Stop',
+            () async => _files.stopSearch(),
+            _p.muted,
+            widget.phone ? 13 : 12,
+          ),
         )
-      else if (_files.capped)
-        _note(
-          'Showing first $searchCap results · refine your search',
-          color: _p.yellow,
-        )
+      else if (stopped) ...[
+        _status(
+          _note(
+            '$count so far · stopped',
+            color: _p.muted,
+            size: widget.phone ? 12 : 11,
+          ),
+          _link(
+            'Search again',
+            _files.retrySearch,
+            _p.accent,
+            widget.phone ? 12 : 11,
+          ),
+        ),
+        if (_files.capped) capNote,
+      ] else if (_files.capped)
+        capNote
       else
         _note(
-          '$total ${total == 1 ? 'result' : 'results'}'
+          '$count'
           '${_files.loose ? '' : ' in ${groups.length} '
                     '${groups.length == 1 ? 'project' : 'projects'}'}',
         ),
@@ -1343,7 +1385,7 @@ class _FilesModeState extends State<FilesMode> {
   Widget _list(List<Widget> children) =>
       ListView(padding: EdgeInsets.zero, children: children);
 
-  Widget _busy(String text) => Padding(
+  Widget _busy(String text, {double size = 12}) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     child: Row(
       children: [
@@ -1354,10 +1396,46 @@ class _FilesModeState extends State<FilesMode> {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: _text(12, color: _p.dim),
+            style: _text(size, color: _p.dim),
           ),
         ),
       ],
+    ),
+  );
+
+  /// A line about the search, with what can be done about it at its right end.
+  Widget _status(Widget line, Widget action) => Row(
+    children: [
+      Expanded(child: line),
+      action,
+    ],
+  );
+
+  /// A button that reads as its words; a finger's size on a phone.
+  Widget _link(
+    String label,
+    Future<void> Function() onTap,
+    Color color,
+    double size,
+  ) => Semantics(
+    container: true,
+    button: true,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(5),
+      onTap: () {
+        logTap(context, label, 'button');
+        unawaited(onTap());
+      },
+      child: _touch(
+        Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text(label, style: _text(size, color: color)),
+          ),
+        ),
+      ),
     ),
   );
 

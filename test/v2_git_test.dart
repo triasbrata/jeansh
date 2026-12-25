@@ -34,6 +34,7 @@ import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -433,6 +434,10 @@ Finder _in(String text) => find.descendant(
 );
 
 Finder _named(Pattern label) => find.bySemanticsLabel(label);
+
+/// [text] in the sidebar's Home, the terminal's header aside.
+Finder _inHome(String text) =>
+    find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
 /// A button of the dialog open over the page.
 Finder _dialogButton(String label) => find.descendant(
@@ -1332,6 +1337,67 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('on a phone a detached head has the checkout’s history in the '
+      'picker too, marked while it shows', (tester) async {
+    late String sha;
+    final rig = await _open(
+      tester,
+      before: (host) {
+        released(host);
+        host.git('api', ['switch', '--quiet', '-c', 'other']);
+        host.commit('api', 'other.txt', 'o\n');
+        host.git('api', ['switch', '--quiet', '--detach', 'main']);
+        sha = host.git('api', ['rev-parse', '--short', 'HEAD']);
+      },
+    );
+    await _phone(tester);
+    bool marked(String label) => tester
+        .widget<TuiSheetOption>(
+          find.byWidgetPredicate(
+            (w) => w is TuiSheetOption && w.label == label,
+          ),
+        )
+        .selected;
+
+    await _tap(tester, _named('History of $sha'));
+    expect(marked('$sha (checked out)'), isTrue);
+    await _tap(tester, _inSheet('other'));
+    expect(_row('edit other.txt'), findsOneWidget);
+
+    await _tap(tester, _named('History of other'));
+    expect(marked('$sha (checked out)'), isFalse);
+    await _tap(tester, _inSheet('$sha (checked out)'));
+    expect(_named('History of $sha'), findsOneWidget);
+    expect(_row('edit other.txt'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('History in the sidebar runs down to the 50th commit, and no '
+      'further', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.history('api', 52);
+        host.workspace();
+      },
+    );
+
+    // Newest first, so 3 is the 50th and 2 the first left out.
+    await tester.scrollUntilVisible(
+      _row('edit n.txt 3'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(GitModeBody.bodyKey),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(_row('edit n.txt 2'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('on a phone the history picker and its rows take a thumb', (
     tester,
   ) async {
@@ -1391,13 +1457,18 @@ void main() {
       return rig;
     }
 
-    Future<void> press(WidgetTester tester) => _tap(
-      tester,
-      find.descendant(
+    // Beside the sidebar a desktop's Git button is under the header's ⋮.
+    Future<void> press(WidgetTester tester) async {
+      Finder onPage(String tooltip) => find.descendant(
         of: find.byType(TerminalPage),
-        matching: find.byTooltip('Git'),
-      ),
-    );
+        matching: find.byTooltip(tooltip),
+      );
+      if (onPage('Terminal menu').evaluate().isEmpty) {
+        return _tap(tester, onPage('Git'));
+      }
+      await _tap(tester, onPage('Terminal menu'));
+      await _tap(tester, find.text('Git').last);
+    }
 
     testWidgets('shows the sidebar’s Git mode for the sidebar’s own host, a '
         'railed sidebar opened, and opens no panel', (tester) async {
@@ -2461,7 +2532,7 @@ void main() {
       expect(find.text('This machine'), findsOneWidget);
       expect(_button('Add host'), findsNothing);
       expect(find.text('TERMINALS'), findsOneWidget);
-      expect(find.text(rig.host.path('api')), findsOneWidget);
+      expect(_inHome(rig.host.path('api')), findsOneWidget);
       expect(noWorkspace, findsOneWidget);
       expect(find.text('Create a workspace on this machine.'), findsOneWidget);
 
@@ -2495,19 +2566,19 @@ void main() {
       await _tap(tester, _named('Home').first);
       final home = Platform.environment['HOME']!;
       await shell(tester, rig, '$home/code');
-      expect(find.text('~/code'), findsOneWidget);
+      expect(_inHome('~/code'), findsOneWidget);
       final other = _Browsing(rig.host);
       rig.host.cwd[other] = rig.host.path('api');
       final down = rig.sessions.open(localHost(), transport: (_, _) => other);
       await _settle(tester);
       expect(down.isConnected, isFalse);
       expect(closes, findsNWidgets(2));
-      expect(find.text('~/code'), findsOneWidget);
+      expect(_inHome('~/code'), findsOneWidget);
       // Up, it says its folder at once, not at the next look.
       await tester.runAsync(() => down.connect(secrets: rig.secrets));
       await _settle(tester);
-      expect(find.text('~/code'), findsOneWidget);
-      expect(find.text(rig.host.path('api')), findsOneWidget);
+      expect(_inHome('~/code'), findsOneWidget);
+      expect(_inHome(rig.host.path('api')), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
 

@@ -110,8 +110,10 @@ func TestAReplacedRelayReloadsAwakeLater(t *testing.T) {
 	r.env = withoutEnv(r.env, oldRelayEnv)
 	r.listed()
 	b := r.attach("B")
-	b.user("second words")
-	b.mustWait("second answer", resultText("echo: second words"))
+	// Not answersOn's words: its attach replays this answer and would be
+	// satisfied by it before claude has the new message.
+	b.user("words between")
+	b.mustWait("answer between", resultText("echo: words between"))
 	before := r.meta()
 	if before.HelperVersion != "1.0.0" {
 		t.Fatalf("meta: %+v", before)

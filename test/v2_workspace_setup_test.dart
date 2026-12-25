@@ -239,7 +239,7 @@ void main() {
     expect(_text('Set up dev-box for Agent mode'), findsOneWidget);
     expect(
       _text(
-        'Jeansh needs to install jeansh-agent once, then create your '
+        'Wren needs to install jeansh-agent once, then create your '
         'first workspace and project.',
       ),
       findsOneWidget,

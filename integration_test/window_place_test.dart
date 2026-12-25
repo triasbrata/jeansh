@@ -229,7 +229,7 @@ Future<String> _kept() async {
 
 /// Linux: X itself, through xdotool and xwininfo.
 Future<String> _xWindow() async => (await _run('xdotool', [
-  'search', '--onlyvisible', '--name', r'^Jeansh$', //
+  'search', '--onlyvisible', '--name', r'^Wren$', //
 ])).split('\n').first;
 
 /// macOS: System Events, as the other Mac tests drive the menu.
@@ -273,8 +273,8 @@ public static class W {
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
-$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Jeansh')
-if ($h -eq [IntPtr]::Zero) { throw 'no Jeansh window' }
+$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Wren')
+if ($h -eq [IntPtr]::Zero) { throw 'no Wren window' }
 $p = $step.Split(' ')
 switch ($p[0]) {
   'place' { [W]::SetWindowPos($h, [IntPtr]::Zero, [int]$p[1], [int]$p[2], [int]$p[3], [int]$p[4], 0x14) | Out-Null }

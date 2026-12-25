@@ -703,6 +703,37 @@ void main() {
       expect(find.text('No terminal is open.'), findsNothing);
     });
 
+    testWidgets('ticking Follow in terminal with no shell open says so, from '
+        "a phone's sheet", (tester) async {
+      final follow = TerminalLink(
+        typePath: (_) {},
+        changeDirectory: (_) {},
+        missing: () => 'No terminal is open.',
+      );
+      addTearDown(follow.dispose);
+      // A phone's height, for the whole sheet.
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fixture = await _pump(tester);
+      fixture
+        ..follow = follow
+        ..phone = true
+        ..width = 400;
+      await _show(tester, fixture);
+
+      await _tap(tester, find.byKey(const ValueKey('files-path')));
+      // The sheet slides up.
+      await tester.pump(const Duration(milliseconds: 400));
+      await _tap(tester, find.text('Follow in terminal'));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(follow.follow, isTrue);
+      expect(find.text('No terminal is open.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester);
+    });
+
     testWidgets('a folder that cannot be read takes no shell with it', (
       tester,
     ) async {
@@ -1045,6 +1076,26 @@ void main() {
       expect(_rowNamed('index.js'), findsNothing);
     });
 
+    testWidgets('the name filter also matches folders', (tester) async {
+      final host = _Host()
+        ..files = [
+          './',
+          'internal/',
+          'internal/limits/',
+          'internal/limits/rate.go',
+          'JEND',
+        ];
+      await _pump(tester, host: host);
+
+      await _type(tester, 'LIMIT');
+
+      // The folder itself, under the ones leading to it, not its files.
+      expect(_row(tester, 'limits').depth, 1);
+      expect(_row(tester, 'limits').icon, Icons.folder_outlined);
+      expect(_rowNamed('rate.go'), findsNothing);
+      expect(find.text("1 folder matches 'LIMIT' in svc-auth"), findsOneWidget);
+    });
+
     testWidgets('says when nothing matches', (tester) async {
       await _pump(tester);
 
@@ -1351,6 +1402,146 @@ void main() {
         [for (final group in fixture.controller.groups) group.hits.length],
         [134, 62, 4],
       );
+    });
+
+    testWidgets('Stop ends the search and keeps what was found', (
+      tester,
+    ) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rate');
+      // The first project has answered, the other two are still walking.
+      host.held[0].add('./internal/limiter.go:40:rate := 1');
+      host.held[0].add('JEND 1');
+      unawaited(host.held[0].close());
+      await _frames(tester);
+      // More is typed, and its search not yet begun.
+      await _type(tester, 'rateL');
+
+      await _tap(tester, find.text('Stop'));
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+
+      expect(fixture.controller.searching, isFalse);
+      expect([
+        for (final run in host.held) run.hasListener,
+      ], everyElement(false));
+      expect(find.text('1 result so far · stopped'), findsOneWidget);
+      expect(find.text('Search again'), findsOneWidget);
+      expect(find.text('Stop'), findsNothing);
+      expect(find.textContaining('Searching'), findsNothing);
+      expect(host.held, hasLength(3));
+      expect(fixture.controller.total, 1);
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+      expect(fixture.controller.contentText.text, 'rateL');
+      expect(fixture.controller.searched, 'rate');
+      expect(find.text('Search stopped'), findsNothing);
+
+      // A new query is a new search, no longer a stopped one.
+      await _type(tester, 'limit');
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+      expect(find.textContaining('stopped'), findsNothing);
+      expect(find.text('Searching 3 projects…'), findsOneWidget);
+    });
+
+    testWidgets('stopped with nothing found says so', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rate');
+
+      await _tap(tester, find.text('Stop'));
+
+      expect(find.text('Search stopped'), findsOneWidget);
+      expect(find.text('Nothing found before you stopped.'), findsOneWidget);
+      expect(find.text('Search again'), findsOneWidget);
+      expect(find.text('No results'), findsNothing);
+
+      // Emptying the box leaves nothing to have stopped.
+      await _tap(tester, find.byTooltip('Clear'));
+      expect(find.text('Search stopped'), findsNothing);
+      expect(fixture.controller.stopped, isFalse);
+    });
+
+    testWidgets('Search again runs the query again', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      await _search(tester, 'rateLimit');
+      await _tap(tester, find.text('Stop'));
+
+      host.holdSearches = false;
+      final asked = host.commands.length;
+      await _tap(tester, find.bySemanticsLabel('Search again'));
+
+      expect(host.commands.length, asked + 3);
+      expect(host.commands.last, contains('rateLimit'));
+      expect(find.text('3 results in 2 projects'), findsOneWidget);
+      expect(fixture.controller.stopped, isFalse);
+      expect(find.text('Search again'), findsNothing);
+    });
+
+    testWidgets('a stopped search past the cap still says so', (tester) async {
+      final host = _Host()..holdSearches = true;
+      await _pump(tester, host: host);
+      await _search(tester, 'x');
+      host.held[0].add('./f.go:1:x');
+      host.held[0].add('JEND 450');
+      unawaited(host.held[0].close());
+      await _frames(tester);
+
+      await _tap(tester, find.text('Stop'));
+
+      expect(find.text('450 results so far · stopped'), findsOneWidget);
+      expect(
+        find.text('Showing first 200 results · refine your search'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("on a phone Stop and Search again are a finger's size", (
+      tester,
+    ) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(tester, host: host);
+      fixture
+        ..phone = true
+        ..width = 393;
+      await _show(tester, fixture);
+      await _search(tester, 'rate');
+
+      Size sizeOf(String label) => tester.getSize(find.bySemanticsLabel(label));
+      double topOf(String label) =>
+          tester.getTopLeft(find.bySemanticsLabel(label)).dy;
+      final box = tester.getBottomLeft(find.byType(TextField)).dy;
+
+      expect(sizeOf('Stop').height, SidebarRow.touchHeight);
+      // Its target starts below the box and what is above it.
+      expect(topOf('Stop'), greaterThan(box));
+      await _tap(tester, find.text('Stop'));
+      expect(sizeOf('Search again').height, SidebarRow.touchHeight);
+      expect(topOf('Search again'), greaterThan(box));
+    });
+
+    testWidgets('a stopped search leaves no process (the fake host sees the '
+        'kill)', (tester) async {
+      final host = _Host()..holdSearches = true;
+      final fixture = await _pump(
+        tester,
+        host: host,
+        projects: [
+          for (var i = 0; i < 6; i++)
+            AgentProject(id: 'p$i', name: 'p$i', path: '/p$i'),
+        ],
+      );
+      await _search(tester, 'x');
+      expect(host.cancelled, 0);
+
+      fixture.controller.stopSearch();
+      await _frames(tester);
+
+      // Every command running is ended, and those waiting never start.
+      expect(host.cancelled, FilesModeController.parallel);
+      expect(host.held, hasLength(FilesModeController.parallel));
     });
 
     testWidgets('a host that drops stops the search; retry runs it again', (

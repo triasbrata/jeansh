@@ -289,7 +289,7 @@ Future<String> _xdo(List<String> args) async {
 }
 
 Future<String> _window() async =>
-    (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+    (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
         .split('\n')
         .first;
 
@@ -563,6 +563,24 @@ Future<void> _noSidebar(WidgetTester tester) async {
   );
   _ok('a wide window: no side list beside the sidebar');
   await _narrow(tester);
+}
+
+/// A window wide enough for the sidebar again.
+Future<void> _widen(WidgetTester tester) async {
+  final id = await _window();
+  final ratio = tester.view.devicePixelRatio;
+  await _xdo([
+    'windowsize',
+    id,
+    '${(1280 * ratio).round()}',
+    '${(700 * ratio).round()}',
+  ]);
+  await _until(
+    tester,
+    () => _logical(tester).width >= 880,
+    'a window wide enough for the sidebar',
+  );
+  await tester.pump(const Duration(seconds: 1));
 }
 
 /// A window narrower than the sidebar needs and wide enough for a side list.
@@ -1269,18 +1287,23 @@ Future<void> _bugFlow(WidgetTester tester, String side) async {
 /// and the bug icon stay in view while the list scrolls under them.
 Future<void> _n1(WidgetTester tester) async {
   await _threeShells(tester, 3);
-  // The top strip first: its + and no New tab row, as before.
+  // The top strip first, beside the sidebar: tabs alone (#859).
   expect(
     _plusButton.evaluate(),
-    isNotEmpty,
-    reason: 'top: no + in the top strip',
+    isEmpty,
+    reason: 'top: a + beside the sidebar',
+  );
+  expect(
+    _bugIcon.evaluate(),
+    isEmpty,
+    reason: 'top: a bug icon beside the sidebar',
   );
   expect(
     _newTabRow.evaluate(),
     isEmpty,
     reason: 'top: a New tab row in the top strip',
   );
-  _ok('n top: the top strip keeps its + and has no New tab row');
+  _ok('n top: beside the sidebar no +, no bug icon and no New tab row');
   await _choose(tester, 'Left');
   await _noSidebar(tester);
   await _until(
@@ -1413,7 +1436,11 @@ Future<void> _n2(WidgetTester tester) async {
   );
   await _sideColumn(tester, 'right');
   await _bugFlow(tester, 'right');
+  // A narrow window's shell tab has no way to Settings: the sidebar of a wide
+  // one does, and the strip is looked at narrow again.
+  await _widen(tester);
   await _choose(tester, 'Top');
+  await _narrow(tester);
   await _until(
     tester,
     () => !_isVertical(tester),
@@ -1423,4 +1450,8 @@ Future<void> _n2(WidgetTester tester) async {
   expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
   expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
   _ok('n top again: the + and the bug icon are back, with no New tab row');
+  await _widen(tester);
+  expect(_plusButton.evaluate(), isEmpty, reason: 'wide again: a +');
+  expect(_bugIcon.evaluate(), isEmpty, reason: 'wide again: a bug icon');
+  _ok('n wide again: beside the sidebar both are gone');
 }
