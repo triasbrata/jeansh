@@ -19,6 +19,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -237,6 +238,27 @@ List<List<String>> _chipTexts(WidgetTester tester) {
   ];
 }
 
+/// Pumps until the chips and tag labels stand still. A frame is drawn only
+/// when the test pumps, so a tab's scroll into view (200 ms) is otherwise
+/// still near where it began when the next rectangle is read, and a real click
+/// there can land on the chip beside it. Only a strip wider than its room
+/// scrolls: a shell that titles its tab user@host makes it one.
+Future<void> _settle(WidgetTester tester) async {
+  List<Rect> at() => [
+    ..._chips(tester),
+    for (var i = 0; i < _tagChips.evaluate().length; i++) _labelRect(tester, i),
+  ];
+  var was = at();
+  // Three in a row: the first frame after a tap can be the one that starts
+  // the scroll, and the next is the animation's first, which moves nothing.
+  for (var i = 0, still = 0; i < 30 && still < 3; i++) {
+    await tester.pump(const Duration(milliseconds: 150));
+    final now = at();
+    still = listEquals(now, was) ? still + 1 : 0;
+    was = now;
+  }
+}
+
 bool _isVertical(WidgetTester tester) {
   final r = _chips(tester);
   return r.length > 1 && (r[0].left - r[1].left).abs() < 2;
@@ -259,6 +281,7 @@ Future<List<String?>> _order(WidgetTester tester) async {
       await tester.pump(const Duration(milliseconds: 60));
       await g.up();
       await tester.pump(const Duration(milliseconds: 600));
+      await _settle(tester);
       _trace('order: chip $i tap ${k + 1}: marker ${_marker()}');
     }
     // The page of the tab tapped drawn, then its marker read: the page
@@ -322,6 +345,7 @@ Future<void> _click(WidgetTester tester, Offset at) async {
       '1',
     ]);
     await tester.pump(const Duration(milliseconds: 500));
+    await _settle(tester);
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
@@ -356,6 +380,7 @@ Future<void> _drag(
     // The real pointer parked away from what the test taps next.
     await _xdo(['mousemove', '--window', id, '600', '500']);
     await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
@@ -844,6 +869,7 @@ Future<void> _menuOf(WidgetTester tester, Rect chip, String item) async {
   await tester.pump(const Duration(milliseconds: 600));
   await tester.tap(_label(item));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _newTag(
@@ -869,6 +895,7 @@ Future<void> _newTag(
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(_label('Create'));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _joinTag(WidgetTester tester, int chip, String name) async {
@@ -880,6 +907,7 @@ Future<void> _joinTag(WidgetTester tester, int chip, String name) async {
   await _until(tester, () => option.evaluate().isNotEmpty, 'the tag to pick');
   await tester.tap(option);
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _renameTo(WidgetTester tester, int chip, String title) async {
@@ -892,6 +920,7 @@ Future<void> _renameTo(WidgetTester tester, int chip, String title) async {
   await tester.enterText(field, title);
   await tester.tap(_label('Rename'));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 void _ok(String step) => _trace('✅ $step');
@@ -995,12 +1024,16 @@ Future<void> _g1(WidgetTester tester) async {
   // Fold, with an untagged tab in front.
   await _click(tester, _chips(tester)[0].center);
   await tester.pump(const Duration(seconds: 1));
-  await _click(tester, _labelRect(tester).center);
+  final fold = _labelRect(tester);
+  await _click(tester, fold.center);
   await tester.pump(const Duration(seconds: 1));
   expect(
     _chips(tester),
     hasLength(2),
-    reason: 'folding left ${_chips(tester).length} chips',
+    reason:
+        'folding left ${_chips(tester).length} chips; clicked $fold, the label '
+        'is at ${_labelRect(tester)}, a dialog up: '
+        '${find.byType(TuiDialog).evaluate().isNotEmpty}',
   );
   _ok('g1: a click on the label hides its tabs (2 chips left)');
   await _click(tester, _labelRect(tester).center);
