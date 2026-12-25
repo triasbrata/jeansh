@@ -14180,7 +14180,13 @@ touch '${done.path}'
     await tester.tap(_addHost());
     await tester.pump(const Duration(milliseconds: 600));
     expect(logged('tap Add host (home)'), adds + 1);
-    // Out of the editor it opened.
+    // Out of the editor it opened, waited for: a pushed page is offstage for
+    // its first frame, where the finder does not see it.
+    await _until(
+      tester,
+      () => _kind('HostEditPage', 'HostEditPage').evaluate().isNotEmpty,
+      'the host editor to open',
+    );
     Navigator.of(
       tester.element(_kind('HostEditPage', 'HostEditPage')),
     ).pop();
