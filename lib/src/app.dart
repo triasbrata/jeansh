@@ -41,6 +41,7 @@ import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
 import 'ui/host_actions.dart';
+import 'ui/host_edit_page.dart';
 import 'ui/duplicate_tab.dart';
 import 'ui/file_editor_page.dart' show hasUnsavedEdits;
 import 'ui/html_outside.dart';
@@ -318,6 +319,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     LiveSession.keepTmuxOnClose = () => closeKeepsTmux.value;
     LiveSession.tmuxSessionLimit = () => tmuxSessionLimit.value;
     LiveSession.onManyTmuxSessions = _tellManyTmux;
+    editSavedHost = _editSavedHost;
     unawaited(_windowSet.start());
     unawaited(_startNotifications());
     unawaited(_listenForLinks());
@@ -1200,6 +1202,37 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
+  /// "Edit host" on a phone's failed connect: [host] as it is saved now, in
+  /// its editor, and every open tab of it follows what is saved.
+  Future<void> _editSavedHost(BuildContext context, HostProfile host) async {
+    final saved = (await _repository.load())
+        .where((h) => h.id == host.id)
+        .firstOrNull;
+    if (!context.mounted) return;
+    if (saved == null) {
+      showToast(
+        context,
+        'That host is no longer saved',
+        type: TuiToastType.warning,
+      );
+      return;
+    }
+    await showHostEditor(
+      context,
+      HostEditPage(
+        repository: _repository,
+        secrets: _secrets,
+        existing: saved,
+        notifyKeys: _notifyKeys,
+        onSaved: (edited) {
+          for (final window in _windowSet.windows) {
+            window.sessions.updateHost(edited);
+          }
+        },
+      ),
+    );
+  }
+
   /// An Agent mode host: a window of its own on one connection, where the
   /// runner can open one. Where it cannot (a phone), the same page fills
   /// the screen, and its back goes to the host list. A window already open
@@ -1246,7 +1279,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       target.sessions,
       db,
       statement,
-      hostName: host?.displayName ?? 'a deleted host',
+      hostName: db.hostName(host),
       run: run,
     );
     if (filled) return;

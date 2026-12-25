@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
+import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/auth_prompt.dart';
@@ -12,6 +17,7 @@ import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/connect_sheet.dart';
+import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -33,6 +39,9 @@ class _NoSecrets implements SecretStore {
   @override
   Future<void> purgeHost(String hostId) async {}
 }
+
+/// Notifications as a desktop's plugin gives them: nothing to say.
+class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 /// Opens every link it is asked to, and keeps them.
 class _Launcher extends UrlLauncherPlatform {
@@ -57,6 +66,9 @@ class _Host implements SessionTransport, TerminalSession {
 
   /// The key it shows. Null for a host whose key is not asked about.
   String? fingerprint;
+
+  /// The address that answers, when it is not the saved one.
+  String? answering;
 
   /// Replaced by a test to hold the next connect at a sign-in of its own.
   Completer<void>? signIn;
@@ -85,7 +97,12 @@ class _Host implements SessionTransport, TerminalSession {
     attempts++;
     final key = fingerprint;
     if (key != null &&
-        !await KnownHostStore().trust(host, host.host, key, confirm)) {
+        !await KnownHostStore().trust(
+          host,
+          answering ?? host.host,
+          key,
+          confirm,
+        )) {
       throw const SshSessionException('The host key was not trusted.');
     }
     if (signIn case final signIn?) {
@@ -345,16 +362,119 @@ void main() {
     expect(await pinned(), 'SHA256:rebuilt');
   });
 
-  testWidgets('Cancel on the key: no tab, and nothing pinned', (tester) async {
-    await openBox(tester, _Host(fingerprint: _key));
+  group('on a phone', () {
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
 
-    await tester.tap(find.bySemanticsLabel('Cancel'));
-    await tester.pumpAndSettle();
+    testWidgets('a new key names the address that answered', (tester) async {
+      phone(tester);
+      await openBox(
+        tester,
+        _Host(fingerprint: _key)..answering = '192.168.1.20',
+      );
 
-    expect(await opening, isNull);
-    expect(manager.sessions, isEmpty);
-    expect(find.byType(TerminalPage), findsNothing);
-    expect(await pinned(), isNull);
+      expect(find.text('First connection to box'), findsOneWidget);
+      expect(
+        find.textContaining('its alternative address, 192.168.1.20'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('10.0.2.2'), findsNothing);
+      expect(find.text(_key), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('a changed key shows old and new', (tester) async {
+      phone(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.knownhosts.v1': jsonEncode({'10.0.2.2:22': 'SHA256:old'}),
+      });
+      await openBox(tester, _Host(fingerprint: _key));
+
+      expect(find.text('Host key of 10.0.2.2 changed'), findsOneWidget);
+      expect(find.textContaining('First connection'), findsNothing);
+      expect(find.text('SHA256:old'), findsOneWidget);
+      expect(find.text(_key), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+      expect(await pinned(), 'SHA256:old');
+    });
+
+    testWidgets('Cancel saves no key', (tester) async {
+      phone(tester);
+      await openBox(tester, _Host(fingerprint: _key));
+
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(await opening, isNull);
+      expect(manager.sessions, isEmpty);
+      expect(find.byType(TerminalPage), findsNothing);
+      expect(await pinned(), isNull);
+    });
+
+    testWidgets('a failure offers Retry and Edit host', (tester) async {
+      phone(tester);
+      final edited = <HostProfile>[];
+      editSavedHost = (_, host) async => edited.add(host);
+      addTearDown(() => editSavedHost = null);
+      final host = _Host(refuse: true);
+      await openBox(tester, host);
+
+      expect(find.text("Couldn't connect"), findsOneWidget);
+      expect(find.text('me@10.0.2.2 · Connection refused.'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Retry'));
+      await tester.pumpAndSettle();
+      expect(host.attempts, 2);
+      expect(edited, isEmpty);
+
+      await tester.tap(find.bySemanticsLabel('Edit host'));
+      await tester.pumpAndSettle();
+      expect(edited.single.id, _box.id);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(await opening, isNull);
+      expect(manager.sessions, isEmpty);
+    });
+
+    testWidgets("Edit host opens the saved host's editor in the app", (
+      tester,
+    ) async {
+      phone(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.hosts.v1': jsonEncode([_box.toJson()]),
+        'sshbox.telemetry.notice': true,
+      });
+      FlutterLocalNotificationsPlatform.instance = _BareNotifications();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.llfbandit.app_links/messages'),
+        (_) async => null,
+      );
+      messenger.setMockStreamHandler(
+        const EventChannel('com.llfbandit.app_links/events'),
+        MockStreamHandler.inline(onListen: (_, _) {}),
+      );
+      await profileStore.load();
+      final host = _Host(refuse: true);
+      await tester.pumpWidget(SshboxApp(transport: (_, _) => host));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('me@10.0.2.2'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Edit host'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HostEditPage), findsOneWidget);
+      expect(
+        tester.widget<HostEditPage>(find.byType(HostEditPage)).existing?.id,
+        _box.id,
+      );
+    });
   });
 
   testWidgets("a sign-in's Open link closes the sheet and carries on: the "

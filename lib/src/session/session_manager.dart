@@ -2243,7 +2243,7 @@ class DbTab {
 
   /// The host the database is reached through, as a table's or a query's
   /// header names it.
-  final String hostName;
+  String hostName;
 
   /// A query's text, kept with the tab while its page is not built.
   String? draft;
@@ -2724,7 +2724,7 @@ class SessionManager extends ChangeNotifier {
   /// The saved database [id] was edited, or removed when [now] is null: its
   /// shared connection is let go, so the next one dials what is saved, and
   /// its open tabs take the new settings, or close where it is gone.
-  void databaseChanged(String id, DbConnection? now) {
+  void databaseChanged(String id, DbConnection? now, {String? hostName}) {
     dbLinks.disconnect(id);
     for (final tab in [..._dbTabs]) {
       if (tab.db.id != id) continue;
@@ -2732,6 +2732,7 @@ class SessionManager extends ChangeNotifier {
         closeDb(tab);
       } else {
         tab.db = now;
+        tab.hostName = hostName ?? tab.hostName;
       }
     }
     notifyListeners();
@@ -3633,7 +3634,7 @@ class SessionManager extends ChangeNotifier {
               QueryTabView() => (entry as Map)['title'] as String,
             },
             view: view,
-            hostName: host?.displayName ?? 'a deleted host',
+            hostName: db.hostName(host),
           ),
         );
       }

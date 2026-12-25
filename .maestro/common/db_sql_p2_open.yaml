@@ -19,7 +19,12 @@ env:
     element: "SQLite.*"
     timeout: 20000
 - tapOn: "SQLite.*"
-# The only host is already the one picked.
+# Host starts empty: the file is on the runner's host, so pick it.
+- scrollUntilVisible:
+    element: "(?s)Select….*"
+    timeout: 20000
+- tapOn: "(?s)Select….*"
+- tapOn: "(?s)${HOST_LABEL}.*"
 - scrollUntilVisible:
     element: "File on the host"
     timeout: 20000
