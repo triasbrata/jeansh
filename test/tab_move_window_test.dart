@@ -9,9 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/app.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -20,6 +22,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart'
+    show FileEditorPage, unkeptFiles;
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
@@ -30,6 +34,7 @@ import 'package:xterm2/xterm.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
+import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -45,6 +50,10 @@ class _NoSecrets implements SecretStore {
 /// A shell that is up the moment it is asked for, and counts how often it
 /// was connected and let go.
 class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
+  _Shell([this.browser]);
+
+  final FileBrowser Function()? browser;
+
   int disposed = 0;
   int connects = 0;
 
@@ -81,7 +90,7 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
   Future<void> dispose() async => disposed++;
 
   @override
-  FileBrowser openFileBrowser() => FakeFileBrowser();
+  FileBrowser openFileBrowser() => browser?.call() ?? FakeFileBrowser();
 }
 
 /// A runner that opens windows, numbering them from 1.
@@ -649,8 +658,13 @@ void main() {
       return (set, first, second);
     }
 
-    Widget shellOf(WindowSet set, AppWindow window) => MaterialApp(
+    Widget shellOf(
+      WindowSet set,
+      AppWindow window, {
+      Widget Function(HostProfile host)? agentCard,
+    }) => MaterialApp(
       home: TabsShell(
+        agentCard: agentCard,
         repository: HostRepository(_NoSecrets()),
         secrets: _NoSecrets(),
         sessions: window.sessions,
@@ -854,6 +868,207 @@ void main() {
       expect(first.groups.of(_idOf(a)), isNull);
       expect(first.sessions.sessions, hasLength(1));
       await closeAll(tester, set);
+    });
+
+    group('moving a tab keeps or asks about an edit no draft keeps', () {
+      setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
+
+      const path = '/home/me/notes.txt';
+      const asRead = 'first line\nsecond line\n';
+      // Past what a draft holds.
+      final big = 'x' * (256 * 1024 + 1);
+      final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+      CodeLineEditingController editor(WidgetTester tester) =>
+          tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!;
+
+      Future<void> type(WidgetTester tester, String text) async {
+        editor(tester).text = text;
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      }
+
+      Widget both(WidgetTester tester, List<Widget> shells) {
+        tester.view.physicalSize = const Size(1600, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        return Row(
+          textDirection: TextDirection.ltr,
+          children: [for (final shell in shells) Expanded(child: shell)],
+        );
+      }
+
+      /// The long press menu of the chip saying [chip], then [to] in the
+      /// list of windows.
+      Future<void> move(WidgetTester tester, Finder chip, String to) async {
+        await tester.longPress(chip.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Move to window…'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(of: find.byType(TuiDialog), matching: find.text(to)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final chip = find.textContaining('notes.txt');
+
+      /// Two windows, the first with the file open on the host `one` and the
+      /// second with a shell on `three`, both on screen.
+      Future<(WindowSet, AppWindow, AppWindow, LiveSession)> opened(
+        WidgetTester tester, {
+        FileBrowser Function()? browser,
+      }) async {
+        final (set, first, second) = await twoWindows(tester);
+        late LiveSession one;
+        await tester.runAsync(() async {
+          final shell = _Shell(browser);
+          one = first.sessions.open(_host('one'), transport: (_, _) => shell);
+          await one.connect(secrets: _NoSecrets());
+          first.sessions.openFile(one.id, path);
+          await _open(second.sessions, 'three');
+        });
+        await tester.pumpWidget(
+          both(tester, [shellOf(set, first), shellOf(set, second)]),
+        );
+        await tester.pumpAndSettle();
+        return (set, first, second, one);
+      }
+
+      testWidgets('it goes along, to a window already up or one to come', (
+        tester,
+      ) async {
+        final (set, first, second, one) = await opened(tester);
+        await type(tester, big);
+
+        await move(tester, chip, 'three');
+        expect(find.text('Discard changes?'), findsNothing);
+        expect(second.sessions.sessions, contains(one));
+        expect(editor(tester).text, big);
+        expect(unkeptFiles(), ['notes.txt']);
+        editor(tester).undo();
+        expect(editor(tester).text, asRead, reason: 'the file as read');
+        editor(tester).redo();
+
+        // A window whose view is not up yet has no editor to hold it.
+        await move(tester, chip, 'New window');
+        final third = set.windows.last;
+        expect(third.sessions.sessions, [one]);
+        expect(find.byType(CodeEditor), findsNothing);
+        expect(unkeptFiles(), ['notes.txt'], reason: 'a quit still asks');
+
+        await tester.pumpWidget(both(tester, [shellOf(set, third)]));
+        await tester.pumpAndSettle();
+        expect(editor(tester).text, big);
+        expect(unkeptFiles(), ['notes.txt']);
+        await closeAll(tester, set);
+      }, variant: linux);
+
+      testWidgets('an older draft still waiting goes along with it', (
+        tester,
+      ) async {
+        const Draft older = (text: 'older', modified: null, size: null);
+        await DraftStore.shared.write('one:$path', older);
+        final (set, _, _, _) = await opened(tester);
+        await type(tester, 'newer');
+
+        await move(tester, chip, 'three');
+        expect(editor(tester).text, 'newer');
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.textContaining('from last time'), findsOneWidget);
+        expect((await DraftStore.shared.read('one:$path'))?.text, 'older');
+        await closeAll(tester, set);
+      }, variant: linux);
+
+      testWidgets('one opened with sudo goes along, and into no draft', (
+        tester,
+      ) async {
+        final (set, _, _, _) = await opened(
+          tester,
+          browser: () => SudoFakeFileBrowser()
+            ..sudoPassword = null
+            ..failReadWith = const FileBrowserException(
+              'Could not open: permission denied.',
+              fault: FileBrowserFault.permissionDenied,
+            ),
+        );
+        await tester.tap(find.text('Open with sudo'));
+        await tester.pumpAndSettle();
+        await type(tester, 'root edit');
+
+        await move(tester, chip, 'three');
+        expect(editor(tester).text, 'root edit');
+        expect(unkeptFiles(), ['notes.txt']);
+        await tester.pump(const Duration(seconds: 3));
+        expect(await DraftStore.shared.read('one:$path'), isNull);
+        await closeAll(tester, set);
+      }, variant: linux);
+
+      testWidgets('asks where the connection is down', (tester) async {
+        final (set, first, second, one) = await opened(tester);
+        await type(tester, big);
+        await tester.runAsync(one.disconnect);
+        await tester.pumpAndSettle();
+
+        await move(tester, chip, 'three');
+        expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+        await tester.tap(findTuiButton('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(first.sessions.sessions, [one]);
+        expect(editor(tester).text, big);
+
+        await move(tester, chip, 'three');
+        await tester.tap(findTuiButton('Discard'));
+        await tester.pumpAndSettle();
+        expect(second.sessions.sessions, contains(one));
+        expect(unkeptFiles(), isEmpty);
+        await closeAll(tester, set);
+      }, variant: linux);
+
+      testWidgets("asks where an agent view's edit would go with its tab", (
+        tester,
+      ) async {
+        final (set, first, second) = await twoWindows(tester);
+        late LiveSession one;
+        await tester.runAsync(() async {
+          (one, _) = await _open(first.sessions, 'one');
+        });
+        await tester.pumpWidget(
+          shellOf(
+            set,
+            first,
+            agentCard: (host) => FileEditorPage(
+              browser: FakeFileBrowser(),
+              path: path,
+              draftKey: '${host.id}:$path',
+              onClose: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        first.sessions.openAgent(
+          one.host,
+          workspaceId: 'shop',
+          agentTabId: 'a',
+          title: 'helper',
+        );
+        await tester.pumpAndSettle();
+        await type(tester, big);
+
+        await move(tester, find.text('helper'), 'Home');
+        expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+        await tester.tap(findTuiButton('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(first.sessions.agentTabs, hasLength(1));
+        expect(second.sessions.agentTabs, isEmpty);
+
+        await move(tester, find.text('helper'), 'Home');
+        await tester.tap(findTuiButton('Discard'));
+        await tester.pumpAndSettle();
+        expect(first.sessions.agentTabs, isEmpty);
+        expect(second.sessions.agentTabs, hasLength(1));
+        await closeAll(tester, set);
+      }, variant: linux);
     });
   });
 

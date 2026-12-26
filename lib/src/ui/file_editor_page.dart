@@ -48,11 +48,16 @@ class FileEditorPage extends StatelessWidget {
     this.onOpenWeb,
     this.onOpenHtml,
     this.host,
+    this.tabId,
   });
 
   final FileBrowser browser;
   final String path;
   final String? host;
+
+  /// The tab this is the page of, under which its edit goes to another window:
+  /// see [carryEdits].
+  final String? tabId;
   final void Function(Uri url)? onOpenWeb;
 
   /// Shows an HTML file in a web tab; null where there are none.
@@ -78,6 +83,7 @@ class FileEditorPage extends StatelessWidget {
           highlight: highlight,
           onOpenWeb: onOpenWeb,
           onOpenHtml: onOpenHtml,
+          tabId: tabId,
         );
 
   Widget _image() {
@@ -235,10 +241,14 @@ class _TextFileTab extends StatefulWidget {
     this.onOpenWeb,
     this.onOpenHtml,
     this.host,
+    this.tabId,
   });
 
   final FileBrowser browser;
   final String path;
+
+  /// See [FileEditorPage.tabId].
+  final String? tabId;
 
   /// The host the file is on, as its tab names it, for the Transfers tab to
   /// say where a download came from.
@@ -314,12 +324,47 @@ Future<bool> confirmClosingFile(BuildContext context, String draftKey) async {
 }
 
 /// The names of the files whose editors hold edits no draft keeps: every one,
-/// or those built below [under], a window's navigator or one view in it.
-List<String> unkeptFiles({BuildContext? under}) => [
+/// those built below [under], a window's navigator or one view in it, or those
+/// of the tabs [tabs].
+List<String> unkeptFiles({BuildContext? under, Set<String>? tabs}) => [
   for (final editor in _editors)
-    if (editor._unkept && (under == null || _isBelow(editor.context, under)))
+    if (editor._unkept &&
+        (under == null || _isBelow(editor.context, under)) &&
+        (tabs == null || tabs.contains(editor.widget.tabId)))
       RemotePath.basename(editor.widget.path),
+  // On the way to another window, in no editor yet: a quit still loses them.
+  if (under == null && tabs == null)
+    for (final edit in _carried.values) edit.name,
 ];
+
+/// An edit no draft keeps on its way to another window: what the editor there
+/// takes up instead of reading the file. A sudo password stays behind.
+typedef _Carried = ({
+  String name,
+  CodeLineEditingValue value,
+  String original,
+  String lineBreak,
+  FileStamp? stamp,
+  RemoteText? draft,
+  bool asRoot,
+  bool useTabs,
+  bool rich,
+});
+
+/// By tab id, until the window the tab moves to builds its editor.
+final _carried = <String, _Carried>{};
+
+/// Holds the edits no draft keeps in the tabs [tabs] for the editors another
+/// window builds of them. Only for tabs sure to move: the next editor of a tab
+/// takes up what is held for it.
+void carryEdits(Set<String> tabs) {
+  for (final editor in _editors) {
+    final id = editor.widget.tabId;
+    if (id != null && tabs.contains(id) && editor._unkept) {
+      _carried[id] = editor._carry();
+    }
+  }
+}
 
 bool _isBelow(BuildContext context, BuildContext above) {
   var found = false;
@@ -619,10 +664,42 @@ class _TextFileTabState extends State<_TextFileTab> {
     super.initState();
     _editors.add(this);
     appLog.add('action editor open');
+    final carried = _carried.remove(widget.tabId);
+    if (carried != null) _takeUp(carried);
     _controller.addListener(_onEdited);
     _pageFocus.addListener(_claimSaveChord);
     unawaited(_restoreLook());
-    _load();
+    if (carried == null) _load();
+  }
+
+  _Carried _carry() => (
+    name: RemotePath.basename(widget.path),
+    value: _controller.value,
+    original: _original,
+    lineBreak: _lineBreak,
+    stamp: _stamp,
+    draft: _draft,
+    asRoot: _asRoot,
+    useTabs: _useTabs,
+    rich: _rich,
+  );
+
+  /// Stands where the editor [edit] came from stood.
+  void _takeUp(_Carried edit) {
+    _original = edit.original;
+    _lineBreak = edit.lineBreak;
+    _stamp = edit.stamp;
+    _draft = edit.draft;
+    _asRoot = edit.asRoot;
+    _useTabs = edit.useTabs;
+    _rich = edit.rich;
+    _controller.text = edit.original;
+    _controller.clearHistory();
+    // One undo step, back to the file as it was read.
+    _controller.runRevocableOp(() => _controller.value = edit.value);
+    _dirty = true;
+    _loading = false;
+    if (_rich) _focusText();
   }
 
   Future<void> _restoreLook() async {

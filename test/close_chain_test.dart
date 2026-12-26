@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -76,6 +77,35 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
 
   @override
   FileBrowser openFileBrowser() => newBrowser();
+}
+
+/// A host whose tmux answers every control-mode command with an empty reply.
+class _TmuxShell extends _Shell implements ChannelCapable {
+  final commands = <String>[];
+
+  // Its cancel is awaited: the future has to be the test's own.
+  @override
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final output = StreamController<Uint8List>();
+    void say(String line) => output.add(utf8.encode('$line\n'));
+    scheduleMicrotask(() => say(r'%session-changed $1 main'));
+    var number = 0;
+    return (
+      output: output.stream,
+      write: (Uint8List data) {
+        for (final line in utf8.decode(data).trim().split('\n')) {
+          commands.add(line);
+          say('%begin 1 ${++number} 1');
+          say('%end 1 $number 1');
+        }
+      },
+      close: () {},
+    );
+  }
 }
 
 final _linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -351,6 +381,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(manager.sessions, hasLength(1));
       expect(files(), [path]);
+    }, variant: _linux);
+
+    testWidgets('detach asks, its file tabs going with it', (tester) async {
+      await pump(tester, shells: 0);
+      final shell = _TmuxShell();
+      final session = manager.open(
+        const HostProfile(
+          id: 'box',
+          label: 'box',
+          host: '10.0.2.2',
+          username: 'me',
+          useTmux: true,
+        ),
+        transport: (_, _) => shell,
+      );
+      await session.connect(secrets: _NoSecrets());
+      await tester.pumpAndSettle();
+      expect(session.tmux, isNotNull);
+      await edit(tester, big);
+
+      Future<void> detach() async {
+        await tester.longPress(find.text('box').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Detach'));
+        await tester.pumpAndSettle();
+      }
+
+      await detach();
+      expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(files(), [path]);
+      expect(shell.commands, isNot(contains('detach-client')));
+
+      await detach();
+      await tester.tap(button('Discard'));
+      await tester.pumpAndSettle();
+      expect(shell.commands, contains('detach-client'));
+      expect(manager.sessions, isEmpty);
+      // The toast that says it was detached.
+      await tester.pump(const Duration(seconds: 10));
     }, variant: _linux);
   });
 
