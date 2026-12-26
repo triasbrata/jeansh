@@ -2,12 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_idle.dart' show idleChoices, idleFallback;
-import '../../chat/claude_chat.dart' show ChatModel;
+import '../../chat/claude_chat.dart' show ChatEffort, ChatModel;
 import '../../telemetry/app_log.dart' show appLog;
 import '../composer_chips.dart' show composerModes;
 
 /// What a new agent starts with when the launcher is not told otherwise: the
-/// model and the permission mode, set in Settings › Agents and kept on
+/// model, the effort and the permission mode, set in Settings › Agents and kept on
 /// this device. [permission] is a `--permission-mode` flag, `default` being
 /// Manual.
 class AgentDefaults extends ValueNotifier<({String model, String permission})> {
@@ -16,6 +16,7 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
 
   static const _modelKey = 'sshbox.agent.defaultModel';
   static const _permissionKey = 'sshbox.agent.defaultPermission';
+  static const _effortKey = 'sshbox.agent.defaultEffort';
   static const _idleKey = 'sshbox.agent.defaultIdle';
   static const _idleSeqKey = 'sshbox.agent.defaultIdleSeq';
   static const _idleHandedKey = 'sshbox.agent.idleHanded.';
@@ -24,6 +25,10 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   /// Whether a notification says that an agent waits for a permission or a
   /// question. On until turned off.
   final notify = ValueNotifier<bool>(true);
+
+  /// How hard a new agent thinks: a [ChatEffort.levels] level, or null for
+  /// the model's own.
+  final effort = ValueNotifier<String?>(null);
 
   /// How long an agent sits idle before it sleeps (`5m`, `1h`, `never`). The
   /// open agent windows hand it to their host, which keeps it for every
@@ -57,6 +62,7 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
       model: _model(prefs.getString(_modelKey)),
       permission: _permission(prefs.getString(_permissionKey)),
     );
+    effort.value = ChatEffort.known(prefs.getString(_effortKey));
     final saved = prefs.getString(_idleKey);
     _idleChosen = idleChoices.any((c) => c.value == saved);
     _idleSeq = prefs.getInt(_idleSeqKey) ?? 0;
@@ -76,6 +82,18 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
     appLog.add('setting new agent model ${value.model}');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_modelKey, value.model);
+  }
+
+  /// Null, or anything not a level, takes a pick back.
+  Future<void> setEffort(String? level) async {
+    effort.value = ChatEffort.known(level);
+    appLog.add('setting new agent effort ${effort.value ?? 'default'}');
+    final prefs = await SharedPreferences.getInstance();
+    if (effort.value case final picked?) {
+      await prefs.setString(_effortKey, picked);
+    } else {
+      await prefs.remove(_effortKey);
+    }
   }
 
   Future<void> setPermission(String flag) async {

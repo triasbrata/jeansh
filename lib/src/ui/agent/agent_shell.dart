@@ -1159,7 +1159,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$projectId';
     final empty = _ws.selectedProject?.tabs.isEmpty ?? false;
     if (!empty || !_makingFirst.add(key)) return;
-    await _guard(
+    final tab = await _guard(
       () => _ws.addTab(
         wsId,
         projectId,
@@ -1169,6 +1169,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
     );
     _makingFirst.remove(key);
+    if (tab is AgentTab) _giveDefaultEffort('$wsId/${tab.id}');
   }
 
   /// What a menu of the sidebar asked: what the same entry of the rail or the
@@ -1705,6 +1706,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   /// First messages waiting for their agent's chat to be live, by `ws/tab`.
   final _firstMessages = <String, (String, List<AttachedImage>)>{};
+  final _firstEfforts = <String, String>{};
 
   Future<void> _launcher({bool sessionsOnly = false}) async {
     if (_launcherOpen) return;
@@ -1781,29 +1783,45 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         },
       ),
     );
-    if (tab is! AgentTab || (made.text.isEmpty && made.images.isEmpty)) return;
-    _firstMessages['${ws.id}/${tab.id}'] = (made.text, made.images);
-    _sendFirst('${ws.id}/${tab.id}');
+    if (tab is! AgentTab) return;
+    final key = '${ws.id}/${tab.id}';
+    if (made.text.isNotEmpty || made.images.isNotEmpty) {
+      _firstMessages[key] = (made.text, made.images);
+    }
+    _giveDefaultEffort(key);
   }
 
-  /// Sends the first message of a new agent once its chat has attached and
-  /// replayed, which may be after this is first called: it looks again at
-  /// every change of the chat until the message has gone.
-  void _sendFirst(String key) {
-    final text = _firstMessages[key];
-    final chat = _chats[key];
-    if (text == null) return;
-    if (chat == null) {
-      // The chat does not exist yet: _attach calls this once it does.
-      return;
+  /// Settings' default effort for an agent just made. jeansh-agent's start
+  /// takes none, so it is set on the running agent, ahead of its first
+  /// message; the host keeps it with that agent from then on.
+  void _giveDefaultEffort(String key) {
+    if (!mounted) return;
+    if (agentDefaults.effort.value case final level?) {
+      _firstEfforts[key] = level;
     }
+    _sendFirst(key);
+  }
+
+  /// Gives a new agent its effort and sends its first message once its chat
+  /// has attached and replayed, which may be after this is first called: it
+  /// looks again at every change of the chat until both have gone.
+  void _sendFirst(String key) {
+    bool waiting() =>
+        _firstEfforts.containsKey(key) || _firstMessages.containsKey(key);
+    final chat = _chats[key];
+    // No chat yet: _attach calls this once there is one.
+    if (chat == null || !waiting()) return;
     void tryNow() {
-      final pending = _firstMessages[key];
-      if (pending == null || !chat.caughtUp) return;
-      if (chat.sendWith(pending.$1, pending.$2)) {
-        _firstMessages.remove(key);
-        chat.removeListener(tryNow);
+      if (!waiting() || !chat.caughtUp) return;
+      if (_firstEfforts[key] case final level?) {
+        if (!chat.setEffort(level)) return;
+        _firstEfforts.remove(key);
       }
+      if (_firstMessages[key] case (final text, final images)?) {
+        if (!chat.sendWith(text, images)) return;
+        _firstMessages.remove(key);
+      }
+      chat.removeListener(tryNow);
     }
 
     chat.addListener(tryNow);

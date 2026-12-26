@@ -34,7 +34,13 @@ import '../db/db_session.dart' show DbAiAccess;
 import '../agent/agent_idle.dart' show idleChoices;
 import 'agent/agent_defaults.dart';
 import 'bug_report.dart';
-import 'composer_chips.dart' show composerModes, confirmBypass, modeIcon;
+import 'composer_chips.dart'
+    show
+        ComposerInfo,
+        composerModes,
+        confirmBypass,
+        modeIcon,
+        showModelEffortMenu;
 import 'key_bar.dart';
 import 'settings_index.dart';
 import 'settings_rows.dart';
@@ -3696,6 +3702,30 @@ class _DictationSectionState extends State<_DictationSection> {
 class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 
+  /// The model and the effort in one box, whose menu is the model chip's.
+  static Widget _modelBox(String model, String? effort) {
+    final label = ChatModel.choices.firstWhere((m) => m.alias == model).label;
+    return SelectBox(
+      label: 'Default model',
+      value: effort == null
+          ? label
+          : '$label · ${effort[0].toUpperCase()}${effort.substring(1)} effort',
+      onTap: (box) async {
+        final picked = await showModelEffortMenu(
+          box,
+          anchor: box,
+          info: ComposerInfo(modelAlias: model, effort: effort),
+          flip: true,
+        );
+        if (picked == null) return;
+        final (isEffort, value) = picked;
+        await (isEffort
+            ? agentDefaults.setEffort(value)
+            : agentDefaults.setModel(value));
+      },
+    );
+  }
+
   /// A box that opens [options] and hands the pick to [onPick].
   static Widget _box(
     String label,
@@ -3752,14 +3782,9 @@ class _NewAgentsSection extends StatelessWidget {
             child: SettingRow(
               title: 'Default model',
               subtitle: 'Used when an agent starts',
-              control: _box(
-                'Default model',
-                [
-                  for (final m in ChatModel.choices)
-                    (value: m.alias, label: m.label),
-                ],
-                d.model,
-                agentDefaults.setModel,
+              control: ValueListenableBuilder<String?>(
+                valueListenable: agentDefaults.effort,
+                builder: (context, effort, _) => _modelBox(d.model, effort),
               ),
             ),
           ),
