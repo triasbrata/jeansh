@@ -627,7 +627,7 @@ class _FilesModeState extends State<FilesMode> {
         value: () => unawaited(showDotfiles.choose(!dotfiles)),
         label: 'Show dotfiles',
         logName: 'Show dotfiles',
-        leading: Icon(Icons.visibility_outlined, size: 14, color: _p.muted),
+        leading: Icon(Icons.visibility_outlined, color: _p.muted),
         shortcut: dotfiles ? '✓' : null,
         checked: dotfiles,
       ),
@@ -731,7 +731,7 @@ class _FilesModeState extends State<FilesMode> {
           label: _files.said(crumb.path),
           // Never the folder's own name in the log.
           logName: 'Parent folder',
-          leading: Icon(Icons.folder_outlined, size: 14, color: _p.muted),
+          leading: Icon(Icons.folder_outlined, color: _p.muted),
         ),
       if (above.isNotEmpty) const TuiMenuDivider(),
       _item(Icons.search, 'Search file contents…', _files.searchContent),
@@ -751,7 +751,7 @@ class _FilesModeState extends State<FilesMode> {
           },
           label: 'Follow in terminal',
           logName: 'Follow in terminal',
-          leading: Icon(Icons.terminal, size: 14, color: _p.muted),
+          leading: Icon(Icons.terminal, color: _p.muted),
           shortcut: follow.follow ? '✓' : null,
           checked: follow.follow,
         ),
@@ -771,7 +771,6 @@ class _FilesModeState extends State<FilesMode> {
           logName: 'Project',
           leading: Icon(
             Icons.folder_outlined,
-            size: 14,
             color: project.id == _files.project?.id ? _p.accent : _p.dim,
           ),
           shortcut: project.id == _files.project?.id ? '✓' : null,
@@ -1029,7 +1028,7 @@ class _FilesModeState extends State<FilesMode> {
     logName: label,
     enabled: enabled,
     destructive: destructive,
-    leading: Icon(icon, size: 14, color: destructive ? _p.red : _p.muted),
+    leading: Icon(icon, color: destructive ? _p.red : _p.muted),
   );
 
   /// A menu at the pointer, or on a phone a sheet headed [title].

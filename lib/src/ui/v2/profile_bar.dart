@@ -116,7 +116,7 @@ Future<void> showProfileMenu(
   final p = TermulThemeData.of(context).palette;
   final last = profileStore.profiles.length < 2;
   Widget icon(IconData data, [Color? color]) =>
-      Icon(data, size: 14, color: color ?? p.text);
+      Icon(data, color: color ?? p.text);
   final picked = await showMenuAt<Object>(context, at, [
     TuiMenuItem(
       value: 'rename',
