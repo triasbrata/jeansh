@@ -27,6 +27,7 @@ import 'terminal_page.dart' show openUrl;
 import 'toast.dart';
 import 'tui.dart';
 import 'text_size.dart';
+import 'v2/shell_scope.dart';
 import '../telemetry/app_log.dart';
 
 /// One remote file in a tab: an image in a viewer, anything else in the
@@ -284,6 +285,12 @@ const _draftLimit = 256 * 1024;
 const editorFontSizeKey = 'editor.fontSize';
 const _prefsWordWrap = 'editor.wordWrap';
 
+/// Whether a file tab is drawn as the v2 card draws it: beside the sidebar,
+/// and as a tab rather than a pushed screen. A phone and a narrow window keep
+/// the app bar.
+bool _inCard(BuildContext context, VoidCallback? onClose) =>
+    onClose != null && ShellScope.besideSidebar(context);
+
 /// The text editors on screen, or behind a tab that is.
 final _editors = <_TextFileTabState>{};
 
@@ -291,6 +298,30 @@ final _editors = <_TextFileTabState>{};
 bool hasUnsavedEdits(String draftKey) => _editors.any(
   (editor) => editor._dirty && editor.widget.draftKey == draftKey,
 );
+
+/// Before the file [draftKey] names is closed from outside its editor, by a
+/// tab's ✕ or a shortcut: asks when its editor holds edits no draft keeps, and
+/// is true at once otherwise, since the draft has them.
+Future<bool> confirmClosingFile(BuildContext context, String draftKey) async {
+  for (final editor in _editors) {
+    if (editor.widget.draftKey == draftKey && editor._unkept) {
+      return _askDiscard(context, editor.widget.path);
+    }
+  }
+  return true;
+}
+
+Future<bool> _askDiscard(BuildContext context, String path) =>
+    showTuiConfirmDialog(
+      context,
+      title: 'Unsaved',
+      message: 'Discard changes?',
+      detail:
+          'Your edits to ${RemotePath.basename(path)} have not been '
+          'saved to the host.',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
+    );
 
 class _TextFileTabState extends State<_TextFileTab> {
   final _controller = CodeLineEditingController();
@@ -1144,18 +1175,15 @@ class _TextFileTabState extends State<_TextFileTab> {
   }
 
   Future<bool> _confirmDiscard() async {
-    final discard = await showTuiConfirmDialog(
-      context,
-      title: 'Unsaved',
-      message: 'Discard changes?',
-      detail:
-          'Your edits to ${RemotePath.basename(widget.path)} have not been '
-          'saved to the host.',
-      confirmLabel: 'Discard',
-      cancelLabel: 'Keep editing',
-    );
+    final discard = await _askDiscard(context, widget.path);
     return discard && mounted;
   }
+
+  /// Edits [_storeDraft] does not write: opened through sudo, over the limit,
+  /// or made while an older draft still waits on the banner.
+  bool get _unkept =>
+      _dirty &&
+      (_asRoot || _draft != null || _controller.text.length > _draftLimit);
 
   Future<void> _leaveIfConfirmed() async {
     if (_dirty) {
@@ -1220,9 +1248,57 @@ class _TextFileTabState extends State<_TextFileTab> {
   @override
   Widget build(BuildContext context) {
     final canSave = _canSave;
+    final card = _inCard(context, widget.onClose);
+    final loaded = !_loading && _error == null;
     // Back is for the page on screen: one behind another tab, or behind a
     // phone's mode screen, is left as it is.
     final hidden = _shown == false;
+    final menu = MenuButton<VoidCallback>(
+      tooltip: 'More',
+      onSelected: (action) => action(),
+      entries: [
+        // In the card the header has no buttons for these.
+        if (card) ...[
+          if (loaded) menuAction('Find', () => _inSource(_find.findMode)),
+          menuAction(
+            'Reload from host',
+            _reload,
+            enabled: !_loading && !_saving,
+          ),
+          const TuiMenuDivider(),
+        ],
+        // Only the path is needed, so a file that would not open as
+        // text can still be saved on the phone.
+        menuAction('Download', _download, enabled: _transfer == null),
+        if (widget.onOpenHtml != null && isHtmlFile(widget.path))
+          menuAction(
+            'Open in browser tab',
+            () => widget.onOpenHtml!(widget.path),
+          ),
+        // Nothing to copy while the file is still coming, and nothing
+        // worth copying when it would not open as text.
+        if (loaded) menuAction('Copy content', _copyContent),
+        const TuiMenuDivider(),
+        if (loaded) ...[
+          menuAction('Find and replace', () => _inSource(_find.replaceMode)),
+          menuAction('Go to line…', () => _inSource(_goToLine)),
+          const TuiMenuDivider(),
+        ],
+        menuAction(
+          'Word wrap',
+          () => _setLook(wordWrap: !_wordWrap),
+          checked: _wordWrap,
+        ),
+        menuAction('Larger text', () => _setLook(fontSize: _fontSize + 1)),
+        menuAction('Smaller text', () => _setLook(fontSize: _fontSize - 1)),
+        // The card's header has no ✕: the tab's own does not ask about
+        // unsaved edits, and this does.
+        if (card) ...[
+          const TuiMenuDivider(),
+          menuAction('Close file', _leaveIfConfirmed),
+        ],
+      ],
+    );
 
     return PopScope<bool>(
       // An unsaved edit on a phone is one stray back-swipe from being gone,
@@ -1236,92 +1312,70 @@ class _TextFileTabState extends State<_TextFileTab> {
         focusNode: _pageFocus,
         onKeyEvent: _onPageKey,
         child: Scaffold(
-          appBar: TuiAppBar(
-            automaticallyImplyLeading: false,
-            leading: IconButton(
-              tooltip: _embedded ? 'Close file' : 'Back',
-              icon: Icon(_embedded ? Icons.close : Icons.arrow_back),
-              onPressed: _leaveIfConfirmed,
-            ),
-            bottom: _saving
-                ? const PreferredSize(
-                    preferredSize: Size.fromHeight(3),
-                    child: TuiProgressBar(),
-                  )
-                : null,
-            actions: [
-              IconButton(
-                tooltip: 'Find',
-                onPressed: _loading || _error != null
-                    ? null
-                    : () => _inSource(_find.findMode),
-                icon: const Icon(Icons.search),
-              ),
-              // Beside Reload and Save, where it is seen, rather than only in
-              // the menu behind More.
-              if (widget.onOpenHtml != null && isHtmlFile(widget.path))
-                IconButton(
-                  tooltip: 'Open in browser tab',
-                  onPressed: () => widget.onOpenHtml!(widget.path),
-                  icon: const Icon(Icons.open_in_browser),
-                ),
-              IconButton(
-                tooltip: 'Reload from host',
-                onPressed: _loading || _saving ? null : _reload,
-                icon: const Icon(Icons.refresh),
-              ),
-              IconButton(
-                tooltip: 'Save to host',
-                onPressed: canSave ? _save : null,
-                icon: const Icon(Icons.save_outlined),
-              ),
-              MenuButton<VoidCallback>(
-                tooltip: 'More',
-                onSelected: (action) => action(),
-                entries: [
-                  // Only the path is needed, so a file that would not open as
-                  // text can still be saved on the phone.
-                  menuAction('Download', _download, enabled: _transfer == null),
-                  if (widget.onOpenHtml != null && isHtmlFile(widget.path))
-                    menuAction(
-                      'Open in browser tab',
-                      () => widget.onOpenHtml!(widget.path),
+          appBar: card
+              ? null
+              : TuiAppBar(
+                  automaticallyImplyLeading: false,
+                  leading: IconButton(
+                    tooltip: _embedded ? 'Close file' : 'Back',
+                    icon: Icon(_embedded ? Icons.close : Icons.arrow_back),
+                    onPressed: _leaveIfConfirmed,
+                  ),
+                  bottom: _saving
+                      ? const PreferredSize(
+                          preferredSize: Size.fromHeight(3),
+                          child: TuiProgressBar(),
+                        )
+                      : null,
+                  actions: [
+                    IconButton(
+                      tooltip: 'Find',
+                      onPressed: loaded
+                          ? () => _inSource(_find.findMode)
+                          : null,
+                      icon: const Icon(Icons.search),
                     ),
-                  // Nothing to copy while the file is still coming, and nothing
-                  // worth copying when it would not open as text.
-                  if (!_loading && _error == null)
-                    menuAction('Copy content', _copyContent),
-                  const TuiMenuDivider(),
-                  if (!_loading && _error == null) ...[
-                    menuAction(
-                      'Find and replace',
-                      () => _inSource(_find.replaceMode),
+                    // Beside Reload and Save, where it is seen, rather than
+                    // only in the menu behind More.
+                    if (widget.onOpenHtml != null && isHtmlFile(widget.path))
+                      IconButton(
+                        tooltip: 'Open in browser tab',
+                        onPressed: () => widget.onOpenHtml!(widget.path),
+                        icon: const Icon(Icons.open_in_browser),
+                      ),
+                    IconButton(
+                      tooltip: 'Reload from host',
+                      onPressed: _loading || _saving ? null : _reload,
+                      icon: const Icon(Icons.refresh),
                     ),
-                    menuAction('Go to line…', () => _inSource(_goToLine)),
-                    const TuiMenuDivider(),
+                    IconButton(
+                      tooltip: 'Save to host',
+                      onPressed: canSave ? _save : null,
+                      icon: const Icon(Icons.save_outlined),
+                    ),
+                    menu,
                   ],
-                  menuAction(
-                    'Word wrap',
-                    () => _setLook(wordWrap: !_wordWrap),
-                    checked: _wordWrap,
-                  ),
-                  menuAction(
-                    'Larger text',
-                    () => _setLook(fontSize: _fontSize + 1),
-                  ),
-                  menuAction(
-                    'Smaller text',
-                    () => _setLook(fontSize: _fontSize - 1),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                ),
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (card)
+                _FileHeader(
+                  name: RemotePath.basename(widget.path),
+                  crumb: _crumb,
+                  dirty: _dirty,
+                  onSave: canSave ? _save : null,
+                  mode: _markdown
+                      ? TuiCodeModeToggle(
+                          mode: _viewMode,
+                          onChanged: loaded ? _onModeChanged : null,
+                        )
+                      : null,
+                  menu: menu,
+                ),
+              if (card && _saving) const TuiProgressBar(),
               if (_transfer case final transfer?) TransferBar(transfer),
-              Expanded(child: _editorChrome()),
+              Expanded(child: _editorChrome(card)),
             ],
           ),
           bottomNavigationBar: _loading || _error != null
@@ -1344,27 +1398,34 @@ class _TextFileTabState extends State<_TextFileTab> {
     );
   }
 
+  /// Where the file is, and that it was opened as root.
+  String get _crumb =>
+      [if (_asRoot) 'as root', RemotePath.parent(widget.path)].join(' · ');
+
+  TuiCodeViewMode get _viewMode =>
+      _rich ? TuiCodeViewMode.richText : TuiCodeViewMode.source;
+
+  void _onModeChanged(TuiCodeViewMode mode) =>
+      _setRich(mode == TuiCodeViewMode.richText);
+
   /// termul's file chrome round the text: the file's name, where it is or
-  /// that it is unsaved, and Source or Rich text for Markdown. The same body
-  /// goes in both of termul's slots, so the text stays built behind the rich
-  /// text, with its cursor and scroll position, as it always has.
-  Widget _editorChrome() {
+  /// that it is unsaved, and Source or Rich text for Markdown, all of which
+  /// the v2 [card] has in its own header. The same body goes in both of
+  /// termul's slots, so the text stays built behind the rich text, with its
+  /// cursor and scroll position, as it always has.
+  Widget _editorChrome(bool card) {
     // The text and the rich text at the content size, termul's chrome round
     // them at the UI's.
-    final body = ContentText(child: _buildBody());
+    final body = ContentText(child: _buildBody(card));
     return TuiCodeEditor(
-      path: RemotePath.basename(widget.path),
-      subtitle: [
-        if (_asRoot) 'as root',
-        RemotePath.parent(widget.path),
-      ].join(' · '),
+      framed: !card,
+      path: card ? null : RemotePath.basename(widget.path),
+      subtitle: card ? null : _crumb,
       dirty: _dirty,
       loading: _loading,
-      showModeToggle: _markdown,
-      mode: _rich ? TuiCodeViewMode.richText : TuiCodeViewMode.source,
-      onModeChanged: _error != null
-          ? null
-          : (mode) => _setRich(mode == TuiCodeViewMode.richText),
+      showModeToggle: !card && _markdown,
+      mode: _viewMode,
+      onModeChanged: _error != null ? null : _onModeChanged,
       banner: _draft == null ? null : _draftBanner(),
       sourceChild: body,
       previewChild: body,
@@ -1402,7 +1463,7 @@ class _TextFileTabState extends State<_TextFileTab> {
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(bool card) {
     if (_loading) return const Center(child: TuiSpinner());
 
     final error = _error;
@@ -1443,7 +1504,8 @@ class _TextFileTabState extends State<_TextFileTab> {
                     wordWrap: _wordWrap,
                     toolbarController: _toolbar,
                     findController: _find,
-                    findBuilder: (context, find, readOnly) => _FindBar(find),
+                    findBuilder: (context, find, readOnly) =>
+                        _FindBar(find, floating: card),
                     // On a desktop re_editor binds ⌘S or Ctrl+S itself, by
                     // platform as the page does, and consumes it doing
                     // nothing unless it is told what saving is.
@@ -1463,10 +1525,13 @@ class _TextFileTabState extends State<_TextFileTab> {
                       // alignment matters.
                       fontFamily: TermulFonts.mono,
                       codeTheme: _codeThemes[Theme.of(context).brightness],
-                      // The line a search result was opened at stands out.
-                      cursorLineColor: widget.highlight == null
-                          ? null
-                          : TermulThemeData.of(context).palette.selection,
+                      // The line a search result was opened at stands out; in
+                      // the card, any line a file was opened at.
+                      cursorLineColor:
+                          widget.highlight != null ||
+                              (card && widget.line != null)
+                          ? TermulThemeData.of(context).palette.selection
+                          : null,
                     ),
                     indicatorBuilder: (context, editing, chunks, notifier) =>
                         DefaultCodeLineNumber(
@@ -1756,53 +1821,65 @@ class _ImageFileTabState extends State<_ImageFileTab> {
 
   @override
   Widget build(BuildContext context) {
+    final card = _inCard(context, widget.onClose);
     final size = _width == null
         ? RemotePath.parent(widget.path)
         : '$_width × $_height · ${formatBytes(_bytes)}';
+    final menu = MenuButton<VoidCallback>(
+      tooltip: 'More',
+      onSelected: (action) => action(),
+      entries: [
+        // Only the path is needed, so an image that would not open here
+        // can still be saved on the phone.
+        menuAction('Download', _download, enabled: _transfer == null),
+        // Only once there is a picture to copy, and only where there is
+        // a clipboard that takes one: MainActivity's, over the channel.
+        if (_image != null && defaultTargetPlatform == TargetPlatform.android)
+          menuAction('Copy image', _copyImage),
+        if (card) ...[const TuiMenuDivider(), menuAction('Close file', _leave)],
+      ],
+    );
 
     return Scaffold(
-      appBar: TuiAppBar(
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: _embedded ? 'Close file' : 'Back',
-          icon: Icon(_embedded ? Icons.close : Icons.arrow_back),
-          onPressed: _leave,
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              RemotePath.basename(widget.path),
-              overflow: TextOverflow.ellipsis,
+      backgroundColor: card ? TermulThemeData.of(context).palette.panel : null,
+      appBar: card
+          ? null
+          : TuiAppBar(
+              automaticallyImplyLeading: false,
+              leading: IconButton(
+                tooltip: _embedded ? 'Close file' : 'Back',
+                icon: Icon(_embedded ? Icons.close : Icons.arrow_back),
+                onPressed: _leave,
+              ),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    RemotePath.basename(widget.path),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    size,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              actions: [menu],
             ),
-            Text(
-              size,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: [
-          MenuButton<VoidCallback>(
-            tooltip: 'More',
-            onSelected: (action) => action(),
-            entries: [
-              // Only the path is needed, so an image that would not open here
-              // can still be saved on the phone.
-              menuAction('Download', _download, enabled: _transfer == null),
-              // Only once there is a picture to copy, and only where there is
-              // a clipboard that takes one: MainActivity's, over the channel.
-              if (_image != null &&
-                  defaultTargetPlatform == TargetPlatform.android)
-                menuAction('Copy image', _copyImage),
-            ],
-          ),
-        ],
-      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (card)
+            _FileHeader(
+              name: RemotePath.basename(widget.path),
+              crumb: [
+                RemotePath.parent(widget.path),
+                if (_width != null) size,
+              ].join(' · '),
+              menu: menu,
+            ),
           if (_transfer case final transfer?) TransferBar(transfer),
           Expanded(child: _buildBody()),
         ],
@@ -1817,6 +1894,122 @@ class _ImageFileTabState extends State<_ImageFileTab> {
     if (error != null) return _EditorError(message: error, fault: _fault);
 
     return PictureView(image: _image!, width: _width, height: _height);
+  }
+}
+
+/// The v2 card's header over a file: its name and where it is, then, once it
+/// is edited, a dot, "Unsaved changes" and Save.
+class _FileHeader extends StatelessWidget {
+  const _FileHeader({
+    required this.name,
+    required this.crumb,
+    required this.menu,
+    this.dirty = false,
+    this.onSave,
+    this.mode,
+  });
+
+  final String name;
+  final String crumb;
+  final Widget menu;
+  final bool dirty;
+
+  /// Null while a save is under way.
+  final VoidCallback? onSave;
+
+  /// Source or Rich text, for a Markdown file.
+  final Widget? mode;
+
+  /// Below this a split pane has the dot alone, without the words.
+  static const _wordsFrom = 480.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.only(left: 20, right: 12),
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final words = box.maxWidth >= _wordsFrom;
+          return Row(
+            children: [
+              Icon(Icons.insert_drive_file_outlined, size: 18, color: p.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        crumb,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 12,
+                          color: p.dim,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (dirty) ...[
+                const SizedBox(width: 12),
+                Semantics(
+                  label: words ? null : 'Unsaved changes',
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: p.yellow,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                if (words) ...[
+                  const SizedBox(width: 6),
+                  const TuiText('Unsaved changes', tone: TuiTextTone.muted),
+                ],
+                const SizedBox(width: 12),
+                Tooltip(
+                  message: 'Save to host',
+                  child: TuiButton(
+                    label: 'Save',
+                    logName: 'Save',
+                    size: TuiButtonSize.small,
+                    onPressed: onSave,
+                  ),
+                ),
+              ],
+              if (mode != null) ...[const SizedBox(width: 12), mode!],
+              const SizedBox(width: 4),
+              menu,
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -2601,17 +2794,26 @@ class _CodeBlockState extends State<_CodeBlock> {
 /// re_editor runs the search and keeps the state; this is only the face, sized
 /// for a finger rather than a mouse.
 class _FindBar extends StatelessWidget implements PreferredSizeWidget {
-  const _FindBar(this.controller);
+  const _FindBar(this.controller, {this.floating = false});
 
   final CodeFindController controller;
 
-  static const _rowHeight = 44.0;
+  /// In the v2 card: the design's 380 px card at the top right of the text.
+  final bool floating;
+
+  static const _width = 380.0;
+  static const _margin = 8.0;
 
   @override
   Size get preferredSize {
     final value = controller.value;
     if (value == null) return Size.zero;
-    return Size.fromHeight(_rowHeight * (value.replaceMode ? 2 : 1) + 1);
+    final rows = TuiFindBar.rowHeight * (value.replaceMode ? 2 : 1);
+    return Size.fromHeight(
+      floating
+          ? rows + (TuiFindBar.border + _margin) * 2
+          : rows + TuiFindBar.border,
+    );
   }
 
   /// termul's find bar over re_editor's search.
@@ -2628,7 +2830,9 @@ class _FindBar extends StatelessWidget implements PreferredSizeWidget {
         : found
         ? '${result.index + 1}/${result.matches.length}'
         : 'No results';
-    return TuiFindBar(
+    final bar = TuiFindBar(
+      floating: floating,
+      noMatch: count == 'No results',
       findController: controller.findInputController,
       findFocusNode: controller.findInputFocusNode,
       replaceController: controller.replaceInputController,
@@ -2641,6 +2845,17 @@ class _FindBar extends StatelessWidget implements PreferredSizeWidget {
       onClose: controller.close,
       onReplace: found ? controller.replaceMatch : null,
       onReplaceAll: found ? controller.replaceAllMatches : null,
+    );
+    if (!floating) return bar;
+    return Align(
+      alignment: Alignment.topRight,
+      child: Padding(
+        padding: const EdgeInsets.all(_margin),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _width),
+          child: bar,
+        ),
+      ),
     );
   }
 }
