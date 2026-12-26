@@ -1620,7 +1620,7 @@ class TmuxSession {
           'display -p $target "#{cursor_x}\t#{cursor_y}\t#{alternate_on}\t'
           '#{keypad_cursor_flag}\t#{cursor_flag}\t#{mouse_standard_flag}\t'
           '#{mouse_button_flag}\t#{mouse_all_flag}\t#{mouse_sgr_flag}\t'
-          '#{mouse_utf8_flag}"',
+          '#{mouse_utf8_flag}\t#{pane_width}\t#{pane_height}"',
         ),
         _client.command('capture-pane -p -e -J $target -S -$_history'),
       ];
@@ -1629,11 +1629,20 @@ class TmuxSession {
       if (_panes[pane.id] != pane) return;
       final flags = (state.firstOrNull ?? '').split('\t');
       if (flags.length < 5) return;
-      while (flags.length < 10) {
+      while (flags.length < 12) {
         flags.add('');
       }
       final x = int.tryParse(flags[0]) ?? 0;
       final y = int.tryParse(flags[1]) ?? 0;
+      // The capture has as many rows as the pane had then, and the terminal
+      // may have been sized since: a new session is tmux's own 80x24 until
+      // ours reaches it. Twenty-four rows drawn into twelve push the first
+      // ones, a new shell's prompt among them, into the scrollback and leave
+      // the screen blank (#997). So draw it at its own size, then size it as
+      // the pane is now.
+      final width = int.tryParse(flags[10]) ?? 0;
+      final height = int.tryParse(flags[11]) ?? 0;
+      if (width > 0 && height > 0) pane.terminal.resize(width, height);
       pane._write(
         '\x1bc'
         '${flags[2] == '1' ? '\x1b[?1049h' : ''}'
@@ -1643,6 +1652,7 @@ class TmuxSession {
         '${flags[4] == '0' ? '\x1b[?25l' : ''}'
         '${_mouseModes(flags.sublist(5))}',
       );
+      pane.terminal.resize(pane.cells.width, pane.cells.height);
       drawnUpTo = captured;
       // The replay is the fix for a pane that comes back unable to scroll its
       // program; said, with what it was given, so a log shows it ran.
