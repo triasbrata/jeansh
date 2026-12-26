@@ -33,7 +33,6 @@ import '../../windows/windows.dart' show WindowKey;
 import 'agent_terminal.dart' show AgentTerminalView;
 import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
-import '../../telemetry/tap_log.dart';
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
 import '../anchored_scroll_view.dart';
@@ -3395,44 +3394,18 @@ class _QueuedLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final style = TextStyle(
-      fontFamily: TermulFonts.ui,
-      fontSize: 11,
-      height: 1.35,
-      color: p.dim,
-    );
-    final link = Semantics(
-      // Its own node: the words above it must not merge into the button.
-      container: true,
-      button: true,
-      child: InkWell(
-        key: const ValueKey('send-now'),
-        onTap: () {
-          logTap(context, 'Send now', 'button');
-          onSendNow();
-        },
-        child: Padding(
-          // A finger needs more room than a pointer.
-          padding: EdgeInsets.symmetric(
-            horizontal: 4,
-            vertical: isDesktop ? 4 : 10,
-          ),
-          child: Text(
-            'Send now',
-            style: style.copyWith(
-              color: p.accent,
-              decoration: TextDecoration.underline,
-              decorationColor: p.accent,
-            ),
-          ),
-        ),
-      ),
+    final link = TuiButton(
+      key: const ValueKey('send-now'),
+      label: 'Send now',
+      logName: 'Send now',
+      variant: TuiButtonVariant.link,
+      size: TuiButtonSize.small,
+      onPressed: onSendNow,
     );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('Queued ·', style: style),
+        const TuiText('Queued ·', tone: TuiTextTone.dim, size: 11),
         isDesktop ? TuiTooltip(message: '⌃X ⌃S', child: link) : link,
       ],
     );
