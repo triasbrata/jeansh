@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_focus.dart';
+import '../../agent/workspace.dart';
 import '../../data/host_repository.dart';
 import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
@@ -15,6 +16,7 @@ import '../../session/session_manager.dart';
 import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
+import '../right_click.dart';
 import '../settings_page.dart'
     show
         SettingsTabHost,
@@ -26,6 +28,7 @@ import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_menu.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
@@ -37,6 +40,7 @@ import 'files_controller.dart';
 import 'git_body.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'machine_picker.dart';
 import 'palette.dart';
 import 'phone_chrome.dart';
 import 'profile_bar.dart';
@@ -50,6 +54,9 @@ class V2ShellController {
 
   /// Opens the ⌘P palette. False where there is no sidebar to open it from.
   bool openPalette() => _state?._palette() ?? false;
+
+  /// ⌘O: the machine and workspace picker. False where there is no sidebar.
+  bool openPicker() => _state?._pick() ?? false;
 
   /// ⌘⇧F: the Files mode and its search. False where there is no sidebar.
   bool searchFiles() => _state?._searchFiles() ?? false;
@@ -201,6 +208,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   List<HostProfile>? _hosts;
 
   bool _paletteOpen = false;
+  bool _picking = false;
+
+  /// The sidebar's field, which the picker opens under.
+  final _field = GlobalKey();
 
   /// On a phone, the tabs cover the mode screen. They do from the start: the
   /// first thing there is to do is to pick a host.
@@ -343,6 +354,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _revealed = null;
       }
     });
+    if (_beside) _followTab();
+  }
+
+  /// The sidebar is where the tab showing is: its machine, and its workspace
+  /// where the tab says which. Hosts and the app's own tabs leave it.
+  void _followTab() {
+    final tab = shellTabs(widget.sessions)
+        .where((tab) => tab.active)
+        .firstOrNull;
+    if (tab == null) return;
+    final agent = widget.sessions.activeAgent;
+    if (agent != null) {
+      return widget.home.follow(agent.hostId, agent.workspaceId);
+    }
+    final db = widget.sessions.activeDb;
+    if (db != null) return widget.home.follow(db.db.hostId);
+    final hostId = tab.hostId;
+    if (hostId == null) return;
+    final path = tab.path;
+    widget.home.follow(
+      hostId,
+      path == null ? null : widget.home.projectAt(hostId, path)?.workspace,
+    );
   }
 
   void _showModes() => setState(() {
@@ -522,6 +556,56 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   VoidCallback? _panelOf(SidebarMode mode) =>
       _from?.mode == mode ? _openPanel : null;
+
+  bool _pick() {
+    if (!_beside) return false;
+    if (!_picking) unawaited(_openPicker());
+    return true;
+  }
+
+  Future<void> _openPicker() async {
+    setState(() => _picking = true);
+    final box = _field.currentContext?.findRenderObject() as RenderBox?;
+    final picked = await showMachinePicker(
+      context,
+      store: widget.home,
+      anchor: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      machineMenu: _machineMenu,
+      workspaceMenu: _workspaceMenu,
+      onPick: (host, ws) =>
+          () => unawaited(widget.home.pickPlace(context, host.id, ws.id)),
+      onNewWorkspace: (host) =>
+          () => unawaited(widget.home.createWorkspaceFor(context, host)),
+    );
+    if (!mounted) return;
+    setState(() => _picking = false);
+    picked?.call();
+  }
+
+  List<TuiMenuEntry<VoidCallback>> _machineMenu(HostProfile host) =>
+      machineActions(context, host, widget.onOpenTerminal);
+
+  List<TuiMenuEntry<VoidCallback>> _workspaceMenu(
+    HostProfile host,
+    Workspace ws,
+  ) {
+    final actions = workspaceActions(widget.home, widget.onOpenAgent, host, ws);
+    return [
+      ...actions.take(actions.length - 1),
+      const TuiMenuDivider(),
+      actions.last,
+    ];
+  }
+
+  /// The field's right-click: the current workspace's menu, or with none the
+  /// machine's.
+  void _fieldMenu(Offset at) {
+    final host = _noHosts() ? null : widget.home.host;
+    if (host == null) return;
+    final ws = widget.home.workspace;
+    final entries = ws == null ? _machineMenu(host) : _workspaceMenu(host, ws);
+    if (entries.isNotEmpty) unawaited(showActionsAt(context, at, entries));
+  }
 
   bool _palette() {
     // Asked again before it is up, it is still the one palette.
@@ -978,7 +1062,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         needsYou: needsYou,
         // Workspace and project say enough beside the profile's avatar.
         field: Breadcrumb(
-          colour: null,
           crumbs: [if (where.length < 2) profileStore.active.name, ...where],
           focused: _paletteOpen,
           onTap: _palette,
@@ -1153,12 +1236,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 profileStore,
                 widget.home,
               ]),
-              builder: (context, _) => Breadcrumb(
-                colour: profileStore.active.colour,
-                crumbs: [profileStore.active.name, ..._where()],
-                focused: _paletteOpen,
-                onTap: _palette,
-              ),
+              builder: (context, _) {
+                final host = _noHosts() ? null : widget.home.host;
+                return PlaceField(
+                  key: _field,
+                  colour: profileStore.active.colour,
+                  machine: host?.displayName ?? 'No machine',
+                  workspace: host == null ? null : widget.home.workspace?.name,
+                  focused: _picking,
+                  onTap: _pick,
+                  onMenu: _fieldMenu,
+                );
+              },
             ),
           ),
           Padding(
@@ -1283,12 +1372,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   );
 }
 
-/// The ⌘P field: where the user is, profile first. Too narrow for all of it,
-/// the front goes first and the last is cut short.
+/// A phone's ⌘P field: where the user is, beside the profile's avatar. Too
+/// narrow for all of it, the front goes first and the last is cut short.
 class Breadcrumb extends StatelessWidget {
   const Breadcrumb({
     super.key,
-    required this.colour,
     required this.crumbs,
     required this.onTap,
     this.focused = false,
@@ -1297,9 +1385,6 @@ class Breadcrumb extends StatelessWidget {
   /// Its palette is open: the field wears a focus ring.
   final bool focused;
 
-  /// Null on a phone, whose avatar says the profile; the field ends in a
-  /// search mark there.
-  final ProfileColour? colour;
   final List<String> crumbs;
   final VoidCallback onTap;
 
@@ -1329,10 +1414,7 @@ class Breadcrumb extends StatelessWidget {
       label: 'Search, ${crumbs.join(' › ')}',
       excludeSemantics: true,
       child: Material(
-        // White on the light glass, as the sidebar's wells are.
-        color: (p.isLight && colour != null ? p.panel : p.surface).withValues(
-          alpha: 0.7,
-        ),
+        color: p.surface.withValues(alpha: 0.7),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: focused
@@ -1348,10 +1430,6 @@ class Breadcrumb extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  if (colour case final colour?) ...[
-                    ProfileDot(colour),
-                    const SizedBox(width: 8),
-                  ],
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, room) {
@@ -1391,10 +1469,8 @@ class Breadcrumb extends StatelessWidget {
                       },
                     ),
                   ),
-                  if (colour == null) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.search, size: 16, color: p.dim),
-                  ],
+                  const SizedBox(width: 8),
+                  Icon(Icons.search, size: 16, color: p.dim),
                 ],
               ),
             ),

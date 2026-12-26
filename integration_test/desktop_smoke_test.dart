@@ -73,6 +73,7 @@ import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -528,6 +529,12 @@ Future<void> _addHostEditor(
     await tester.enterText(_hostField('Password'), password);
   }
 }
+
+/// The field at the top of v2's sidebar, naming [machine] and [workspace].
+Finder _place(String machine, String? workspace) => find.byWidgetPredicate(
+  (w) => w is PlaceField && w.machine == machine && w.workspace == workspace,
+  description: 'the field at $machine, $workspace',
+);
 
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
@@ -5635,8 +5642,11 @@ touch '${done.path}'
       final picker = find.byKey(const ValueKey('db-picker'));
       final choice = adeKeyed('db-choice-');
       final granted = adeKeyed('db-grant-');
+      // The workspace's menu is a right-click on the sidebar's field.
       Future<void> openList() async {
-        await tester.tap(sidebarSwitcher);
+        final field = _place(adeLabel, 'alpha');
+        await adeWait(tester, field, 'the field at the workspace');
+        await tester.tap(field, buttons: kSecondaryButton);
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
         await adeWait(tester, find.text('Database access · alpha'), 'the list');
@@ -8801,7 +8811,8 @@ touch '${done.path}'
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      expect(header('No workspace · $adeLabel'), findsOneWidget);
+      // Beside the sidebar the field names the host, with no workspace.
+      expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
       expect(
         tester.getTopLeft(title).dx,
@@ -8875,6 +8886,103 @@ touch '${done.path}'
         contains('beta'),
         reason: 'the workspace is not on the host',
       );
+    },
+  );
+
+  // #963: from this machine, Ctrl+O and the picker to the host's workspace.
+  // Previewing the host moves nothing; picking the workspace moves the
+  // sidebar to both, and connects.
+  _test(
+    'agent mode: Ctrl+O opens the machine picker, and picking the host\'s '
+    'workspace moves the sidebar there',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeRestart(tester);
+      final picker = find.byKey(machinePickerKey);
+      Finder line(String label) => find.descendant(
+        of: picker,
+        matching: find.widgetWithText(SidebarRow, label),
+      );
+      final field = find.byType(PlaceField);
+      String machine() => tester.widget<PlaceField>(field).machine;
+
+      // A Local shell brings the sidebar to this machine; closed, since a
+      // focused terminal keeps Ctrl+O as its own.
+      await _localShell(tester);
+      await _until(
+        tester,
+        () => machine() == 'This machine',
+        'the field on this machine',
+      );
+      await _closeTabs(tester);
+      expect(machine(), 'This machine');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await adeWait(tester, picker, 'the picker');
+      await adeWait(tester, line(adeLabel), 'the host in the picker');
+      await tester.tap(line(adeLabel));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(machine(), 'This machine', reason: 'a preview switches nothing');
+
+      // Read before, or asked for now with Connect.
+      final connect = find.descendant(of: picker, matching: _label('Connect'));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust & connect').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          if (line('alpha').evaluate().isNotEmpty) return true;
+          if (connect.hitTestable().evaluate().isNotEmpty) {
+            tester.tap(connect.first);
+          }
+          return false;
+        },
+        'the host\'s workspace in the picker',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.tap(line('alpha'));
+      await _until(
+        tester,
+        () =>
+            picker.evaluate().isEmpty &&
+            _place(adeLabel, 'alpha').evaluate().isNotEmpty,
+        'the sidebar at the host\'s workspace',
+        timeout: const Duration(seconds: 30),
+      );
+      await adeWait(
+        tester,
+        find.descendant(of: find.byType(HomeMode), matching: _label('main')),
+        'the workspace\'s agent in the sidebar',
+      );
+    },
+  );
+
+  // The chord from a real keyboard, where no terminal has the focus.
+  _test(
+    'Ctrl+O opens the machine and workspace picker, and Esc closes it',
+    skip: Platform.isLinux ? null : 'the key goes through xdotool',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _launch(tester);
+      await _closeTabs(tester);
+      final picker = find.byKey(machinePickerKey);
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      await _xdo(['key', 'ctrl+o']);
+      await _until(tester, () => picker.evaluate().isNotEmpty, 'the picker');
+      expect(
+        find.descendant(of: picker, matching: find.text('MACHINES')),
+        findsOneWidget,
+      );
+      await _escape(tester);
+      await _until(tester, () => picker.evaluate().isEmpty, 'the picker shut');
     },
   );
 
@@ -10065,8 +10173,8 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('edot · $adeLabel').evaluate().isNotEmpty,
-        'the switcher naming the workspace and the host',
+        () => _place(adeLabel, 'edot').evaluate().isNotEmpty,
+        'the field naming the host and the workspace',
       );
       final home = find.byType(HomeMode);
       expect(

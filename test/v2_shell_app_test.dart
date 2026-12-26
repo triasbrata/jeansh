@@ -42,8 +42,8 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
-import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -470,6 +470,38 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets(
+    '⌘O opens the picker, once, and Esc closes it; ⌘P is still the palette',
+    (tester) async {
+      await _start(tester, _Shell());
+      final picker = find.byKey(machinePickerKey);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      expect(picker, findsOneWidget);
+      expect(_palette, findsNothing);
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+      expect(picker, findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('on Linux a terminal keeps Ctrl+O', (tester) async {
+    final shell = _Shell();
+    await _start(tester, shell);
+    await _openTerminal(tester);
+    shell.sent.clear();
+    await _chord(tester, LogicalKeyboardKey.keyO);
+    expect(find.byKey(machinePickerKey), findsNothing);
+    expect(shell.sent, ['\x0f']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("a host picked in the palette opens in the window's tabs", (
     tester,
@@ -1085,21 +1117,36 @@ void main() {
       await end(tester);
     }, variant: mac);
 
-    testWidgets('its menu says how to reach it, and SSH terminal there is a '
-        'shell of its own', (tester) async {
+    testWidgets('its menu in the picker says how to reach it, and SSH '
+        'terminal there is a shell of its own', (tester) async {
       await _start(tester, _Noting());
-      final header = find.byType(HostHeader);
+      // The ⋯ of the machine's row, which the arrows show.
+      Future<void> machineMenu() async {
+        await tester.tap(find.byType(PlaceField));
+        await _settle(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await _settle(tester);
+        await tester.tap(
+          find.byTooltip(
+            'Actions for ${window(tester).home.host!.displayName}',
+          ),
+        );
+        await _settle(tester);
+      }
+
       // A saved host has a terminal to offer, and is not this machine.
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       expect(find.text('SSH terminal'), findsOneWidget);
       expect(find.text('Reach from other devices…'), findsNothing);
+      // Out of the menu, and out of the picker.
       await tester.tapAt(const Offset(1100, 700));
       await _settle(tester);
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+      expect(find.byKey(machinePickerKey), findsNothing);
 
       await _openTerminal(tester);
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       await tester.tap(find.text('Reach from other devices…'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
@@ -1112,8 +1159,7 @@ void main() {
         _sessions(tester).close(session.id);
       }
       await _settle(tester);
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       await tester.tap(find.text('SSH terminal'));
       await _settle(tester);
       expect(hosts(tester), [localHostId]);
