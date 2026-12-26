@@ -96,7 +96,9 @@ void main() {
     expect(faded.map((o) => o.opacity), contains(0.4));
   });
 
-  testWidgets('Spaces dark writes white on its filled buttons', (tester) async {
+  testWidgets('Spaces dark writes dark ink on its filled buttons', (
+    tester,
+  ) async {
     TermulPalette dark(String id) => termulPaletteOf(
       terminalSchemes.firstWhere((s) => s.id == id),
       Brightness.dark,
@@ -124,11 +126,12 @@ void main() {
     Color ink(String label) =>
         tester.widget<Text>(find.text(label)).style!.color!;
 
+    const onFill = Color(0xFF16151C);
     final spaces = dark('spaces');
     await inTheme(spaces);
-    expect(ink('primary'), Colors.white);
-    expect(ink('danger'), Colors.white);
-    expect(tester.widget<Icon>(find.byIcon(Icons.add)).color, Colors.white);
+    expect(ink('primary'), onFill);
+    expect(ink('danger'), onFill);
+    expect(tester.widget<Icon>(find.byIcon(Icons.add)).color, onFill);
     expect(ink('secondary'), spaces.text);
     expect(ink('ghost'), spaces.muted);
 

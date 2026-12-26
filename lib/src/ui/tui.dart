@@ -106,7 +106,8 @@ const spacesDark = TermulPalette(
   cyan: Color(0xFF6FDDE0),
   magenta: Color(0xFFC4A7FF),
   selection: Color(0x299D90FF),
-  onFill: Color(0xFFFFFFFF),
+  // The window's colour, surface.window: the board's text.on-fill.
+  onFill: spacesDarkWindow,
 );
 
 const spacesLight = TermulPalette(
