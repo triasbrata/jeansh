@@ -276,11 +276,11 @@ Future<bool> confirmDelete(
           cancelLabel: 'Cancel',
           confirmVariant: TuiButtonVariant.danger,
         )
+      // The board's: the question is the title.
       : await showTuiConfirmDialog(
           context,
-          title: title,
-          message: message,
-          detail: detail,
+          title: message,
+          message: detail,
           confirmLabel: 'Delete',
           cancelLabel: 'Cancel',
         );

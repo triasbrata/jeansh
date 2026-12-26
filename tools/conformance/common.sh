@@ -1,4 +1,4 @@
-# Sourced by up.sh, run.sh, shot.sh and down.sh: where the test profile lives.
+# Sourced by up.sh, run.sh, drive.sh and down.sh: where the test profile lives.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

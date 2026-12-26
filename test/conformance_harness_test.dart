@@ -1,12 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/notifications/notification_gateway.dart';
 
+import '../tools/conformance/quiet.dart';
 import '../tools/conformance/seed.dart';
 
 /// The design-conformance harness, tools/conformance/: it must only ever
@@ -28,6 +33,49 @@ const _real = 'dev.triasbrata.sshbox';
 const _test = '$_real.conformance';
 
 void main() {
+  test(
+    'the test build asks macOS for no keychain and no notification',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final asked = <String>[];
+      for (final name in [
+        'plugins.it_nomads.com/flutter_secure_storage',
+        'dexterous.com/flutter/local_notifications',
+      ]) {
+        final channel = MethodChannel(name);
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          asked.add('$name ${call.method}');
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      // As a Mac build registers it before main.
+      MacOSFlutterLocalNotificationsPlugin.registerWith();
+
+      quietSystem();
+
+      final store = KeystoreSecretStore();
+      await store.write(SecretKeys.password('conf'), 'pw');
+      expect(await store.read(SecretKeys.password('conf')), 'pw');
+      await store.purgeHost('conf');
+      final notifications = NotificationGateway(onOpenLink: (_) async {});
+      await notifications.initialize();
+      expect(asked, isEmpty);
+    },
+  );
+
+  test('app.dart quiets the system before anything of the app runs', () {
+    final app = File('tools/conformance/app.dart').readAsStringSync();
+    final quiet = app.indexOf('  quietSystem();');
+    expect(quiet, isNot(-1));
+    expect(quiet, lessThan(app.indexOf('startApp(')));
+  });
+
   Future<ProcessResult> dryRun([String? id]) => Process.run(
     'bash',
     ['tools/conformance/run.sh', '--dry-run'],

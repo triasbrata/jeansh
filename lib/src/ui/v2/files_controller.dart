@@ -304,6 +304,28 @@ class FilesModeController extends ChangeNotifier {
     ]);
   }
 
+  /// Opens the folders down to [path], a search result in the project [id],
+  /// so the tree has it on show once the search is left, as v1's drawer did.
+  Future<void> reveal(String path, String id) async {
+    final top = _rootOf(id);
+    if (top == null || !RemotePath.isWithin(path, top)) return;
+    final down = [
+      for (
+        var at = RemotePath.parent(path);
+        at != top && at != '/';
+        at = RemotePath.parent(at)
+      )
+        at,
+    ];
+    _expanded.addAll(down);
+    _changed();
+    final of = _projects.where((p) => p.id == id).firstOrNull;
+    await Future.wait([
+      for (final at in down)
+        if (!_listings.containsKey(at)) _list(at, of),
+    ]);
+  }
+
   /// Hangs the tree from [folder], remembering where it hung.
   Future<void> setRoot(String folder) async {
     final from = root;

@@ -1341,7 +1341,7 @@ class _FilesModeState extends State<FilesMode> {
           onTap: () => _files.fold(group.project.id),
         ),
         if (!_files.isFolded(group.project.id))
-          for (final hit in group.hits) _hit(hit),
+          for (final hit in group.hits) _hit(hit, group.project.id),
       ],
     ]);
   }
@@ -1361,7 +1361,7 @@ class _FilesModeState extends State<FilesMode> {
     ];
   }
 
-  Widget _hit(SearchHit hit) => SidebarRow(
+  Widget _hit(SearchHit hit, String projectId) => SidebarRow(
     key: ValueKey('${hit.path}:${hit.line}'),
     touch: widget.phone,
     label: RemotePath.basename(hit.path),
@@ -1375,6 +1375,7 @@ class _FilesModeState extends State<FilesMode> {
     onTap: () {
       appLog.add('action files open');
       setState(() => _files.selectedHit = hit);
+      unawaited(_files.reveal(hit.path, projectId));
       widget.onOpenFile(hit.path, line: hit.line, highlight: _files.searched);
     },
   );

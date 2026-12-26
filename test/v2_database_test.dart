@@ -2230,6 +2230,10 @@ void main() {
       await _open(tester);
       await openAdd(tester);
       await _tap(tester, inDialog(find.text('Import URI')));
+      // The board's card: 480 wide, as tall as its one field and no more.
+      final card = tester.getSize(find.byType(TuiRaised).last);
+      expect(card.width, 480);
+      expect(card.height, lessThan(320));
       await tester.enterText(
         field('URI'),
         'mongodb+srv://u@cluster.example/app',
@@ -2259,6 +2263,7 @@ void main() {
 
       await _tap(tester, inDialog(find.text('Delete')));
       expect(find.text('Delete this database?'), findsOneWidget);
+      expect(find.text('Delete database'), findsNothing);
       expect(
         find.text(
           'Its saved password goes too. Nothing changes on the server.',

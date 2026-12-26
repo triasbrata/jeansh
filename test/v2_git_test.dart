@@ -846,6 +846,10 @@ void main() {
         'switching branches.';
     expect(_in(refused), findsOneWidget);
     expect(_named('Branch main'), findsOneWidget);
+    // The next change takes the refusal away: its count is out of date.
+    await _tap(tester, _named('Stage limiter.go'));
+    expect(_in(refused), findsNothing);
+    await _tap(tester, _named('Unstage limiter.go'));
 
     // New branch, cancelled by Escape and by the button, refused for a name
     // taken, then made, the change coming along.

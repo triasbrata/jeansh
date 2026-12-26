@@ -447,7 +447,8 @@ touching your own profile or servers. It needs an Apple silicon Mac with
 ```sh
 tools/conformance/up.sh            # three throwaway SSH hosts on 127.0.0.1
 tools/conformance/run.sh           # build "Jeansh Conformance" and start it
-tools/conformance/shot.sh S15 hosts-dark   # its window, into build/conformance/shots/
+tools/conformance/drive.sh tap Files       # operate it: tap, type, key, list…
+tools/conformance/drive.sh shot S2 files   # dark and light, build/conformance/shots/
 tools/conformance/down.sh          # app, containers and test profile gone; shots stay
 ```
 
@@ -455,11 +456,15 @@ The hosts are `Demo web` (tmux and a git repository), `Demo agent` (the real
 jeansh-agent with a stand-in `claude`) and `Demo database` (PostgreSQL), each
 an Alpine container with a password of the run's own. The app is built from
 `tools/conformance/app.dart` with its own bundle id, so its preferences and
-Application Support folder are `dev.triasbrata.sshbox.conformance`'s, and its
-keychain items are under a service of that name. `run.sh --dry-run` prints
+Application Support folder are `dev.triasbrata.sshbox.conformance`'s. It never
+touches the keychain, its secrets living in memory, and it posts no
+notification, so a run raises no macOS dialog. `run.sh --dry-run` prints
 what would be built and run; the scripts refuse any id that is not a test
 profile's, and the app seeds nothing under any other identity. What to open and
 shoot is in the three `checklist-*.md` there, one per pass.
+`drive.sh` operates the app from inside it (`drive.dart`), so the terminal needs
+no Accessibility or Screen Recording permission. It draws only what Flutter
+draws: not the window's own buttons, a native file panel or a web view.
 `run.sh` starts the app, so it is the coordinator's to run, or a session it
 names; `run.sh --no-launch` builds and signs only. The build needs CocoaPods.
 
