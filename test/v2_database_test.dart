@@ -1809,6 +1809,26 @@ void main() {
       expect(rig.sessions.dbTabs, hasLength(1));
     });
 
+    testWidgets('a tap on a row of the grid opens its detail, and a field '
+        'there edits it', (tester) async {
+      await _open(tester, size: phone);
+      await _tap(tester, _row('orders · postgres'));
+      await _tap(tester, _row('orders'));
+
+      await _tap(tester, find.text('first'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(find.byKey(const ValueKey('detail-drawer')), findsOneWidget);
+      expect(find.byType(TuiPendingBar), findsNothing);
+
+      await _tap(tester, find.byKey(const ValueKey('detail-value-name')));
+      await tester.enterText(find.byType(TextField).last, 'one');
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'OK'),
+      );
+      expect(find.text('1 unsaved change'), findsOneWidget);
+    });
+
     testWidgets('a long press opens a sheet, and removing asks in one', (
       tester,
     ) async {

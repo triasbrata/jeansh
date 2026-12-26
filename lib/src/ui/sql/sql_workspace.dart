@@ -1363,15 +1363,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             ),
           )
         else
-          InkWell(
+          SelectableText(
+            value ?? 'NULL',
+            key: ValueKey('detail-value-$name'),
+            // Its own tap: the text takes it from anything around it.
             onTap: _changes == null ? null : () => unawaited(_editCell(d, c)),
-            child: SelectableText(
-              value ?? 'NULL',
-              key: ValueKey('detail-value-$name'),
-              style: value == null
-                  ? mono.copyWith(color: p.dim, fontStyle: FontStyle.italic)
-                  : mono,
-            ),
+            style: value == null
+                ? mono.copyWith(color: p.dim, fontStyle: FontStyle.italic)
+                : mono,
           ),
       ],
     );
@@ -1932,8 +1931,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         minColumnWidth: 64,
         readOnly: changes == null,
         rowNumbers: !phone,
-        // With nothing to edit, a phone's tap opens the row, as its card did.
-        onSelect: phone && changes == null
+        // A phone's tap opens the row, as its card did, and the detail's
+        // fields edit it: a tap on a cell is too easy to make by accident.
+        onSelect: phone
             ? (at) => setState(() {
                 _sel = at.$1;
                 _detail = true;
@@ -1960,10 +1960,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         sortDesc: sort?.desc ?? false,
         onSort: (c) => unawaited(_sort(result.columns[c])),
         selectedRow: _detail ? _sel : null,
-        onCellTap: (d, c) {
-          if (_detail) setState(() => _sel = d);
-          unawaited(_editCell(d, c));
-        },
+        onCellTap: phone
+            ? null
+            : (d, c) {
+                if (_detail) setState(() => _sel = d);
+                unawaited(_editCell(d, c));
+              },
         onRowMenu: (d, at) => unawaited(_rowMenu(d, at)),
       ),
     );
