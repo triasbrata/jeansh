@@ -5642,8 +5642,11 @@ touch '${done.path}'
       final picker = find.byKey(const ValueKey('db-picker'));
       final choice = adeKeyed('db-choice-');
       final granted = adeKeyed('db-grant-');
+      // The workspace's menu is a right-click on the sidebar's field.
       Future<void> openList() async {
-        await tester.tap(sidebarSwitcher);
+        final field = _place(adeLabel, 'alpha');
+        await adeWait(tester, field, 'the field at the workspace');
+        await tester.tap(field, buttons: kSecondaryButton);
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
         await adeWait(tester, find.text('Database access · alpha'), 'the list');
