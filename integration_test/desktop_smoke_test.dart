@@ -6711,6 +6711,16 @@ touch '${done.path}'
         sidebarAgentIn('EXIT3 giraffe', 'Stopped'),
         'EXIT3 giraffe stopped on the host',
       );
+      // The sidebar reads the host on its own: the card's view may not have
+      // yet, and its Ctrl+P then has no recent agents to list.
+      await adeWait(
+        tester,
+        find.descendant(
+          of: adeWorkspaceView(),
+          matching: _textHas('hello wombat'),
+        ),
+        'the first agent on show again',
+      );
 
       Future<void> palette() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
