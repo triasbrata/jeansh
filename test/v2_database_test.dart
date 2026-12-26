@@ -313,10 +313,11 @@ Future<void> _rightClick(WidgetTester tester, Finder finder) async {
 SidebarRow _sidebarRow(WidgetTester tester, String label) =>
     tester.widget<SidebarRow>(_row(label));
 
+/// What the field over the sidebar says.
 String _crumbs(WidgetTester tester) => tester
-    .getSemantics(find.bySemanticsLabel(RegExp('^Search, ')))
+    .getSemantics(find.bySemanticsLabel(RegExp('^Machine and workspace, ')))
     .label
-    .substring('Search, '.length);
+    .substring('Machine and workspace, '.length);
 
 Color _dot(WidgetTester tester) =>
     (tester
@@ -525,7 +526,7 @@ void main() {
     // Two rows is the whole table here, so the total is exact.
     expect(find.text('2 rows'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
-    expect(_crumbs(tester), 'Personal › orders');
+    expect(_crumbs(tester), 'my box');
     expect(_sidebarRow(tester, 'orders').selected, isTrue);
     expect(_sidebarRow(tester, 'customers').selected, isFalse);
     // The one connection serves the tree and the tab.
@@ -1091,7 +1092,7 @@ void main() {
     expect(_row('slow orders'), findsOneWidget);
     expect(_sidebarRow(tester, 'slow orders').selected, isTrue);
     expect(find.byKey(const ValueKey('unsaved-dot')), findsNothing);
-    expect(_crumbs(tester), 'Personal › slow orders');
+    expect(_crumbs(tester), 'my box');
 
     await _type(tester, 'SELECT 2');
     expect(find.text('slow orders •'), findsOneWidget);
@@ -1586,11 +1587,11 @@ void main() {
     await PrefsFavoriteQueries().rename('orders', favorite.id, 'slowest');
     await _settle(tester);
     expect(rig.sessions.dbTabs.single.title, 'slowest');
-    expect(_crumbs(tester), 'Personal › slowest');
+    expect(_crumbs(tester), 'my box');
     expect(activeTabName(rig.sessions), 'slowest');
     rig.sessions.setTabTitle(rig.sessions.dbTabs.single.stableKey, 'mine');
     await _settle(tester);
-    expect(_crumbs(tester), 'Personal › mine');
+    expect(_crumbs(tester), 'my box');
     expect(activeTabName(rig.sessions), 'mine');
   });
 

@@ -592,19 +592,21 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   final _sidebarKeysTaken = <LogicalKeyboardKey>{};
 
-  /// ⌘P and ⌘K open the palette, ⌘T on a desktop the agent launcher, ⌘⇧F
-  /// searches the files, in the window in front while its sidebar is what
-  /// shows. On Linux and Windows a focused terminal keeps Ctrl+P, Ctrl+K and
-  /// Ctrl+T, a shell's own keys, and Ctrl+Shift+P opens the palette from
-  /// anywhere.
+  /// ⌘P and ⌘K open the palette, ⌘O the machine and workspace picker, ⌘T on
+  /// a desktop the agent launcher, ⌘⇧F searches the files, in the window in
+  /// front while its sidebar is what shows. On Linux and Windows a focused
+  /// terminal keeps Ctrl+P, Ctrl+K, Ctrl+O and Ctrl+T, a shell's own keys,
+  /// and Ctrl+Shift+P opens the palette from anywhere.
   KeyEventResult _onSidebarKey(KeyEvent event) {
     // Locked: the app's chords do nothing; lockKeyGuard takes the key.
     if (appLock.locked) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final search = key == LogicalKeyboardKey.keyF;
     final launch = key == LogicalKeyboardKey.keyT && isDesktop;
+    final place = key == LogicalKeyboardKey.keyO;
     if (!search &&
         !launch &&
+        !place &&
         key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyK) {
       return KeyEventResult.ignored;
@@ -663,6 +665,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       if (host == null) return KeyEventResult.ignored;
       unawaited(_launchAgent(window, host));
       appLog.add('action new agent key');
+    } else if (place) {
+      if (!shell.openPicker()) return KeyEventResult.ignored;
+      appLog.add('action picker key');
     } else {
       if (!(search ? shell.searchFiles() : shell.openPalette())) {
         return KeyEventResult.ignored;
