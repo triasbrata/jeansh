@@ -8,6 +8,7 @@ import 'package:dartssh2/dartssh2.dart';
 
 import 'file_browser.dart';
 import 'folder_archive.dart';
+import 'grep_fallback.dart';
 
 /// A [FileBrowser] carried by the SSH session that is already open.
 ///
@@ -846,8 +847,7 @@ class SftpFileBrowser
     // -F: the box in the UI is a search field, not a regex prompt, so a stray
     // `.` or `*` must not quietly change what was asked for.
     // -I: skip binaries. Their "matches" are noise a phone screen cannot use.
-    final command = 'grep -rnIF --exclude-dir=.git '
-        '-e ${shellQuote(query)} -- ${shellQuote(root)} 2>/dev/null';
+    final command = treeSearchCommand(root, query);
 
     final SSHSession session;
     try {
