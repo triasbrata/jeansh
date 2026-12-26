@@ -112,6 +112,7 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show agentPickFilesOverride;
 import 'package:sshbox/src/ui/agent/agent_launcher.dart' show AgentLauncher;
+import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
     show DuplicateTabMode, duplicateTab, duplicateTrust;
@@ -5064,8 +5065,16 @@ touch '${done.path}'
 
   /// The sidebar's +: the launcher, [text] typed, "New agent" and then Enter in
   /// the composer it opens: a new agent with [text] as its first message.
-  Future<void> adeNewAgent(WidgetTester tester, [String text = 'ping']) async {
-    await tester.tap(sidebarNewAgent);
+  /// [project] says whose +, where more than one project is unfolded.
+  Future<void> adeNewAgent(
+    WidgetTester tester, [
+    String text = 'ping',
+    String? project,
+  ]) async {
+    final add = project == null ? sidebarNewAgent : sidebarNewAgentOf(project);
+    await tester.ensureVisible(add);
+    await tester.pump();
+    await tester.tap(add);
     await adeWait(
       tester,
       find.byKey(const ValueKey('launcher-field')),
@@ -5134,11 +5143,17 @@ touch '${done.path}'
     await tester.pump();
     await tester.tap(cardIn(_label('Continue')).last);
     // The home folder is listed first, and would write over what is typed.
-    await _until(
-      tester,
-      () => cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1,
-      'the home folder listed from the host',
-    );
+    // PowerShell on This machine has no files to browse: there the card puts
+    // ~ in the field and lists nothing.
+    final browses = !(Platform.isWindows && where == 'this computer');
+    await _until(tester, () {
+      if (browses) {
+        return cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1;
+      }
+      final field = cardField('Folder on the host').evaluate();
+      return field.isNotEmpty &&
+          (field.first.widget as TextField).controller!.text == '~';
+    }, browses ? 'the home folder listed from the host' : 'the folder field');
     // Tapped first: this field has the name step's state, which Continue
     // left unfocused, and on a real binding enterText does not open the
     // keyboard again for a field it last typed into, so the folder would be
@@ -6794,7 +6809,8 @@ touch '${done.path}'
       // Its folder goes, as a home that is not the one the path was typed for
       // would not have it.
       await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
-      await adeNewAgent(tester);
+      // alpha stays unfolded above beta, with a + of its own.
+      await adeNewAgent(tester, 'ping', 'beta');
       final card = find.byKey(const ValueKey('start-error'));
       await adeWait(tester, card, 'the start error in the tab');
       expect(find.textContaining('did not start'), findsOneWidget);

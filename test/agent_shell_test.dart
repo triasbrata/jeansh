@@ -1653,9 +1653,7 @@ void main() {
     Future<List<String>> typed(WidgetTester tester) async {
       final h = _Harness();
       final sent = _record(h, 'media-agent-1');
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
+      await _pumpCard(tester, h, tab: 'media-ui');
       await add(tester, 'second');
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -1684,9 +1682,7 @@ void main() {
       addTearDown(() => agentDefaults.setEffort(null));
       final h = _Harness();
       final sent = _record(h, 'media-ui');
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
+      await _pumpCard(tester, h, tab: 'media-ui');
       expect(h.chats['blur/media-ui']!.caughtUp, isTrue);
       expect(sent, isEmpty);
       await _end(tester);
