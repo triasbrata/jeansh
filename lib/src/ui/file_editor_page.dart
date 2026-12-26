@@ -305,23 +305,55 @@ bool hasUnsavedEdits(String draftKey) => _editors.any(
 Future<bool> confirmClosingFile(BuildContext context, String draftKey) async {
   for (final editor in _editors) {
     if (editor.widget.draftKey == draftKey && editor._unkept) {
-      return _askDiscard(context, editor.widget.path);
+      return confirmDiscardFiles(context, [
+        RemotePath.basename(editor.widget.path),
+      ]);
     }
   }
   return true;
 }
 
-Future<bool> _askDiscard(BuildContext context, String path) =>
-    showTuiConfirmDialog(
-      context,
-      title: 'Unsaved',
-      message: 'Discard changes?',
-      detail:
-          'Your edits to ${RemotePath.basename(path)} have not been '
-          'saved to the host.',
-      confirmLabel: 'Discard',
-      cancelLabel: 'Keep editing',
-    );
+/// The names of the files whose editors hold edits no draft keeps: every one,
+/// or those built below [under], a window's navigator or one view in it.
+List<String> unkeptFiles({BuildContext? under}) => [
+  for (final editor in _editors)
+    if (editor._unkept && (under == null || _isBelow(editor.context, under)))
+      RemotePath.basename(editor.widget.path),
+];
+
+bool _isBelow(BuildContext context, BuildContext above) {
+  var found = false;
+  context.visitAncestorElements((element) {
+    found = identical(element, above);
+    return !found;
+  });
+  return found;
+}
+
+/// The one question before edits to the files [names] are dropped. [also] says
+/// what else goes with them.
+Future<bool> confirmDiscardFiles(
+  BuildContext context,
+  List<String> names, {
+  String? also,
+}) => showTuiConfirmDialog(
+  context,
+  title: 'Unsaved',
+  message: 'Discard changes?',
+  detail: [
+    'Your edits to ${names.join(', ')} have not been saved to the host.',
+    ?also,
+  ].join(' '),
+  confirmLabel: 'Discard',
+  cancelLabel: 'Keep editing',
+);
+
+/// Writes the drafts still waiting out their timer, which quitting would cut
+/// off.
+Future<void> flushDrafts() => Future.wait([
+  for (final editor in _editors)
+    if (editor._draftTimer?.isActive ?? false) editor._flushDraft(),
+]);
 
 class _TextFileTabState extends State<_TextFileTab> {
   final _controller = CodeLineEditingController();
@@ -617,10 +649,7 @@ class _TextFileTabState extends State<_TextFileTab> {
     _editors.remove(this);
     // Flushed rather than dropped: closing a session takes its file tabs down
     // without asking, and this is all that is left of the edit.
-    if (_draftTimer?.isActive ?? false) {
-      _draftTimer!.cancel();
-      unawaited(_storeDraft());
-    }
+    if (_draftTimer?.isActive ?? false) unawaited(_flushDraft());
     _find.dispose();
     _editorFocus.dispose();
     SaveChord.want(this, null);
@@ -867,6 +896,11 @@ class _TextFileTabState extends State<_TextFileTab> {
     if (widget.draftKey == null) return;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(seconds: 2), _storeDraft);
+  }
+
+  Future<void> _flushDraft() {
+    _draftTimer!.cancel();
+    return _storeDraft();
   }
 
   Future<void> _storeDraft() async {
@@ -1175,15 +1209,21 @@ class _TextFileTabState extends State<_TextFileTab> {
   }
 
   Future<bool> _confirmDiscard() async {
-    final discard = await _askDiscard(context, widget.path);
+    final discard = await confirmDiscardFiles(context, [
+      RemotePath.basename(widget.path),
+    ]);
     return discard && mounted;
   }
 
   /// Edits [_storeDraft] does not write: opened through sudo, over the limit,
-  /// or made while an older draft still waits on the banner.
+  /// made while an older draft still waits on the banner, or in an editor that
+  /// keeps no draft at all.
   bool get _unkept =>
       _dirty &&
-      (_asRoot || _draft != null || _controller.text.length > _draftLimit);
+      (widget.draftKey == null ||
+          _asRoot ||
+          _draft != null ||
+          _controller.text.length > _draftLimit);
 
   Future<void> _leaveIfConfirmed() async {
     if (_dirty) {
