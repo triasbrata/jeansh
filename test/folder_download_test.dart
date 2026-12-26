@@ -672,7 +672,14 @@ void main() {
       await run(tester);
 
       expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
-      expect(File('${target.path}/dev/readme').existsSync(), isFalse);
+      // By the names listed: on a disk that folds case, as a Mac's does,
+      // `readme` would be found as README.
+      expect(
+        Directory('${target.path}/dev')
+            .listSync()
+            .map((e) => e.uri.pathSegments.last),
+        isNot(contains('readme')),
+      );
       expect(
         find.textContaining('readme (would overwrite README on this computer)'),
         findsOneWidget,
@@ -750,11 +757,18 @@ void main() {
       await _pump(tester, browser);
       await run(tester);
 
-      expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
-      expect(File('${target.path}/dev/readme').readAsBytesSync(), [2]);
       expect(File('${target.path}/dev/notes:v2').readAsBytesSync(), [3]);
+      // Nothing is skipped; main.dart is the fourth.
+      expect(transfers.items.first.note, '4 files');
       expect(find.text('Saved dev'), findsOneWidget);
       expect(find.textContaining('would overwrite'), findsNothing);
+      // Both are there only where the disk keeps case: a Mac's, where this
+      // test also runs with the platform set to Linux, does not.
+      final keepsCase = !File('${target.path}/dev/NOTES:V2').existsSync();
+      if (keepsCase) {
+        expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
+        expect(File('${target.path}/dev/readme').readAsBytesSync(), [2]);
+      }
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }, variant: desktop);
 

@@ -95,6 +95,8 @@ class TuiField extends StatelessWidget {
       textField: true,
       label: label,
       child: Column(
+        // As tall as its lines: a dialog around one field stays a card.
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ExcludeSemantics(child: Text(label, style: TermulInputs.label(p))),

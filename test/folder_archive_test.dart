@@ -668,10 +668,15 @@ void main() {
       final src = tree();
       final dir = Directory("${src.path}/it's \$(x) here")..createSync();
       File('${dir.path}/a b.txt').writeAsStringSync('hello');
+      // Where the probe would find it: /usr/bin/tar on a Mac, which has no
+      // /bin/tar.
+      final tar =
+          (Process.runSync('sh', ['-c', 'command -v tar']).stdout as String)
+              .trim();
       final archiver = FolderArchiver(_runner);
       final made = await archiver.archiveFolder(
         dir.path,
-        const ArchiveTool(ArchiveKind.tarGz, '/bin/tar'),
+        ArchiveTool(ArchiveKind.tarGz, tar),
       );
       expect(made.size, greaterThan(0));
       expect(File(made.path).statSync().mode & 0x1ff, 0x180, reason: '0600');

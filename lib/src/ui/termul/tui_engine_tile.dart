@@ -43,7 +43,7 @@ class TuiEngineTile extends StatelessWidget {
         onTap: onTap,
         child: Container(
           padding: mark == null
-              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
               : const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: p.panel,
@@ -66,7 +66,10 @@ class TuiEngineTile extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall!.copyWith(color: p.muted),
+                style: theme.textTheme.labelSmall!.copyWith(
+                  color: p.muted,
+                  letterSpacing: TermulFonts.tracking(0.5),
+                ),
               ),
             ],
           ),

@@ -203,6 +203,41 @@ class _Harness {
   );
 }
 
+/// Makes [h]'s chats attach, and gives back what [tab]'s is told of the
+/// agent: `effort <level>` for a settings request and `message` for the
+/// user's own, in the order they were written.
+List<String> _record(_Harness h, String tab) {
+  final sent = <String>[];
+  h.open = (command) async {
+    final out = StreamController<Uint8List>();
+    scheduleMicrotask(() {
+      for (final kind in [
+        {'relay': 'attached', 'protocol': 1},
+        {'relay': 'live', 'upto': 0},
+      ]) {
+        out.add(utf8.encode('${jsonEncode({'seq': 0, 'ev': kind})}\n'));
+      }
+    });
+    return (
+      output: out.stream,
+      write: (Uint8List data) {
+        if (!command.contains(tab)) return;
+        for (final line in utf8.decode(data).split('\n')) {
+          if (line.isEmpty) continue;
+          final json = jsonDecode(line) as Map<String, dynamic>;
+          if (json['type'] == 'user') {
+            sent.add('message');
+          } else if (json['request']?['subtype'] == 'apply_flag_settings') {
+            sent.add('effort ${json['request']['settings']['effortLevel']}');
+          }
+        }
+      },
+      close: () {},
+    );
+  };
+  return sent;
+}
+
 void _size(WidgetTester tester, Size size) {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -1613,6 +1648,50 @@ void main() {
       await _end(tester);
     });
 
+    /// Makes the agent `media-agent-1` with a first message typed, and gives
+    /// back what it was written.
+    Future<List<String>> typed(WidgetTester tester) async {
+      final h = _Harness();
+      final sent = _record(h, 'media-agent-1');
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      await add(tester, 'second');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      await _end(tester);
+      return sent;
+    }
+
+    testWidgets('a new agent is sent the default effort before its first '
+        'message', (tester) async {
+      await agentDefaults.setEffort('high');
+      addTearDown(() => agentDefaults.setEffort(null));
+      expect(await typed(tester), ['effort high', 'message']);
+    });
+
+    testWidgets('Default sends nothing', (tester) async {
+      expect(agentDefaults.effort.value, isNull);
+      expect(await typed(tester), ['message']);
+    });
+
+    testWidgets('an agent that was there before keeps its own effort', (
+      tester,
+    ) async {
+      await agentDefaults.setEffort('high');
+      addTearDown(() => agentDefaults.setEffort(null));
+      final h = _Harness();
+      final sent = _record(h, 'media-ui');
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      expect(h.chats['blur/media-ui']!.caughtUp, isTrue);
+      expect(sent, isEmpty);
+      await _end(tester);
+    });
+
     testWidgets('a start the host refuses is said in a toast, not thrown', (
       tester,
     ) async {
@@ -2194,8 +2273,11 @@ void main() {
 
     testWidgets('a project with no agent starts one', (tester) async {
       final h = _Harness();
+      final sent = _record(h, 'docs-agent-1');
       addEmptyProject(h);
       final focus = await _pumpCard(tester, h);
+      await agentDefaults.setEffort('low');
+      addTearDown(() => agentDefaults.setEffort(null));
       final before = agentDefaults.value;
       addTearDown(() => agentDefaults.value = before);
       agentDefaults.value = (model: before.model, permission: 'acceptEdits');
@@ -2215,6 +2297,8 @@ void main() {
       );
       expect(started, hasLength(1));
       expect(started.single, contains('acceptEdits'));
+      // With nothing typed, the default effort is all it is told.
+      expect(sent, ['effort low']);
       await _end(tester);
     });
 

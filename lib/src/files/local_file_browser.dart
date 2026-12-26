@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'file_browser.dart';
 import 'folder_archive.dart';
+import 'grep_fallback.dart';
 import 'sftp_file_browser.dart';
 
 /// A [FileBrowser] over this machine's own filesystem, for a Local shell or
@@ -328,13 +329,9 @@ class LocalFileBrowser
     required String query,
   }) async* {
     if (query.isEmpty) return;
-    final q = SftpFileBrowser.shellQuote;
     final Process process;
     try {
-      process = await this.process(
-        'grep -rnIF --exclude-dir=.git -e ${q(query)} -- ${q(root)} '
-        '2>/dev/null',
-      );
+      process = await this.process(treeSearchCommand(root, query));
     } catch (error) {
       throw FileBrowserException(
         'Could not start a search: $error',

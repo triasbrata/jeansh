@@ -175,6 +175,9 @@ Future<T?> showComposerPopup<T>(
   bool card = false,
   // For a button at the left: the popup's left edge on its own.
   bool fromLeft = false,
+  // Under [anchor] where there is more room there than over it, for a button
+  // that is not at the foot of the window.
+  bool flip = false,
 }) {
   final screen = MediaQuery.sizeOf(context);
   if (!card && screen.width < composerSheetBelow) {
@@ -191,9 +194,13 @@ Future<T?> showComposerPopup<T>(
   final box = anchor.findRenderObject()! as RenderBox;
   final top = box.localToGlobal(Offset.zero);
   final right = top.dx + box.size.width;
+  final foot = top.dy + box.size.height;
+  final under = flip && screen.height - foot > top.dy;
   // A card keeps under the status bar with the keyboard up.
   final tallest = card
       ? math.max(80.0, top.dy - 6 - MediaQuery.paddingOf(context).top)
+      : flip
+      ? (under ? screen.height - foot : top.dy) - 14
       : screen.height - 24;
   return showGeneralDialog<T>(
     context: context,
@@ -217,7 +224,8 @@ Future<T?> showComposerPopup<T>(
                     8,
                     math.min(screen.width - right, screen.width - w - 8),
                   ),
-            bottom: screen.height - top.dy + 6,
+            top: under ? foot + 6 : null,
+            bottom: under ? null : screen.height - top.dy + 6,
             width: w,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: tallest),
@@ -357,6 +365,70 @@ List<Widget> _choiceList<T>(
       ),
   ];
 }
+
+/// The model chip's one menu: the models, then the efforts in a row. Gives
+/// back what was picked, `effort` saying which of the two lists it is from, or
+/// null when closed with nothing picked. [efforts] false leaves the row out.
+Future<(bool effort, String value)?> showModelEffortMenu(
+  BuildContext context, {
+  required BuildContext anchor,
+  required ComposerInfo info,
+  bool efforts = true,
+  String? footer,
+  bool flip = false,
+}) => showComposerPopup<(bool effort, String value)>(
+  context,
+  anchor: anchor,
+  flip: flip,
+  builder: (ctx, close) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ..._choiceList<String>(
+        ctx,
+        'Model',
+        InfoChip._agentModelChoices(info),
+        (alias) => close((false, alias)),
+      ),
+      if (efforts) ...[
+        const Padding(
+          padding: EdgeInsets.only(top: 12, bottom: 8),
+          child: TuiText('EFFORT', size: 10, tone: TuiTextTone.dim),
+        ),
+        SegmentedButton<String>(
+          key: const ValueKey('effort-row'),
+          showSelectedIcon: false,
+          expandedInsets: EdgeInsets.zero,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: WidgetStatePropertyAll(EdgeInsets.zero),
+          ),
+          segments: [
+            for (final c in InfoChip._effortChoices(info, withDefault: true))
+              ButtonSegment(
+                value: c.value,
+                tooltip: [c.line, ?c.badge].join(' · '),
+                label: Text(
+                  c.label,
+                  key: ValueKey('effort-${c.id}'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+          ],
+          selected: {info.effort ?? ChatEffort.defaultLabel},
+          onSelectionChanged: (levels) => close((true, levels.single)),
+        ),
+      ],
+      if (footer != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8, left: 10),
+          child: TuiText(footer, size: 11, tone: TuiTextTone.dim),
+        ),
+    ],
+  ),
+);
 
 /// The icon of a mode.
 IconData modeIcon(ChatPermission mode) => switch (mode) {
@@ -843,60 +915,12 @@ class InfoChip extends StatelessWidget {
     BuildContext anchor,
   ) async {
     final i = info();
-    final picked = await showComposerPopup<(bool effort, String value)>(
+    final picked = await showModelEffortMenu(
       context,
       anchor: anchor,
-      builder: (ctx, close) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ..._choiceList<String>(
-            ctx,
-            'Model',
-            _agentModelChoices(i),
-            (alias) => close((false, alias)),
-          ),
-          if (i.canPickEffort && onPickEffort != null) ...[
-            const Padding(
-              padding: EdgeInsets.only(top: 12, bottom: 8),
-              child: TuiText('EFFORT', size: 10, tone: TuiTextTone.dim),
-            ),
-            SegmentedButton<String>(
-              key: const ValueKey('effort-row'),
-              showSelectedIcon: false,
-              expandedInsets: EdgeInsets.zero,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                padding: WidgetStatePropertyAll(EdgeInsets.zero),
-              ),
-              segments: [
-                for (final c in _effortChoices(i, withDefault: true))
-                  ButtonSegment(
-                    value: c.value,
-                    tooltip: [c.line, ?c.badge].join(' · '),
-                    label: Text(
-                      c.label,
-                      key: ValueKey('effort-${c.id}'),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  ),
-              ],
-              selected: {i.effort ?? ChatEffort.defaultLabel},
-              onSelectionChanged: (levels) => close((true, levels.single)),
-            ),
-          ],
-          const Padding(
-            padding: EdgeInsets.only(top: 8, left: 10),
-            child: TuiText(
-              'Applies to the next message · /model',
-              size: 11,
-              tone: TuiTextTone.dim,
-            ),
-          ),
-        ],
-      ),
+      info: i,
+      efforts: i.canPickEffort && onPickEffort != null,
+      footer: 'Applies to the next message · /model',
     );
     if (picked == null) return;
     final (effort, value) = picked;

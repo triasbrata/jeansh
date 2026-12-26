@@ -8,6 +8,7 @@ library;
 
 import '../agent/agent_git.dart';
 import 'file_browser.dart';
+import 'grep_fallback.dart';
 import 'sftp_file_browser.dart' show SftpFileBrowser;
 
 /// The most search results listed at once, across every project.
@@ -20,6 +21,9 @@ const fileListCap = 50000;
 const _end = 'JEND';
 
 const _noFolder = 'JNODIR';
+
+/// Said by a searcher that was killed or would not start: no end follows.
+const _failed = 'JFAIL';
 
 /// Folders never searched or listed: git's own, and the packages a project
 /// only copies in, which would fill every result list.
@@ -42,9 +46,10 @@ const _cd =
     '$_noFolder; exit 0; }; ';
 
 /// Lines under [folder] holding [query], as written and whatever its case:
-/// ripgrep where the host has it, grep otherwise, both over the same files,
-/// sorted the same way. At most [limit] lines are sent, then how many there
-/// were.
+/// ripgrep where the host has it, grep otherwise, and grep fed by `find` where
+/// it takes no `--exclude-dir`, all over the same files, sorted the same way.
+/// At most [limit] lines are sent, then how many there were. A search that
+/// cannot run sends no end, so it reads as unfinished and never as no match.
 ///
 /// The end of its stdin ends the search: closing a channel with no pty hangs
 /// up nothing, and `sort` writes nothing until the walk is over, so a search
@@ -60,20 +65,33 @@ String projectSearchCommand(
     for (final name in projectSkip) '--exclude-dir=$name',
     '--exclude=.git',
   ].join(' ');
+  final rg =
+      'rg --no-config -F -i -n -H --no-heading --color never --hidden '
+      '--no-ignore --no-messages $globs -e "\$2"';
+  final grep = 'grep -rniIF $excludes -e "\$2"';
   return _sh(
-    '$_path$_cd'
+    '$_path$_cd$grepProbe'
+    'if command -v rg >/dev/null 2>&1 && can $rg; then by=rg; '
+    'elif can $grep; then by=grep; '
+    'elif can grep -niIF -e "\$2" && $findProbe; then by=find; '
+    'else exit 2; fi; '
+    'Q=\$2; export Q; '
     // fd 3 is that stdin: a background job's own fd 0 is /dev/null.
-    'exec 3<&0; { '
-    'if command -v rg >/dev/null 2>&1; then '
-    'rg --no-config -F -i -n -H --no-heading --color never --hidden '
-    '--no-ignore --no-messages $globs -e "\$2" . 2>/dev/null & '
-    'else grep -rniIF $excludes -e "\$2" . 2>/dev/null & fi; '
+    'exec 3<&0; { case \$by in '
+    'rg) $rg . 2>/dev/null & ;; '
+    'grep) $grep . 2>/dev/null & ;; '
+    '*) ${findGrep('.', '-niIF', projectSkip)} 2>/dev/null & ;; '
+    'esac; '
     r's=$!; ( cat <&3; kill $s ) >/dev/null 2>&1 & w=$!; '
-    r'wait $s; kill $w 2>/dev/null; } '
+    r'wait $s; e=$?; kill $w 2>/dev/null; '
+    // 126 and up: not runnable, not found or killed. 2 is also one file
+    // nobody may read, so it is no sign of a failed search.
+    '[ \$e -lt 126 ] || echo $_failed; } '
     '| LC_ALL=C sort -t: -k1,1 -k2,2n '
     // The word goes to awk in the environment: -v would read its backslashes.
-    '| Q="\$2" LC_ALL=C awk -v max=$limit \''
+    '| LC_ALL=C awk -v max=$limit \''
     'BEGIN { q = tolower(ENVIRON["Q"]) } '
+    '\$0 == "$_failed" { lost = 1 } '
     'match(\$0, /:[0-9]+:/) { '
     'n++; if (n > max) next; '
     'head = substr(\$0, 1, RSTART + RLENGTH - 1); '
@@ -83,7 +101,7 @@ String projectSearchCommand(
     'if (i > 40) body = "…" substr(body, i - 30, 240); '
     'else body = substr(body, 1, 240) } '
     'print head body } '
-    'END { print "$_end " n+0 }\'',
+    'END { if (!lost) print "$_end " n+0 }\'',
     [folder, query],
   );
 }
