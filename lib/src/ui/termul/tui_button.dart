@@ -5,15 +5,15 @@
 // Changed for Jeansh:
 // Drawn as the v2 design draws it (TermulButtons in termul_theme.dart): a
 // rounded rectangle in one of three sizes, 44 high on a phone, the label as
-// written; primary, secondary (outlined), ghost (bare) and danger. The label
-// is the button's accessibility text, so a finder or a screen reader reads
-// the word, and the button is a node of its own, so that word is not run
-// together with the text beside it; a label wider than the room it is given,
-// as at a large UI text size, wraps rather than overflows. A button can carry
-// a widget before its label (leading), for the spinner of one that is
-// running; `centered` puts the label in the middle of a button given a width
-// to fill; `icon` draws a square button with that icon, its label still what
-// is read.
+// written; primary, secondary (outlined), ghost (bare), danger and link
+// (bare, in the accent). The label is the button's accessibility text, so a
+// finder or a screen reader reads the word, and the button is a node of its
+// own, so that word is not run together with the text beside it; a label
+// wider than the room it is given, as at a large UI text size, wraps rather
+// than overflows. A button can carry a widget before its label (leading), for
+// the spinner of one that is running; `centered` puts the label in the middle
+// of a button given a width to fill; `icon` draws a square button with that
+// icon, its label still what is read.
 
 import 'package:flutter/material.dart';
 
@@ -22,7 +22,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, secondary, ghost, danger }
+enum TuiButtonVariant { primary, secondary, ghost, danger, link }
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -88,6 +88,7 @@ class _TuiButtonState extends State<TuiButton> {
       TuiButtonVariant.secondary => TermulButtons.secondary(p),
       TuiButtonVariant.ghost => TermulButtons.ghost(p),
       TuiButtonVariant.danger => TermulButtons.danger(p),
+      TuiButtonVariant.link => TermulButtons.link(p),
     };
     final held = enabled && _pressed;
     final hovered = enabled && _hover;
@@ -95,8 +96,7 @@ class _TuiButtonState extends State<TuiButton> {
     final fg = held || hovered ? colors.hoverInk : colors.ink;
 
     // A touch screen narrower than a tablet, either way up.
-    final phone =
-        !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+    final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
     final size = phone
         ? TermulButtons.phone
         : switch (widget.size) {

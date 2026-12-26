@@ -3,13 +3,15 @@
 // LICENSE beside this file.
 //
 // As upstream, plus Jeansh's additions for the SQL browser: header sort,
-// a menu per row, and the selected row.
+// a menu per row, and the selected row. The header, cells and row numbers
+// are drawn as the "db" boards of "Spaces · Components" have them.
 
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'termul_palette.dart';
 import 'termul_theme.dart';
 
 /// Column header for [TuiDataGrid].
@@ -18,11 +20,50 @@ class TuiDataGridColumn {
     required this.id,
     required this.label,
     this.width = 140,
+    this.type = '',
+    this.primaryKey = false,
+    this.filtered = false,
+    this.numeric = false,
   });
 
   final String id;
   final String label;
   final double width;
+
+  /// The column's SQL type, shown after its name; empty shows none.
+  final String type;
+
+  /// Marked with a key.
+  final bool primaryKey;
+
+  /// A filter narrows the rows by this column.
+  final bool filtered;
+
+  /// Set to the right, header and cells.
+  final bool numeric;
+
+  static final _numberType = RegExp(
+    r'^((tiny|small|medium|big)?(int\d*|integer|serial\d*)|numeric|decimal|'
+    r'float\d*|double|real|money)\b',
+    caseSensitive: false,
+  );
+  // Not a code with a leading zero, which reads as text.
+  static final _number = RegExp(r'^-?(0|[1-9]\d*)(\.\d+)?$');
+
+  /// Whether a column holds numbers: by its SQL [type], or where none is
+  /// known, by what [values] hold.
+  static bool holdsNumbers(String type, Iterable<String?> values) {
+    if (type.isNotEmpty) {
+      return !type.contains('[') && _numberType.hasMatch(type);
+    }
+    var any = false;
+    for (final v in values.take(100)) {
+      if (v == null) continue;
+      if (!_number.hasMatch(v)) return false;
+      any = true;
+    }
+    return any;
+  }
 }
 
 /// One cell — [value] `null` renders as NULL.
@@ -40,13 +81,20 @@ class TuiDataGridRow {
     required this.cells,
     this.isNew = false,
     this.deleted = false,
+    this.number,
   });
 
   final String id;
   final List<TuiDataGridCell> cells;
   final bool isNew;
   final bool deleted;
+
+  /// Its number in the row header; a new row shows + instead.
+  final int? number;
 }
+
+/// The row header's width.
+const _numberWidth = 44.0;
 
 /// Scrollable database result grid — mono cells, dirty/new/deleted states.
 ///
@@ -68,6 +116,7 @@ class TuiDataGrid extends StatelessWidget {
     this.onSort,
     this.onRowMenu,
     this.selectedRow,
+    this.rowNumbers = false,
   });
 
   final List<TuiDataGridColumn> columns;
@@ -95,11 +144,15 @@ class TuiDataGrid extends StatelessWidget {
   /// The row the detail panel shows, marked in the grid.
   final int? selectedRow;
 
+  /// A column of row numbers at the left.
+  final bool rowNumbers;
+
   List<double> get _widths => [
     for (final c in columns) math.max(c.width, minColumnWidth),
   ];
 
-  double get _tableWidth => _widths.fold(0, (a, b) => a + b);
+  double get _tableWidth =>
+      _widths.fold(rowNumbers ? _numberWidth : 0, (a, b) => a + b);
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +191,7 @@ class TuiDataGrid extends StatelessWidget {
                       sortColumn: sortColumn,
                       sortDesc: sortDesc,
                       onSort: onSort,
+                      rowNumbers: rowNumbers,
                     ),
                     Divider(height: 1, thickness: 1, color: p.border),
                     Expanded(
@@ -154,6 +208,7 @@ class TuiDataGrid extends StatelessWidget {
                           onCellTap: onCellTap,
                           onRowMenu: onRowMenu,
                           marked: selectedRow == r,
+                          rowNumbers: rowNumbers,
                         ),
                       ),
                     ),
@@ -172,6 +227,7 @@ class _HeaderRow extends StatelessWidget {
   const _HeaderRow({
     required this.columns,
     required this.widths,
+    required this.rowNumbers,
     this.sortColumn,
     this.sortDesc = false,
     this.onSort,
@@ -179,9 +235,91 @@ class _HeaderRow extends StatelessWidget {
 
   final List<TuiDataGridColumn> columns;
   final List<double> widths;
+  final bool rowNumbers;
   final int? sortColumn;
   final bool sortDesc;
   final ValueChanged<int>? onSort;
+
+  Widget _cell(TermulPalette p, int i) {
+    final column = columns[i];
+    final sorted = sortColumn == i;
+    // What the name leaves for the icons beside it.
+    final room =
+        widths[i] -
+        20 -
+        (column.primaryKey ? 18 : 0) -
+        (sorted ? 16 : 0) -
+        (column.filtered ? 16 : 0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              mainAxisAlignment: column.numeric
+                  ? MainAxisAlignment.end
+                  : MainAxisAlignment.start,
+              children: [
+                if (column.primaryKey) ...[
+                  Icon(
+                    Icons.vpn_key,
+                    key: const ValueKey('primary-key'),
+                    size: 12,
+                    color: p.yellow,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: math.max(0, room)),
+                  child: Text(
+                    column.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: TermulFonts.ui,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.text,
+                    ),
+                  ),
+                ),
+                if (column.type.isNotEmpty)
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        column.type,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.mono,
+                          fontSize: 11,
+                          color: p.dim,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (column.filtered)
+            Icon(
+              Icons.filter_alt,
+              key: const ValueKey('column-filtered'),
+              size: 14,
+              color: p.accent,
+            ),
+          if (sorted)
+            Icon(
+              sortDesc ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
+              key: ValueKey('sort-${sortDesc ? 'desc' : 'asc'}'),
+              size: 16,
+              color: p.accent,
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -190,44 +328,48 @@ class _HeaderRow extends StatelessWidget {
       color: p.surface,
       child: Row(
         children: [
+          if (rowNumbers) const SizedBox(width: _numberWidth),
           for (var i = 0; i < columns.length; i++)
             SizedBox(
               width: widths[i],
               child: InkWell(
                 onTap: onSort == null ? null : () => onSort!(i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          columns[i].label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: TermulFonts.mono,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 0.3,
-                            color: p.accent,
-                          ),
-                        ),
-                      ),
-                      if (sortColumn == i)
-                        Text(
-                          sortDesc ? '▼' : '▲',
-                          key: ValueKey('sort-${sortDesc ? 'desc' : 'asc'}'),
-                          style: TextStyle(fontSize: 9, color: p.accent),
-                        ),
-                    ],
-                  ),
-                ),
+                child: _cell(p, i),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The number at a row's left: + on a new one, struck through on one to be
+/// deleted.
+class _RowNumber extends StatelessWidget {
+  const _RowNumber({required this.row});
+
+  final TuiDataGridRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return SizedBox(
+      width: _numberWidth,
+      child: Text(
+        row.isNew ? '+' : '${row.number ?? ''}',
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        style: TextStyle(
+          fontFamily: TermulFonts.mono,
+          fontSize: row.isNew ? 13 : 11,
+          fontWeight: row.isNew ? FontWeight.w700 : FontWeight.w400,
+          decoration: row.deleted ? TextDecoration.lineThrough : null,
+          color: row.isNew
+              ? p.green
+              : row.deleted
+              ? p.red
+              : p.dim,
+        ),
       ),
     );
   }
@@ -245,8 +387,10 @@ class _DataRow extends StatelessWidget {
     this.onCellTap,
     this.onRowMenu,
     this.marked = false,
+    this.rowNumbers = false,
   });
 
+  final bool rowNumbers;
   final void Function(int row, Offset at)? onRowMenu;
   final bool marked;
   final int rowIndex;
@@ -269,7 +413,7 @@ class _DataRow extends StatelessWidget {
     if (row.deleted) {
       bg = p.red.withValues(alpha: p.isLight ? 0.06 : 0.12);
     } else if (row.isNew) {
-      bg = p.accent.withValues(alpha: p.isLight ? 0.05 : 0.1);
+      bg = p.green.withValues(alpha: p.isLight ? 0.06 : 0.1);
     }
 
     Widget line = DecoratedBox(
@@ -277,7 +421,8 @@ class _DataRow extends StatelessWidget {
         color: bg,
         border: Border(
           left: BorderSide(
-            color: row.isNew ? p.accent : Colors.transparent,
+            // The row header's + says it where there is one.
+            color: row.isNew && !rowNumbers ? p.green : Colors.transparent,
             width: 2,
           ),
           bottom: BorderSide(color: p.border),
@@ -285,10 +430,12 @@ class _DataRow extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (rowNumbers) _RowNumber(row: row),
           for (var c = 0; c < columns.length; c++)
             SizedBox(
               width: widths[c],
               child: _Cell(
+                numeric: columns[c].numeric,
                 value: c < row.cells.length ? row.cells[c].value : null,
                 dirty: c < row.cells.length && row.cells[c].dirty,
                 deleted: row.deleted,
@@ -323,6 +470,7 @@ class _Cell extends StatelessWidget {
     required this.deleted,
     required this.selected,
     required this.readOnly,
+    required this.numeric,
     this.onTap,
   });
 
@@ -331,6 +479,7 @@ class _Cell extends StatelessWidget {
   final bool deleted;
   final bool selected;
   final bool readOnly;
+  final bool numeric;
   final VoidCallback? onTap;
 
   @override
@@ -341,19 +490,24 @@ class _Cell extends StatelessWidget {
 
     return Material(
       color: selected
-          ? p.selection
+          ? p.accent.withValues(alpha: p.isLight ? 0.12 : 0.16)
           : dirty
-          ? p.accent.withValues(alpha: p.isLight ? 0.08 : 0.16)
+          ? p.yellow.withValues(alpha: p.isLight ? 0.1 : 0.14)
           : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         hoverColor: p.selection,
-        child: Padding(
+        child: Container(
+          // Over the cell, so choosing one moves nothing.
+          foregroundDecoration: selected
+              ? BoxDecoration(border: Border.all(color: p.accent, width: 2))
+              : null,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Text(
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: numeric ? TextAlign.right : TextAlign.left,
             style: TextStyle(
               fontFamily: TermulFonts.mono,
               fontSize: 12,
@@ -560,7 +714,8 @@ class _TuiJsonNodeState extends State<TuiJsonNode> {
     final indent = 12.0 + widget.depth * 16;
 
     if (children == null) {
-      final fold = widget.foldStrings &&
+      final fold =
+          widget.foldStrings &&
           value is String &&
           value.length > TuiJsonNode.foldAt;
       final text = widget.foldStrings && value is String
