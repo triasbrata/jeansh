@@ -144,6 +144,17 @@ class AgentWorkspaces extends ChangeNotifier {
     _changed();
   }
 
+  /// Reads the files again before a change, so that it is not made on an old
+  /// copy. A read that fails is left to the change, or the next [load], to say.
+  Future<void> reread() async {
+    try {
+      final read = await cli.workspaces();
+      _workspaces = read.workspaces;
+      _prefs = read.prefs;
+      _changed();
+    } catch (_) {}
+  }
+
   Future<void> refreshStates({bool notify = true}) async {
     try {
       final agents = await cli.agents();

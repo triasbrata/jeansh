@@ -10391,6 +10391,9 @@ touch '${done.path}'
       expect(tab, findsNothing);
       await tester.tap(_label('Open full'));
       await adeWait(tester, tab, 'the file tab');
+      // The strip takes the agent's name at the sidebar's next read of the
+      // host, up to five seconds after the card has it.
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
       expect(agentTab('Hello'), findsOneWidget, reason: 'beside the agent');
       await _until(
         tester,
