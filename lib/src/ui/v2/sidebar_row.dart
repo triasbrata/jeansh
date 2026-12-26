@@ -261,7 +261,8 @@ class SidebarRow extends StatelessWidget {
             ),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                4 + indent * depth,
+                // A chevron to tap takes the left edge into its own room.
+                (onChevron == null ? 4 : 0) + indent * depth,
                 subtitle == null ? 0 : 4,
                 8,
                 subtitle == null ? 0 : 4,
@@ -282,7 +283,7 @@ class SidebarRow extends StatelessWidget {
                         },
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(
-                            0,
+                            4,
                             subtitle == null ? 8 : 0,
                             4,
                             8,

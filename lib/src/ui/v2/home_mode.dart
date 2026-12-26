@@ -446,10 +446,7 @@ class HomeMode extends StatelessWidget {
         bold: current,
         logName: 'Project',
         onTap: () {
-          // On the one already open the row folds and unfolds it.
-          current
-              ? store.toggleUnfolded(project.id)
-              : store.openProject(project.id);
+          store.openProject(project.id);
           // An agent's card on show follows to the project.
           if (sessions.activeAgent?.hostId == host.id) {
             onOpenAgent(

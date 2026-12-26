@@ -609,33 +609,39 @@ void main() {
     await rig.end(tester);
   });
 
-  testWidgets('a project row folds the open one and opens another beside it, '
-      'and a tap under a project opens that project', (tester) async {
-    final rig = await _open(tester, prefs: _cached(), before: _shop);
-    await _tap(tester, _in('Reconnect'));
+  testWidgets(
+    'a project row opens beside the others, its chevron folds it, and '
+    'a tap under a project opens that project',
+    (tester) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      await _tap(tester, _in('Reconnect'));
 
-    await _tap(tester, _row('web'));
-    expect(rig.home.project?.id, 'web');
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsOneWidget);
+      await _tap(tester, _row('web'));
+      expect(rig.home.project?.id, 'web');
+      expect(_in('AGENTS · API'), findsOneWidget);
+      expect(_in('AGENTS · WEB'), findsOneWidget);
 
-    await _tap(tester, _row('busy'));
-    expect(rig.home.project?.id, 'api');
+      await _tap(tester, _row('busy'));
+      expect(rig.home.project?.id, 'api');
 
-    // On the open one the row folds; the other stays.
-    await _tap(tester, _row('api'));
-    expect(_in('AGENTS · API'), findsNothing);
-    expect(_in('AGENTS · WEB'), findsOneWidget);
-    await _tap(tester, _named('Fold web'));
-    expect(_in('AGENTS · WEB'), findsNothing);
-    expect(_in('TERMINALS · WEB'), findsNothing);
-    expect((await _kept())['hosts']['mine']['unfolded'], {'shop': <String>[]});
+      // Folding one leaves the other.
+      await _tap(tester, _named('Fold api'));
+      expect(_in('AGENTS · API'), findsNothing);
+      expect(_in('AGENTS · WEB'), findsOneWidget);
+      await _tap(tester, _named('Fold web'));
+      expect(_in('AGENTS · WEB'), findsNothing);
+      expect(_in('TERMINALS · WEB'), findsNothing);
+      expect((await _kept())['hosts']['mine']['unfolded'], {
+        'shop': <String>[],
+      });
 
-    await _tap(tester, _row('api'));
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsNothing);
-    await rig.end(tester);
-  });
+      // The row of the open one brings its sections back.
+      await _tap(tester, _row('api'));
+      expect(_in('AGENTS · API'), findsOneWidget);
+      expect(_in('AGENTS · WEB'), findsNothing);
+      await rig.end(tester);
+    },
+  );
 
   testWidgets('a project with no agent has a full-width New agent button on a '
       'phone alone', (tester) async {
