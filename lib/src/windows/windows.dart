@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart'
     show BuildContext, GlobalKey, InheritedWidget, NavigatorState;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/host_profile.dart';
 import '../session/session_manager.dart';
 import '../telemetry/app_log.dart';
 import '../session/tab_tag.dart';
@@ -351,11 +350,6 @@ class AppWindow {
   /// Flutter's id for its view, null until the runner says the view is up.
   int? viewId;
 
-  /// The host this window is an Agent mode window of, or null for a window
-  /// of tabs. An agent window is never saved or brought back: its workspaces
-  /// are on the host, and opening the host makes it again.
-  HostProfile? agentHost;
-
   /// Where its tabs are saved: see [SessionManager.savedKey].
   String key;
 
@@ -611,13 +605,13 @@ class WindowSet extends ChangeNotifier {
 
   /// Opens an empty window, which is Cmd+N or Ctrl+N. Null where the runner
   /// cannot.
-  Future<AppWindow?> openNew({HostProfile? agentHost}) async {
+  Future<AppWindow?> openNew() async {
     if (!_multi) return null;
     final key = WindowRegistry.newKey([
       for (final window in _windows.values) window.key,
     ]);
     _log('openNew asked, the set is $_state');
-    final window = make(key, null)..agentHost = agentHost;
+    final window = make(key, null);
     final id = await backend.open();
     if (id == null) return null;
     // The first window, hidden after it was closed, is opened again before
@@ -881,7 +875,7 @@ class WindowSet extends ChangeNotifier {
 
   Future<void> _save() => registry.save([
     for (final window in _windows.values)
-      if (window.agentHost == null) (key: window.key, frame: window.frame),
+      (key: window.key, frame: window.frame),
   ]);
 
   @override
