@@ -6467,6 +6467,23 @@ touch '${done.path}'
         await adeSh('$tmux ls'),
         matches(RegExp(r'^ade_alpha_[a-z0-9-]+_2:', multiLine: true)),
       );
+      // #997: its first lines are on screen, none above them to scroll to.
+      // Only the tab on show is onstage.
+      final shown = find.descendant(
+        of: find.byType(AgentTerminalDock),
+        matching: find.byType(TerminalView),
+      );
+      await _until(
+        tester,
+        () =>
+            shown.evaluate().isNotEmpty &&
+            _text(tester.widget<TerminalView>(shown)).join().trim().isNotEmpty,
+        "the new terminal's prompt",
+        timeout: const Duration(seconds: 20),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final terminal = tester.widget<TerminalView>(shown).terminal;
+      expect(terminal.buffer.lines.length, terminal.viewHeight);
     },
   );
 
