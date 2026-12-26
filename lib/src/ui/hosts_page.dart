@@ -728,7 +728,11 @@ class _HostsPageState extends State<HostsPage> {
     return HomeRow.database(
       db: db,
       host: host,
-      onOpen: () => widget.sessions.openDb(db, db.displayName(host)),
+      onOpen: () => widget.sessions.openDb(
+        db,
+        db.displayName(host),
+        hostName: db.hostName(host),
+      ),
       onEdit: () => _editDatabase(db),
       onDelete: () => _deleteDatabase(db),
       lastUsed: _lastUsed[db.id],
@@ -772,6 +776,9 @@ class _HostsPageState extends State<HostsPage> {
               onTap: () => widget.sessions.openDb(
                 db,
                 db.displayName(
+                  hosts.where((h) => h.id == db.hostId).firstOrNull,
+                ),
+                hostName: db.hostName(
                   hosts.where((h) => h.id == db.hostId).firstOrNull,
                 ),
               ),

@@ -729,6 +729,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 run: () => widget.sessions.openDb(
                   db,
                   db.displayName(hosts[db.hostId]),
+                  hostName: db.hostName(hosts[db.hostId]),
                 ),
               ),
         ],

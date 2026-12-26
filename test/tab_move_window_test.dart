@@ -772,7 +772,8 @@ void main() {
           .widgetList<TerminalView>(find.byType(TerminalView))
           .where((v) => v.terminal == terminal);
 
-      await tester.longPress(find.text('one'));
+      // The tab's name, then its machine's tag.
+      await tester.longPress(find.text('one').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Move to window…'));
       await tester.pumpAndSettle();
