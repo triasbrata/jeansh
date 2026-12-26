@@ -217,7 +217,9 @@ jobs:
 
   android:
     needs: [android-plan, android-build]
-    runs-on: namespace-profile-jeansh
+    # GitHub's runner, not Namespace: flows that pass here fail there (the
+    # jeansh install on the host, html_tab, folder_zip), and it runs no udev.
+    runs-on: ubuntu-latest
     # A shard is about 24 minutes of flows (e2e/android_durations.tsv) and a
     # few of setup. 90 leaves room for a slow runner and for flows that fail
     # by timing out, which take far longer than they pass.
@@ -429,7 +431,7 @@ jobs:
   # builds its own AAB rather than the shards' APK.
   android-api30:
     if: ${{ inputs.only == 'android-api30' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -800,7 +802,7 @@ jobs:
   # own, against this runner's sshd.
   android-link:
     if: ${{ inputs.only == 'android-link' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -873,7 +875,7 @@ jobs:
   # read off the window, idle locking. A job of its own.
   android-lock:
     if: ${{ inputs.only == 'android-lock' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -2972,7 +2974,7 @@ jobs:
   # listener on the runner. Not a real broadcast: the emulator is behind NAT.
   android-wol:
     if: ${{ inputs.only == 'android-wol' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     continue-on-error: true
     steps:
