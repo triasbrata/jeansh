@@ -234,72 +234,24 @@ class _HooksState extends State<_Hooks> {
     ].join(' · ');
     final remove = installed ?? false;
     final label = remove ? 'Remove' : 'Install';
-    final name = Text(
-      host.displayName,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: p.text,
-        fontSize: widget.phone ? 15 : 13,
-        fontWeight: FontWeight.w600,
-        fontFamily: TermulFonts.mono,
-      ),
-    );
-    final state = TuiText(
-      said,
-      tone: installed == true && connected
+    return TuiHostRow(
+      key: ValueKey('hook-host:${host.id}'),
+      name: host.displayName,
+      status: said,
+      statusTone: installed == true && connected
           ? TuiTextTone.green
           : TuiTextTone.dim,
-      size: 12,
-    );
-    return Container(
-      key: ValueKey('hook-host:${host.id}'),
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      decoration: BoxDecoration(
-        color: p.panel,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (widget.phone)
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [name, const SizedBox(height: 4), state],
-                  ),
-                )
-              else ...[
-                Icon(Icons.dns_outlined, size: 14, color: p.dim),
-                const SizedBox(width: 10),
-                Expanded(flex: 2, child: name),
-                const SizedBox(width: 10),
-                Expanded(flex: 4, child: state),
-              ],
-              if (busy) ...[
-                const TuiSpinner(style: TuiSpinnerStyle.ring, size: 14),
-                const SizedBox(width: 10),
-              ],
-              TermulTextAction(
-                key: ValueKey('hook-button:${host.id}'),
-                label: label,
-                text: label,
-                color: remove ? p.red : p.accent,
-                onTap: connected && !busy && installed != null
-                    ? () => _change(host, install: !remove)
-                    : null,
-              ),
-            ],
-          ),
-          if (failed != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: TuiText(failed, tone: TuiTextTone.red, size: 12),
-            ),
-        ],
+      error: failed,
+      busy: busy,
+      stacked: widget.phone,
+      control: TermulTextAction(
+        key: ValueKey('hook-button:${host.id}'),
+        label: label,
+        text: label,
+        color: remove ? p.red : p.accent,
+        onTap: connected && !busy && installed != null
+            ? () => _change(host, install: !remove)
+            : null,
       ),
     );
   }
