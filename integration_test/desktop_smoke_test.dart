@@ -4766,9 +4766,8 @@ touch '${done.path}'
 
   Future<String> adeSh(String command) => agentSh(command);
 
-  /// What a host starts every test from: no agents, no tmux, no helper, no
-  /// workspaces, no transcripts, and the two folders the projects use.
-  Future<void> adeReset() async {
+  /// The app's own memory of hosts and agents, which outlives a test.
+  Future<void> adeForgetKept() async {
     // Where an agent was left is kept on the device by workspace and agent
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
@@ -4784,6 +4783,12 @@ touch '${done.path}'
     // still be listed for the next, whose host has none.
     await prefs.remove(HomeStore.key);
     agentLayout.reset();
+  }
+
+  /// What a host starts every test from: no agents, no tmux, no helper, no
+  /// workspaces, no transcripts, and the two folders the projects use.
+  Future<void> adeReset() async {
+    await adeForgetKept();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
@@ -7394,6 +7399,15 @@ touch '${done.path}'
     );
   }
 
+  /// The file of the workspace "alpha" on [machine]: the host's is its user's,
+  /// This machine's is in the home of whoever runs the app.
+  Future<String> impWorkspace(String machine) => machine == adeLabel
+      ? adeSh('cat $adeWsDir/alpha.json')
+      : File(
+          '${Platform.environment['HOME']}'
+          '/.local/share/jeansh/workspaces/alpha.json',
+        ).readAsString();
+
   /// Each of [ids] picked in turn from the sessions: imported into the
   /// workspace showing and opened.
   Future<void> impImport(
@@ -7419,7 +7433,7 @@ touch '${done.path}'
       // open again while an import is still going.
       await _until(
         tester,
-        () async => (await adeSh('cat $adeWsDir/alpha.json')).contains(id),
+        () async => (await impWorkspace(machine)).contains(id),
         'the session in the workspace',
       );
       await tester.pump(const Duration(milliseconds: 800));
@@ -12670,6 +12684,7 @@ touch '${done.path}'
   final ladeSshExe = '$ladeSshAppData\\jeansh\\jeansh-agent.exe';
 
   Future<void> ladeSshReset() async {
+    await adeForgetKept();
     await Process.run('taskkill', ['/F', '/IM', 'jeansh-agent.exe']);
     await Process.run('taskkill', ['/F', '/IM', 'claude.exe']);
     for (final d in ['$ladeSshAppData\\jeansh', r'C:\tmp\ade-proj']) {
