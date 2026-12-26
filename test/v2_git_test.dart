@@ -110,6 +110,11 @@ class _Host extends ChangeNotifier {
     notifyListeners();
   }
 
+  void back() {
+    up = true;
+    notifyListeners();
+  }
+
   String path(String name) => '${sandbox.path}/$name';
 
   /// Git, for the test's own setting up; plain Dart IO, so call it from
@@ -2420,6 +2425,8 @@ void main() {
       expect(files(notConnected), findsNothing);
       expect(_row('sub'), findsOneWidget);
       // The terminal's connection alone, the sidebar's still up.
+      rig.host.back();
+      await _settle(tester);
       final status = term.status as ValueNotifier<SessionStatus>;
       status.value = SessionStatus.failed;
       await _settle(tester);
