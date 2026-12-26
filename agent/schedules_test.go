@@ -443,11 +443,9 @@ func (r *rig) follow(args ...string) *follower {
 		}
 		f.done <- code
 	}()
-	r.t.Cleanup(func() {
-		if c.ProcessState == nil {
-			c.Process.Kill()
-		}
-	})
+	// Kill on a process already waited for does nothing; asking ProcessState
+	// first raced with the Wait above.
+	r.t.Cleanup(func() { c.Process.Kill() })
 	return f
 }
 
