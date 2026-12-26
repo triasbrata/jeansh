@@ -8,6 +8,7 @@ import 'package:dartssh2/dartssh2.dart';
 
 import 'file_browser.dart';
 import 'folder_archive.dart';
+import 'grep_fallback.dart';
 
 /// A [FileBrowser] carried by the SSH session that is already open.
 ///
@@ -75,44 +76,39 @@ class SftpFileBrowser
 
   @override
   Future<String> resolveHome() => _guard(
-        'resolve the home directory',
-        () async => (await _channel()).absolute('.'),
-      );
+    'resolve the home directory',
+    () async => (await _channel()).absolute('.'),
+  );
 
   @override
-  Future<List<RemoteEntry>> list(String path) => _guard(
-        'list $path',
-        () async {
-          final sftp = await _channel();
-          final names = await sftp.listdir(path);
+  Future<List<RemoteEntry>> list(String path) => _guard('list $path', () async {
+    final sftp = await _channel();
+    final names = await sftp.listdir(path);
 
-          final entries = <RemoteEntry>[];
-          for (final name in names) {
-            // Every server sends these; nobody wants to see them as rows,
-            // and "up" is the breadcrumb bar's job rather than a list entry's.
-            if (name.filename == '.' || name.filename == '..') continue;
-            entries.add(_toEntry(path, name));
-          }
+    final entries = <RemoteEntry>[];
+    for (final name in names) {
+      // Every server sends these; nobody wants to see them as rows,
+      // and "up" is the breadcrumb bar's job rather than a list entry's.
+      if (name.filename == '.' || name.filename == '..') continue;
+      entries.add(_toEntry(path, name));
+    }
 
-          await _resolveLinkTargets(sftp, entries);
-          sortEntries(entries);
-          return entries;
-        },
-      );
+    await _resolveLinkTargets(sftp, entries);
+    sortEntries(entries);
+    return entries;
+  });
 
   @override
-  Future<RemoteEntryKind?> stat(String path) => _guard(
-        'look at $path',
-        () async {
-          final attrs = await _statOrNull(await _channel(), path);
-          if (attrs == null) return null;
-          return attrs.isDirectory
-              ? RemoteEntryKind.directory
-              : attrs.isFile
-                  ? RemoteEntryKind.file
-                  : RemoteEntryKind.other;
-        },
-      );
+  Future<RemoteEntryKind?> stat(String path) =>
+      _guard('look at $path', () async {
+        final attrs = await _statOrNull(await _channel(), path);
+        if (attrs == null) return null;
+        return attrs.isDirectory
+            ? RemoteEntryKind.directory
+            : attrs.isFile
+            ? RemoteEntryKind.file
+            : RemoteEntryKind.other;
+      });
 
   /// `listdir` reports on the link itself, so a symlink to a directory would
   /// otherwise be untappable. One extra stat per link only — following every
@@ -163,10 +159,10 @@ class SftpFileBrowser
     final kind = attrs.isDirectory
         ? RemoteEntryKind.directory
         : attrs.isSymbolicLink
-            ? RemoteEntryKind.symlink
-            : attrs.isFile
-                ? RemoteEntryKind.file
-                : RemoteEntryKind.other;
+        ? RemoteEntryKind.symlink
+        : attrs.isFile
+        ? RemoteEntryKind.file
+        : RemoteEntryKind.other;
 
     return RemoteEntry(
       name: name.filename,
@@ -178,11 +174,11 @@ class SftpFileBrowser
   }
 
   static FileStamp _stampOf(SftpFileAttrs attrs) => (
-        modified: attrs.modifyTime == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(attrs.modifyTime! * 1000),
-        size: attrs.size,
-      );
+    modified: attrs.modifyTime == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(attrs.modifyTime! * 1000),
+    size: attrs.size,
+  );
 
   /// null when there is nothing at [path]; any other failure still throws.
   static Future<SftpFileAttrs?> _statOrNull(
@@ -210,23 +206,22 @@ class SftpFileBrowser
   Future<RemoteText> readText(
     String path, {
     int maxBytes = FileBrowser.defaultReadLimit,
-  }) =>
-      _guard('open $path', () async {
-        final sftp = await _channel();
+  }) => _guard('open $path', () async {
+    final sftp = await _channel();
 
-        // Size first, so a mistaken tap on a database dump costs one stat
-        // rather than pulling the whole thing down a phone connection.
-        final attrs = await sftp.stat(path);
-        _checkOpenable(attrs, maxBytes);
+    // Size first, so a mistaken tap on a database dump costs one stat
+    // rather than pulling the whole thing down a phone connection.
+    final attrs = await sftp.stat(path);
+    _checkOpenable(attrs, maxBytes);
 
-        final file = await sftp.open(path, mode: SftpFileOpenMode.read);
-        try {
-          final bytes = await file.readBytes();
-          return (text: decodeText(bytes), stamp: _stampOf(attrs));
-        } finally {
-          await file.close();
-        }
-      });
+    final file = await sftp.open(path, mode: SftpFileOpenMode.read);
+    try {
+      final bytes = await file.readBytes();
+      return (text: decodeText(bytes), stamp: _stampOf(attrs));
+    } finally {
+      await file.close();
+    }
+  });
 
   static void _checkOpenable(SftpFileAttrs attrs, int maxBytes) {
     if (attrs.isDirectory) {
@@ -285,32 +280,32 @@ class SftpFileBrowser
     String path,
     String content, {
     FileStamp? expected,
-  }) =>
-      _guard('save $path', () async {
-        final sftp = await _channel();
-        final bytes = Uint8List.fromList(utf8.encode(content));
+  }) => _guard('save $path', () async {
+    final sftp = await _channel();
+    final bytes = Uint8List.fromList(utf8.encode(content));
 
-        var target = path;
-        var current = await _statOrNull(sftp, path, followLink: false);
-        var replaceable = true;
-        if (current != null && current.isSymbolicLink) {
-          // Saving through a link rewrites what it points at. Renaming over
-          // the link itself would swap it for a plain file.
-          target = await sftp.absolute(path).catchError((Object _) => path);
-          current = await _statOrNull(sftp, target);
-          // A server that will not resolve it leaves the in-place write, which
-          // the host follows through the link on its own.
-          replaceable = target != path;
-        }
+    var target = path;
+    var current = await _statOrNull(sftp, path, followLink: false);
+    var replaceable = true;
+    if (current != null && current.isSymbolicLink) {
+      // Saving through a link rewrites what it points at. Renaming over
+      // the link itself would swap it for a plain file.
+      target = await sftp.absolute(path).catchError((Object _) => path);
+      current = await _statOrNull(sftp, target);
+      // A server that will not resolve it leaves the in-place write, which
+      // the host follows through the link on its own.
+      replaceable = target != path;
+    }
 
-        _checkUnchanged(path, current, expected);
+    _checkUnchanged(path, current, expected);
 
-        final replaced = current != null &&
-            replaceable &&
-            await _replace(sftp, target, bytes, current);
-        if (!replaced) await _writeInPlace(sftp, target, bytes);
-        return _stampOf(await sftp.stat(target));
-      });
+    final replaced =
+        current != null &&
+        replaceable &&
+        await _replace(sftp, target, bytes, current);
+    if (!replaced) await _writeInPlace(sftp, target, bytes);
+    return _stampOf(await sftp.stat(target));
+  });
 
   /// Writes [bytes] beside [target] and renames them over it, so a connection
   /// that drops mid-save leaves the old file whole rather than half-written.
@@ -342,7 +337,8 @@ class SftpFileBrowser
     try {
       file = await sftp.open(
         temp,
-        mode: SftpFileOpenMode.create |
+        mode:
+            SftpFileOpenMode.create |
             SftpFileOpenMode.exclusive |
             SftpFileOpenMode.write,
       );
@@ -387,7 +383,8 @@ class SftpFileBrowser
   ) async {
     final file = await sftp.open(
       path,
-      mode: SftpFileOpenMode.create |
+      mode:
+          SftpFileOpenMode.create |
           SftpFileOpenMode.write |
           SftpFileOpenMode.truncate,
     );
@@ -400,15 +397,15 @@ class SftpFileBrowser
 
   @override
   Future<void> rename(String from, String to) => _guard(
-        'rename ${RemotePath.basename(from)}',
-        () async => (await _channel()).rename(from, to),
-      );
+    'rename ${RemotePath.basename(from)}',
+    () async => (await _channel()).rename(from, to),
+  );
 
   @override
   Future<void> makeDirectory(String path) => _guard(
-        'create ${RemotePath.basename(path)}',
-        () async => (await _channel()).mkdir(path),
-      );
+    'create ${RemotePath.basename(path)}',
+    () async => (await _channel()).mkdir(path),
+  );
 
   @override
   Future<void> upload(
@@ -417,54 +414,49 @@ class SftpFileBrowser
     bool replace = false,
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
-  }) =>
-      _guard(
-        'upload ${RemotePath.basename(path)} to ${RemotePath.parent(path)}',
-        () async {
-          final sftp = await _channel();
-          // Straight to the name when it is free: exclusive, so a name taken
-          // since it was looked at, by a file or by a link planted there,
-          // fails the upload rather than being written over or through. A
-          // replace goes in beside it and is renamed over it, which swaps a
-          // link for the file rather than following it, and leaves the old
-          // file whole until the new one is.
-          final target = replace
-              ? RemotePath.join(
-                  RemotePath.parent(path),
-                  '.${RemotePath.basename(path)}.${randomName()}'
-                  '.sshbox-upload',
-                )
-              : path;
-          final file = await sftp.open(
-            target,
-            mode: SftpFileOpenMode.create |
-                SftpFileOpenMode.exclusive |
-                SftpFileOpenMode.write,
-          );
-          try {
-            await sendFile(
-              file,
-              localPath,
-              onProgress: onProgress,
-              cancel: cancel,
-            );
-            if (replace) {
-              try {
-                await sftp.rename(target, path);
-              } on SftpStatusError {
-                // No posix-rename on this server, and a plain rename will not
-                // land on a name that is taken: the old file goes first.
-                await sftp.remove(path);
-                await sftp.rename(target, path);
-              }
-            }
-          } catch (_) {
-            // Ours, made just now: half a file is no use to anyone.
-            await _removeQuietly(sftp, target);
-            rethrow;
-          }
-        },
+  }) => _guard(
+    'upload ${RemotePath.basename(path)} to ${RemotePath.parent(path)}',
+    () async {
+      final sftp = await _channel();
+      // Straight to the name when it is free: exclusive, so a name taken
+      // since it was looked at, by a file or by a link planted there,
+      // fails the upload rather than being written over or through. A
+      // replace goes in beside it and is renamed over it, which swaps a
+      // link for the file rather than following it, and leaves the old
+      // file whole until the new one is.
+      final target = replace
+          ? RemotePath.join(
+              RemotePath.parent(path),
+              '.${RemotePath.basename(path)}.${randomName()}'
+              '.sshbox-upload',
+            )
+          : path;
+      final file = await sftp.open(
+        target,
+        mode:
+            SftpFileOpenMode.create |
+            SftpFileOpenMode.exclusive |
+            SftpFileOpenMode.write,
       );
+      try {
+        await sendFile(file, localPath, onProgress: onProgress, cancel: cancel);
+        if (replace) {
+          try {
+            await sftp.rename(target, path);
+          } on SftpStatusError {
+            // No posix-rename on this server, and a plain rename will not
+            // land on a name that is taken: the old file goes first.
+            await sftp.remove(path);
+            await sftp.rename(target, path);
+          }
+        }
+      } catch (_) {
+        // Ours, made just now: half a file is no use to anyone.
+        await _removeQuietly(sftp, target);
+        rethrow;
+      }
+    },
+  );
 
   /// Fills [remote], a file of ours just made by an exclusive open, from the
   /// phone's file at [localPath], then closes it. [cancel] completing stops
@@ -527,62 +519,59 @@ class SftpFileBrowser
     int? length,
     void Function(int received, int total)? onProgress,
     Future<void>? cancel,
-  }) =>
-      _guard('download ${RemotePath.basename(path)}', () async {
-        final sftp = await _channel();
-        final size = length ?? (await sftp.stat(path)).size ?? 0;
-        final file = await sftp.open(path);
-        final local = File(localPath).openWrite();
-        var stopped = false;
-        unawaited(cancel?.then((_) => stopped = true));
-        try {
-          // 64 reads at once, 2 MB in flight. Every reply is decrypted on the
-          // UI isolate, dartssh2 being pure Dart, and the paced socket in
-          // paced_socket.dart bounds what one event-loop turn spends on that
-          // by time rather than by bytes — so how much is in flight no longer
-          // decides how long a turn runs, and the window can be opened for
-          // the link instead. On one 30 ms away that is worth 14.5 MB/s
-          // against 8.8 for the half megabyte this held before, and the
-          // stalls are unmoved: see tool/transfer_bench.dart.
-          var received = 0;
-          await for (final chunk in file.read(
-            offset: offset,
-            length: length,
-            chunkSize: 32 * 1024,
-            maxPendingRequests: 64,
-          )) {
-            if (stopped) throw FileBrowserException.cancelled;
-            local.add(chunk);
-            onProgress?.call(received += chunk.length, size);
-            // Written out every 2 MB: a disk slower than the link holds no
-            // more than that in memory.
-            if (received % (2 * 1024 * 1024) < chunk.length) {
-              await local.flush();
-            }
-          }
-        } finally {
-          await local.close();
-          await file.close();
+  }) => _guard('download ${RemotePath.basename(path)}', () async {
+    final sftp = await _channel();
+    final size = length ?? (await sftp.stat(path)).size ?? 0;
+    final file = await sftp.open(path);
+    final local = File(localPath).openWrite();
+    var stopped = false;
+    unawaited(cancel?.then((_) => stopped = true));
+    try {
+      // 64 reads at once, 2 MB in flight. Every reply is decrypted on the
+      // UI isolate, dartssh2 being pure Dart, and the paced socket in
+      // paced_socket.dart bounds what one event-loop turn spends on that
+      // by time rather than by bytes — so how much is in flight no longer
+      // decides how long a turn runs, and the window can be opened for
+      // the link instead. On one 30 ms away that is worth 14.5 MB/s
+      // against 8.8 for the half megabyte this held before, and the
+      // stalls are unmoved: see tool/transfer_bench.dart.
+      var received = 0;
+      await for (final chunk in file.read(
+        offset: offset,
+        length: length,
+        chunkSize: 32 * 1024,
+        maxPendingRequests: 64,
+      )) {
+        if (stopped) throw FileBrowserException.cancelled;
+        local.add(chunk);
+        onProgress?.call(received += chunk.length, size);
+        // Written out every 2 MB: a disk slower than the link holds no
+        // more than that in memory.
+        if (received % (2 * 1024 * 1024) < chunk.length) {
+          await local.flush();
         }
-      });
+      }
+    } finally {
+      await local.close();
+      await file.close();
+    }
+  });
 
   @override
-  Future<void> delete(String path, {bool recursive = false}) => _guard(
-        'delete ${RemotePath.basename(path)}',
-        () async {
-          final sftp = await _channel();
-          final attrs = await sftp.stat(path);
-          if (!attrs.isDirectory) {
-            await sftp.remove(path);
-            return;
-          }
-          if (!recursive) {
-            await sftp.rmdir(path);
-            return;
-          }
-          await _deleteTree(sftp, path);
-        },
-      );
+  Future<void> delete(String path, {bool recursive = false}) =>
+      _guard('delete ${RemotePath.basename(path)}', () async {
+        final sftp = await _channel();
+        final attrs = await sftp.stat(path);
+        if (!attrs.isDirectory) {
+          await sftp.remove(path);
+          return;
+        }
+        if (!recursive) {
+          await sftp.rmdir(path);
+          return;
+        }
+        await _deleteTree(sftp, path);
+      });
 
   /// Walks the tree in Dart rather than sending `rm -rf`.
   ///
@@ -630,37 +619,36 @@ class SftpFileBrowser
     String path, {
     String? password,
     int maxBytes = FileBrowser.defaultReadLimit,
-  }) =>
-      _guard('open $path', () async {
-        final sftp = await _channel();
-        final look = await _lookAt(sftp, path);
-        final attrs = look.attrs;
-        if (attrs == null && !look.refused) {
-          throw FileBrowserException(
-            'Could not open $path: it is no longer there.',
-            fault: FileBrowserFault.notFound,
-          );
-        }
-        if (attrs != null) _checkOpenable(attrs, maxBytes);
+  }) => _guard('open $path', () async {
+    final sftp = await _channel();
+    final look = await _lookAt(sftp, path);
+    final attrs = look.attrs;
+    if (attrs == null && !look.refused) {
+      throw FileBrowserException(
+        'Could not open $path: it is no longer there.',
+        fault: FileBrowserFault.notFound,
+      );
+    }
+    if (attrs != null) _checkOpenable(attrs, maxBytes);
 
-        // One byte past the limit is enough to know, where stat could not say.
-        final bytes = await _sudo(
-          'head -c ${maxBytes + 1} -- ${shellQuote(path)}',
-          password,
-          'open $path',
-        );
-        if (bytes.length > maxBytes) {
-          throw const FileBrowserException(
-            'This file is too large to open here. '
-            'Use the terminal for a file this size.',
-            fault: FileBrowserFault.tooLarge,
-          );
-        }
-        return (
-          text: decodeText(bytes),
-          stamp: attrs == null ? _unknownStamp : _stampOf(attrs),
-        );
-      });
+    // One byte past the limit is enough to know, where stat could not say.
+    final bytes = await _sudo(
+      'head -c ${maxBytes + 1} -- ${shellQuote(path)}',
+      password,
+      'open $path',
+    );
+    if (bytes.length > maxBytes) {
+      throw const FileBrowserException(
+        'This file is too large to open here. '
+        'Use the terminal for a file this size.',
+        fault: FileBrowserFault.tooLarge,
+      );
+    }
+    return (
+      text: decodeText(bytes),
+      stamp: attrs == null ? _unknownStamp : _stampOf(attrs),
+    );
+  });
 
   @override
   Future<FileStamp> sudoWriteText(
@@ -668,54 +656,54 @@ class SftpFileBrowser
     String content, {
     String? password,
     FileStamp? expected,
-  }) =>
-      _guard('save $path', () async {
-        final sftp = await _channel();
-        final look = await _lookAt(sftp, path);
-        if (!look.refused) _checkUnchanged(path, look.attrs, expected);
+  }) => _guard('save $path', () async {
+    final sftp = await _channel();
+    final look = await _lookAt(sftp, path);
+    if (!look.refused) _checkUnchanged(path, look.attrs, expected);
 
-        // The bytes cross the network into a file of our own first, and only
-        // then does root copy them over the original, on the host itself. A
-        // dropped connection can cut the upload short, never the original.
-        //
-        // Not `sudo tee` fed on stdin: where sudo does not ask for a password
-        // (NOPASSWD, or credentials it still remembers) the password line
-        // would land in the file along with the rest.
-        //
-        // Exclusive, under a name nobody can guess: /tmp is shared, and a
-        // link planted there under a known name would aim this write
-        // somewhere else.
-        final temp = '/tmp/.sshbox-${randomName()}';
-        final file = await sftp.open(
-          temp,
-          mode: SftpFileOpenMode.create |
-              SftpFileOpenMode.exclusive |
-              SftpFileOpenMode.write,
+    // The bytes cross the network into a file of our own first, and only
+    // then does root copy them over the original, on the host itself. A
+    // dropped connection can cut the upload short, never the original.
+    //
+    // Not `sudo tee` fed on stdin: where sudo does not ask for a password
+    // (NOPASSWD, or credentials it still remembers) the password line
+    // would land in the file along with the rest.
+    //
+    // Exclusive, under a name nobody can guess: /tmp is shared, and a
+    // link planted there under a known name would aim this write
+    // somewhere else.
+    final temp = '/tmp/.sshbox-${randomName()}';
+    final file = await sftp.open(
+      temp,
+      mode:
+          SftpFileOpenMode.create |
+          SftpFileOpenMode.exclusive |
+          SftpFileOpenMode.write,
+    );
+    try {
+      try {
+        // 0600, before the bytes go in: /tmp is readable by everyone.
+        await file.setStat(
+          SftpFileAttrs(mode: const SftpFileMode.value(0x180)),
         );
-        try {
-          try {
-            // 0600, before the bytes go in: /tmp is readable by everyone.
-            await file.setStat(
-              SftpFileAttrs(mode: const SftpFileMode.value(0x180)),
-            );
-            await file.writeBytes(Uint8List.fromList(utf8.encode(content)));
-          } finally {
-            await file.close();
-          }
-          // cp into an existing file writes through it: owner, permissions
-          // and inode stay the file's own, and a symlink stays a link.
-          await _sudo(
-            'cp -- ${shellQuote(temp)} ${shellQuote(path)}',
-            password,
-            'save $path',
-          );
-        } finally {
-          await _removeQuietly(sftp, temp);
-        }
+        await file.writeBytes(Uint8List.fromList(utf8.encode(content)));
+      } finally {
+        await file.close();
+      }
+      // cp into an existing file writes through it: owner, permissions
+      // and inode stay the file's own, and a symlink stays a link.
+      await _sudo(
+        'cp -- ${shellQuote(temp)} ${shellQuote(path)}',
+        password,
+        'save $path',
+      );
+    } finally {
+      await _removeQuietly(sftp, temp);
+    }
 
-        final attrs = (await _lookAt(sftp, path)).attrs;
-        return attrs == null ? _unknownStamp : _stampOf(attrs);
-      });
+    final attrs = (await _lookAt(sftp, path)).attrs;
+    return attrs == null ? _unknownStamp : _stampOf(attrs);
+  });
 
   static final _random = Random.secure();
 
@@ -846,8 +834,7 @@ class SftpFileBrowser
     // -F: the box in the UI is a search field, not a regex prompt, so a stray
     // `.` or `*` must not quietly change what was asked for.
     // -I: skip binaries. Their "matches" are noise a phone screen cannot use.
-    final command = 'grep -rnIF --exclude-dir=.git '
-        '-e ${shellQuote(query)} -- ${shellQuote(root)} 2>/dev/null';
+    final command = treeSearchCommand(root, query);
 
     final SSHSession session;
     try {
