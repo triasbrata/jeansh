@@ -2848,6 +2848,58 @@ void main() {
       );
     }, variant: linux);
 
+    /// A new agent with a first message, written in the launcher.
+    Future<void> startNew(WidgetTester tester) async {
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'fix the build',
+      );
+      await _settle(tester);
+      if (find.byKey(const ValueKey('launcher-send')).evaluate().isEmpty) {
+        await tester.tap(row('new'));
+        await _settle(tester);
+      }
+      await tester.tap(find.byKey(const ValueKey('launcher-send')));
+      await _settle(tester);
+    }
+
+    Iterable<String> commands(_AgentShell shell, String verb, String tab) =>
+        shell.host.commands.where(
+          (c) => c.contains(' $verb ') && c.contains("--tab '$tab'"),
+        );
+
+    testWidgets('a new agent from the card sends one start', (tester) async {
+      final shell = await _startAgents(tester);
+      // The host takes a while over it, as a real one does.
+      shell.host.startDelay = const Duration(milliseconds: 100);
+      await startNew(tester);
+
+      final made = shown(tester)!;
+      expect(commands(shell, 'start', made), hasLength(1));
+      expect(
+        commands(shell, 'start', made).single,
+        isNot(contains('--resume')),
+      );
+      expect(commands(shell, 'attach', made), hasLength(1));
+      expect(_sessions(tester).agentTabs, hasLength(1));
+    }, variant: linux);
+
+    testWidgets('a new agent the host refuses is not started a second time', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      shell.host.failNextStart = 'start: no such folder';
+      await startNew(tester);
+
+      expect(commands(shell, 'start', shown(tester)!), hasLength(1));
+      // Its own tab, which says why; the one standing in for it is gone.
+      expect(find.byKey(const ValueKey('start-error')), findsOneWidget);
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }, variant: linux);
+
     testWidgets('Esc returns focus', (tester) async {
       await _startAgents(tester);
       await terminal(tester);
