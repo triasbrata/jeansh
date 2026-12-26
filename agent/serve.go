@@ -101,6 +101,11 @@ type server struct {
 	spoken     bool // the session has a conversation --resume can find
 	asOld      bool // behave as a relay from before reloads (tests)
 	restartBy  string
+	// The permission mode the current child was started with, and whether wake
+	// has handed it a queued message: until then a mode picked while it comes up
+	// is taken by starting it again, after that its turn has begun.
+	childPerm string
+	handed    bool
 	// The version of the claude last started for this agent, so a newer one is
 	// said once (noteStarted); and the idle clock kept over a restart that
 	// takes a newer one up (claude_reload.go).
@@ -511,6 +516,10 @@ func (s *server) killChild(hard bool) {
 // session with --session-id the first time, --resume afterwards.
 func (s *server) startChild(resume bool) error {
 	m := s.meta
+	s.mu.Lock()
+	perm := m.PermMode
+	s.childPerm = perm
+	s.mu.Unlock()
 	cargs := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--permission-prompt-tool", "stdio"}
 	if resume {
@@ -524,8 +533,8 @@ func (s *server) startChild(resume bool) error {
 	if m.Model != "" {
 		cargs = append(cargs, "--model", m.Model)
 	}
-	if m.PermMode != "" {
-		cargs = append(cargs, "--permission-mode", m.PermMode)
+	if perm != "" {
+		cargs = append(cargs, "--permission-mode", perm)
 	}
 	if m.Effort != "" {
 		cargs = append(cargs, "--effort", m.Effort)
@@ -1538,6 +1547,12 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 		return
 	}
 	s.mu.Lock()
+	// The claude coming up takes a mode picked now (see wake).
+	if s.state == "waking" && !s.handed && req.kind == "permission_mode" {
+		s.keepModeLocked(req.value, req.by)
+		s.mu.Unlock()
+		return
+	}
 	if s.state != "running" {
 		st := s.state
 		s.mu.Unlock()
@@ -1566,6 +1581,10 @@ func (s *server) restartWith(c *client, perm string) {
 	defer s.mu.Unlock()
 	switch s.state {
 	case "sleeping", "waking":
+		if s.handed && perm != "" && perm != s.childPerm {
+			s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": "a turn is in progress"})
+			return
+		}
 		s.keepModeLocked(perm, c.label)
 		return
 	case "running":
@@ -1596,7 +1615,7 @@ func (s *server) keepModeLocked(perm, by string) {
 	if perm == "" {
 		return
 	}
-	s.meta.PermMode = perm
+	s.meta.PermMode, s.restartBy = perm, by
 	writeMeta(s.dir, s.meta)
 	s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": by, "permission_mode": perm})
 }
@@ -1859,7 +1878,15 @@ func (s *server) wake() {
 	}
 	for {
 		s.mu.Lock()
+		// A mode picked after this claude got its arguments: start it again
+		// before it is given anything, so no turn runs under the old one.
+		if s.childAlive && s.meta.PermMode != s.childPerm {
+			s.applyRestartLocked("", s.restartBy)
+			s.mu.Unlock()
+			return
+		}
 		if len(s.queue) == 0 {
+			s.handed = false
 			s.reloadWake = false // it reloads once it is idle again
 			s.restoreClockLocked()
 			s.setStateLocked("running")
@@ -1867,7 +1894,7 @@ func (s *server) wake() {
 			return
 		}
 		q := s.queue
-		s.queue = nil
+		s.queue, s.handed = nil, true
 		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
 		s.mu.Unlock()
