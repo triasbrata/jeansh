@@ -1069,6 +1069,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       for (final (ws, tab) in had.difference(_allAgents())) {
         widget.onAgentRemoved?.call(ws, tab);
       }
+      // One that came in (an import) is what the view is on now, as in a
+      // window: in the card it gets its tab, and whoever asked is told.
+      final ws = _ws.selected;
+      final now = _ws.selectedTab?.tab;
+      if (ws != null && now != null && !had.contains((ws.id, now.id))) {
+        widget.onShowAgent?.call(ws.id, now);
+        asked.imported?.call(ws.id, now.id);
+      }
       asked.done?.call();
       return;
     }

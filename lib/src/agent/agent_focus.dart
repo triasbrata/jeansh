@@ -31,6 +31,7 @@ class AgentFocus {
     this.launch,
     this.action,
     this.done,
+    this.imported,
   });
 
   final String workspace;
@@ -62,4 +63,8 @@ class AgentFocus {
   /// Called once an [action] or a [launch] is over, so what the asker lists
   /// can be read again.
   final void Function()? done;
+
+  /// Called where an [action] brought an agent in, an import, with the one the
+  /// view now shows.
+  final void Function(String workspaceId, String tabId)? imported;
 }
