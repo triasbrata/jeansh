@@ -214,7 +214,9 @@ jobs:
 
   android:
     needs: [android-plan, android-build]
-    runs-on: namespace-profile-jeansh
+    # GitHub's runner, not Namespace: flows that pass here fail there (the
+    # jeansh install on the host, html_tab, folder_zip), and it runs no udev.
+    runs-on: ubuntu-latest
     # A shard is about 24 minutes of flows (e2e/android_durations.tsv) and a
     # few of setup. 90 leaves room for a slow runner and for flows that fail
     # by timing out, which take far longer than they pass.
@@ -426,7 +428,7 @@ jobs:
   # builds its own AAB rather than the shards' APK.
   android-api30:
     if: ${{ inputs.only == 'android-api30' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -795,7 +797,7 @@ jobs:
   # own, against this runner's sshd.
   android-link:
     if: ${{ inputs.only == 'android-link' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -868,7 +870,7 @@ jobs:
   # read off the window, idle locking. A job of its own.
   android-lock:
     if: ${{ inputs.only == 'android-lock' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -2805,11 +2807,7 @@ jobs:
           chmod a+x /home/runner /home/runner/.config 2>/dev/null || true
           printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt FAKE_CLAUDE_AGENTS=/home/e2e/fakestate/agents.json FAKE_CLAUDE_VERSION_FILE=/home/e2e/fakestate/version JEANSH_AGENT_VERSION_CHECK=1s JEANSH_AGENT_CLAUDE_SETTLE=1s JEANSH_AGENT_RESTORE_WAIT=8s\n' |
             sudo tee /etc/ssh/sshd_config.d/01-e2e-agent.conf >/dev/null
-          sudo systemctl restart ssh
-          for _ in $(seq 20); do
-            (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && break
-            sleep 1
-          done
+          tools/e2e_sshd_service.sh restart
           sudo sshd -T | grep -i '^setenv' || { echo "::error::sshd has no SetEnv"; exit 1; }
 
       - uses: ./.github/actions/flutter
@@ -2974,7 +2972,7 @@ jobs:
   # listener on the runner. Not a real broadcast: the emulator is behind NAT.
   android-wol:
     if: ${{ inputs.only == 'android-wol' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     continue-on-error: true
     steps:
