@@ -299,6 +299,30 @@ bool hasUnsavedEdits(String draftKey) => _editors.any(
   (editor) => editor._dirty && editor.widget.draftKey == draftKey,
 );
 
+/// Before the file [draftKey] names is closed from outside its editor, by a
+/// tab's ✕ or a shortcut: asks when its editor holds edits no draft keeps, and
+/// is true at once otherwise, since the draft has them.
+Future<bool> confirmClosingFile(BuildContext context, String draftKey) async {
+  for (final editor in _editors) {
+    if (editor.widget.draftKey == draftKey && editor._unkept) {
+      return _askDiscard(context, editor.widget.path);
+    }
+  }
+  return true;
+}
+
+Future<bool> _askDiscard(BuildContext context, String path) =>
+    showTuiConfirmDialog(
+      context,
+      title: 'Unsaved',
+      message: 'Discard changes?',
+      detail:
+          'Your edits to ${RemotePath.basename(path)} have not been '
+          'saved to the host.',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
+    );
+
 class _TextFileTabState extends State<_TextFileTab> {
   final _controller = CodeLineEditingController();
 
@@ -1151,18 +1175,15 @@ class _TextFileTabState extends State<_TextFileTab> {
   }
 
   Future<bool> _confirmDiscard() async {
-    final discard = await showTuiConfirmDialog(
-      context,
-      title: 'Unsaved',
-      message: 'Discard changes?',
-      detail:
-          'Your edits to ${RemotePath.basename(widget.path)} have not been '
-          'saved to the host.',
-      confirmLabel: 'Discard',
-      cancelLabel: 'Keep editing',
-    );
+    final discard = await _askDiscard(context, widget.path);
     return discard && mounted;
   }
+
+  /// Edits [_storeDraft] does not write: opened through sudo, over the limit,
+  /// or made while an older draft still waits on the banner.
+  bool get _unkept =>
+      _dirty &&
+      (_asRoot || _draft != null || _controller.text.length > _draftLimit);
 
   Future<void> _leaveIfConfirmed() async {
     if (_dirty) {

@@ -61,7 +61,7 @@ import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
 import '../../files/local_file_browser.dart' show windowsLocalBrowser;
-import '../file_editor_page.dart' show FileEditorPage;
+import '../file_editor_page.dart' show FileEditorPage, confirmClosingFile;
 
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -499,6 +499,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _fileTabs.removeWhere((t) => t.path == path);
     if (_activeFile == path) _activeFile = null;
   });
+
+  /// A file tab's own ✕ or Close file, which the editor inside never sees.
+  Future<void> _askThenCloseFile(String path) async {
+    final key = '${widget.session.host.id}:$path';
+    if (await confirmClosingFile(context, key) && mounted) _closeFile(path);
+  }
 
   /// The agent's own conversation, over any file or sub-agent tab.
   void _showAgent() {
@@ -3741,7 +3747,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final selected = _activeFile == f.path;
     return TuiContextMenuRegion<String>(
       entries: const [TuiMenuItem(value: 'close', label: 'Close file')],
-      onSelected: (_) => _closeFile(f.path),
+      onSelected: (_) => _askThenCloseFile(f.path),
       child: Semantics(
         button: true,
         selected: selected,
@@ -3787,7 +3793,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   visualDensity: VisualDensity.compact,
                   iconSize: 13,
                   icon: const Icon(Icons.close),
-                  onPressed: () => _closeFile(f.path),
+                  onPressed: () => _askThenCloseFile(f.path),
                 ),
               ],
             ),
