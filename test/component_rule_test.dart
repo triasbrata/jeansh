@@ -1,7 +1,8 @@
 // The "Components only" rule of CLAUDE.md, held by a ratchet (#1026): each
-// file of lib/src/ui outside termul/ may hold no more raw styling than
+// file of lib/src/ui outside termul/ holds exactly as much raw styling as
 // component_rule_baseline.json records for it, and a file not listed there
-// none at all.
+// none at all. More is new debt; fewer must lower the record, or the slack
+// would let it creep back.
 
 import 'dart:convert';
 import 'dart:io';
@@ -53,36 +54,26 @@ TextButton.icon(); FilledButton(); DropdownButtonFormField<int>();
     expect(countRawStyling('TuiButton( DefaultTextStyle( TuiTextButton('), 0);
   });
 
-  test('no file of lib/src/ui has more raw styling than its baseline', () {
+  test('each file of lib/src/ui has the raw styling its baseline says', () {
     final baseline = (jsonDecode(File(_baselinePath).readAsStringSync()) as Map)
         .cast<String, int>();
     final now = _scan();
 
-    final lower = [
-      for (final MapEntry(key: file, value: allowed) in baseline.entries)
-        if ((now[file] ?? 0) < allowed)
-          '  $file: ${now[file] ?? 'remove the line'} (was $allowed)',
-    ];
-    if (lower.isNotEmpty) {
-      // ignore: avoid_print
-      print(
-        'Less raw styling than before. Lower $_baselinePath:\n'
-        '${lower.join('\n')}',
-      );
-    }
-
-    final over = [
-      for (final MapEntry(key: file, value: count) in now.entries)
-        if (count > (baseline[file] ?? 0))
-          '$file: $count, baseline ${baseline[file] ?? 0}',
+    final off = [
+      for (final file in {...baseline.keys, ...now.keys}.toList()..sort())
+        if ((now[file] ?? 0) > (baseline[file] ?? 0))
+          '$file: ${now[file]}, baseline ${baseline[file] ?? 0}'
+        else if ((now[file] ?? 0) < (baseline[file] ?? 0))
+          'lower $file to ${now[file] ?? 0} in the baseline',
     ];
     expect(
-      over,
+      off,
       isEmpty,
       reason:
-          'New raw styling. Use a Tui* component or a shared widget, take '
-          'looks from the theme, and add a missing look as a variant inside '
-          'the component (CLAUDE.md, "Components only").',
+          'Raw styling differs from $_baselinePath. Above it: use a Tui* '
+          'component or a shared widget, take looks from the theme, and add a '
+          'missing look as a variant inside the component (CLAUDE.md, '
+          '"Components only"). Below it: change the number there.',
     );
   });
 }
