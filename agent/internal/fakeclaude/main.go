@@ -4,6 +4,7 @@
 //	ASK     ask can_use_tool (Write) and act on the answer
 //	QUESTION ask one AskUserQuestion; the answers are in responses.log
 //	CANCEL  ask can_use_tool, then cancel it
+//	OPENASK ask can_use_tool and end the turn with the ask still up
 //	MANY    print 5000 small lines
 //	BIG     print 40 lines of ~256 KB each
 //	RECALL  answer with every message remembered so far (kept across --resume)
@@ -557,6 +558,9 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 		case <-time.After(60 * time.Second):
 			result("timeout")
 		}
+	case strings.HasPrefix(text, "OPENASK"): // before ASK, which it contains
+		ask()
+		result("asked")
 	case strings.Contains(text, "ASK"):
 		id, ch := ask()
 		t := interruptible(id)

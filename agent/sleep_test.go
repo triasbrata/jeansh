@@ -102,21 +102,32 @@ func TestSleepWhenIdleThenWakeDeliversOnce(t *testing.T) {
 	a.mustWait("second sleep", func(e env) bool { return e.typ() == "relay:sleeping" && e.Seq > res.Seq })
 }
 
+// The ask alone holds the agent awake here: the fake claude ends its turn with
+// the ask still up, and runs no task or scheduled job.
 func TestPendingAskPreventsSleep(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "400ms")
+	// No idle time until the ask is up: one that ran from the start could put a
+	// slow host's agent to sleep before the message reached it.
+	r.start("w", "t", "--idle", "0")
+	r.start("w", "clock", "--idle", "0")
 	a := r.attach("A")
-	a.user("ASK please")
-	ask := a.mustWait("ask", func(e env) bool { return e.typ() == "control_request" })
-	time.Sleep(1500 * time.Millisecond)
-	if a.count(relayIs("sleeping")) != 0 || r.agentState("w", "t") != "running" {
-		t.Fatal("slept with an ask pending")
+	a.user("OPENASK please")
+	ask := a.mustWait("ask", isType("control_request"))
+	a.mustWait("turn over", resultText("asked"))
+	r.setIdle("w", "t", "100ms")
+	// A second agent, given a longer idle time afterwards, is the clock: once it
+	// sleeps, the first one's idle time is long gone.
+	r.setIdle("w", "clock", "500ms")
+	waitFor(t, "the clock agent asleep", 30*time.Second, func() bool { return r.agentState("w", "clock") == "sleeping" })
+	if st := r.agentState("w", "t"); st != "running" {
+		t.Fatalf("slept with an ask pending: %s", st)
 	}
 	if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 3 || !strings.Contains(out, "permission ask is pending") {
 		t.Errorf("manual sleep with an ask: %d %s", code, out)
 	}
-	a.send(allowMsg(ask.Ev["request_id"].(string)))
-	a.mustWait("result", resultText("allowed"))
+	rid := ask.Ev["request_id"].(string)
+	a.send(allowMsg(rid))
+	a.mustWait("the answer", answered(rid))
 	a.mustWait("sleeps once the ask is answered", relayIs("sleeping"))
 }
 
