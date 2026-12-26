@@ -9,6 +9,8 @@
 // a node of the track's own bounds, so a swipe from that node's middle lands
 // on the track rather than on the readout above it; and the track's value
 // is read as the readout says it, not as a bare number.
+// The slider is drawn as the v2 design's (TermulInputs): a readout with no
+// label sits after the track, and the thumb grows and is haloed when held.
 
 import 'package:flutter/material.dart';
 
@@ -17,7 +19,7 @@ import 'tui_text.dart';
 
 /// Continuous (or stepped) value control — terminal font size, editor zoom.
 ///
-/// Sharp rectangular track and square thumb. Prefer [TuiStepper] when the
+/// Rounded track and round thumb. Prefer [TuiStepper] when the
 /// value only moves by discrete ±steps (e.g. editor “larger / smaller text”).
 class TuiSlider extends StatelessWidget {
   const TuiSlider({
@@ -84,26 +86,32 @@ class TuiSlider extends StatelessWidget {
     );
 
     if (label == null && valueLabel == null) return track;
+    if (label == null) {
+      return Row(
+        children: [
+          Expanded(child: track),
+          const SizedBox(width: 12),
+          TuiText(_display, tone: TuiTextTone.muted),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            if (label != null)
-              Expanded(
-                child: TuiText(
-                  label!,
-                  size: 13,
-                  tone: enabled ? TuiTextTone.normal : TuiTextTone.dim,
-                ),
-              )
-            else
-              const Spacer(),
+            Expanded(
+              child: TuiText(
+                label!,
+                size: 13,
+                tone: enabled ? TuiTextTone.normal : TuiTextTone.dim,
+              ),
+            ),
             TuiText(
               _display,
               size: 13,
-              tone: enabled ? TuiTextTone.accent : TuiTextTone.dim,
+              tone: enabled ? TuiTextTone.muted : TuiTextTone.dim,
             ),
           ],
         ),
@@ -146,6 +154,10 @@ class _TuiSliderTrackState extends State<_TuiSliderTrack> {
   static const _thumb = 14.0;
   static const _trackH = 4.0;
   double? _lastDx;
+  var _hover = false;
+  var _held = false;
+
+  void _hold(bool held) => setState(() => _held = held);
 
   double _fraction(double v) =>
       ((v - widget.min) / (widget.max - widget.min)).clamp(0.0, 1.0);
@@ -164,13 +176,24 @@ class _TuiSliderTrackState extends State<_TuiSliderTrack> {
     if (end) widget.onChangeEnd?.call(v);
   }
 
+  Widget _dot(double size, Color color, {Color? edge}) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: color,
+      border: edge == null ? null : Border.all(color: edge, width: 2),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final fill = widget.enabled ? p.accent : p.dim;
-    final track = p.border;
-    final thumbFill = widget.enabled ? (p.isLight ? p.panel : p.bg) : p.surface;
-    final thumbBorder = widget.enabled ? p.accent : p.border;
+    final track = TermulInputs.strong(p);
+    final held = widget.enabled && _held;
+    final thumb = held ? 16.0 : _thumb;
+    final halo = held ? 24.0 : 22.0;
 
     final slider = Semantics(
       slider: true,
@@ -213,59 +236,79 @@ class _TuiSliderTrackState extends State<_TuiSliderTrack> {
           final usable = (width - _thumb).clamp(0.0, double.infinity);
           final thumbLeft = t * usable;
 
-          return SizedBox(
-            height: 28,
-            width: double.infinity,
-            child: GestureDetector(
-              key: const Key('tui-slider-track'),
-              behavior: HitTestBehavior.opaque,
-              onTapDown: widget.enabled
-                  ? (d) => _emit(d.localPosition.dx, width, end: true)
-                  : null,
-              onHorizontalDragUpdate: widget.enabled
-                  ? (d) => _emit(d.localPosition.dx, width, end: false)
-                  : null,
-              onHorizontalDragEnd: widget.enabled
-                  ? (_) => _emit(
-                      _lastDx ?? thumbLeft + _thumb / 2,
-                      width,
-                      end: true,
-                    )
-                  : null,
-              child: Stack(
-                fit: StackFit.expand,
-                alignment: Alignment.centerLeft,
-                children: [
-                  Align(
-                    alignment: Alignment.center,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: _thumb / 2,
-                      ),
-                      child: Container(
-                        height: _trackH,
-                        color: track,
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: t,
-                          child: ColoredBox(color: fill),
+          return MouseRegion(
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: SizedBox(
+              height: 28,
+              width: double.infinity,
+              child: GestureDetector(
+                key: const Key('tui-slider-track'),
+                behavior: HitTestBehavior.opaque,
+                onTapDown: widget.enabled
+                    ? (d) => _emit(d.localPosition.dx, width, end: true)
+                    : null,
+                onHorizontalDragStart: widget.enabled
+                    ? (_) => _hold(true)
+                    : null,
+                onHorizontalDragCancel: widget.enabled
+                    ? () => _hold(false)
+                    : null,
+                onHorizontalDragUpdate: widget.enabled
+                    ? (d) => _emit(d.localPosition.dx, width, end: false)
+                    : null,
+                onHorizontalDragEnd: widget.enabled
+                    ? (_) {
+                        _hold(false);
+                        _emit(
+                          _lastDx ?? thumbLeft + _thumb / 2,
+                          width,
+                          end: true,
+                        );
+                      }
+                    : null,
+                child: Stack(
+                  fit: StackFit.expand,
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Align(
+                      alignment: Alignment.center,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: _thumb / 2,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: Container(
+                            height: _trackH,
+                            color: track,
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: t,
+                              heightFactor: 1,
+                              child: ColoredBox(color: fill),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: thumbLeft,
-                    top: (28 - _thumb) / 2,
-                    child: Container(
-                      width: _thumb,
-                      height: _thumb,
-                      decoration: BoxDecoration(
-                        color: thumbFill,
-                        border: Border.all(color: thumbBorder, width: 1.5),
+                    if (widget.enabled && (_hover || held))
+                      Positioned(
+                        left: thumbLeft + (_thumb - halo) / 2,
+                        top: (28 - halo) / 2,
+                        child: _dot(halo, p.accent.withValues(alpha: .16)),
+                      ),
+                    Positioned(
+                      left: thumbLeft + (_thumb - thumb) / 2,
+                      top: (28 - thumb) / 2,
+                      child: _dot(
+                        thumb,
+                        widget.enabled ? Colors.white : p.surface,
+                        edge: widget.enabled ? p.accent : p.border,
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -446,7 +489,7 @@ class _StepButtonState extends State<_StepButton> {
             child: Text(
               widget.glyph,
               style: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: fg,

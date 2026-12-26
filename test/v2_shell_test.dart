@@ -17,11 +17,13 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
+import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
@@ -33,11 +35,14 @@ import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/sidebar_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/update/updater.dart';
+
+import 'fake_agent_host.dart';
 
 const work = 'work';
 
@@ -129,6 +134,54 @@ class _Updates extends Updater {
   }
 }
 
+/// The sidebar's connection to a host running jeansh-agent.
+class _Box extends ChangeNotifier {
+  final agent = FakeAgentHost();
+  bool up = true;
+  int connects = 0;
+
+  void drop() {
+    up = false;
+    notifyListeners();
+  }
+
+  Future<HomeLink?> connect(BuildContext context, HostProfile host) async {
+    connects++;
+    up = true;
+    return HomeLink(
+      run: agent.run,
+      changes: this,
+      isConnected: () => up,
+      close: () {},
+      tmux: false,
+    );
+  }
+
+  /// One workspace, `w`, with the agent `backend`.
+  void name(String name) => agent.files['w'] = {
+    'v': 2,
+    'id': 'w',
+    'name': 'work',
+    'projects': [
+      {
+        'id': 'api',
+        'name': 'api',
+        'path': '/srv/api',
+        'tabs': [
+          {'id': 'backend', 'name': name},
+        ],
+      },
+    ],
+    'updated': 'u-$name',
+    'by': 'x',
+  };
+
+  void running({bool turn = false, int asking = 0}) {
+    agent.states['w/backend'] = 'running';
+    agent.holds['w/backend'] = {'turn': turn, 'asking': asking};
+  }
+}
+
 class _Rig {
   final secrets = InMemorySecretStore();
   late final repository = HostRepository(secrets);
@@ -137,12 +190,30 @@ class _Rig {
   final controller = V2ShellController();
   final opened = <String>[];
   final deleted = <String>[];
-  final home = HomeStore(connect: (_, _) async => null);
+  HomeConnect connect = (_, _) async => null;
+  late final home = HomeStore(
+    connect: (context, host) => connect(context, host),
+  );
+  bool ended = false;
 
-  Finder get field => find.bySemanticsLabel(RegExp('^Search, '));
+  /// Takes the window down and lets go of the connections and their timer.
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    home.dispose();
+    ended = true;
+  }
+
+  /// The field over the sidebar, or a phone's beside the avatar.
+  Finder get field =>
+      find.bySemanticsLabel(RegExp('^(Search|Machine and workspace), '));
 
   String crumbs(WidgetTester tester) =>
-      tester.getSemantics(field).label.substring('Search, '.length);
+      tester.getSemantics(field).label.replaceFirst(RegExp('^[^,]*, '), '');
+
+  Future<void> palette(WidgetTester tester) async {
+    expect(controller.openPalette(), isTrue);
+    await _settle(tester);
+  }
 
   DbTab database(String id, {String? profile}) {
     sessions.openDb(
@@ -174,6 +245,7 @@ Future<_Rig> _open(
   Map<String, Object> prefs = const {},
   Widget? child,
   bool toasts = false,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -198,12 +270,15 @@ Future<_Rig> _open(
   addTearDown(profileStore.reset);
   final rig = _Rig();
   addTearDown(rig.sessions.closeAll);
-  addTearDown(rig.home.dispose);
+  addTearDown(() {
+    if (!rig.ended) rig.home.dispose();
+  });
   for (final host in hosts) {
     await rig.repository.upsert(host);
   }
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       builder: toasts ? (context, child) => ToastLayer(child: child!) : null,
       home: V2Shell(
         repository: rig.repository,
@@ -229,6 +304,7 @@ Future<_Rig> _open(
               sessions: rig.sessions,
               onOpenHost: (_) async {},
               openDatabase: _never,
+              agents: rig.home,
             ),
       ),
     ),
@@ -255,12 +331,138 @@ Finder _named(String label) => find.bySemanticsLabel(label);
 Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
+/// What the window draws behind the sidebar and the card.
+BoxDecoration _backdrop(WidgetTester tester) =>
+    tester
+            .widget<DecoratedBox>(find.byKey(const ValueKey('space-backdrop')))
+            .decoration
+        as BoxDecoration;
+
+/// The Spaces look, in [brightness].
+ThemeData _spaces(Brightness brightness) => jeanshTheme(
+  termulPaletteOf(
+    terminalSchemes.firstWhere((s) => s.id == 'spaces'),
+    brightness,
+  ),
+);
+
 void main() {
+  testWidgets('the Spaces look tints the sidebar from the space\'s colour, '
+      'and the green one is left flat', (tester) async {
+    addTearDown(() => appTheme.value = AppTheme.defaults);
+    await _open(tester, theme: _spaces(Brightness.dark));
+    Color tint(ProfileColour colour, double alpha) => Color.alphaBlend(
+      colour.color.withValues(alpha: alpha),
+      spacesDarkWindow,
+    );
+    List<Color> colours() =>
+        (_backdrop(tester).gradient! as LinearGradient).colors;
+    expect(colours(), [
+      for (final alpha in [.26, .07, .14]) tint(ProfileColour.blue, alpha),
+    ]);
+    // Only a gradient: nothing is blurred, over the card least of all.
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    // The other profile's colour tints it.
+    await profileStore.select(work);
+    await _settle(tester);
+    expect(colours().first, tint(ProfileColour.orange, .26));
+
+    appTheme.value = (
+      mode: ThemeMode.dark,
+      scheme: terminalSchemes.firstWhere((s) => s.id == 'clode'),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester);
+    expect(_backdrop(tester), const BoxDecoration());
+  });
+
+  testWidgets('a phone has no backdrop effect', (tester) async {
+    await _open(
+      tester,
+      size: const Size(400, 800),
+      theme: _spaces(Brightness.dark),
+    );
+    expect(_backdrop(tester), const BoxDecoration());
+    await reduceTransparency.choose(true);
+    addTearDown(() => reduceTransparency.value = false);
+    await _settle(tester);
+    expect(_backdrop(tester), const BoxDecoration());
+  });
+
+  testWidgets('Reduce transparency draws a flat backdrop', (tester) async {
+    reduceTransparency.value = true;
+    addTearDown(() => reduceTransparency.value = false);
+    await _open(tester, theme: _spaces(Brightness.dark));
+    expect(_backdrop(tester).gradient, isNull);
+    expect(
+      _backdrop(tester).color,
+      Color.alphaBlend(
+        ProfileColour.blue.color.withValues(alpha: .07),
+        spacesDarkWindow,
+      ),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('the switch is live', (tester) async {
+    addTearDown(() => reduceTransparency.value = false);
+    await _open(tester, theme: _spaces(Brightness.light));
+    final tabs = tester.state(find.byType(TabsShell));
+    expect(_backdrop(tester).gradient, isNotNull);
+
+    await reduceTransparency.choose(true);
+    await tester.pump();
+    expect(_backdrop(tester).gradient, isNull);
+    expect(_backdrop(tester).color, isNotNull);
+
+    await reduceTransparency.choose(false);
+    await tester.pump();
+    expect(_backdrop(tester).gradient, isNotNull);
+    expect(
+      tester.state(find.byType(TabsShell)),
+      same(tabs),
+      reason: 'the tabs are not built anew',
+    );
+  });
+
+  testWidgets('sidebar text keeps 4.5:1 on the flat fill in dark and light', (
+    tester,
+  ) async {
+    reduceTransparency.value = true;
+    addTearDown(() => reduceTransparency.value = false);
+    for (final brightness in Brightness.values) {
+      final theme = _spaces(brightness);
+      final p = theme.extension<TermulThemeData>()!.palette;
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, theme: theme);
+      for (final colour in ProfileColour.values) {
+        await profileStore.setColour(defaultProfileId, colour);
+        await _settle(tester);
+        final fill = _backdrop(tester).color!;
+        for (final (name, ink) in [
+          ('text', p.text),
+          ('muted', p.muted),
+          ('dim', p.dim),
+          ('accent', p.accent),
+          ('yellow', p.yellow),
+          ('red', p.red),
+        ]) {
+          expect(
+            tuiContrast(ink, fill),
+            greaterThanOrEqualTo(4.5),
+            reason: '$name on ${colour.name}, ${brightness.name}',
+          );
+        }
+      }
+    }
+  });
+
   testWidgets('a wide window has the sidebar beside the tabs, a narrow one a '
       'header over them and the modes under', (tester) async {
     final rig = await _open(tester);
     expect(rig.field, findsOneWidget);
-    expect(rig.crumbs(tester), 'Personal › Hosts');
+    expect(rig.crumbs(tester), 'my box');
     expect(_named('Hosts'), findsWidgets);
     expect(_named('Home'), findsOneWidget, reason: 'the mode, not a tab');
     expect(find.byType(PhoneModeBar), findsNothing);
@@ -278,6 +480,75 @@ void main() {
     await _settle(tester);
     expect(find.byKey(paletteKey), findsOneWidget);
   });
+
+  testWidgets('beside the sidebar the strip draws no + and no bug button', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    // No tab, one and two: the strip places the two buttons differently.
+    for (var tabs = 0; tabs <= 2; tabs++) {
+      if (tabs > 0) {
+        await rig.shell(mine);
+        await _settle(tester);
+      }
+      expect(find.byType(TabStrip), findsOneWidget);
+      expect(_named('New tab'), findsNothing, reason: '$tabs tabs');
+      expect(_named('Report a bug'), findsNothing, reason: '$tabs tabs');
+    }
+  }, variant: TargetPlatformVariant.all());
+
+  testWidgets('a narrow desktop window still draws both', (tester) async {
+    final rig = await _open(tester, size: const Size(600, 450));
+    await rig.shell(mine);
+    await _settle(tester);
+    expect(_named('New tab'), findsOneWidget);
+    expect(_named('Report a bug'), findsOneWidget);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('a tablet with the sidebar reports a bug from Settings', (
+    tester,
+  ) async {
+    // The sidebar at its full width, and as the rail.
+    for (final size in const [Size(1200, 800), Size(720, 450)]) {
+      await _open(tester, size: size);
+      await settingsSection.choose('privacy');
+      await _tap(tester, find.byTooltip('Settings'));
+      final report = find.descendant(
+        of: find.byType(SettingsPage),
+        matching: find.text('Report a bug'),
+      );
+      await tester.ensureVisible(report);
+      await _settle(tester);
+      await _tap(tester, report);
+      expect(find.byType(TuiDialog), findsOneWidget, reason: '$size');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a lone tab keeps its own width beside the sidebar, and '
+      'stretches without one', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell(mine);
+    await _settle(tester);
+    final strip = find.byType(TabStrip);
+    final close = find.descendant(
+      of: strip,
+      matching: find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+      ),
+    );
+    expect(
+      tester.getRect(close).right,
+      lessThan(tester.getRect(strip).center.dx),
+    );
+
+    tester.view.physicalSize = const Size(600, 450);
+    await _settle(tester);
+    expect(
+      tester.getRect(close).right,
+      greaterThan(tester.getRect(strip).center.dx),
+    );
+  }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('a window of 600 is the phone layout, 720 has the sidebar', (
     tester,
@@ -648,7 +919,7 @@ void main() {
       await tester.longPress(find.text('Work'));
       await _settle(tester);
       await _tap(tester, find.text('Delete').last);
-      await _tap(tester, find.text('DELETE'));
+      await _tap(tester, find.text('Delete'));
       expect(rig.deleted, [work]);
       // The sheet is still up, with what is left.
       expect(find.text('Work'), findsNothing);
@@ -677,11 +948,12 @@ void main() {
       expect(find.text('9.9.8'), findsOneWidget);
       await _tap(tester, find.text('Updates'));
       expect(find.text('Version 9.9.8 is available'), findsOneWidget);
-      await _tap(tester, find.text('LATER'));
+      await _tap(tester, find.text('Later'));
       expect(find.text('Version 9.9.8 is available'), findsNothing);
 
       await _tap(tester, avatar);
-      await _tap(tester, find.text('Settings'));
+      // The sheet's, over the Hosts page's own shortcut.
+      await _tap(tester, find.text('Settings').last);
       expect(find.byType(SettingsPage), findsOneWidget);
     });
   });
@@ -690,12 +962,12 @@ void main() {
       'the host saved there takes the message away', (tester) async {
     final rig = await _open(tester, hosts: const []);
     expect(_inSidebar('No workspace yet'), findsOneWidget);
-    await _tap(tester, find.text('ADD HOST'));
+    await _tap(tester, _inSidebar('Add host'));
     expect(find.byType(HostEditPage), findsOneWidget);
 
     await rig.repository.upsert(mine);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('Cancel'));
+    expect(find.byType(HostEditPage), findsNothing);
     expect(_inSidebar('No workspace yet'), findsNothing);
   });
 
@@ -710,14 +982,14 @@ void main() {
     expect(_inSidebar('orders'), findsOneWidget);
     expect(
       _inSidebar('my box'),
-      findsNWidgets(2),
-      reason: 'the workspace switcher, and its shell under Terminals',
+      findsOneWidget,
+      reason: 'its shell under Terminals',
     );
-    expect(rig.crumbs(tester), 'Personal › orders');
+    expect(rig.crumbs(tester), 'my box', reason: "the database tab's machine");
 
     // A plain shell is under Hosts.
-    await _tap(tester, find.text('my box').last);
-    expect(rig.crumbs(tester), 'Personal › Hosts');
+    await _tap(tester, _inSidebar('my box'));
+    expect(rig.crumbs(tester), 'my box');
 
     await _tap(tester, _inSidebar('orders'));
     expect(rig.sessions.activeDb?.db.id, 'orders');
@@ -757,12 +1029,12 @@ void main() {
     await rig.shell(theirs);
     rig.database('work-db', profile: work);
     await _settle(tester);
-    expect(rig.crumbs(tester), 'Work › work-db');
+    expect(rig.crumbs(tester), 'work box');
 
     await _tap(tester, _named('Profile Personal'));
     expect(rig.sessions.activeDb?.db.id, 'mine-db');
     expect(_inSidebar('work-db'), findsNothing);
-    expect(rig.crumbs(tester), 'Personal › mine-db');
+    expect(rig.crumbs(tester), 'my box');
 
     await _tap(tester, _named('Profile Work'));
     expect(rig.sessions.activeDb?.db.id, 'work-db');
@@ -839,7 +1111,7 @@ void main() {
     expect(_named('Profile Work'), findsOneWidget);
     await _tap(tester, _named('Profile Work'));
     expect(profileStore.activeId, work);
-    await _tap(tester, _named('Search'));
+    await _tap(tester, _named('Search Ctrl+P'));
     expect(find.byKey(paletteKey), findsOneWidget);
   });
 
@@ -858,7 +1130,7 @@ void main() {
     rig.sessions.select(null);
     await _settle(tester);
 
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     Finder inPalette(String text) =>
         find.descendant(of: find.byType(Dialog), matching: find.text(text));
     // A line by its label: a database's line says its host too.
@@ -886,7 +1158,7 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
 
     // Two modes match: the second down, and back up and round.
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     await tester.enterText(find.byType(TextField), 'mode git');
     await tester.enterText(find.byType(TextField), 'mode');
     await _settle(tester);
@@ -921,26 +1193,30 @@ void main() {
     await pick('switch work');
     expect(profileStore.activeId, work);
     await pick('New profile');
-    expect(find.text('NAME'), findsOneWidget);
+    expect(find.widgetWithText(TuiField, 'Name'), findsWidgets);
     await _tap(tester, find.bySemanticsLabel('Cancel'));
     await pick('Add host');
     expect(find.byType(HostEditPage), findsOneWidget);
-    await tester.pageBack();
-    await _settle(tester);
+    await _tap(tester, find.text('Cancel'));
     await pick('Settings');
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('the palette marks what was typed, says when nothing matches, '
       'and esc closes it', (tester) async {
-    final rig = await _open(tester);
+    // A phone's, whose field is the palette's own.
+    final rig = await _open(tester, size: const Size(400, 800));
     bool focused() =>
         tester.widget<Breadcrumb>(find.byType(Breadcrumb)).focused;
     expect(focused(), isFalse);
     await _tap(tester, rig.field);
     expect(focused(), isTrue);
+    final typed = find.descendant(
+      of: find.byKey(paletteKey),
+      matching: find.byType(TextField),
+    );
 
-    await tester.enterText(find.byType(TextField), 'Y BO');
+    await tester.enterText(typed, 'Y BO');
     await _settle(tester);
     final label = tester.widget<Text>(
       find
@@ -961,7 +1237,7 @@ void main() {
       ],
     );
 
-    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.enterText(typed, 'zzz');
     await _settle(tester);
     expect(find.text("No results for 'zzz'"), findsOneWidget);
     // Nothing to move over or go to.
@@ -985,8 +1261,8 @@ void main() {
   });
 
   testWidgets('the arrows keep the picked line in sight', (tester) async {
-    await _open(tester, size: const Size(1200, 360));
-    await _tap(tester, find.bySemanticsLabel(RegExp('^Search, ')));
+    final rig = await _open(tester, size: const Size(1200, 360));
+    await rig.palette(tester);
     await tester.enterText(find.byType(TextField), 'o');
     await _settle(tester);
     final list = find.descendant(
@@ -1060,7 +1336,7 @@ void main() {
 
   testWidgets('a tap on a line of the palette goes there', (tester) async {
     final rig = await _open(tester);
-    await _tap(tester, rig.field);
+    await rig.palette(tester);
     await _tap(
       tester,
       find.descendant(of: find.byType(Dialog), matching: find.text('my box')),
@@ -1295,7 +1571,7 @@ void main() {
     await menu('Work', 'Rename');
     expect(find.text('Enter to save · Esc to cancel'), findsOneWidget);
     await enter('  ');
-    expect(find.text('RENAME PROFILE'), findsOneWidget, reason: 'blank');
+    expect(find.text('Rename profile'), findsOneWidget, reason: 'blank');
     await enter('personal');
     expect(
       find.text("A profile named 'personal' already exists"),
@@ -1304,13 +1580,13 @@ void main() {
     expect(profileStore.profiles.last.name, 'Work');
     // Its own name is not taken.
     await enter('Work');
-    expect(find.text('RENAME PROFILE'), findsNothing);
+    expect(find.text('Rename profile'), findsNothing);
 
     await menu('Work', 'Rename');
     await tester.enterText(find.byType(TextField), 'Gone');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
-    expect(find.text('RENAME PROFILE'), findsNothing);
+    expect(find.text('Rename profile'), findsNothing);
     expect(profileStore.profiles.last.name, 'Work');
 
     await menu('Work', 'Rename');
@@ -1401,21 +1677,21 @@ void main() {
             body: Center(
               child: SizedBox(
                 width: width,
-                child: Breadcrumb(
-                  colour: ProfileColour.blue,
-                  crumbs: crumbs,
-                  onTap: () {},
-                ),
+                child: Breadcrumb(crumbs: crumbs, onTap: () {}),
               ),
             ),
           ),
         ),
       );
+      // The crumbs' own paragraph: the search mark is a RichText too.
       return tester
           .widget<RichText>(
             find.descendant(
               of: find.byType(Breadcrumb),
-              matching: find.byType(RichText),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is RichText && w.text.toPlainText().contains(crumbs.last),
+              ),
             ),
           )
           .text
@@ -1427,5 +1703,130 @@ void main() {
     final two = await shown(330, crumbs);
     expect(two, 'edot  ›  svc-auth');
     expect(await shown(90, crumbs), 'svc-auth');
+  });
+
+  testWidgets("an agent tab's chip shows name and state", (tester) async {
+    final rig = await _open(tester);
+    final box = _Box()
+      ..name('backend')
+      ..running(turn: true);
+    rig.connect = box.connect;
+    await rig.home.connectHost(tester.element(find.byType(TabsShell)), mine);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+
+    Finder inStrip(Finder finder) =>
+        find.descendant(of: find.byType(TabStrip), matching: finder);
+    // The state is said, not drawn: the boards put no mark on the chip.
+    Finder state(String label) =>
+        find.bySemanticsLabel(RegExp('$label\n(backend|api worker)'));
+    final palette = TermulThemeData.of(tester.element(find.byType(TabStrip)))
+        .palette;
+    // The chip's icon, its name and the rectangle behind it.
+    void drawn(String name, {required bool picked}) {
+      final text = tester.widget<Text>(inStrip(find.text(name)));
+      expect(text.style!.fontSize, 13);
+      expect(
+        text.style!.fontWeight,
+        picked ? FontWeight.w600 : FontWeight.w500,
+      );
+      expect(text.style!.color, picked ? palette.text : palette.muted);
+      final icon = tester.widget<Icon>(
+        inStrip(find.byIcon(Icons.auto_awesome)),
+      );
+      expect(icon.size, 16);
+      expect(icon.color, picked ? palette.accent : palette.dim);
+      final box = inStrip(
+        find.ancestor(of: find.text(name), matching: find.byType(Material)),
+      ).first;
+      expect(tester.getSize(box).height, 32);
+      final material = tester.widget<Material>(box);
+      expect(material.color, picked ? palette.surface : Colors.transparent);
+      expect(material.borderRadius, BorderRadius.circular(8));
+      expect(material.shape, isNull);
+    }
+
+    expect(inStrip(find.text('backend')), findsOneWidget);
+    expect(state('Working'), findsOneWidget);
+    drawn('backend', picked: true);
+    rig.sessions.select(null);
+    await _settle(tester);
+    drawn('backend', picked: false);
+    await _tap(tester, inStrip(find.text('backend')));
+    // Listed in the sidebar's Open tabs as the one picked.
+    expect(shellTabs(rig.sessions).single.label, 'backend');
+    expect(shellTabs(rig.sessions).single.active, isTrue);
+    expect(rig.crumbs(tester), 'my box › work');
+
+    for (final (make, label) in [
+      (() => box.running(turn: true, asking: 1), 'Needs you'),
+      (() => box.running(), 'Done'),
+      (() => box.agent.states['w/backend'] = 'sleeping', 'Sleeping'),
+    ]) {
+      make();
+      await rig.home.refresh();
+      await _settle(tester);
+      expect(state(label), findsOneWidget, reason: label);
+    }
+
+    // Renamed on the host: the chip and the sidebar follow.
+    box.name('api worker');
+    await rig.home.refresh();
+    await _settle(tester);
+    expect(inStrip(find.text('api worker')), findsOneWidget);
+    expect(shellTabs(rig.sessions).single.label, 'api worker');
+
+    // The connection gone: said, and offered again like any tab's.
+    box.drop();
+    await _settle(tester);
+    expect(state('Disconnected'), findsOneWidget);
+    await _tap(tester, inStrip(find.byTooltip('Reconnect')));
+    expect(box.connects, 2);
+    expect(state('Sleeping'), findsOneWidget);
+
+    // ✕ and the close chord close the tab; nothing is stopped on the host.
+    await _tap(tester, inStrip(find.byTooltip('Close api worker')));
+    expect(rig.sessions.agentTabs, isEmpty);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+    await rig.sessions.closeSmallest!();
+    await _settle(tester);
+    expect(rig.sessions.agentTabs, isEmpty);
+    expect(box.agent.commands.where((c) => c.contains(' stop ')), isEmpty);
+    expect(box.agent.states, contains('w/backend'));
+    await rig.end(tester);
+  });
+
+  testWidgets("on a phone an agent's tab says its state under its name", (
+    tester,
+  ) async {
+    final rig = await _open(tester, size: const Size(400, 800));
+    final box = _Box()
+      ..name('backend')
+      ..running(turn: true, asking: 1);
+    rig.connect = box.connect;
+    await rig.home.connectHost(tester.element(find.byType(TabsShell)), mine);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'w',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    await _settle(tester);
+    expect(find.byType(PhoneTabBar), findsOneWidget);
+    expect(rig.tabs.openTabs(), isTrue);
+    await _settle(tester);
+    expect(find.text('Agent · needs you'), findsOneWidget);
+    await rig.end(tester);
   });
 }

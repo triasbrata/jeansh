@@ -23,21 +23,25 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show agentsLabel;
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/session/local_transport.dart' show localHostId;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
+import 'package:sshbox/src/ui/agent/agent_launcher.dart' show LaunchNew;
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
-import 'package:sshbox/src/ui/agent/agent_tab_view.dart' show AgentTabContext;
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
+    show AgentTabContext, AgentTabView;
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_file_browser.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -116,10 +120,17 @@ class _Harness {
     Widget? Function(PhoneTab pill)? phoneBar,
     VoidCallback? onOpenTerminal,
     ValueNotifier<AgentFocus?>? focus,
+    AgentChrome chrome = AgentChrome.window,
+    bool active = true,
+    FileBrowser? browser,
   }) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
       focus: focus,
+      chrome: chrome,
+      active: active,
+      browser: browser,
+      gitRun: browser == null ? null : (_) async => 'NOGIT\n',
       session: session,
       databases: databases,
       phoneBar: phoneBar,
@@ -217,6 +228,45 @@ Future<void> _end(WidgetTester tester) async {
 
 Finder _tab(String id) => find.byKey(ValueKey('agent-tab-$id'));
 
+/// The view as a tab of the main window shows it, asked for [first].
+Future<ValueNotifier<AgentFocus?>> _pumpCard(
+  WidgetTester tester,
+  _Harness h, {
+  String project = 'media',
+  String tab = 'media-tests',
+  AgentChrome chrome = AgentChrome.card,
+  Size size = const Size(1280, 800),
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  agentLayout.reset();
+  final focus = ValueNotifier<AgentFocus?>(
+    AgentFocus(workspace: 'blur', project: project, tab: tab),
+  );
+  addTearDown(focus.dispose);
+  _size(tester, size);
+  await tester.pumpWidget(
+    h.app(focus: focus, chrome: chrome, browser: FakeFileBrowser()),
+  );
+  await tester.pumpAndSettle();
+  return focus;
+}
+
+Future<void> _ask(
+  WidgetTester tester,
+  ValueNotifier<AgentFocus?> focus,
+  String? project,
+  String? tab, {
+  AgentMenuAction? action,
+}) async {
+  focus.value = AgentFocus(
+    workspace: 'blur',
+    project: project,
+    tab: tab,
+    action: action,
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets("the shell's own chats ask the helper whether it pages the "
       'conversation', (tester) async {
@@ -310,47 +360,46 @@ void main() {
     h.host.holds['blur/svc-auth-backend'] = {'jobs': 1};
     h.host.holds['blur/media-ui'] = {'jobs': 1};
     h.host.holds['blur/media-tests'] = {'jobs': 2};
-    await _pump(tester, h);
+    final focus = await _pumpCard(tester, h, tab: 'media-ui');
 
     Future<void> asks(
-      Finder row,
-      String item,
+      AgentMenuAction action,
       Matcher says, {
-      String keep = 'KEEP IT',
+      String? project = 'media',
+      String? tab,
+      String keep = 'Keep it',
     }) async {
-      await tester.longPress(row);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(item));
-      await tester.pumpAndSettle();
+      await _ask(tester, focus, project, tab, action: action);
       final asked = find.textContaining(RegExp('stopped|leaves this list'));
       expect(tester.widgetList<Text>(asked).map((t) => t.data).join(), says);
       await tester.tap(find.text(keep));
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-    await tester.pumpAndSettle();
     await asks(
-      _tab('media-ui'),
-      'Remove agent…',
+      AgentMenuAction.removeAgent,
+      tab: 'media-ui',
       equals('Its conversation leaves this list. 1 running job will stop.'),
-      keep: 'CANCEL',
+      keep: 'Cancel',
     );
     await asks(
-      _tab('media-tests'),
-      'Remove agent…',
+      AgentMenuAction.removeAgent,
+      tab: 'media-tests',
       equals('Its conversation leaves this list. 2 running jobs will stop.'),
-      keep: 'CANCEL',
+      keep: 'Cancel',
     );
-    await asks(_tab('media-old'), 'Remove agent…', endsWith('every device.'));
     await asks(
-      find.byKey(const ValueKey('project-blur-media')),
-      'Remove project…',
+      AgentMenuAction.removeAgent,
+      tab: 'media-old',
+      endsWith('every device.'),
+    );
+    await asks(
+      AgentMenuAction.removeProject,
       endsWith('its files stay.\n\n3 running jobs will stop.'),
     );
     await asks(
-      find.byKey(const ValueKey('workspace-blur')),
-      'Delete…',
+      AgentMenuAction.deleteWorkspace,
+      project: null,
       endsWith('their files stay.\n\n4 running jobs will stop.'),
     );
     expect(h.host.commands.where((c) => c.contains(' stop ')), isEmpty);
@@ -410,12 +459,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sleep when idle…'));
       await tester.pumpAndSettle();
-      expect(find.text('SAME AS THE HOST'), findsOneWidget);
-      await tester.tap(find.text('SAME AS THE HOST'));
+      expect(find.text('Same as the host'), findsOneWidget);
+      await tester.tap(find.text('Same as the host'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('NEVER').last);
+      await tester.tap(find.text('Never').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(h.host.idleSet, {'blur/media-tests': 'never'});
       expect(
@@ -431,12 +480,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sleep when idle…'));
       await tester.pumpAndSettle();
-      expect(find.text('NEVER'), findsWidgets);
-      await tester.tap(find.text('NEVER').last);
+      expect(find.text('Never'), findsWidgets);
+      await tester.tap(find.text('Never').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAME AS THE HOST').last);
+      await tester.tap(find.text('Same as the host').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(h.host.idleSet, isEmpty);
       await _end(tester);
@@ -450,11 +499,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sleep when idle…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.tap(find.text('Same as the host'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('5 MIN').last);
+      await tester.tap(find.text('5 min').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(h.host.idleSet, isEmpty);
       expect(h.host.commands.where((c) => c.contains(' idle --ws')), isEmpty);
@@ -466,11 +515,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sleep when idle…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAME AS THE HOST'));
+      await tester.tap(find.text('Same as the host'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('NEVER').last);
+      await tester.tap(find.text('Never').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
     }
 
@@ -499,10 +548,10 @@ void main() {
         find.text('This agent runs an older helper. Reload agent.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.tap(find.text('Reload agent'));
       await tester.pumpAndSettle();
       // What the reload stops is listed before anything is stopped.
-      expect(find.text('RELOAD TESTS?'), findsOneWidget);
+      expect(find.text('Reload tests?'), findsOneWidget);
       expect(find.textContaining('These stop.'), findsOneWidget);
       expect(find.text('1 running job keeps running.'), findsOneWidget);
       expect(find.text('• 2 background tasks'), findsOneWidget);
@@ -511,7 +560,7 @@ void main() {
       expect(h.host.idleSet, isEmpty);
 
       h.host.holds.clear();
-      await tester.tap(find.text('RELOAD'));
+      await tester.tap(find.text('Reload'));
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).skip(before).take(2), ['stop', 'start']);
       // The helper is told it is a reload, to keep the jobs and write down
@@ -582,10 +631,10 @@ void main() {
       await tester.pumpAndSettle();
 
       await pickNever(tester);
-      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.tap(find.text('Reload agent'));
       await tester.pumpAndSettle();
       // Says what stops with it, and asks.
-      await tester.tap(find.text('RELOAD'));
+      await tester.tap(find.text('Reload'));
       await tester.pumpAndSettle();
       expect(identical(h.chats['blur/media-tests'], chat), isTrue);
       expect(attaches.last, contains(' --from 42 '));
@@ -612,12 +661,12 @@ void main() {
       expect(find.byTooltip(oldHelperNote), findsWidgets);
       expect(find.text('sleeping'), findsWidgets);
       await pickNever(tester);
-      expect(find.text('TAKES EFFECT AFTER A RELOAD'), findsOneWidget);
+      expect(find.text('Takes effect after a reload'), findsOneWidget);
       expect(
         find.textContaining('Saved. This agent runs an older helper'),
         findsOneWidget,
       );
-      await tester.tap(find.text('LATER'));
+      await tester.tap(find.text('Later'));
       await tester.pumpAndSettle();
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
       await _end(tester);
@@ -694,9 +743,9 @@ void main() {
         find.text('This agent runs an older helper. Reload agent.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('RELOAD AGENT'));
+      await tester.tap(find.text('Reload agent'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('RELOAD'));
+      await tester.tap(find.text('Reload'));
       await tester.pumpAndSettle();
       expect(stopsAndStarts(h).where((c) => c == 'stop'), hasLength(1));
       await _end(tester);
@@ -725,7 +774,7 @@ void main() {
         find.text('Nothing listed. An older helper may not report everything.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(old.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
       expect(old.host.oldRelays, {'blur/media-tests'});
@@ -1088,10 +1137,8 @@ void main() {
         '($windows)', (tester) async {
       final h = _Harness();
       if (windows) h.session.agentExe = r'C:\L\jeansh\jeansh-agent.exe';
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
-      expect(_tab('media-ui'), findsOneWidget);
+      await _pumpCard(tester, h, tab: 'media-ui');
+      expect(find.text('VIEW media/ui'), findsOneWidget);
       expect(find.byType(AgentTerminalDock), findsWidgets);
       expect(
         find.byKey(const ValueKey('terminal-ends-note')),
@@ -1311,7 +1358,7 @@ void main() {
         isEmpty,
         reason: 'nothing is written before the answer',
       );
-      await tester.tap(find.text('INSTALL'));
+      await tester.tap(find.text('Install'));
       await tester.pumpAndSettle();
       expect(h.host.hooksInstalled, isTrue);
       expect(await answer(), 'installed');
@@ -1331,7 +1378,7 @@ void main() {
       final h = _Harness();
       h.host.hooksInstalled = false;
       await opens(tester, h);
-      await tester.tap(find.text('NOT NOW'));
+      await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
       expect(h.host.hooksInstalled, isFalse);
       expect(
@@ -1357,25 +1404,25 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('the alarm button installs after Not now, and removes later', (
+    testWidgets('the alarm installs after Not now, and removes later', (
       tester,
     ) async {
       final h = _Harness();
       h.host.hooksInstalled = false;
-      await opens(tester, h);
-      await tester.tap(find.text('NOT NOW'));
+      final focus = await _pumpCard(tester, h);
+      Future<void> alarm() =>
+          _ask(tester, focus, null, null, action: AgentMenuAction.wakeHooks);
+      await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
-      await tester.pumpAndSettle();
+      await alarm();
       expect(find.textContaining('Add a hook'), findsOneWidget);
-      await tester.tap(find.text('INSTALL'));
+      await tester.tap(find.text('Install'));
       await tester.pumpAndSettle();
       expect(h.host.hooksInstalled, isTrue);
       expect(await answer(), 'installed');
-      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
-      await tester.pumpAndSettle();
+      await alarm();
       expect(find.textContaining('Remove it?'), findsOneWidget);
-      await tester.tap(find.text('REMOVE'));
+      await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
       expect(h.host.hooksInstalled, isFalse);
       expect(await answer(), 'declined');
@@ -1390,7 +1437,7 @@ void main() {
       h.host.hookInstallError =
           'hook install: settings.json is not valid JSON: it was not touched';
       await opens(tester, h);
-      await tester.tap(find.text('INSTALL'));
+      await tester.tap(find.text('Install'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('not valid JSON'), findsOneWidget);
@@ -1428,7 +1475,7 @@ void main() {
       await tester.tap(find.text('Rename…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Flaky suite');
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(find.text('media · Flaky suite'), findsOneWidget);
       expect(stored(h, 'media-tests'), 'Flaky suite');
@@ -1509,7 +1556,7 @@ void main() {
       await tester.tap(find.text('Rename…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Mine');
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(stored(h, 'media-tests'), 'Mine');
       await tester.longPress(_tab('media-tests'));
@@ -1603,21 +1650,27 @@ void main() {
 
   testWidgets('a write that lost the race reloads and says so', (tester) async {
     final h = _Harness();
-    await _pump(tester, h);
+    final focus = await _pumpCard(tester, h);
     h.host.beforePut = () => h.host.otherDeviceWrites('blur', (d) {
       (d['projects'] as List).removeLast();
     });
-    await tester.tap(find.byKey(const ValueKey('new-project-blur')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '/x/new');
-    await tester.tap(find.bySemanticsLabel('Add project'));
+    await _ask(
+      tester,
+      focus,
+      null,
+      null,
+      action: AgentMenuAction.renameWorkspace,
+    );
+    await tester.enterText(find.byType(TextField).last, 'Store');
+    await tester.tap(find.text('Save'));
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 80));
     }
     expect(find.textContaining('changed from another device'), findsOneWidget);
-    // The other device's version is what is shown; ours was not written.
-    expect(find.text('/home/me/dev/media · 3 agents'), findsNothing);
-    expect(find.text('/x/new · 0 agents'), findsNothing);
+    // The other device's version is what is held; ours was not written.
+    expect(h.ws.selected!.projects.map((p) => p.id), ['svc-auth']);
+    expect(h.ws.selected!.name, 'blurface');
+    expect(h.host.files['blur']!['name'], 'blurface');
     await tester.pump(const Duration(seconds: 10));
     await _end(tester);
   });
@@ -1655,13 +1708,9 @@ void main() {
     testWidgets('opens the palette on recent agents, newest first, and a row '
         'selects its workspace, project and tab', (tester) async {
       final h = _Harness();
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
-      await tester.tap(_tab('media-tests'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('project-blur-svc-auth')));
-      await tester.pumpAndSettle();
+      final focus = await _pumpCard(tester, h, tab: 'media-ui');
+      await _ask(tester, focus, 'media', 'media-tests');
+      await _ask(tester, focus, 'svc-auth', 'svc-auth-backend');
       await palette(tester);
       expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
       expect(find.text('RECENT'), findsOneWidget);
@@ -1811,7 +1860,7 @@ void main() {
       tester,
     ) async {
       final h = _Harness();
-      await _pump(tester, h);
+      final focus = await _pumpCard(tester, h);
       await palette(tester);
       await palette(tester);
       expect(find.byKey(const ValueKey('palette-field')), findsOneWidget);
@@ -1819,11 +1868,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('palette-field')), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('new-workspace')));
-      await tester.pumpAndSettle();
+      await _ask(
+        tester,
+        focus,
+        null,
+        null,
+        action: AgentMenuAction.renameWorkspace,
+      );
       await palette(tester);
       expect(find.byKey(const ValueKey('palette-field')), findsNothing);
-      expect(find.text('NEW WORKSPACE'), findsOneWidget);
+      expect(find.text('Rename workspace'), findsOneWidget);
       await _end(tester);
     });
 
@@ -1966,8 +2020,8 @@ void main() {
       await tester.tap(item('Remove agent…'));
       await tester.pumpAndSettle();
       expect(find.text('Remove ui?'), findsOneWidget);
-      expect(find.text('REMOVE'), findsOneWidget);
-      await tester.tap(find.text('KEEP IT'));
+      expect(find.text('Remove'), findsOneWidget);
+      await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'media-ui');
       await _end(tester);
@@ -1989,8 +2043,8 @@ void main() {
       );
       await tester.tap(item('Reload agent…'));
       await tester.pumpAndSettle();
-      expect(find.text('RELOAD UI?'), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      expect(find.text('Reload ui?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       await _end(tester);
     });
@@ -2040,11 +2094,19 @@ void main() {
       tester,
     ) async {
       final h = _Harness();
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
+      final focus = await _pumpCard(tester, h, tab: 'media-ui');
       h.host.failNextStart = 'start: no such folder';
-      await add(tester, 'broken');
+      // What the app's launcher hands the card for a new agent.
+      focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'media',
+        launch: LaunchNew(
+          projectId: 'media',
+          text: 'broken',
+          model: agentDefaults.value.model,
+          permission: 'default',
+        ),
+      );
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 80));
       }
@@ -2069,18 +2131,18 @@ void main() {
       ],
     );
 
+    _Harness refusing() =>
+        _Harness()
+          ..view = (context, t) => t.chat == null && t.startError != null
+              ? error(context, t)
+              : Text('VIEW ${t.project.name}/${t.tab.name}');
+
     Future<_Harness> failing(WidgetTester tester) async {
-      final h = _Harness()
-        ..view = (context, t) => t.chat == null && t.startError != null
-            ? error(context, t)
-            : Text('VIEW ${t.project.name}/${t.tab.name}');
-      await _pump(tester, h);
-      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
-      await tester.pumpAndSettle();
+      final h = refusing();
+      final focus = await _pumpCard(tester, h, tab: 'media-ui');
       // The first agent's own start is over: the next one is refused.
       h.host.failNextStart = notAFolder;
-      await tester.tap(_tab('media-tests'));
-      await tester.pumpAndSettle();
+      await _ask(tester, focus, 'media', 'media-tests');
       return h;
     }
 
@@ -2115,7 +2177,14 @@ void main() {
 
     testWidgets('a folder the host said is not one is marked in the rail, '
         'where the project can change it', (tester) async {
-      await failing(tester);
+      // The window's rail: opened in it, not in the card.
+      final h = refusing();
+      await _pump(tester, h);
+      await tester.tap(find.byKey(const ValueKey('project-blur-media')));
+      await tester.pumpAndSettle();
+      h.host.failNextStart = notAFolder;
+      await tester.tap(_tab('media-tests'));
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('project-missing-media')),
         findsOneWidget,
@@ -2182,7 +2251,7 @@ void main() {
       final h = _Harness();
       final done = await ask(tester, h, AgentMenuAction.renameWorkspace);
       await tester.enterText(find.byType(TextField).last, 'Store');
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(h.host.files['blur']!['name'], 'Store');
       expect(done, [1]);
@@ -2193,7 +2262,7 @@ void main() {
       final h = _Harness();
       final done = await ask(tester, h, AgentMenuAction.deleteWorkspace);
       expect(find.text('Delete blurface?'), findsOneWidget);
-      await confirm(tester, done, 'KEEP IT');
+      await confirm(tester, done, 'Keep it');
       expect(h.host.files, contains('blur'));
     });
 
@@ -2201,10 +2270,14 @@ void main() {
       tester,
     ) async {
       final h = _Harness();
+      final commands = <String>[];
       h.databases = AdeDatabases(
         host: _host,
         open: (_) async => throw StateError('no bridge here'),
-        cli: AgentCli((_) async => '{"path":"p","workspace":[],"agents":{}}'),
+        cli: AgentCli((command) async {
+          commands.add(command);
+          return '{"path":"p","workspace":[],"agents":{}}';
+        }),
         secrets: InMemorySecretStore(),
         label: 'test',
         connected: () => false,
@@ -2213,6 +2286,7 @@ void main() {
       );
       await ask(tester, h, AgentMenuAction.databaseAccess);
       expect(find.text('Database access · blurface'), findsOneWidget);
+      expect(commands.single, endsWith(" db grants --ws 'blur'"));
       await _end(tester);
       await tester.pumpAndSettle();
 
@@ -2239,7 +2313,7 @@ void main() {
       await AgentWakeHooks.remember(_host.id, 'installed');
       final done = await ask(tester, hooks, AgentMenuAction.wakeHooks);
       expect(find.textContaining('Remove it?'), findsOneWidget);
-      await confirm(tester, done, 'KEEP IT');
+      await confirm(tester, done, 'Keep it');
       expect(hooks.host.hooksInstalled, isTrue);
     });
 
@@ -2268,7 +2342,7 @@ void main() {
         project: 'media',
       );
       expect(find.text('Remove media?'), findsOneWidget);
-      await confirm(tester, asked, 'REMOVE');
+      await confirm(tester, asked, 'Remove');
       expect(
         [
           for (final p in other.host.files['blur']!['projects'] as List)
@@ -2295,7 +2369,7 @@ void main() {
         tab: 'media-tests',
       );
       await tester.enterText(find.byType(TextField).last, 'checks');
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(name(h), 'checks');
       expect(done, [1]);
@@ -2325,8 +2399,8 @@ void main() {
         project: 'media',
         tab: 'media-tests',
       );
-      expect(find.text('SAME AS THE HOST'), findsOneWidget);
-      await confirm(tester, done, 'CANCEL');
+      expect(find.text('Same as the host'), findsOneWidget);
+      await confirm(tester, done, 'Cancel');
       expect(starts(h), isEmpty);
       await tester.pumpAndSettle();
 
@@ -2353,7 +2427,7 @@ void main() {
         tab: 'media-tests',
       );
       expect(find.text('Remove tests?'), findsOneWidget);
-      await confirm(tester, done, 'REMOVE');
+      await confirm(tester, done, 'Remove');
       expect(h.host.files['blur']!.toString(), isNot(contains('media-tests')));
       expect(starts(h), isEmpty);
     });
@@ -2385,7 +2459,7 @@ void main() {
         tab: 'z-one',
       );
       expect(h.ws.selectedId, 'zeta');
-      await confirm(tester, done, 'KEEP IT');
+      await confirm(tester, done, 'Keep it');
       expect(
         h.host.commands.where((c) => c.contains(' start ')),
         everyElement(isNot(contains('z-one'))),
@@ -2433,6 +2507,458 @@ void main() {
       focus.value = AgentFocus(workspace: 'blur');
       await tester.pumpAndSettle();
       expect(h.ws.selectedProjectId, isNull);
+      await _end(tester);
+    });
+  });
+
+  group('card chrome', () {
+    final conversation = find.textContaining('VIEW ');
+
+    void expectNoWindowParts(WidgetTester tester) {
+      expect(find.byKey(const ValueKey('agent-header')), findsNothing);
+      expect(find.byKey(const ValueKey('workspace-blur')), findsNothing);
+      expect(_tab('media-ui'), findsNothing);
+      expect(_tab('media-tests'), findsNothing);
+      expect(tester.widget<Scaffold>(find.byType(Scaffold)).drawer, isNull);
+    }
+
+    testWidgets('card chrome draws no rail, header or strip', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      expectNoWindowParts(tester);
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent-panel')), findsOneWidget);
+      expect(find.byType(AgentTerminalDock), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('nor in a narrow desktop window, and a phone keeps its own '
+        'screen', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await _pumpCard(tester, _Harness(), size: const Size(500, 800));
+        expectNoWindowParts(tester);
+        expect(find.text('VIEW media/tests'), findsOneWidget);
+        await _end(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+      await tester.pumpAndSettle();
+      await _pumpCard(tester, _Harness(), size: const Size(390, 800));
+      expect(
+        find.byKey(const ValueKey('agent-details-button')),
+        findsOneWidget,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('card chrome shows the focused agent', (tester) async {
+      final h = _Harness();
+      final focus = await _pumpCard(tester, h);
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      // Not the one the first read of the host picks on the way.
+      expect(h.chats.keys, ['blur/media-tests']);
+      final first = h.chats['blur/media-tests'];
+      await _ask(tester, focus, 'svc-auth', 'svc-auth-backend');
+      expect(find.text('VIEW svc-auth/backend'), findsOneWidget);
+      expect(conversation, findsOneWidget);
+      await _ask(tester, focus, 'media', 'media-tests');
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      expect(h.chats['blur/media-tests'], same(first));
+      expect(
+        h.host.commands.where(
+          (c) => c.contains(' start ') && c.contains('media-tests'),
+        ),
+        hasLength(1),
+      );
+      await _end(tester);
+    });
+
+    testWidgets('a focus change does not wake the other agent', (tester) async {
+      final h = _Harness();
+      final focus = await _pumpCard(
+        tester,
+        h,
+        project: 'svc-auth',
+        tab: 'svc-auth-backend',
+      );
+      // Its project's first agent, media-ui, is picked on the way there.
+      await _ask(tester, focus, 'media', 'media-tests');
+      expect(h.chats.keys, ['blur/svc-auth-backend', 'blur/media-tests']);
+      await _ask(
+        tester,
+        focus,
+        'media',
+        'media-old',
+        action: AgentMenuAction.resetAgentName,
+      );
+      expect(h.chats.keys, ['blur/svc-auth-backend', 'blur/media-tests']);
+      expect(
+        h.host.commands.where(
+          (c) =>
+              c.contains(' start ') &&
+              (c.contains('media-ui') || c.contains('media-old')),
+        ),
+        isEmpty,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('no other agent starts for one that is gone', (tester) async {
+      final h = _Harness()..host.states.remove('blur/svc-auth-backend');
+      await _pumpCard(tester, h, tab: 'nobody');
+      expect(h.chats, isEmpty);
+      expect(find.text('VIEW svc-auth/backend (not running)'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 10));
+      await _end(tester);
+    });
+
+    /// A project picked in the sidebar: the focus names it and no agent.
+    AgentFocus pick(String project) =>
+        AgentFocus(workspace: 'blur', project: project);
+
+    void addEmptyProject(_Harness h) {
+      final doc = h.host.files['blur']!;
+      doc['projects'] = <dynamic>[
+        ...doc['projects'] as List,
+        <String, dynamic>{
+          'id': 'docs',
+          'name': 'docs',
+          'path': '/srv/docs',
+          'tabs': <dynamic>[],
+        },
+      ];
+    }
+
+    List<dynamic> docsTabs(_Harness h) =>
+        ((h.host.files['blur']!['projects'] as List).last as Map)['tabs']
+            as List<dynamic>;
+
+    testWidgets('picking another project shows its first agent', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final focus = await _pumpCard(
+        tester,
+        h,
+        project: 'svc-auth',
+        tab: 'svc-auth-backend',
+      );
+      focus.value = pick('media');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW media/ui'), findsOneWidget);
+      expect(h.chats.keys, ['blur/svc-auth-backend', 'blur/media-ui']);
+      await _end(tester);
+    });
+
+    testWidgets('switching back restores the last agent tab', (tester) async {
+      final h = _Harness();
+      final focus = await _pumpCard(tester, h);
+      focus.value = pick('svc-auth');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW svc-auth/backend'), findsOneWidget);
+      focus.value = pick('media');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW media/tests'), findsOneWidget);
+      // The project's first agent was never woken on the way.
+      expect(h.chats.keys, ['blur/media-tests', 'blur/svc-auth-backend']);
+      await _end(tester);
+    });
+
+    testWidgets('a project with no agent starts one', (tester) async {
+      final h = _Harness();
+      addEmptyProject(h);
+      final focus = await _pumpCard(tester, h);
+      final before = agentDefaults.value;
+      addTearDown(() => agentDefaults.value = before);
+      agentDefaults.value = (model: before.model, permission: 'acceptEdits');
+      // Picked twice before the host has answered: still one agent.
+      focus.value = pick('docs');
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), hasLength(1));
+      expect(find.text('VIEW docs/Agent 1'), findsOneWidget);
+      // The add and its session: no second add lost the race to the first.
+      expect(
+        h.host.commands.where((c) => c.contains(' ws put ')),
+        hasLength(2),
+      );
+      final started = h.host.commands.where(
+        (c) => c.contains(' start ') && c.contains('/srv/docs'),
+      );
+      expect(started, hasLength(1));
+      expect(started.single, contains('acceptEdits'));
+      await _end(tester);
+    });
+
+    testWidgets('a project left while its agent is made does not take the '
+        'card', (tester) async {
+      final h = _Harness();
+      addEmptyProject(h);
+      final focus = await _pumpCard(tester, h);
+      focus.value = pick('docs');
+      focus.value = pick('svc-auth');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), hasLength(1));
+      expect(find.text('VIEW svc-auth/backend'), findsOneWidget);
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(find.text('VIEW docs/Agent 1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('no agent is made for a terminal, nor by the window', (
+      tester,
+    ) async {
+      var h = _Harness();
+      addEmptyProject(h);
+      var focus = await _pumpCard(tester, h);
+      focus.value = AgentFocus(workspace: 'blur', project: 'docs', terminal: 1);
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), isEmpty);
+      await _end(tester);
+      await tester.pumpAndSettle();
+
+      h = _Harness();
+      addEmptyProject(h);
+      focus = await _pumpCard(tester, h, chrome: AgentChrome.window);
+      focus.value = pick('docs');
+      await tester.pumpAndSettle();
+      expect(docsTabs(h), isEmpty);
+      expect(find.text('+ New agent'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a closed panel comes back from the button on the '
+        'conversation', (tester) async {
+      final reopen = find.byKey(const ValueKey('panel-reopen'));
+      await _pumpCard(tester, _Harness());
+      expect(reopen, findsNothing);
+      await tester.tap(find.byKey(const ValueKey('panel-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
+      final corner = tester.getRect(reopen);
+      expect(corner.size, const Size(32, 30));
+      expect(corner.right, 1280 - 12);
+      await tester.tap(reopen);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('agent-panel')), findsOneWidget);
+      expect(reopen, findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a disconnected host is said, with Reconnect', (tester) async {
+      var pressed = 0;
+      final h = _Harness()
+        ..reconnect = () async {
+          pressed++;
+          return false;
+        };
+      await _pumpCard(tester, h);
+      expect(find.byKey(const ValueKey('agent-reconnect-bar')), findsOneWidget);
+      await tester.tap(find.text('Reconnect'));
+      await tester.pumpAndSettle();
+      expect(pressed, 1);
+      await _end(tester);
+    });
+
+    testWidgets('its chords are left alone while it is not on show', (
+      tester,
+    ) async {
+      Future<void> search() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      final h = _Harness();
+      _size(tester, const Size(1280, 800));
+      await tester.pumpWidget(h.app(chrome: AgentChrome.card, active: false));
+      await tester.pumpAndSettle();
+      await search();
+      expect(find.byType(AgentPalette), findsNothing);
+      await tester.pumpWidget(h.app(chrome: AgentChrome.card));
+      await tester.pumpAndSettle();
+      await search();
+      expect(find.byType(AgentPalette), findsOneWidget);
+      await _end(tester);
+    });
+
+    /// The card view with its real conversation, and each attach's relay, by
+    /// the agent it is for, to say events through.
+    Future<
+      ({
+        ValueNotifier<AgentFocus?> focus,
+        List<String> written,
+        void Function(String tab, int seq, Map<String, dynamic> ev) say,
+      })
+    >
+    pumpRelayCard(WidgetTester tester, _Harness h) async {
+      final relays = <String, StreamController<Uint8List>>{};
+      final written = <String>[];
+      h.open = (command) async {
+        final tab = command.contains('media-ui') ? 'media-ui' : 'media-tests';
+        return (
+          output: (relays[tab] = StreamController()).stream,
+          write: (Uint8List data) => written.add(utf8.decode(data)),
+          close: () {},
+        );
+      };
+      h.view = (context, t) =>
+          AgentTabView(key: ValueKey(t.tab.id), tabContext: t);
+      final focus = await _pumpCard(tester, h);
+      void say(String tab, int seq, Map<String, dynamic> ev) => relays[tab]!
+          .add(utf8.encode('${jsonEncode({'seq': seq, 'ev': ev})}\n'));
+      say('media-tests', 0, {'relay': 'attached', 'protocol': 1});
+      say('media-tests', 0, {'relay': 'live', 'upto': 0});
+      return (focus: focus, written: written, say: say);
+    }
+
+    Map<String, dynamic> restore(
+      String phase,
+      List<String> states, {
+      int? left,
+      String? asked,
+    }) => {
+      'relay': 'restore',
+      'id': 'r',
+      'phase': phase,
+      'left_ms': ?left,
+      'asked': ?asked,
+      'items': [
+        for (final (i, state) in states.indexed)
+          {
+            'id': 'r${i + 1}',
+            'kind': i == 0 ? 'shell' : 'cron',
+            'label': 'item ${i + 1}',
+            'state': state,
+            if (state == 'skipped') 'reason': 'you skipped it',
+          },
+      ],
+    };
+
+    /// A few frames: a counting card never settles, its clock runs.
+    Future<void> frames(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('the restore card shows in card chrome', (tester) async {
+      final h = _Harness();
+      final r = await pumpRelayCard(tester, h);
+      expectNoWindowParts(tester);
+      r.say(
+        'media-tests',
+        1,
+        restore('counting', ['pending', 'pending'], left: 8000),
+      );
+      await frames(tester);
+      final card = find.byKey(const ValueKey('restore-r'));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Restarting after reload in'), findsOneWidget);
+      expect(find.text("Don't restart"), findsNWidgets(2));
+      await tester.tap(find.text("Don't restart").last);
+      await tester.tap(find.text("Don't restart any"));
+      expect(
+        r.written.join(),
+        allOf(
+          contains('{"type":"jeansh_restore_cancel","item":"r2"}'),
+          contains('{"type":"jeansh_restore_cancel"}'),
+        ),
+      );
+      r.say('media-tests', 2, restore('asking', ['starting', 'skipped']));
+      await frames(tester);
+      expect(find.text('Starting'), findsOneWidget);
+      expect(find.text("Won't restart"), findsOneWidget);
+      r.say(
+        'media-tests',
+        3,
+        restore('done', [
+          'restarted',
+          'skipped',
+        ], asked: '$restoreAskPrefix.\n1. Bash {"command":"build"}'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Restarted after reload'), findsOneWidget);
+      expect(find.text('Restarted'), findsOneWidget);
+      expect(find.text('Not restarted'), findsOneWidget);
+      expect(find.text('you skipped it'), findsOneWidget);
+      await tester.tap(find.textContaining('Asked Claude to restart 1 item'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('"command":"build"'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a hidden agent tab is marked while the card waits', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      final r = await pumpRelayCard(tester, h);
+      // More than a screen of it, so the card is below what was first shown.
+      r.say('media-tests', 1, {
+        'type': 'assistant',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'line\n\n' * 60},
+          ],
+        },
+      });
+      await tester.pumpAndSettle();
+      final chat = h.chats['blur/media-tests']!;
+      await _ask(tester, r.focus, 'media', 'media-ui');
+      r.say(
+        'media-tests',
+        2,
+        restore('counting', ['pending', 'pending'], left: 8000),
+      );
+      // Another device called one off meanwhile.
+      r.say(
+        'media-tests',
+        3,
+        restore('counting', ['pending', 'skipped'], left: 6000),
+      );
+      await frames(tester);
+      final card = find.byKey(const ValueKey('restore-r'));
+      expect(card, findsNothing);
+      // The mark the boards draw is the agent's ordinary state: counting is
+      // no turn and asks nothing.
+      expect(chat.working, isFalse);
+      expect(h.ws.infoOf('blur', 'media-tests')?.asking ?? 0, 0);
+      await _ask(tester, r.focus, 'media', 'media-tests');
+      await frames(tester);
+      expect(h.chats['blur/media-tests'], same(chat));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Restarting after reload in'), findsOneWidget);
+      expect(find.text("Won't restart"), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('window chrome is unchanged', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h, chrome: AgentChrome.window);
+      expect(find.byKey(const ValueKey('agent-header')), findsOneWidget);
+      expect(find.byKey(const ValueKey('workspace-blur')), findsOneWidget);
+      expect(_tab('media-ui'), findsOneWidget);
+      // The window still starts the one it opens on by itself.
+      expect(
+        h.chats.keys,
+        containsAll(['blur/svc-auth-backend', 'blur/media-tests']),
+      );
+      await tester.tap(find.byKey(const ValueKey('panel-close')));
+      await tester.pumpAndSettle();
+      // The header's button alone, none on the conversation.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('agent-header')),
+          matching: find.byKey(const ValueKey('panel-reopen')),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('panel-reopen')), findsOneWidget);
       await _end(tester);
     });
   });

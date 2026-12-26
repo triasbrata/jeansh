@@ -117,7 +117,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('mongo-coll-shop.users')));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(TuiButton, 'SCHEMA'));
+      await t.tap(find.widgetWithText(TuiButton, 'Schema'));
       await t.pump();
     }
 

@@ -6,6 +6,7 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/termul/tui_checkbox.dart';
+import 'package:sshbox/src/ui/termul/tui_dropdown.dart';
 import 'package:sshbox/src/ui/termul/tui_field.dart';
 
 import 'fake_file_browser.dart';
@@ -19,10 +20,27 @@ Finder _label(String text) => find.byWidgetPredicate(
   (w) => w is Text && w.data?.toLowerCase() == text.toLowerCase(),
 );
 
+Finder _field(String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+  matching: find.byType(TextFormField),
+);
+
+/// Picks [label] in the Host field, which starts empty.
+Future<void> _pickHost(WidgetTester tester, [String label = 'box']) async {
+  await tester.tap(find.byType(TuiDropdown<String>));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  Future<void> open(WidgetTester tester, InMemorySecretStore secrets) async {
+  Future<void> open(
+    WidgetTester tester,
+    InMemorySecretStore secrets, {
+    DbConnection? existing,
+  }) async {
     final host = HostProfile(
       id: 'h',
       label: 'box',
@@ -33,8 +51,12 @@ void main() {
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () =>
-                editDatabase(context, hosts: [host], secrets: secrets),
+            onPressed: () => editDatabase(
+              context,
+              hosts: [host],
+              secrets: secrets,
+              existing: existing,
+            ),
             child: const Text('open'),
           ),
         ),
@@ -51,10 +73,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await open(tester, InMemorySecretStore());
+    await _pickHost(tester);
 
     // A server kind has address, port, user and password.
     expect(_label('Address'), findsOneWidget);
-    expect(find.text('PASSWORD'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
     expect(_label('File on the host'), findsNothing);
 
     // The picker offers the three new engines.
@@ -72,7 +95,7 @@ void main() {
     expect(_label('Port'), findsNothing);
     expect(_label('User'), findsNothing);
     // (`password` is also a masked column of the AI part.)
-    expect(find.text('PASSWORD'), findsNothing);
+    expect(find.text('Password'), findsNothing);
 
     // No file named: refused. Then named, it saves with no port.
     await tester.tap(find.text('SAVE'));
@@ -108,6 +131,7 @@ void main() {
       await open(tester, InMemorySecretStore());
       final box = find.byKey(const ValueKey('create-if-missing'));
       expect(box, findsNothing); // a server kind has no file
+      await _pickHost(tester);
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pumpAndSettle();
       expect(box, findsOneWidget);
@@ -140,6 +164,7 @@ void main() {
     ]) {
       SharedPreferences.setMockInitialValues({});
       await open(tester, InMemorySecretStore());
+      await _pickHost(tester);
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(findTuiButton(label));
@@ -180,7 +205,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('mask-email')));
     await tester.tap(find.byKey(const ValueKey('mask-email')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('NEVER'));
+    await tester.tap(find.text('Never'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('SAVE'));
     await tester.tap(find.text('SAVE'));
@@ -206,6 +231,174 @@ void main() {
     final saved = (await loadDatabases()).single;
     expect((saved.kind, saved.port), (DbKind.mysql, 3306));
   });
+
+  testWidgets('a connection can be saved with no host', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(tester, InMemorySecretStore());
+
+    // Empty from the start, even with one host saved.
+    expect(find.text('This computer'), findsOneWidget);
+    expect(find.text('optional'), findsOneWidget);
+    expect(find.text('Leave empty to connect from this computer.'), findsOne);
+    expect(find.bySemanticsLabel('Clear host'), findsNothing);
+    expect(find.text('direct or via SSH host'), findsNWidgets(5));
+    expect(find.text('File on this computer'), findsOneWidget);
+    expect(
+      find.text('As this computer reaches it: localhost is this computer.'),
+      findsOne,
+    );
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    final saved = (await loadDatabases()).single;
+    expect(
+      (saved.hostId, saved.direct, saved.address, saved.port),
+      ('', true, 'localhost', 5432),
+    );
+    expect(saved.displayName(null), 'PostgreSQL on this computer');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('clearing the host makes it direct', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const existing = DbConnection(
+      id: 'd',
+      kind: DbKind.postgres,
+      hostId: 'h',
+      port: 5432,
+    );
+    await saveDatabases([existing]);
+    await open(tester, InMemorySecretStore(), existing: existing);
+    expect(find.textContaining('As the host reaches it'), findsOneWidget);
+    expect(find.text('This device'), findsNothing);
+
+    await tester.tap(find.bySemanticsLabel('Clear host'));
+    await tester.pumpAndSettle();
+    // On a phone it is "this device".
+    expect(find.text('This device'), findsOneWidget);
+    expect(
+      find.text('Leave empty to connect from this device.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('As this device reaches it'), findsOneWidget);
+    expect(find.bySemanticsLabel('Clear host'), findsNothing);
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect((await loadDatabases()).single.direct, isTrue);
+
+    // And back through SSH again.
+    await open(tester, InMemorySecretStore(), existing: existing);
+    await tester.tap(find.bySemanticsLabel('Clear host'));
+    await tester.pumpAndSettle();
+    await _pickHost(tester);
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect((await loadDatabases()).single.hostId, 'h');
+  });
+
+  testWidgets('a deleted host does not turn into this computer by a save', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const existing = DbConnection(
+      id: 'd',
+      kind: DbKind.postgres,
+      hostId: 'gone',
+      port: 5432,
+    );
+    await saveDatabases([existing]);
+    await open(tester, InMemorySecretStore(), existing: existing);
+    expect(find.text('Deleted host'), findsOneWidget);
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Its host was deleted. Pick another, or clear it.'),
+      findsOneWidget,
+    );
+    expect((await loadDatabases()).single.hostId, 'gone');
+    await tester.ensureVisible(find.bySemanticsLabel('Clear host'));
+    await tester.tap(find.bySemanticsLabel('Clear host'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect((await loadDatabases()).single.direct, isTrue);
+  });
+
+  testWidgets('SQLite on a phone needs a host, and says so at Save', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(tester, InMemorySecretStore());
+    await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+    await tester.pumpAndSettle();
+    const needs = 'SQLite on a phone needs a host.';
+    expect(find.text(needs), findsOneWidget);
+    expect(find.text('optional'), findsNothing);
+    expect(find.text('This device'), findsNothing);
+    // Its file is a host's, so nothing speaks of one here.
+    expect(_label('File on this device'), findsNothing);
+    expect(_label('File on the host'), findsOneWidget);
+    await tester.enterText(_field('File on the host'), '~/a.db');
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect(find.text(needs), findsWidgets);
+    expect(await loadDatabases(), isEmpty);
+
+    await _pickHost(tester);
+    await tester.tap(find.text('SAVE'));
+    await tester.pumpAndSettle();
+    expect((await loadDatabases()).single.hostId, 'h');
+  });
+
+  testWidgets('Browse with no host picks a file of this computer', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dialed = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => editDatabase(
+              context,
+              hosts: const [],
+              secrets: InMemorySecretStore(),
+              connect:
+                  ({
+                    required host,
+                    required secrets,
+                    required columns,
+                    required rows,
+                    required shell,
+                  }) async {
+                    dialed.add(host.id);
+                    return _Host(_WithDb(), () {});
+                  },
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Browse this computer'));
+    await tester.pumpAndSettle();
+    expect(dialed, ['local']);
+    await tester.tap(find.text('app.sqlite'));
+    await tester.pumpAndSettle();
+    expect(find.text('/home/me/app.sqlite'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('Browse picks a file from the host, .db kinds first', (
     tester,
@@ -249,6 +442,7 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    await _pickHost(tester);
     await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Browse the host'));

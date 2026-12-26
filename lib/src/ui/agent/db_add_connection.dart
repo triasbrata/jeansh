@@ -235,7 +235,7 @@ class _DbAddConnectionState extends State<DbAddConnection> {
                   TuiButton(
                     label: 'Cancel',
                     logName: 'Cancel',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 8),

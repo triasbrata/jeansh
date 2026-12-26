@@ -702,7 +702,7 @@ class _PhoneOpenTabsState extends State<PhoneOpenTabs> {
                   TuiButton(
                     label: 'Done',
                     logName: 'Done',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: widget.onDone,
                   ),
                 ],

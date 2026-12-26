@@ -100,9 +100,9 @@ class _MongoDocCardState extends State<MongoDocCard> {
             runSpacing: 6,
             children: [
               TuiButton(
-                label: 'copy JSON',
+                label: 'Copy JSON',
                 logName: 'Mongo copy document',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () {
                   Clipboard.setData(
                     ClipboardData(text: mongoJsonText(widget.doc)),
@@ -112,47 +112,47 @@ class _MongoDocCardState extends State<MongoDocCard> {
               ),
               if (widget.state == DocState.plain && !widget.readOnly) ...[
                 TuiButton(
-                  label: 'edit',
+                  label: 'Edit',
                   logName: 'Mongo edit document',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onEdit,
                 ),
                 TuiButton(
-                  label: 'clone',
+                  label: 'Clone',
                   logName: 'Mongo clone document',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onClone,
                 ),
                 TuiButton(
-                  label: 'delete',
+                  label: 'Delete',
                   logName: 'Mongo delete document',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onDelete,
                 ),
               ],
               if (widget.state == DocState.edited) ...[
                 TuiButton(
-                  label: 'edit',
-                  variant: TuiButtonVariant.ghost,
+                  label: 'Edit',
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onEdit,
                 ),
                 TuiButton(
-                  label: 'undo',
-                  variant: TuiButtonVariant.ghost,
+                  label: 'Undo',
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onUndo,
                 ),
               ],
               if (widget.state == DocState.deleted ||
                   widget.state == DocState.added)
                 TuiButton(
-                  label: widget.state == DocState.added ? 'remove' : 'keep it',
-                  variant: TuiButtonVariant.ghost,
+                  label: widget.state == DocState.added ? 'Remove' : 'Keep it',
+                  variant: TuiButtonVariant.secondary,
                   onPressed: widget.onUndo,
                 ),
               if (widget.state == DocState.plain && widget.readOnly)
                 TuiButton(
-                  label: 'clone',
-                  variant: TuiButtonVariant.ghost,
+                  label: 'Clone',
+                  variant: TuiButtonVariant.secondary,
                   onPressed: null,
                 ),
             ],

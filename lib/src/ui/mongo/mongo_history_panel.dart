@@ -308,7 +308,7 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
         key: key,
         label: label,
         logName: log,
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: onTap,
       );
 

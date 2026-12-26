@@ -569,7 +569,7 @@ void main() {
         tester.widget<Text>(find.text('resets in 3d 6h').last).style!.color,
         isNot(p.red),
       );
-      await tester.tap(find.text('COMPACT NOW'));
+      await tester.tap(find.text('Compact now'));
       await tester.pumpAndSettle();
       expect(compacted, 1);
     });
@@ -596,7 +596,7 @@ void main() {
       ]) {
         expect(find.text(row), findsNothing, reason: row);
       }
-      expect(find.text('COMPACT NOW'), findsNothing);
+      expect(find.text('Compact now'), findsNothing);
     });
 
     testWidgets('on a phone the details are a bottom sheet', (tester) async {
@@ -814,7 +814,7 @@ void main() {
         find.text('Context 85% full · Compact frees space'),
         findsOneWidget,
       );
-      await tester.tap(find.text('COMPACT'));
+      await tester.tap(find.text('Compact'));
       expect(n, 1);
     });
   });

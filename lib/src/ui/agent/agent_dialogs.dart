@@ -112,7 +112,7 @@ class _NameAndFolderDialogState extends State<_NameAndFolderDialog> {
           alignment: Alignment.centerLeft,
           child: TuiButton(
             label: 'Choose folder…',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent choose folder',
             onPressed: _choose,
           ),
@@ -126,7 +126,7 @@ class _NameAndFolderDialogState extends State<_NameAndFolderDialog> {
     actions: [
       TuiButton(
         label: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         logName: 'Agent dialog cancel',
         onPressed: () => Navigator.pop(context),
       ),
@@ -155,7 +155,7 @@ Future<bool> confirmStop(BuildContext context, List<String> helpers) async {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           logName: 'Agent dialog cancel',
           onPressed: () => Navigator.pop(ctx, false),
         ),
@@ -193,7 +193,7 @@ Future<String?> askText(
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           logName: 'Agent dialog cancel',
           onPressed: () => Navigator.pop(ctx),
         ),
@@ -228,7 +228,7 @@ Future<bool> confirmStopSubAgent(
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           logName: 'Agent dialog cancel',
           onPressed: () => Navigator.pop(ctx, false),
         ),

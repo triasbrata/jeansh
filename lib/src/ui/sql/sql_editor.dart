@@ -433,7 +433,7 @@ class SqlEditorState extends State<SqlEditor> {
             TuiButton(
               label: 'Copy',
               logName: 'Copy',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () {
                 unawaited(Clipboard.setData(ClipboardData(text: text)));
                 showToast(context, 'Copied');
@@ -524,14 +524,14 @@ class SqlEditorState extends State<SqlEditor> {
                       TuiButton(
                         label: 'Run all',
                         logName: 'Run all',
-                        variant: TuiButtonVariant.ghost,
+                        variant: TuiButtonVariant.secondary,
                         onPressed: _running ? null : () => run(all: true),
                       ),
                       if (_running && widget.engine.canCancel)
                         TuiButton(
                           label: 'Cancel',
                           logName: 'Cancel run',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: cancel,
                         ),
                       if (widget.favorites != null) ...[
@@ -539,13 +539,13 @@ class SqlEditorState extends State<SqlEditor> {
                           label: 'Save',
                           prefix: '★',
                           logName: 'Save favorite',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _saveFavorite,
                         ),
                         TuiButton(
                           label: 'Favorites',
                           logName: 'Favorites',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: _favorites,
                         ),
                       ],
@@ -553,7 +553,7 @@ class SqlEditorState extends State<SqlEditor> {
                         TuiButton(
                           label: 'History',
                           logName: 'History',
-                          variant: TuiButtonVariant.ghost,
+                          variant: TuiButtonVariant.secondary,
                           onPressed: history,
                         ),
                     ],
@@ -632,7 +632,7 @@ class SqlEditorState extends State<SqlEditor> {
               key: ValueKey('hint-$h'),
               label: h,
               logName: 'Complete',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => accept(h),
             ),
           ),
@@ -651,7 +651,9 @@ class SqlEditorState extends State<SqlEditor> {
         if (_hints.isNotEmpty) _hintRow(),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
@@ -671,18 +673,16 @@ class SqlEditorState extends State<SqlEditor> {
                   onPressed: run,
                 ),
               ),
-              if (_running && widget.engine.canCancel) ...[
-                const SizedBox(width: 8),
+              if (_running && widget.engine.canCancel)
                 forFinger(
                   TuiButton(
                     label: 'Cancel',
                     logName: 'Cancel run',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: cancel,
                   ),
                   touch: ShellScope.phone(context),
                 ),
-              ],
             ],
           ),
         ),
@@ -826,8 +826,9 @@ class SqlEditorState extends State<SqlEditor> {
       );
     }
     final set = r.set!;
+    // The tab's page writes its count in the design's own type.
     final note = TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: widget.page ? TermulFonts.ui : TermulFonts.mono,
       fontSize: 12,
       color: p.muted,
     );
@@ -882,7 +883,7 @@ class SqlEditorState extends State<SqlEditor> {
                   TuiButton(
                     label: 'Export',
                     logName: 'Export',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => unawaited(
                       exportResult(
                         context,
@@ -942,6 +943,10 @@ class SqlEditorState extends State<SqlEditor> {
                     id: '$c',
                     label: set.columns[c],
                     width: widths[c],
+                    numeric: TuiDataGridColumn.holdsNumbers(
+                      c < set.columnTypes.length ? set.columnTypes[c] : '',
+                      [for (final r in set.rows.take(100)) r[c]],
+                    ),
                   ),
               ],
               rows: [
@@ -1222,7 +1227,7 @@ class _FavoriteNameDialogState extends State<_FavoriteNameDialog> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
@@ -1402,13 +1407,13 @@ class _FavoritesDialogState extends State<_FavoritesDialog> {
                               TuiButton(
                                 label: 'Rename',
                                 logName: 'Rename favorite',
-                                variant: TuiButtonVariant.ghost,
+                                variant: TuiButtonVariant.secondary,
                                 onPressed: () => _rename(f),
                               ),
                               TuiButton(
                                 label: 'Delete',
                                 logName: 'Delete favorite',
-                                variant: TuiButtonVariant.ghost,
+                                variant: TuiButtonVariant.secondary,
                                 onPressed: () => _delete(f),
                               ),
                             ],

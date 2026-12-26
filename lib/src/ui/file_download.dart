@@ -71,7 +71,7 @@ Future<void> downloadFile(
     if (!app.mounted) return false;
     return showTuiConfirmDialog(
       app,
-      title: 'replace file',
+      title: 'Replace file',
       message: 'Replace ${RemotePath.basename(path)}?',
       detail: '$path is there already.',
       confirmLabel: 'Replace',

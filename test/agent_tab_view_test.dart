@@ -36,6 +36,8 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/ui/code_languages.dart' show codeColoursFor;
+import 'package:sshbox/src/ui/markdown_input.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart'
     show ListCard, ListCardHints;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
@@ -726,14 +728,14 @@ void main() {
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
       expect(_stops(wire), isEmpty);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _settle(tester);
       expect(find.text(question), findsNothing);
       expect(_stops(wire), isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
-      await tester.tap(find.text('STOP ANYWAY'));
+      await tester.tap(find.text('Stop anyway'));
       await _settle(tester);
       expect(_stops(wire), hasLength(1));
       await _close(tester, chat);
@@ -978,7 +980,6 @@ void main() {
       find.bySemanticsLabel(RegExp('always', caseSensitive: false)),
       findsNothing,
     );
-    expect(find.text('Allow'), findsNothing); // drawn in capitals by termul
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(wire.written, hasLength(1));
@@ -1258,12 +1259,12 @@ void main() {
 
     // Bypass: Cancel sends nothing, Turn on sends the relay's restart.
     await choose('bypass');
-    expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-    await tester.tap(find.text('CANCEL'));
+    expect(find.text('Turn on Bypass?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written, hasLength(1));
     await choose('bypass');
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written.last, {
       'type': 'jeansh_restart',
@@ -1274,7 +1275,7 @@ void main() {
     await choose('bypass');
     unawaited(wire.out.close());
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('Not changed: not attached'), findsOneWidget);
     expect(wire.written, hasLength(sent));
@@ -1410,8 +1411,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Project folder: /home/x/svc'), findsOneWidget);
-    await tester.tap(find.text('CHANGE PROJECT FOLDER'));
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Change project folder'));
+    await tester.tap(find.text('Retry'));
     expect((changed, retried), (1, 1));
   });
 
@@ -1453,21 +1454,21 @@ void main() {
     expect(find.byKey(const ValueKey('install-card')), findsOneWidget);
     expect(find.textContaining("isn't installed on"), findsOneWidget);
     expect(find.text('main did not start'), findsNothing);
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
     // The confirm names the installer and the host; nothing typed yet.
     expect(find.textContaining('https://claude.ai/install.sh'), findsWidgets);
     expect(find.textContaining(_host.displayName), findsWidgets);
     expect(typed, isEmpty);
-    await tester.tap(find.text('CANCEL'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(typed, isEmpty, reason: 'never installed without the click');
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('INSTALL'));
+    await tester.tap(find.text('Install'));
     await tester.pumpAndSettle();
     expect(typed, ['curl -fsSL https://claude.ai/install.sh | bash\r']);
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     expect(retried, 1);
   });
 
@@ -2816,7 +2817,10 @@ void main() {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
-      expect(button(tester, 'composer-send').variant, TuiButtonVariant.ghost);
+      expect(
+        button(tester, 'composer-send').variant,
+        TuiButtonVariant.secondary,
+      );
       expect(key('composer-stop'), findsNothing);
       await tester.enterText(find.byType(EditableText), 'hello');
       await tester.pump();
@@ -4989,9 +4993,9 @@ void main() {
       await enter(tester);
       expect(wire.written, isEmpty, reason: 'the picture is not in yet');
       expect(box(tester).controller.text, 'look ');
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       // Lit, and another press adds nothing.
-      await tester.tap(find.text('ATTACHING…'));
+      await tester.tap(find.text('Attaching…'));
       await tester.pump();
 
       clipboard.complete((path: shot.path, name: 'slow.png'));
@@ -5001,7 +5005,7 @@ void main() {
       expect((content[0] as Map)['type'], 'image');
       expect((content[1] as Map)['text'], 'look [image1]');
       expect(box(tester).controller.text, isEmpty);
-      expect(find.text('ATTACHING…'), findsNothing);
+      expect(find.text('Attaching…'), findsNothing);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -5020,7 +5024,7 @@ void main() {
       await tester.tap(find.byType(EditableText));
       await pressPaste(tester);
       await enter(tester);
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       expect(tester.takeException(), isNull, reason: 'nothing overflows');
       clipboard.complete(null);
       await realIo(tester);
@@ -5142,7 +5146,7 @@ void main() {
       await tester.tap(find.byType(EditableText));
       await enter(tester);
       expect(wire.written, isEmpty);
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       browser
         ..failWith = 'Permission denied'
         ..holdUpload!.complete();
@@ -5312,7 +5316,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
       expect(find.textContaining('Upload dump.bin (11.0 MB)'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('cancel'));
+      await tester.tap(find.bySemanticsLabel('Cancel'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(browser.uploaded, isEmpty);
       expect(find.byKey(const ValueKey('attach-dump.bin')), findsNothing);
@@ -5991,7 +5995,7 @@ void main() {
     for (final kind in ['Monitor', 'Cron', 'Loop', 'Shell', 'Sub-agent']) {
       expect(find.text(kind), findsOneWidget);
     }
-    expect(find.text("DON'T RESTART"), findsNWidgets(3));
+    expect(find.text("Don't restart"), findsNWidgets(3));
     expect(find.text("Won't restart"), findsOneWidget);
     expect(find.text("Can't be restarted"), findsOneWidget);
     now = now.add(const Duration(seconds: 4));
@@ -6002,8 +6006,8 @@ void main() {
     expect(find.text('Restarting after reload in 0 s'), findsOneWidget);
 
     final before = wire.written.length;
-    await tester.tap(find.text("DON'T RESTART").at(1));
-    await tester.tap(find.text("DON'T RESTART ANY"));
+    await tester.tap(find.text("Don't restart").at(1));
+    await tester.tap(find.text("Don't restart any"));
     await tester.pump();
     expect(wire.written.skip(before).toList(), [
       {'type': 'jeansh_restore_cancel', 'item': 'r2'},
@@ -6013,7 +6017,7 @@ void main() {
     card('waiting', ['pending', 'pending', 'skipped', 'pending', 'cant']);
     await _settle(tester);
     expect(find.text('Restarts after this turn'), findsOneWidget);
-    expect(find.text("DON'T RESTART ANY"), findsOneWidget);
+    expect(find.text("Don't restart any"), findsOneWidget);
 
     const message =
         '$restoreAskPrefix.\n1. Monitor {}\n2. CronCreate {}\n3. Bash {}';
@@ -6027,8 +6031,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Restarting after reload…'), findsOneWidget);
     expect(find.text('Starting'), findsNWidgets(3));
-    expect(find.text("DON'T RESTART"), findsNothing);
-    expect(find.text("DON'T RESTART ANY"), findsNothing);
+    expect(find.text("Don't restart"), findsNothing);
+    expect(find.text("Don't restart any"), findsNothing);
     expect(find.text('↑ Asked Claude to restart 3 items ›'), findsOneWidget);
     expect(find.textContaining('CronCreate'), findsNothing);
     await tester.tap(find.text('↑ Asked Claude to restart 3 items ›'));
@@ -6057,6 +6061,182 @@ void main() {
     expect(find.text('Nothing restarted'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     chat.dispose();
+  });
+
+  group('quoting a reply', () {
+    const reply =
+        'The limiter lives in `internal/limiter.go`, and **all** calls '
+        'go there.';
+    const quoted =
+        '> The limiter lives in `internal/limiter.go`, and **all** '
+        'calls go there.\n\n';
+    final box = find.byKey(const ValueKey('quote-button'));
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      _turn(wire);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': reply},
+          ],
+        },
+      });
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      return (chat, wire);
+    }
+
+    TextEditingController composer(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!;
+
+    Finder said() => find.descendant(
+      of: find.byKey(const ValueKey('conversation')),
+      matching: find.textContaining('The limiter', findRichText: true),
+    );
+
+    /// A mouse drag over the whole of the reply, wrapped as it is.
+    Future<void> select(WidgetTester tester) async {
+      final line = tester.getRect(said());
+      final drag = await tester.startGesture(
+        line.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await drag.moveTo(line.bottomRight - const Offset(1, 4));
+      await tester.pump();
+      await drag.up();
+      await _settle(tester);
+    }
+
+    Future<void> quote(WidgetTester tester) async {
+      // Held a moment, as a hand does: it must still be there when let go.
+      final press = await tester.startGesture(
+        tester.getCenter(box),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await press.up();
+      await _settle(tester);
+    }
+
+    testWidgets('Quote puts the selection in the box as Markdown, the caret on '
+        'the line under a blank one', (tester) async {
+      final (chat, _) = await open(tester);
+      expect(box, findsNothing);
+      await select(tester);
+      // Just above what is selected, its right end short of the line's.
+      final line = tester.getRect(said());
+      expect(
+        tester.getRect(box).bottom,
+        moreOrLessEquals(line.top - 4, epsilon: 4),
+      );
+      expect(tester.getRect(box).right, lessThanOrEqualTo(line.right - 19));
+
+      await quote(tester);
+      final text = composer(tester);
+      expect(text.text, quoted);
+      expect(text.selection, TextSelection.collapsed(offset: quoted.length));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+      // The selection went with the focus, and the control with it.
+      expect(box, findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets('a second Quote goes after what is written, one blank line '
+        'between', (tester) async {
+      final (chat, wire) = await open(tester);
+      await select(tester);
+      await quote(tester);
+      await tester.enterText(find.byType(TextField), '${quoted}Move it.');
+      await _settle(tester);
+      await select(tester);
+      await quote(tester);
+      expect(composer(tester).text, '${quoted}Move it.\n\n$quoted');
+
+      // What is sent is what is in the box.
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await _settle(tester);
+      expect(
+        jsonEncode(wire.written),
+        contains(
+          jsonEncode('${quoted}Move it.\n\n$quoted'.trimRight())
+              .replaceAll('"', ''),
+        ),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the box draws a bar beside quote lines and colours a go '
+        'block', (tester) async {
+      final (chat, _) = await open(tester);
+      final colors = TermulThemeData.of(
+        tester.element(find.byType(AgentTabView)),
+      ).palette;
+      const typed =
+          '> one\n> two\n\nanswer\n\n> three\n\n```go\n'
+          'func main() {}\n> not a quote\n```';
+      await tester.enterText(find.byType(TextField), typed);
+      await _settle(tester);
+
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(QuoteBars),
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.foregroundPainter is QuoteBarsPainter,
+          ),
+        ),
+      );
+      final bars = (paint.foregroundPainter! as QuoteBarsPainter).bars();
+      // One for the two lines together, one for the third; none in the code.
+      expect(bars, hasLength(2));
+      expect(bars.first.width, 3);
+      expect(bars.first.height, greaterThan(bars.last.height * 1.5));
+      final words =
+          tester.getRect(find.byType(EditableText)).left -
+          tester.getRect(find.byType(QuoteBars)).left;
+      expect(bars.first.left, moreOrLessEquals(words - 11));
+      expect(
+        find.byType(QuoteBars),
+        paints
+          ..rrect()
+          ..rrect(color: colors.dim),
+      );
+
+      final field = tester.element(find.byType(EditableText));
+      final span = composer(tester)
+          .buildTextSpan(context: field, withComposing: false);
+      final runs = <String, TextStyle?>{};
+      span.visitChildren((s) {
+        if (s is TextSpan && s.text != null) runs[s.text!] = s.style;
+        return true;
+      });
+      expect(span.toPlainText(), typed);
+      final code = codeColoursFor(Theme.of(field).brightness);
+      expect(runs['func']!.color, code['keyword']!.color);
+      expect(runs['go']!.color, colors.green);
+      expect(runs['one']!.color, colors.dim);
+      expect(runs['one']!.fontStyle, isNot(FontStyle.italic));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a phone has no Quote and a plain box', (tester) async {
+      final (chat, _) = await open(tester);
+      await select(tester);
+      expect(box, findsNothing);
+      expect(composer(tester), isNot(isA<MarkdownEditingController>()));
+      expect(find.byType(QuoteBars), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
 

@@ -139,7 +139,7 @@ void main() {
   dbTest('Mongo schema: types, values and missing from a sample; a slice '
       'fills the filter and finds exactly those', (tester) async {
     await openMongo(tester, 'users');
-    await dbTap(tester, _tab('SCHEMA'), 'the Schema tab');
+    await dbTap(tester, _tab('Schema'), 'the Schema tab');
     await dbUntil(
       tester,
       () => dbOn(find.byKey(const ValueKey('schema-report'))),
@@ -181,7 +181,7 @@ void main() {
     tester,
   ) async {
     await openMongo(tester, 'empty');
-    await dbTap(tester, _tab('SCHEMA'), 'the Schema tab');
+    await dbTap(tester, _tab('Schema'), 'the Schema tab');
     await dbUntil(
       tester,
       () => dbOn(find.byKey(const ValueKey('schema-empty'))),
@@ -197,7 +197,7 @@ void main() {
     tester,
   ) async {
     await openMongo(tester, 'orders');
-    await dbTap(tester, _tab('AGGREGATE'), 'the Aggregate tab');
+    await dbTap(tester, _tab('Aggregate'), 'the Aggregate tab');
     Finder stage(int n) => find.descendant(
       of: find.byWidgetPredicate((w) => w is TuiField && w.label == 'Stage $n'),
       matching: find.byType(TextField),

@@ -138,8 +138,14 @@ class AgentComposer extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Flexible(child: mode ?? const SizedBox.shrink()),
-                              const SizedBox(width: gap),
-                              Flexible(child: model),
+                              // The gap is the model's own: beside a wide
+                              // Send on a small phone there is no room for it.
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: gap),
+                                  child: model,
+                                ),
+                              ),
                             ],
                           ),
                     ),

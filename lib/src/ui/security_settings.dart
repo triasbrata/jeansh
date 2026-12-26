@@ -143,13 +143,13 @@ class _SecuritySettingsState extends State<SecuritySettings> {
                   TuiButton(
                     label: 'Lock now',
                     logName: 'Lock now',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _lock.lock,
                   ),
                   TuiButton(
                     label: 'Change PIN',
                     logName: 'Change PIN',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _change,
                   ),
                 ],
@@ -221,7 +221,7 @@ class _SetPinDialogState extends State<_SetPinDialog> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(label: 'Save', logName: 'Save PIN', onPressed: _save),
@@ -291,7 +291,7 @@ class _AskPinDialogState extends State<_AskPinDialog> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(

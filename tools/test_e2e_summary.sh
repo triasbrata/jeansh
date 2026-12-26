@@ -26,8 +26,16 @@ run grouped 0 '::group::✅ Passing tests
 ::endgroup::
 ::group::✅ agent mode: three
 ::endgroup::
-🎉 1 test passed.'
-has 'the Passing tests group is counted too' summary '✅ job: 3 passed, 0 failed'
+🎉 3 tests passed.'
+has 'the Passing tests group is in the total already' summary '✅ job: 3 passed, 0 failed'
+
+run lost 1 '::group::✅ Passing tests
+✅ agent mode: two
+::endgroup::
+🎉 1 test passed.
+❌ never ran: agent mode: two'
+has 'a test that never ran is not counted passed' summary '❌ job: 1 passed, 0 failed (exit 1)'
+has 'and is named' summary '- never ran: agent mode: two'
 
 run red 1 '::group::❌ agent mode: one (failed)
 ::endgroup::

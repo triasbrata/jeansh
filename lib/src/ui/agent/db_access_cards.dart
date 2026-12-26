@@ -400,7 +400,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
     final notNow = TuiButton(
       label: 'Not now',
       logName: 'Database not now',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: widget.onNotNow,
     );
     final allow = TuiButton(
@@ -631,7 +631,7 @@ class DbNoticeCard extends StatelessWidget {
           label: action,
           logName: actionLog,
           variant: other == null
-              ? TuiButtonVariant.ghost
+              ? TuiButtonVariant.secondary
               : TuiButtonVariant.primary,
           centered: phone,
           onPressed: onAction,
@@ -640,7 +640,7 @@ class DbNoticeCard extends StatelessWidget {
         TuiButton(
           label: second,
           logName: 'Database not now',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           centered: phone,
           onPressed: onOther,
         ),
@@ -766,7 +766,7 @@ class DbDiffersCard extends StatelessWidget {
     final notNow = TuiButton(
       label: 'Not now',
       logName: 'Database not now',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       centered: phone,
       onPressed: onNotNow,
     );
@@ -995,7 +995,7 @@ class _DbAccessListState extends State<DbAccessList> {
           child: TuiButton(
             label: '+ Add connection',
             logName: 'Database add connection',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => setState(() => _adding = !_adding),
           ),
         ),

@@ -169,7 +169,7 @@ class TuiTransferRow extends StatelessWidget {
               child: Text(
                 direction.glyph,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 16,
                   height: 1,
                   color: failed ? (p.isLight ? p.deep : p.red) : p.accent,
@@ -264,22 +264,22 @@ class _TransferAction extends StatelessWidget {
       case TuiTransferStatus.done:
         if (onOpen == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'open',
-          variant: TuiButtonVariant.ghost,
+          label: 'Open',
+          variant: TuiButtonVariant.secondary,
           onPressed: onOpen,
         );
       case TuiTransferStatus.failed:
         if (onRetry == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'retry',
-          variant: TuiButtonVariant.ghost,
+          label: 'Retry',
+          variant: TuiButtonVariant.secondary,
           onPressed: onRetry,
         );
       case TuiTransferStatus.cancelled:
         if (onRetry == null) return const SizedBox.shrink();
         return TuiButton(
-          label: 'retry',
-          variant: TuiButtonVariant.ghost,
+          label: 'Retry',
+          variant: TuiButtonVariant.secondary,
           onPressed: onRetry,
         );
     }

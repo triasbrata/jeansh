@@ -206,20 +206,20 @@ Future<bool?> _askClash(
   String bothName, {
   required bool sheet,
 }) {
-  const title = 'upload';
+  const title = 'Upload';
   final message = '$name already exists';
   final detail = 'Keep both sends the new one as "$bothName".';
   List<Widget> actions(BuildContext context) => [
     TuiButton(
       label: 'Cancel',
       logName: 'Cancel',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(),
     ),
     TuiButton(
       label: 'Keep both',
       logName: 'Keep both',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(false),
     ),
     TuiButton(
@@ -260,7 +260,7 @@ Future<bool> confirmDelete(
   final app = Navigator.of(context, rootNavigator: true).context;
   final folder = entry.kind == RemoteEntryKind.directory;
   final host = files.host.name;
-  final title = folder ? 'delete folder' : 'delete file';
+  final title = folder ? 'Delete folder' : 'Delete file';
   final message = 'Delete ${entry.name}?';
   final detail = folder
       ? 'This removes the folder and everything in it on $host. It cannot '

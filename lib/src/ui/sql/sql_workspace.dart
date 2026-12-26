@@ -36,9 +36,19 @@ class SqlWorkspace extends StatefulWidget {
     required this.engine,
     this.gate,
     this.onTotal,
+    this.hostName,
+    this.phoneGrid = false,
   });
 
   final SqlEngine engine;
+
+  /// The host named by the changes bar on a production database; the
+  /// connection's name where there is none.
+  final String? hostName;
+
+  /// A phone draws the grid too, as the table tab does; without this it reads
+  /// rows as cards.
+  final bool phoneGrid;
 
   /// Told how many rows the open table has, as far as that is known.
   final ValueChanged<SqlTotal>? onTotal;
@@ -65,6 +75,13 @@ class _Cond {
 
 /// Below this width a phone's one-panel flow replaces the grid.
 const _phone = 600.0;
+
+/// The least the grid keeps beside the row detail, about a phone's width, the
+/// detail's least width there, and the divider between them. A data area
+/// narrower than the three together has the detail over the rows instead.
+const _gridMin = 340.0;
+const _detailMin = 260.0;
+const _dividerWidth = 6.0;
 
 enum _Tab { data, structure }
 
@@ -126,6 +143,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   static const _detailWidthKey = 'sshbox.db.sql.detailWidth';
   var _detailWidth = 340.0;
 
+  /// The rows move between the detail's layouts with their scroll.
+  final _bodyKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -156,7 +176,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (_ddl.isNotEmpty && mounted) {
       final go = await showTuiConfirmDialog(
         context,
-        title: 'unsaved',
+        title: 'Unsaved',
         message:
             'Discard ${_ddl.length} structure change${_ddl.length == 1 ? '' : 's'}?',
         detail: 'They were never applied to the database.',
@@ -170,7 +190,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     if (changes == null || changes.isEmpty || !mounted) return true;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_count(changes.count)}?',
       detail:
           'They were never saved to the database, and there is no way back '
@@ -499,7 +519,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Copy',
             logName: 'Copy',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: sql)));
               showToast(context, 'Copied');
@@ -688,6 +708,13 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       );
     }
     final changes = _changes;
+    // A production database: the changes bar says where the changes are.
+    final connection = widget.gate?.connection;
+    final production = widget.gate?.safety.env.isProduction ?? false;
+    final host = widget.hostName ?? connection?.name ?? '';
+    final on = production
+        ? '${host.isEmpty ? '' : ' on $host'} (PRODUCTION)'
+        : '';
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
@@ -715,7 +742,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             if (_tab == _Tab.structure && _ddl.isNotEmpty)
               TuiPendingBar(
                 message:
-                    '${_ddl.length} structure change${_ddl.length == 1 ? '' : 's'}',
+                    '${_ddl.length} structure change'
+                    '${_ddl.length == 1 ? '' : 's'}$on',
+                production: production,
                 busy: _running,
                 saveLabel: 'Apply',
                 onPreview: _previewDdl,
@@ -724,8 +753,11 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               ),
             if (_tab == _Tab.data && changes != null && !changes.isEmpty)
               TuiPendingBar(
-                message: _count(changes.count)
-                    .replaceFirst('change', 'unsaved change'),
+                message:
+                    _count(changes.count)
+                        .replaceFirst('change', 'unsaved change') +
+                    on,
+                production: production,
                 busy: _running,
                 onPreview: _preview,
                 onDiscard: _discard,
@@ -784,7 +816,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             logName: 'Filter',
             variant: (_filterOpen && !_isPhone) || (_isPhone && view.filtered)
                 ? TuiButtonVariant.primary
-                : TuiButtonVariant.ghost,
+                : TuiButtonVariant.secondary,
             onPressed: () {
               if (_isPhone) {
                 unawaited(_filterSheet());
@@ -796,7 +828,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Export',
             logName: 'Export',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: _result == null || _result!.rows.isEmpty
                 ? null
                 : () => unawaited(
@@ -818,7 +850,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             logName: 'Detail',
             variant: _detail
                 ? TuiButtonVariant.primary
-                : TuiButtonVariant.ghost,
+                : TuiButtonVariant.secondary,
             onPressed: () => setState(() {
               _detail = !_detail;
               // Nothing picked yet: the first row.
@@ -834,7 +866,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
               label: 'Row',
               logName: 'Add row',
               prefix: '+',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _running ? null : _addRow,
             ),
         ],
@@ -969,34 +1001,40 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 child: _condition(i, c, columns, mono, stacked),
               ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TuiButton(
-                label: 'Apply',
-                logName: 'Apply',
-                onPressed: _running ? null : _applyFilter,
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TuiButton(
+                      label: 'Apply',
+                      logName: 'Apply',
+                      onPressed: _running ? null : _applyFilter,
+                    ),
+                    if (!_raw)
+                      TuiButton(
+                        label: 'Condition',
+                        logName: 'Add condition',
+                        prefix: '+',
+                        variant: TuiButtonVariant.secondary,
+                        onPressed: () => _upd(() => _conds.add(_Cond())),
+                      ),
+                    if (!_raw && _conds.length > 1)
+                      TuiSelect<bool>(
+                        options: const [(false, 'AND'), (true, 'OR')],
+                        value: _any,
+                        onChanged: (any) => _upd(() => _any = any),
+                      ),
+                  ],
+                ),
               ),
               const SizedBox(width: 8),
-              if (!_raw)
-                TuiButton(
-                  label: 'Condition',
-                  logName: 'Add condition',
-                  prefix: '+',
-                  variant: TuiButtonVariant.ghost,
-                  onPressed: () => _upd(() => _conds.add(_Cond())),
-                ),
-              if (!_raw && _conds.length > 1) ...[
-                const SizedBox(width: 8),
-                TuiSelect<bool>(
-                  options: const [(false, 'AND'), (true, 'OR')],
-                  value: _any,
-                  onChanged: (any) => _upd(() => _any = any),
-                ),
-              ],
-              const Spacer(),
               TuiButton(
                 label: 'Clear',
                 logName: 'Clear',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _running ? null : _clearFilters,
               ),
             ],
@@ -1068,7 +1106,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     key: ValueKey('raw-hint-$h'),
                     label: h,
                     logName: 'Complete',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => accept(h),
                   ),
                 ),
@@ -1079,16 +1117,16 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   }
 
   Widget _dataArea(SqlTableView view, TermulPalette p) {
-    final body = _body(view, p);
+    final body = KeyedSubtree(key: _bodyKey, child: _body(view, p));
     final sel = _sel;
     if (!_detail || sel == null || _result == null) return body;
     final panel = _detailPanel(view, p, sel);
     return LayoutBuilder(
       builder: (context, box) {
-        // A desktop: the panel pushes the table narrower, beside it.
-        if (MediaQuery.sizeOf(context).width >= 720) {
-          final most = math.max(260.0, box.maxWidth - 220);
-          final width = _detailWidth.clamp(260.0, most);
+        // Room for both: the panel pushes the table narrower, beside it.
+        final most = box.maxWidth - _gridMin - _dividerWidth;
+        if (most >= _detailMin) {
+          final width = _detailWidth.clamp(_detailMin, most);
           return Row(
             children: [
               Expanded(child: body),
@@ -1098,8 +1136,10 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   key: const ValueKey('detail-divider'),
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragUpdate: (d) => setState(
-                    () =>
-                        _detailWidth = (width - d.delta.dx).clamp(260.0, most),
+                    () => _detailWidth = (width - d.delta.dx).clamp(
+                      _detailMin,
+                      most,
+                    ),
                   ),
                   onHorizontalDragEnd: (_) => unawaited(
                     SharedPreferences.getInstance().then(
@@ -1107,8 +1147,11 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                     ),
                   ),
                   child: SizedBox(
-                    width: 6,
-                    child: VerticalDivider(width: 6, color: p.border),
+                    width: _dividerWidth,
+                    child: VerticalDivider(
+                      width: _dividerWidth,
+                      color: p.border,
+                    ),
                   ),
                 ),
               ),
@@ -1120,8 +1163,9 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             ],
           );
         }
-        // A phone: a drawer slides in over the rows, a scrim behind it; a
-        // tap beside it or a swipe toward the edge closes it.
+        // Too narrow, a phone among them: a drawer slides in over the rows, a
+        // scrim behind it; a tap beside it or a swipe toward the edge closes
+        // it.
         final width = math.min(box.maxWidth * 0.92, 420.0);
         return Stack(
           children: [
@@ -1187,6 +1231,16 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     return changes == null
         ? result.rows[r][c]
         : changes.value(result.rows, r, c);
+  }
+
+  /// Column [c]'s type: the catalog's, else what came with the result.
+  String _type(int c, String name) {
+    final types = _result!.columnTypes;
+    return _info?.columns
+            .where((col) => col.name == name)
+            .map((col) => col.type)
+            .firstOrNull ??
+        (c < types.length ? types[c] : '');
   }
 
   /// Every column of one row in full, with its type, editable where the
@@ -1275,14 +1329,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     TextStyle mono,
     TermulPalette p,
   ) {
-    final result = _result!;
-    final name = result.columns[c];
-    final type =
-        _info?.columns
-            .where((col) => col.name == name)
-            .map((col) => col.type)
-            .firstOrNull ??
-        (c < result.columnTypes.length ? result.columnTypes[c] : '');
+    final name = _result!.columns[c];
+    final type = _type(c, name);
     final value = _shown(d, c);
     final fk = _info == null ? null : foreignKeyOf(_info!, name);
     final canJump = fk != null && value != null && !isNew;
@@ -1300,7 +1348,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             key: ValueKey('fk-jump-$name'),
             label: value,
             logName: 'Open referenced row',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => unawaited(
               openTable(
                 fk.refSchema,
@@ -1315,15 +1363,14 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
             ),
           )
         else
-          InkWell(
+          SelectableText(
+            value ?? 'NULL',
+            key: ValueKey('detail-value-$name'),
+            // Its own tap: the text takes it from anything around it.
             onTap: _changes == null ? null : () => unawaited(_editCell(d, c)),
-            child: SelectableText(
-              value ?? 'NULL',
-              key: ValueKey('detail-value-$name'),
-              style: value == null
-                  ? mono.copyWith(color: p.dim, fontStyle: FontStyle.italic)
-                  : mono,
-            ),
+            style: value == null
+                ? mono.copyWith(color: p.dim, fontStyle: FontStyle.italic)
+                : mono,
           ),
       ],
     );
@@ -1413,21 +1460,21 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   TuiButton(
                     label: 'DDL',
                     logName: 'DDL',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _showDdl(info),
                   ),
                   TuiButton(
                     label: 'Column',
                     prefix: '+',
                     logName: 'Add column',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _addColumn,
                   ),
                   TuiButton(
                     label: 'Index',
                     prefix: '+',
                     logName: 'Add index',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _addIndex,
                   ),
                 ],
@@ -1713,7 +1760,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           TuiButton(
             label: 'Copy',
             logName: 'Copy',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: ddl)));
               showToast(context, 'Copied');
@@ -1757,28 +1804,38 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final added = changes?.added ?? const <Map<int, String?>>[];
     final count = added.length + result.rows.length;
     final sort = view.sort;
-
-    // Room for its name and the longest of its first 100 values' first
-    // line, between 64 and 320 dp.
-    final widths = [
+    final types = [
       for (var c = 0; c < result.columns.length; c++)
-        ((result.rows
-                        .take(100)
-                        .map((r) => (r[c] ?? 'NULL').split('\n').first.length)
-                        .fold(
-                          result.columns[c].length + 2,
-                          (a, b) => a > b ? a : b,
-                        )) *
-                    8.0 +
+        _type(c, result.columns[c]),
+    ];
+    final keys = _info?.primaryKey ?? const <String>[];
+    final phone = MediaQuery.sizeOf(context).width < _phone;
+
+    // Room for its header and the longest of its first 100 values' first
+    // line, between 64 and 320 dp. A phone's header is the name alone.
+    final widths = [
+      for (final (c, name) in result.columns.indexed)
+        (math.max(
+                  result.rows
+                          .take(100)
+                          .map((r) => (r[c] ?? 'NULL').split('\n').first.length)
+                          .fold(name.length + 2, math.max) *
+                      8.0,
+                  phone || types[c].isEmpty
+                      ? 0.0
+                      : name.length * 8.0 + types[c].length * 7.0 + 26,
+                ) +
                 24)
             .clamp(64.0, 320.0),
     ];
 
     TuiDataGridRow row(int d) {
       final r = d - added.length;
+      final number = _index * _size + r + 1;
       if (changes == null) {
         return TuiDataGridRow(
           id: '$d',
+          number: number,
           cells: [for (final v in result.rows[r]) TuiDataGridCell(value: v)],
         );
       }
@@ -1788,6 +1845,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
           : changes.edits[r] ?? const <int, String?>{};
       return TuiDataGridRow(
         id: '$d',
+        number: number,
         isNew: isNew,
         deleted: !isNew && changes.deleted.contains(r),
         cells: [
@@ -1802,8 +1860,8 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       );
     }
 
-    // A phone reads rows as cards, one tap to its detail, as the design has.
-    if (MediaQuery.sizeOf(context).width < _phone) {
+    // The full browser on a phone reads rows as cards, one tap to its detail.
+    if (phone && !widget.phoneGrid) {
       return ContentText(
         child: ListView.builder(
           key: const ValueKey('row-cards'),
@@ -1872,12 +1930,29 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
       child: TuiDataGrid(
         minColumnWidth: 64,
         readOnly: changes == null,
+        rowNumbers: !phone,
+        // A phone's tap opens the row, as its card did, and the detail's
+        // fields edit it: a tap on a cell is too easy to make by accident.
+        onSelect: phone
+            ? (at) => setState(() {
+                _sel = at.$1;
+                _detail = true;
+              })
+            : null,
         columns: [
-          for (var c = 0; c < result.columns.length; c++)
+          for (final (c, name) in result.columns.indexed)
             TuiDataGridColumn(
               id: '$c',
-              label: result.columns[c],
+              label: name,
               width: widths[c],
+              type: phone ? '' : types[c],
+              primaryKey: !phone && keys.contains(name),
+              filtered: view.filters.any((f) => f.on && f.column == name),
+              numeric:
+                  !phone &&
+                  TuiDataGridColumn.holdsNumbers(types[c], [
+                    for (final r in result.rows.take(100)) r[c],
+                  ]),
             ),
         ],
         rows: [for (var d = 0; d < count; d++) row(d)],
@@ -1885,10 +1960,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
         sortDesc: sort?.desc ?? false,
         onSort: (c) => unawaited(_sort(result.columns[c])),
         selectedRow: _detail ? _sel : null,
-        onCellTap: (d, c) {
-          if (_detail) setState(() => _sel = d);
-          unawaited(_editCell(d, c));
-        },
+        onCellTap: phone
+            ? null
+            : (d, c) {
+                if (_detail) setState(() => _sel = d);
+                unawaited(_editCell(d, c));
+              },
         onRowMenu: (d, at) => unawaited(_rowMenu(d, at)),
       ),
     );
@@ -1932,7 +2009,7 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                   TuiButton(
                     label: 'Count',
                     logName: 'Count',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _countExact,
                   ),
                 TuiSelect<int>(

@@ -120,7 +120,7 @@ class _TuiFilterChipState extends State<TuiFilterChip> {
                   Text(
                     '✓',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 11,
                       color: fg,
                       height: 1,
@@ -131,7 +131,7 @@ class _TuiFilterChipState extends State<TuiFilterChip> {
                 Text(
                   widget.label,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 12,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                     color: fg,
@@ -143,7 +143,7 @@ class _TuiFilterChipState extends State<TuiFilterChip> {
                   Text(
                     '${widget.count}',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 11,
                       color: selected ? fg.withValues(alpha: 0.85) : p.dim,
                       height: 1.2,

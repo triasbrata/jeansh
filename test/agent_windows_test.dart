@@ -278,7 +278,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          'INSTALL JEANSH-AGENT ON THIS MACHINE',
+          'Install jeansh-agent on this machine',
           findRichText: true,
         ),
         findsOneWidget,
@@ -293,7 +293,7 @@ void main() {
       );
       expect(session.agentExe, isNull, reason: 'nothing before the answer');
       version = '1.2.3';
-      await tester.tap(find.text('INSTALL', findRichText: true));
+      await tester.tap(find.text('Install', findRichText: true));
       await tester.runAsync(() async => await result);
       final done = await tester.runAsync(() => result);
       expect(done!.status, AgentStatus.installed, reason: '${done.message}');
@@ -317,7 +317,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.text('NOT NOW', findRichText: true));
+      await tester.tap(find.text('Not now', findRichText: true));
       final done = await tester.runAsync(() => result);
       expect(done!.status, AgentStatus.declined);
       expect(File(place.exe).existsSync(), isFalse);

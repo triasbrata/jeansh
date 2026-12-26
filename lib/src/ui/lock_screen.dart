@@ -311,7 +311,7 @@ class _LockBodyState extends State<_LockBody> {
           TuiButton(
             label: 'Use biometrics',
             logName: 'Use biometrics',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: _busy ? null : _biometric,
           ),
         ],
@@ -319,7 +319,7 @@ class _LockBodyState extends State<_LockBody> {
         TuiButton(
           label: 'Forgot PIN',
           logName: 'Forgot PIN',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _busy ? null : () => setState(() => _forgot = true),
         ),
       ],
@@ -349,7 +349,7 @@ class _LockBodyState extends State<_LockBody> {
         TuiButton(
           label: 'Back',
           logName: 'Back to lock',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _busy ? null : () => setState(() => _forgot = false),
         ),
       ],

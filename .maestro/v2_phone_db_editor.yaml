@@ -59,6 +59,9 @@ env:
 - tapOn: "URI"
 - inputText: "sqlite:///home/${SSH_USER}/e2e-v2ed.db"
 - tapOn: "(?i)import"
+# SQLite on a phone needs a host: the file is on the runner's.
+- tapOn: "(?s)Select….*"
+- tapOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Name"
 - inputText: "e2e ed"
 - hideKeyboard

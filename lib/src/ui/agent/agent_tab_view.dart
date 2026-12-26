@@ -39,16 +39,19 @@ import '../anchored_scroll_view.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../dictation_ui.dart';
+import '../markdown_input.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
+import '../settings_page.dart' show terminalSettings;
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../attach_gate.dart';
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
+import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show shortSpan;
@@ -197,7 +200,17 @@ class _AgentTabViewState extends State<AgentTabView> {
     reading: () => !_pinned && _anchorId != null,
     following: () => _pinned && !_held && _restoreDone && _target == null,
   );
-  final _text = TextEditingController();
+
+  /// On a desktop the box draws its Markdown as it is typed; its colours are
+  /// the theme's, set as it is built.
+  final TextEditingController _text = isDesktop
+      ? MarkdownEditingController(
+          mono: '',
+          dim: Colors.grey,
+          accent: Colors.grey,
+          panel: Colors.transparent,
+        )
+      : TextEditingController();
   final _focus = FocusNode();
   late final _dictation = Dictation(
     _text,
@@ -859,7 +872,13 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// Esc, Tab and the arrows keep their meaning; so does typing in a terminal,
   /// a dialog or any other field.
   bool _onTypeKey(KeyEvent event) {
-    if (event is! KeyDownEvent || !mounted || !_composerShown) return false;
+    // Kept in the card while another tab shows: nothing is typed into it.
+    if (event is! KeyDownEvent ||
+        !mounted ||
+        !_composerShown ||
+        !TickerMode.getValuesNotifier(context).value.enabled) {
+      return false;
+    }
     final ch = event.character;
     if (ch == null ||
         ch.isEmpty ||
@@ -1748,7 +1767,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (size > confirmUploadBytes) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'upload a large file',
+        title: 'Upload a large file',
         message: 'Upload $name (${humanSize(size)}) to the project?',
         detail: 'It goes to ${uploadFolder(t.project.path)} on the host.',
         confirmLabel: 'Upload',
@@ -2010,6 +2029,24 @@ class _AgentTabViewState extends State<AgentTabView> {
     }
   }
 
+  /// Puts a selection of [e] in the box as a quote: on a desktop, in what
+  /// Claude said, while there is a box.
+  void Function(String, double)? _quoter(ChatEntry e) =>
+      e is! ChatSaid || e.mine || !isDesktop || !_composerShown
+      ? null
+      : (selected, near) {
+          final quoted = quoteOf(e.text, selected, near: near);
+          final text = withQuote(
+            _text.text,
+            quoteLines(quoted ?? selected.trim()),
+          );
+          _text.value = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          );
+          _focus.requestFocus();
+        };
+
   /// What Claude says, with the file paths in it made links to peek at.
   ChatEntry _linked(ChatEntry e) =>
       e is ChatSaid && !e.mine && widget.tabContext.onPeek != null
@@ -2200,7 +2237,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (!isDesktop) return child;
     final p = TermulThemeData.of(context).palette;
     return DropTarget(
-      enable: _attachable,
+      enable: _attachable && Visibility.of(context),
       onDragEntered: (_) => setState(() => _dropping = true),
       onDragExited: (_) => setState(() => _dropping = false),
       onDragDone: _dropped,
@@ -2296,17 +2333,18 @@ class _AgentTabViewState extends State<AgentTabView> {
                   size: 11,
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     TuiButton(
                       label: 'Change project folder',
                       logName: 'Agent change folder',
                       onPressed: t.onChangeFolder,
                     ),
-                    const SizedBox(width: 8),
                     TuiButton(
                       label: 'Retry',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       logName: 'Agent retry start',
                       onPressed: t.onRetry,
                     ),
@@ -2369,6 +2407,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                   _linked(_withoutPictures(entries[i])),
                   header: _sentTiles(entries[i]),
                   onTapLink: _link,
+                  onQuote: _quoter(entries[i]),
                   question: (q) => ChatAskCard(
                     key: ObjectKey(q.ask),
                     ask: q.ask,
@@ -2744,6 +2783,21 @@ class _AgentTabViewState extends State<AgentTabView> {
         (_) => unawaited(_dictation.finish()),
       );
     }
+    final palette = TermulThemeData.of(context).palette;
+    if (_text case final MarkdownEditingController markdown) {
+      markdown
+        ..mono = terminalSettings.value.fontFamily
+        ..dim = palette.dim
+        ..accent = palette.accent
+        // See-through, so a selection over code still shows.
+        ..panel = palette.text.withValues(alpha: 0.08)
+        ..quoteInk = palette.dim
+        ..languageInk = palette.green
+        ..codeBrightness = Theme.of(context).brightness;
+    }
+    Widget quoted(Widget field) => _text is MarkdownEditingController
+        ? QuoteBars(controller: _text, color: palette.dim, child: field)
+        : field;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -2790,25 +2844,27 @@ class _AgentTabViewState extends State<AgentTabView> {
                           _gate.hold,
                         ),
                       },
-                      child: TuiInput(
-                        controller: _text,
-                        focusNode: _focus,
-                        framed: false,
-                        prompt: '',
-                        // A phone's one line has no room for the rest.
-                        hint: _dictation.state == DictationState.listening
-                            ? 'Listening…'
-                            : _dictation.state == DictationState.transcribing
-                            ? 'Transcribing…'
-                            : phone
-                            ? 'Message ${t.tab.name}…'
-                            : 'Message ${t.tab.name} — @ for files, / for commands',
-                        maxLines: composerMaxLines,
-                        // A phone's Return is a new line; its Send button sends.
-                        textInputAction: phone
-                            ? TextInputAction.newline
-                            : TextInputAction.send,
-                        onSubmitted: (_) => _send(),
+                      child: quoted(
+                        TuiInput(
+                          controller: _text,
+                          focusNode: _focus,
+                          framed: false,
+                          prompt: '',
+                          // A phone's one line has no room for the rest.
+                          hint: _dictation.state == DictationState.listening
+                              ? 'Listening…'
+                              : _dictation.state == DictationState.transcribing
+                              ? 'Transcribing…'
+                              : phone
+                              ? 'Message ${t.tab.name}…'
+                              : 'Message ${t.tab.name} — @ for files, / for commands',
+                          maxLines: composerMaxLines,
+                          // A phone's Return is a new line; its Send button sends.
+                          textInputAction: phone
+                              ? TextInputAction.newline
+                              : TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                        ),
                       ),
                     ),
                   ),
@@ -2852,7 +2908,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                               label: 'Stop',
                               logName: 'Agent stop',
                               icon: Icons.stop,
-                              variant: TuiButtonVariant.ghost,
+                              variant: TuiButtonVariant.secondary,
                               onPressed: () => unawaited(_stop()),
                             )
                           : TuiButton(
@@ -2868,7 +2924,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                               variant:
                                   (_composerEmpty && !_gate.busy) ||
                                       _dictation.busy
-                                  ? TuiButtonVariant.ghost
+                                  ? TuiButtonVariant.secondary
                                   : TuiButtonVariant.primary,
                               onPressed: _dictation.busy ? null : _send,
                             ),
@@ -2943,14 +2999,14 @@ class _HoldBanner extends StatelessWidget {
                 label: waiting
                     ? 'Waiting…'
                     : 'Wait — it opens here when it finishes',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent hold wait',
                 onPressed: waiting ? null : onWait,
               ),
               TuiButton(
                 key: const ValueKey('hold-fork'),
                 label: 'Fork a copy here',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent hold fork',
                 onPressed: onFork,
               ),
@@ -3101,7 +3157,7 @@ class _SignInCardState extends State<_SignInCard> {
               ),
               TuiButton(
                 label: 'Retry',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent retry sign in',
                 onPressed: widget.onRetry,
               ),
@@ -3122,7 +3178,7 @@ class _SignInCardState extends State<_SignInCard> {
                 ),
                 TuiButton(
                   label: 'Set up a token',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Agent set up token',
                   onPressed: widget.onType == null
                       ? null
@@ -3143,7 +3199,7 @@ class _SignInCardState extends State<_SignInCard> {
               children: [
                 TuiButton(
                   label: _saving ? 'Saving…' : 'Save token',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Agent save token',
                   onPressed: _saving ? null : _save,
                 ),
@@ -3173,7 +3229,7 @@ class _SignInCardState extends State<_SignInCard> {
                 ),
                 TuiButton(
                   label: 'Unlock keychain',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Agent unlock keychain',
                   onPressed: widget.onType == null
                       ? null
@@ -3235,17 +3291,18 @@ class _InstallCard extends StatelessWidget {
           size: 12,
         ),
         const SizedBox(height: 14),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             TuiButton(
               label: 'Install Claude Code',
               logName: 'Agent install claude',
               onPressed: onType == null ? null : () => _install(context),
             ),
-            const SizedBox(width: 8),
             TuiButton(
               label: 'Retry',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               logName: 'Agent retry install',
               onPressed: onRetry,
             ),

@@ -32,6 +32,14 @@ work
       expect(parseTerminalList('', 'blur', 'svc'), isEmpty);
     });
 
+    test('a title tmux 3.4 escaped reads as it was typed', () {
+      const out = r'ade_a_b_1 \$HOME \${X} $1 a\b';
+      expect(
+        parseTerminalList(out, 'a', 'b').single.title,
+        r'$HOME ${X} $1 a\b',
+      );
+    });
+
     test('a workspace or project id with dashes cannot be mistaken for '
         'another: the underscore is the separator', () {
       expect(agentTerminalSession('a-b', 'c', 1), 'ade_a-b_c_1');

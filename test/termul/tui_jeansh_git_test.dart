@@ -48,7 +48,7 @@ void main() {
       ),
     );
     expect(
-      tester.getCenter(find.text('COMMIT')).dx,
+      tester.getCenter(find.text('Commit')).dx,
       moreOrLessEquals(tester.getCenter(find.byType(TuiButton)).dx, epsilon: 2),
     );
   });

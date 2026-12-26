@@ -205,6 +205,28 @@ void main() {
     expect(rig.channel.written, hasLength(2));
   });
 
+  test(
+    'a connection with no host is offered too, this profile\'s only',
+    () async {
+      final rig = _Rig();
+      // Never connected anywhere, so no host key is pinned.
+      await rig.save([
+        _db('here', host: '', address: 'localhost'),
+        const DbConnection(
+          id: 'theirs',
+          kind: DbKind.postgres,
+          hostId: '',
+          port: 5432,
+          profileId: 'work',
+        ),
+      ]);
+      await rig.hub.start();
+      await _wait();
+      final offered = rig.channel.written.first['connections'] as List;
+      expect([for (final c in offered) c['name']], ['here']);
+    },
+  );
+
   test('it opens the bridge, offers this profile\'s connections and says so '
       'again when they change', () async {
     final rig = _Rig();

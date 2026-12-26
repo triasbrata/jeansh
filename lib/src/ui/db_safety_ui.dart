@@ -127,7 +127,7 @@ class DbAiAccessForm extends StatelessWidget {
               TuiButton(
                 label: '+ Add column',
                 logName: 'Add masked column',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => unawaited(_add()),
               ),
             ],
@@ -304,9 +304,9 @@ class DbSafetyForm extends StatelessWidget {
                     ),
                   ),
                   TuiButton(
-                    label: 'revoke',
+                    label: 'Revoke',
                     logName: 'Revoke trust',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => onChanged(
                       safety.copyWith(alwaysTrusted: {...always}..remove(k)),
                     ),
@@ -416,8 +416,8 @@ Future<void> _pickLevel(BuildContext context, DbSafetyGate gate) =>
             'of 4 or 5 asks your device to confirm.',
         actions: [
           TuiButton(
-            label: 'close',
-            variant: TuiButtonVariant.ghost,
+            label: 'Close',
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(ctx).pop(),
           ),
         ],
@@ -448,8 +448,8 @@ Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
               'Destructive commands still ask, and read-only still refuses.',
           actions: [
             TuiButton(
-              label: 'close',
-              variant: TuiButtonVariant.ghost,
+              label: 'Close',
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.of(ctx).pop(),
             ),
           ],
@@ -464,10 +464,12 @@ Future<void> _revokeTrust(BuildContext context, DbSafetyGate gate) =>
                     child: Row(
                       children: [
                         Expanded(child: Text(trustLabel(k))),
-                        TuiButton(
-                          label: 'revoke ${trustLabel(k)}',
-                          variant: TuiButtonVariant.ghost,
-                          onPressed: () => gate.revoke(k),
+                        Flexible(
+                          child: TuiButton(
+                            label: 'Revoke ${trustLabel(k)}',
+                            variant: TuiButtonVariant.secondary,
+                            onPressed: () => gate.revoke(k),
+                          ),
                         ),
                       ],
                     ),

@@ -35,7 +35,7 @@ class TuiSelect<T> extends StatelessWidget {
             label: label,
             variant: value == v
                 ? TuiButtonVariant.primary
-                : TuiButtonVariant.ghost,
+                : TuiButtonVariant.secondary,
             onPressed: active ? () => onChanged!(v) : null,
           ),
       ],

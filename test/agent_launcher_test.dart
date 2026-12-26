@@ -844,7 +844,7 @@ void main() {
       expect(sendable(tester), isTrue);
       await tester.tap(_key('launcher-send'));
       await tester.pump();
-      expect(find.text('ATTACHING…'), findsOneWidget);
+      expect(find.text('Attaching…'), findsOneWidget);
       expect(closed, isFalse);
       await read(tester);
       expect(closed, isFalse);

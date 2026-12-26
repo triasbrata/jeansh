@@ -5,6 +5,7 @@ import 'package:sshbox/src/ui/db_safety_dialogs.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
 
 import 'fakes.dart';
+import '../tui_finders.dart';
 
 const read = PlannedCommand.sql('SELECT 1');
 const write = PlannedCommand.sql(
@@ -55,7 +56,7 @@ class Rig {
   Future<void> tap(String label) async {
     final f = find.text(label).evaluate().isNotEmpty
         ? find.text(label)
-        : find.text(label.toUpperCase());
+        : findTuiButtonAnyCase(label);
     await tester.tap(f);
     await tester.pumpAndSettle();
   }
@@ -112,7 +113,7 @@ void main() {
     // no way to trust it
     expect(find.byType(TuiCheckbox), findsNothing);
     TuiButton run() =>
-        t.widget<TuiButton>(find.widgetWithText(TuiButton, 'RUN IT'));
+        t.widget<TuiButton>(find.widgetWithText(TuiButton, 'Run it'));
     expect(run().onPressed, isNull);
     await t.enterText(find.byType(TextField), 'customers');
     await t.pump();
@@ -120,7 +121,7 @@ void main() {
     await t.enterText(find.byType(TextField), 'orders');
     await t.pump();
     expect(run().onPressed, isNotNull);
-    await t.tap(find.widgetWithText(TuiButton, 'RUN IT'));
+    await t.tap(find.widgetWithText(TuiButton, 'Run it'));
     await t.pumpAndSettle();
     expect((await pending).allowed, isTrue);
   });
@@ -245,11 +246,11 @@ void main() {
         findsOneWidget,
       );
       TuiButton confirm() =>
-          t.widget<TuiButton>(find.widgetWithText(TuiButton, 'CONFIRM'));
+          t.widget<TuiButton>(find.widgetWithText(TuiButton, 'Confirm'));
       expect(confirm().onPressed, isNull);
       await t.enterText(find.byType(TextField), 'prod');
       await t.pump();
-      await t.tap(find.widgetWithText(TuiButton, 'CONFIRM'));
+      await t.tap(find.widgetWithText(TuiButton, 'Confirm'));
       await t.pumpAndSettle();
       expect((await pending).allowed, isTrue);
       expect(rig.bio.asked, isEmpty);
@@ -296,12 +297,12 @@ void main() {
     final pending = rig.gate.check([drop]);
     await t.pumpAndSettle();
     expect(
-      t.widget<TuiButton>(find.widgetWithText(TuiButton, 'RUN IT')).onPressed,
+      t.widget<TuiButton>(find.widgetWithText(TuiButton, 'Run it')).onPressed,
       isNull,
     );
     await t.enterText(find.byType(TextField), 'public.orders');
     await t.pump();
-    await t.tap(find.widgetWithText(TuiButton, 'RUN IT'));
+    await t.tap(find.widgetWithText(TuiButton, 'Run it'));
     await t.pumpAndSettle();
     expect((await pending).allowed, isTrue);
   });
@@ -317,12 +318,12 @@ void main() {
     await t.enterText(find.byType(TextField).first, 'a');
     await t.pump();
     expect(
-      t.widget<TuiButton>(find.widgetWithText(TuiButton, 'RUN IT')).onPressed,
+      t.widget<TuiButton>(find.widgetWithText(TuiButton, 'Run it')).onPressed,
       isNull,
     );
     await t.enterText(find.byType(TextField).last, 'b');
     await t.pump();
-    await t.tap(find.widgetWithText(TuiButton, 'RUN IT'));
+    await t.tap(find.widgetWithText(TuiButton, 'Run it'));
     await t.pumpAndSettle();
     expect((await pending).allowed, isTrue);
   });

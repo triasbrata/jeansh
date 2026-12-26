@@ -2,7 +2,9 @@
 // lib/components/tui_progress.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh:
+// Labels are drawn as written, and the bar has the v2 design's round ends,
+// 4 high under a label.
 
 import 'package:flutter/material.dart';
 
@@ -49,23 +51,26 @@ class TuiProgressBar extends StatelessWidget {
           ? 'Loading'
           : 'Progress ${(value! * 100).round()} percent',
       value: value?.toStringAsFixed(2),
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: value == null
-            ? _IndeterminateBar(color: fill, track: p.border, height: height)
-            : DecoratedBox(
-                decoration: BoxDecoration(color: p.border),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: value!.clamp(0.0, 1.0),
-                    // Without it the fill, which has no child, is no height.
-                    heightFactor: 1,
-                    child: ColoredBox(color: fill),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: SizedBox(
+          height: height,
+          width: double.infinity,
+          child: value == null
+              ? _IndeterminateBar(color: fill, track: p.border, height: height)
+              : DecoratedBox(
+                  decoration: BoxDecoration(color: p.border),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: value!.clamp(0.0, 1.0),
+                      // Without it the fill, which has no child, is no height.
+                      heightFactor: 1,
+                      child: ColoredBox(color: fill),
+                    ),
                   ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -224,7 +229,7 @@ class _TuiSpinnerState extends State<TuiSpinner>
           return Text(
             frames[i],
             style: TextStyle(
-              fontFamily: TermulFonts.mono,
+              fontFamily: TermulFonts.ui,
               fontSize: widget.size,
               height: 1,
               color: color,
@@ -268,7 +273,7 @@ class TuiProgress extends StatelessWidget {
     this.error = false,
     this.errorText,
     this.tone = TuiProgressTone.accent,
-    this.barHeight = 2,
+    this.barHeight = 4,
   });
 
   final String? label;
@@ -336,7 +341,7 @@ class TuiProgressBanner extends StatelessWidget {
           if (busy) ...[_BannerSpinner(color: ink), const SizedBox(width: 10)],
           Expanded(
             child: Text(
-              label.toUpperCase(),
+              label,
               style: Theme.of(context).textTheme.labelSmall!
                   .copyWith(color: ink, letterSpacing: 0.6),
             ),
@@ -386,7 +391,7 @@ class _BannerSpinnerState extends State<_BannerSpinner>
         return Text(
           _frames[i],
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 12,
             height: 1,
             color: widget.color,

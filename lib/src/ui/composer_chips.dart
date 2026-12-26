@@ -1272,15 +1272,17 @@ class _Details extends StatelessWidget {
         if (canCompact)
           Padding(
             padding: const EdgeInsets.only(top: 10),
-            child: Row(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TuiButton(
                   label: 'Compact now',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   logName: 'Compact',
                   onPressed: i.canCompact ? () => close('compact') : null,
                 ),
-                const SizedBox(width: 10),
                 const TuiText('/compact', size: 11, tone: TuiTextTone.dim),
               ],
             ),
@@ -1322,7 +1324,7 @@ class ContextFullBar extends StatelessWidget {
           ),
           TuiButton(
             label: 'Compact',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Compact bar',
             onPressed: onCompact,
           ),

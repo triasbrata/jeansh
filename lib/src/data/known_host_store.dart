@@ -19,6 +19,7 @@ typedef HostKeyCheck = ({
   HostProfile host,
   String address,
   String fingerprint,
+  String keyType,
   String? pinned,
   ({String address, String fingerprint})? otherAddress,
 });
@@ -228,6 +229,7 @@ class KnownHostStore {
       host: host,
       address: address,
       fingerprint: fingerprint,
+      keyType: type,
       pinned: pinned,
       // With a key pinned for this very address and a new one showing, the
       // changed-key warning says it all; the other address is noise there.

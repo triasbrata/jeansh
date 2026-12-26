@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show ByteData, FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/redis.dart';
@@ -517,7 +520,7 @@ void main() {
       await t.pumpAndSettle();
       // The first consumer that is not the holder is suggested.
       expect(find.text('worker-1'), findsWidgets);
-      await t.tap(find.widgetWithText(TuiButton, 'NEXT'));
+      await t.tap(find.widgetWithText(TuiButton, 'Next'));
       await t.pumpAndSettle();
       expect(
         t
@@ -589,6 +592,51 @@ void main() {
     // Still the groups tab, with the entry gone from pending.
     expect(find.byKey(const ValueKey('stream-groups')), findsOneWidget);
     expect(find.byKey(const ValueKey('stream-pending-1002-0')), findsNothing);
+  });
+
+  // Last: the fonts it loads stay for the rest of the run.
+  testWidgets('a consumer row fits the narrowest pane beside the key list', (
+    t,
+  ) async {
+    // The test font is far wider than any the app draws with: the terminal's
+    // font for names and counts, Inter for the tabs and buttons.
+    for (final (family, file) in const [
+      ('monospace', 'jetbrains-mono/JetBrainsMono-Regular.ttf'),
+      ('Inter', 'inter/Inter-Regular.ttf'),
+      ('Inter', 'inter/Inter-SemiBold.ttf'),
+      ('Inter', 'inter/Inter-Bold.ttf'),
+    ]) {
+      final bytes = File('assets/fonts/$file').readAsBytesSync();
+      await (FontLoader(
+        family,
+      )..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+    }
+    t.view.physicalSize = const Size(1200, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              // A 640 page less the 300 key list and the divider.
+              width: 339,
+              child: RedisStreamView(
+                ops: RedisOps(_Client()),
+                gate: _Gate(),
+                keyName: 'jobs',
+                onChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Consumer groups'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.textContaining('idle '), findsWidgets);
   });
 }
 

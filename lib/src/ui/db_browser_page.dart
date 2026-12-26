@@ -140,7 +140,18 @@ class DbBrowserPage extends StatefulWidget {
 /// closes the tab out from under changes not saved.
 class DbBrowserPageState extends State<DbBrowserPage>
     implements DbTabPageState {
+  /// From this page width the side list stays beside the workspace: 300 for the
+  /// list and 340 for the grid, about a phone's width. In the v2 card a 720
+  /// window with the sidebar collapsed leaves a little more than this, so the
+  /// list shows where v1 showed it.
+  static const _wideFrom = 640.0;
+
   final _scaffold = GlobalKey<ScaffoldState>();
+
+  /// The side list and the workspace move between the wide and narrow layouts
+  /// with what was typed and scrolled in them.
+  final _paneKey = GlobalKey();
+  final _workspaceKey = GlobalKey();
   final _filter = TextEditingController();
   Timer? _filtering;
 
@@ -374,7 +385,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 720;
+        final wide = constraints.maxWidth >= _wideFrom;
         // A phone's SQL connection: tables, then a table, one at a time.
         final flow = !wide && _sqlUi && session != null;
         return Scaffold(
@@ -574,6 +585,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
     final mark = theme.colorScheme.onSurfaceVariant;
 
     return Column(
+      key: _paneKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -716,6 +728,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
     // The workspace stays built under the SQL tab, so what is pending in it
     // is still there when the user comes back.
     return Column(
+      key: _workspaceKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DbEnvBar(gate: _gate),
@@ -731,7 +744,13 @@ class DbBrowserPageState extends State<DbBrowserPage>
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _sqlTabs(setTab: (tab) => setState(() => _sqlTab = tab)),
+            _sqlTabs(
+              // The panel on show too, if the page is made narrow.
+              setTab: (tab) => setState(() {
+                _sqlTab = tab;
+                _phoneList = false;
+              }),
+            ),
             Expanded(
               child: SqlWorkspace(
                 key: _sqlKey,

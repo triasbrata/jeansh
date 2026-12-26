@@ -69,7 +69,7 @@ void main() {
             ),
           ),
         );
-        await t.tap(find.text('PRODUCTION'));
+        await t.tap(find.text('Production'));
         await t.pumpAndSettle();
         expect(s.env, DbEnvironment.production);
         expect((s.readOnly, s.level), (true, 3));
@@ -111,7 +111,7 @@ void main() {
       );
       expect(find.text('Trusted: data changes'), findsOneWidget);
       expect(find.text('Trusted: structure changes'), findsOneWidget);
-      await t.tap(find.widgetWithText(TuiButton, 'REVOKE').first);
+      await t.tap(find.widgetWithText(TuiButton, 'Revoke').first);
       await t.pumpAndSettle();
       expect(s.alwaysTrusted, {TrustKind.ddl});
       expect(find.text('Trusted: data changes'), findsNothing);
@@ -141,7 +141,7 @@ void main() {
       'saves the environment, read-only and level with the connection',
       (t) async {
         await openEditor(t);
-        await t.tap(find.text('PRODUCTION'));
+        await t.tap(find.text('Production'));
         await t.pumpAndSettle();
         await t.tap(find.text('SAVE'));
         await t.pumpAndSettle();
@@ -268,7 +268,7 @@ void main() {
       );
       await t.tap(find.byKey(const ValueKey('db-level-chip')));
       await t.pumpAndSettle();
-      await t.tap(find.text(levelLabel(2).toUpperCase()));
+      await t.tap(find.text(levelLabel(2)));
       await t.pumpAndSettle();
       expect(gate.level, 2);
       expect(find.text('SAFE 2'), findsOneWidget);
@@ -292,11 +292,11 @@ void main() {
       await t.tap(find.byKey(const ValueKey('db-trusted-chip')));
       await t.pumpAndSettle();
       expect(find.text('data changes'), findsOneWidget);
-      await t.tap(find.widgetWithText(TuiButton, 'REVOKE DATA CHANGES'));
+      await t.tap(find.widgetWithText(TuiButton, 'Revoke data changes'));
       await t.pumpAndSettle();
       expect(gate.trusted, {TrustKind.ddl});
       expect(find.text('data changes'), findsNothing);
-      await t.tap(find.widgetWithText(TuiButton, 'REVOKE STRUCTURE CHANGES'));
+      await t.tap(find.widgetWithText(TuiButton, 'Revoke structure changes'));
       await t.pumpAndSettle();
       expect(gate.trusted, isEmpty);
       expect(

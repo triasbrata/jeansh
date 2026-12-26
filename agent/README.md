@@ -213,6 +213,12 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `--resume` (`restarted`, then `started` with `resumed:true`). It is refused, with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
+While an agent is `waking`, both `set_permission_mode` and `jeansh_restart` are taken:
+the relay stores the mode, logs `settings_changed`, and the Claude coming up runs with it
+(if its arguments were already built it is closed and started again, `restarted`, before
+it is given any message). Once a queued message has been handed to it, a new mode is
+refused like any other during a turn. `set_model` and `apply_flag_settings` are
+still rejected while waking.
 
 Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
 which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's

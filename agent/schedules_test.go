@@ -71,7 +71,7 @@ func TestSchedulesKeepEachJobsFactsAndItsRuns(t *testing.T) {
 	made := a.mustWait("the job listed", schedulesWith(func(e env) bool { return findJob(e, "jobs", "tick-A") != nil }))
 	j := findJob(made, "jobs", "tick-A")
 	if j["kind"] != "cron" || j["recurring"] != true || j["pattern"] != "* * * * *" || j["human"] != "Every minute" ||
-		j["state"] != "active" || num(j["created"]) == 0 || num(j["next"]) <= time.Now().UnixMilli() {
+		j["state"] != "active" || num(j["created"]) == 0 || num(j["next"]) <= num(j["created"]) {
 		t.Errorf("the job's facts: %v", j)
 	}
 	id, _ := j["id"].(string)

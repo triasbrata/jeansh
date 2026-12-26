@@ -208,7 +208,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
               key: const ValueKey('stream-error-refresh'),
               label: 'Refresh list',
               logName: 'Redis stream refresh after error',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: widget.onChanged,
             ),
           ),
@@ -320,7 +320,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                 key: const ValueKey('stream-prev'),
                 label: '‹',
                 logName: 'Redis stream previous page',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _page == 0 || _loadingEntries
                     ? null
                     : () => _go(_page - 1),
@@ -337,7 +337,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                 key: const ValueKey('stream-next'),
                 label: '›',
                 logName: 'Redis stream next page',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: page.next == null || _loadingEntries
                     ? null
                     : () {
@@ -351,7 +351,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                 key: const ValueKey('stream-refresh'),
                 label: 'Refresh',
                 logName: 'Redis stream refresh',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: _loadingEntries ? null : _loadEntries,
               ),
             ],
@@ -378,7 +378,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
               key: ValueKey('stream-xdel-${e.id}'),
               label: 'XDEL',
               logName: 'Redis stream XDEL',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => _send(
                 xdelCommand(widget.keyName, [e.id]),
                 title: 'Delete this entry',
@@ -433,7 +433,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                   key: ValueKey('stream-xdel-$entryId'),
                   label: 'XDEL',
                   logName: 'Redis stream XDEL',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => _send(
                     xdelCommand(widget.keyName, [entryId]),
                     title: 'Delete this entry',
@@ -485,7 +485,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
             action: TuiButton(
               label: 'Try again',
               logName: 'Redis stream groups retry',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _loadGroups,
             ),
           ),
@@ -537,7 +537,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                   logName: 'Redis stream group',
                   variant: g.name == _group
                       ? TuiButtonVariant.primary
-                      : TuiButtonVariant.ghost,
+                      : TuiButtonVariant.secondary,
                   onPressed: () => _loadGroups(pick: g.name),
                 ),
             ],
@@ -548,7 +548,9 @@ class _RedisStreamViewState extends State<RedisStreamView> {
           Padding(
             key: ValueKey('stream-consumer-${c.name}'),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Row(
+            // Wraps in the key's narrowest pane beside the list.
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 SizedBox(width: 160, child: Text(c.name, style: mono)),
                 SizedBox(
@@ -611,7 +613,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                   key: ValueKey('stream-xack-${e.id}'),
                   label: 'XACK',
                   logName: 'Redis stream XACK',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => _send(
                     xackCommand(widget.keyName, _group!, [e.id]),
                     title: 'Acknowledge this entry',
@@ -621,7 +623,7 @@ class _RedisStreamViewState extends State<RedisStreamView> {
                   key: ValueKey('stream-xclaim-${e.id}'),
                   label: 'XCLAIM',
                   logName: 'Redis stream XCLAIM',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => _claim(e),
                 ),
               ],
@@ -694,7 +696,7 @@ class _CommandDialogState extends State<_CommandDialog> {
         TuiButton(
           key: const ValueKey('stream-cancel'),
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context, false),
         ),
         TuiButton(

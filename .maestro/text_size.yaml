@@ -17,6 +17,10 @@ env:
     timeout: 15000
 - takeScreenshot: text-size-home-default
 
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
 - tapOn: "Theme"
 - scrollUntilVisible:
@@ -58,7 +62,7 @@ env:
 - takeScreenshot: text-size-home-largest
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "ESC"

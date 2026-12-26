@@ -296,18 +296,18 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
                 ),
               ),
               TuiButton(
-                label: 'fields',
+                label: 'Fields',
                 variant: _json
-                    ? TuiButtonVariant.ghost
+                    ? TuiButtonVariant.secondary
                     : TuiButtonVariant.primary,
                 onPressed: _json ? _toFields : null,
               ),
               const SizedBox(width: 6),
               TuiButton(
-                label: 'json',
+                label: 'JSON',
                 variant: _json
                     ? TuiButtonVariant.primary
-                    : TuiButtonVariant.ghost,
+                    : TuiButtonVariant.secondary,
                 onPressed: _json ? null : _toJson,
               ),
             ],
@@ -325,8 +325,8 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
             overflowSpacing: 8,
             children: [
               TuiButton(
-                label: 'cancel',
-                variant: TuiButtonVariant.ghost,
+                label: 'Cancel',
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(context).pop(),
               ),
               Row(
@@ -335,12 +335,12 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
                 children: [
                   if (widget.quickWrite && !widget.isNew)
                     TuiButton(
-                      label: 'apply and save',
-                      variant: TuiButtonVariant.ghost,
+                      label: 'Apply and save',
+                      variant: TuiButtonVariant.secondary,
                       onPressed: valid ? () => _done(saveNow: true) : null,
                     ),
                   TuiButton(
-                    label: widget.isNew ? 'add' : 'apply',
+                    label: widget.isNew ? 'Add' : 'Apply',
                     onPressed: valid ? () => _done(saveNow: false) : null,
                   ),
                 ],
@@ -401,8 +401,8 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
             ),
           ),
           TuiButton(
-            label: '+ add',
-            variant: TuiButtonVariant.ghost,
+            label: '+ Add',
+            variant: TuiButtonVariant.secondary,
             onPressed: _addField,
           ),
         ],
@@ -462,8 +462,8 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
                   child: TuiButton(
-                    label: 'revert',
-                    variant: TuiButtonVariant.ghost,
+                    label: 'Revert',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(() {
                       f.controller.text = fieldText(f.original);
                       f.error = null;
@@ -474,8 +474,8 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
                   child: TuiButton(
-                    label: 'remove',
-                    variant: TuiButtonVariant.ghost,
+                    label: 'Remove',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(() => f.removed = true),
                   ),
                 ),

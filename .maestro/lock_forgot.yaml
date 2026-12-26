@@ -19,14 +19,14 @@ env:
 
 # Unlocked, and no lock screen for good.
 - extendedWaitUntil:
-    visible: "(?is).*terminal buddy in your pocket.*"
+    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
     timeout: 20000
 - assertNotVisible: "Locked"
 - stopApp
 - launchApp:
     clearState: false
 - extendedWaitUntil:
-    visible: "(?is).*terminal buddy in your pocket.*"
+    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
     timeout: 20000
 - assertNotVisible: "Locked"
 

@@ -3,19 +3,20 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh:
+// Drawn as the v2 design's text field (TermulInputs), its label as written.
 // Takes what Jeansh's forms need: a validator with its error drawn under
 // the box in termul's error ink, helper text, several lines, a suffix
 // (a secret's eye), a focus node, the keyboard's learning switches, an
 // error found outside a form, and a switch to turn it off.
-// The caption drawn in capitals is left out of accessibility; the field
-// is named by its label as written.
+// The caption is left out of accessibility; the field is named by its
+// label.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_theme.dart';
 
-/// Form field — paper surface, hairline border, mono label.
+/// Form field — paper surface, rounded hairline, mono label.
 class TuiField extends StatelessWidget {
   const TuiField({
     super.key,
@@ -72,30 +73,32 @@ class TuiField extends StatelessWidget {
   final String? errorText;
   final bool enabled;
 
+  // The app's own field borders would win over this one's, which is the only
+  // one that knows the pointer is on the box.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+    data: Theme.of(context).copyWith(
+      visualDensity: VisualDensity.standard,
+      inputDecorationTheme: const InputDecorationThemeData(),
+    ),
+    child: Opacity(
+      opacity: enabled ? 1 : TermulInputs.disabled,
+      child: _field(context),
+    ),
+  );
+
+  Widget _field(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final hairline = OutlineInputBorder(
-      borderRadius: BorderRadius.zero,
-      borderSide: BorderSide(color: p.border),
-    );
+    final phone = TermulCards.phone(context);
+    final height = phone ? TermulInputs.phoneHeight : TermulInputs.height;
     return Semantics(
       textField: true,
       label: label,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ExcludeSemantics(
-            child: Text(
-              label.toUpperCase(),
-              style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                color: p.accent,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.4,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
+          ExcludeSemantics(child: Text(label, style: TermulInputs.label(p))),
+          const SizedBox(height: 6),
           TextFormField(
             controller: controller,
             focusNode: focusNode,
@@ -113,45 +116,36 @@ class TuiField extends StatelessWidget {
             onChanged: onChanged,
             enabled: enabled,
             cursorColor: p.accent,
-            style: TextStyle(
-              fontFamily: TermulFonts.mono,
-              fontSize: 14,
-              color: p.text,
-              height: 1.4,
-            ),
-            // termul's box: a panel fill with a hairline edge, 12 across.
+            style: TermulInputs.text(p),
             decoration: InputDecoration(
+              isDense: true,
               filled: true,
               fillColor: p.panel,
-              contentPadding: const EdgeInsets.symmetric(
+              hoverColor: Colors.transparent,
+              contentPadding: EdgeInsets.symmetric(
                 horizontal: 12,
-                vertical: 14,
+                // One line of the text in the box's height.
+                vertical: (height - 14 * 1.4) / 2,
               ),
-              border: hairline,
-              enabledBorder: hairline,
-              focusedBorder: hairline,
-              disabledBorder: hairline,
-              errorBorder: hairline.copyWith(
-                borderSide: BorderSide(color: p.deep),
-              ),
-              focusedErrorBorder: hairline.copyWith(
-                borderSide: BorderSide(color: p.deep),
+              border: TermulInputs.field(
+                p,
+                phone ? TermulInputs.phoneRadius : TermulInputs.radius,
               ),
               hintText: hint,
-              hintStyle: TextStyle(
-                fontFamily: TermulFonts.mono,
-                fontSize: 14,
-                color: p.dim,
-              ),
+              hintStyle: TermulInputs.text(p).copyWith(color: p.dim),
               helperText: helper,
               helperMaxLines: 6,
-              helperStyle: Theme.of(context).textTheme.bodySmall!
-                  .copyWith(color: p.muted, height: 1.45),
-              errorStyle: Theme.of(context).textTheme.bodySmall!
-                  .copyWith(color: p.deep),
+              helperStyle: TermulInputs.note(p),
+              errorStyle: TermulInputs.note(p, p.red),
               errorMaxLines: 3,
               errorText: errorText,
               suffixIcon: suffix,
+              // As tall as the box, which an eye's own 48 would stretch.
+              suffixIconConstraints: BoxConstraints(
+                minWidth: height,
+                minHeight: height,
+                maxHeight: height,
+              ),
             ),
             onFieldSubmitted: onSubmitted,
           ),

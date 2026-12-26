@@ -279,12 +279,15 @@ func TestRestartWaitsForScheduledJobsAndIsStillRefusedMidTurn(t *testing.T) {
 	}
 	a.user("CRONDEL c001")
 	a.mustWait("restarted once the job is cancelled", relayIs("restarted"))
+	// `restarted` is said before the new claude is up, and until it is a
+	// restart asked for is kept for it, not refused.
+	waitFor(t, "the new claude", 30*time.Second, func() bool { return r.agentState("w", "t") == "running" })
 
-	// A turn in progress is still a refusal: it is over in moments.
+	// A turn in progress is still a refusal: it is over in moments. The relay
+	// reads one device's lines in order, so the turn is on when it reads the
+	// second.
 	b := r.attach("B")
 	b.user("SLOW one")
-	b.mustWait("turn", relayIs("user"))
-	time.Sleep(100 * time.Millisecond)
 	b.send(map[string]any{"type": "jeansh_restart", "permission_mode": "acceptEdits"})
 	rej := b.mustWait("refused", relayIs("rejected"))
 	if !strings.Contains(rej.Ev["reason"].(string), "turn") {

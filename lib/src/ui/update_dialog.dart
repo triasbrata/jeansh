@@ -83,7 +83,7 @@ class _UpdateTileState extends State<UpdateTile> {
             TuiButton(
               label: 'Check for updates', logName: 'Check for updates',
               prefix: '↻',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: enabled && !_checking ? _check : null,
             ),
             if (_checking) ...[
@@ -284,16 +284,16 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         ? state
         : null;
     final update = shown?.update ?? widget.update;
-    Widget close(String label, {bool ghost = true}) => TuiButton(
+    Widget close(String label, {bool secondary = true}) => TuiButton(
       label: label,
-      variant: ghost ? TuiButtonVariant.ghost : TuiButtonVariant.primary,
+      variant: secondary ? TuiButtonVariant.secondary : TuiButtonVariant.primary,
       onPressed: () => Navigator.of(context).pop(),
     );
 
     switch (shown?.phase) {
       case DownloadPhase.installing:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: 'Installing $appName ${update.version}',
           child: const Row(
@@ -312,7 +312,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.ready when shown!.handOver == null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is ready',
           detail:
@@ -332,22 +332,22 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       case DownloadPhase.ready:
         final file = shown!.file!;
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is in your Downloads',
           detail: '${shown.handOver}\n\n${file.path}\n\n$_howToInstall',
           actions: [
             TuiButton(
               label: 'Open folder', logName: 'Open folder',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => unawaited(launchUrl(Uri.file(file.parent.path))),
             ),
-            close('Done', ghost: false),
+            close('Done', secondary: false),
           ],
         );
       case DownloadPhase.failed:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} did not download',
           detail: shown!.error,
@@ -362,7 +362,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.downloading:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: 'Downloading $appName ${update.version}',
           actions: [
@@ -371,7 +371,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             // tapped again in that window; cancelDownload takes that.
             TuiButton(
               label: 'Cancel', logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: cancelDownload,
             ),
           ],
@@ -379,7 +379,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
           message: '$appName ${update.version} is out',
           detail:
@@ -476,7 +476,7 @@ class _DownloadRow extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: TuiButton(
               label: 'Cancel', logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: cancelDownload,
             ),
           ),
@@ -506,7 +506,7 @@ class _DownloadRow extends StatelessWidget {
         [
           TuiButton(
             label: 'Open folder', logName: 'Open folder',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () =>
                 unawaited(launchUrl(Uri.file(d.file!.parent.path))),
           ),

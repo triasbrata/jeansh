@@ -323,7 +323,7 @@ class _NewProfileState extends State<_NewProfile> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(label: 'Create', onPressed: _ready ? _create : null),

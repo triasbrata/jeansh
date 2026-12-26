@@ -143,6 +143,13 @@ class AgentWorkspaces extends ChangeNotifier {
       error = 'Could not read the workspaces from the host.';
     }
     _loaded = true;
+    _fixSelection();
+    _changed();
+    // After the selection is settled: what is on show decides what is said.
+    if (reading != null) onStates?.call(reading);
+  }
+
+  void _fixSelection() {
     if (selected == null) {
       _selected = _workspaces.firstOrNull?.id;
       _selectedProject = null;
@@ -150,9 +157,20 @@ class AgentWorkspaces extends ChangeNotifier {
       _selectedProject = null;
     }
     _fixTab();
-    _changed();
-    // After the selection is settled: what is on show decides what is said.
-    if (reading != null) onStates?.call(reading);
+  }
+
+  /// Reads the files again before a change of them, so that it is not made on
+  /// an old copy: the sidebar and the card each keep their own. Listeners are
+  /// left to the change that follows, since a view told before it would start
+  /// an agent that is being removed. A read that fails is left to the change
+  /// to say.
+  Future<void> _reread() async {
+    try {
+      final read = await cli.workspaces();
+      _workspaces = read.workspaces;
+      _prefs = read.prefs;
+      _fixSelection();
+    } catch (_) {}
   }
 
   Future<void> refreshStates() async {
@@ -204,14 +222,24 @@ class AgentWorkspaces extends ChangeNotifier {
     await load();
   }
 
-  /// Applies [change] to the host's workspace [id] and stores it. False when
-  /// the host's copy had moved on (it is reloaded and [notice] set).
+  /// Applies [change] to the host's workspace [id] as it is now and stores it.
+  /// Null when the host's copy moved on while that was done, or [project] or
+  /// [tab], which the change is about, is gone from it (it is reloaded and
+  /// [notice] set).
   Future<Workspace?> _mutate(
     String id,
-    Workspace Function(Workspace current) change,
-  ) async {
+    Workspace Function(Workspace current) change, {
+    String? project,
+    String? tab,
+  }) async {
+    await _reread();
     final current = _workspaces.where((w) => w.id == id).firstOrNull;
-    if (current == null) return null;
+    if (current == null ||
+        (project != null && current.project(project) == null) ||
+        (tab != null && current.projectOfTab(tab) == null)) {
+      await _conflicted();
+      return null;
+    }
     try {
       final stored = await cli.put(change(current), ifUpdated: current.updated);
       _workspaces = [for (final w in _workspaces) w.id == id ? stored : w];
@@ -232,6 +260,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String? projectName,
     bool firstAgent = true,
   }) async {
+    await _reread();
     final id = uniqueAgentId(
       agentIdFrom(name, fallback: 'workspace'),
       _workspaces.map((w) => w.id),
@@ -300,21 +329,19 @@ class AgentWorkspaces extends ChangeNotifier {
     required String name,
     required String path,
   }) async {
-    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
-    if (ws == null) return null;
     final label = name.trim().isEmpty ? folderName(path) : name.trim();
-    final project = AgentProject(
-      id: uniqueAgentId(
-        agentIdFrom(label, fallback: 'project'),
-        ws.projects.map((p) => p.id),
-      ),
-      name: label,
-      path: path,
-    );
-    final stored = await _mutate(
-      wsId,
-      (w) => w.copyWith(projects: [...w.projects, project]),
-    );
+    late AgentProject project;
+    final stored = await _mutate(wsId, (w) {
+      project = AgentProject(
+        id: uniqueAgentId(
+          agentIdFrom(label, fallback: 'project'),
+          w.projects.map((p) => p.id),
+        ),
+        name: label,
+        path: path,
+      );
+      return w.copyWith(projects: [...w.projects, project]);
+    });
     if (stored == null) return null;
     selectProject(wsId, project.id);
     return project;
@@ -333,11 +360,14 @@ class AgentWorkspaces extends ChangeNotifier {
               p.id == projectId ? p.copyWith(name: name) : p,
           ],
         ),
+        project: projectId,
       ) !=
       null;
 
   /// Removes a project, its agents stopped first.
   Future<bool> removeProject(String wsId, String projectId) async {
+    // An agent added to it since the last read is stopped too.
+    await _reread();
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     final project = ws?.project(projectId);
     if (ws == null || project == null) return false;
@@ -363,44 +393,44 @@ class AgentWorkspaces extends ChangeNotifier {
   }
 
   /// Adds the agent [name] to [projectId] of [wsId] and starts it. Null when
-  /// the write lost a race.
+  /// the write lost a race. It is picked, unless [onlyIfShown] and the user
+  /// has moved off the project while it was being written.
   Future<AgentTab?> addTab(
     String wsId,
     String projectId, {
     String? name,
     String? model,
     String? permissionMode,
+    bool onlyIfShown = false,
+    void Function()? onListed,
   }) async {
-    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
-    final project = ws?.project(projectId);
-    if (ws == null || project == null) return null;
     // No name typed: "Agent N", to be replaced by a title from the first
     // prompt (see [nameFromPrompt]).
     final typed = name?.trim() ?? '';
     final auto = typed.isEmpty;
-    final label = auto
-        ? nextAgentName([for (final t in ws.allTabs) t.name])
-        : typed;
-    final tab = AgentTab(
-      id: newAgentTabId(ws, project, label),
-      name: label,
-      autoName: auto,
-      model: model == null || model == 'default' ? null : model,
-      permission: permissionMode == null || permissionMode == 'default'
-          ? null
-          : permissionMode,
-    );
-    final stored = await _mutate(
-      wsId,
-      (w) => w.withProject(
-        (w.project(projectId) ?? project).copyWith(
-          tabs: [...(w.project(projectId) ?? project).tabs, tab],
-        ),
-      ),
-    );
+    late AgentTab tab;
+    final stored = await _mutate(wsId, (w) {
+      final project = w.project(projectId)!;
+      final label = auto
+          ? nextAgentName([for (final t in w.allTabs) t.name])
+          : typed;
+      tab = AgentTab(
+        id: newAgentTabId(w, project, label),
+        name: label,
+        autoName: auto,
+        model: model == null || model == 'default' ? null : model,
+        permission: permissionMode == null || permissionMode == 'default'
+            ? null
+            : permissionMode,
+      );
+      return w.withProject(project.copyWith(tabs: [...project.tabs, tab]));
+    }, project: projectId);
     if (stored == null) return null;
-    _selected = wsId;
-    _selectedTab = tab.id;
+    if (!onlyIfShown || (_selected == wsId && _selectedProject == projectId)) {
+      _selected = wsId;
+      _selectedTab = tab.id;
+    }
+    onListed?.call();
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;
@@ -418,10 +448,18 @@ class AgentWorkspaces extends ChangeNotifier {
     String? wsId,
     String? newName,
   }) async {
+    const movedOn = ImportOutcome(
+      error: 'The workspace was changed from another device. Nothing was imported; try again.',
+    );
+    await _reread();
     final existing = wsId == null
         ? null
         : _workspaces.where((w) => w.id == wsId).firstOrNull;
     if (existing == null && (newName == null || newName.trim().isEmpty)) {
+      if (wsId != null) {
+        await _conflicted();
+        return movedOn;
+      }
       return const ImportOutcome(error: 'Pick a workspace, or name a new one.');
     }
     final base =
@@ -505,9 +543,7 @@ class AgentWorkspaces extends ChangeNotifier {
         } catch (_) {}
       }
       await _conflicted();
-      return const ImportOutcome(
-        error: 'The workspace was changed from another device. Nothing was imported; try again.',
-      );
+      return movedOn;
     }
     return ImportOutcome(
       imported: ok.length,
@@ -530,7 +566,7 @@ class AgentWorkspaces extends ChangeNotifier {
     final stored = await _mutate(wsId, (w) {
       final project = w.project(projectId);
       return project == null ? w : w.withProject(project.copyWith(path: path));
-    });
+    }, project: projectId);
     return stored != null;
   }
 
@@ -547,6 +583,7 @@ class AgentWorkspaces extends ChangeNotifier {
       (w) => w.mapTabs(
         (t) => t.id == tabId ? t.copyWith(name: typed, autoName: false) : t,
       ),
+      tab: tabId,
     );
     return stored != null;
   }
@@ -573,7 +610,7 @@ class AgentWorkspaces extends ChangeNotifier {
             ? t.copyWith(name: label, autoName: title.isEmpty)
             : t,
       );
-    });
+    }, tab: tabId);
     return stored != null;
   }
 
@@ -587,15 +624,22 @@ class AgentWorkspaces extends ChangeNotifier {
     if (ws == null || tab == null || !tab.autoName) return false;
     final title = agentTitleFrom(prompt);
     if (title.isEmpty) return false;
-    final stored = await _mutate(
-      wsId,
-      (w) => w.mapTabs(
-        (t) => t.id == tabId && t.autoName
-            ? t.copyWith(name: title, autoName: false)
-            : t,
-      ),
-    );
-    return stored != null;
+    try {
+      final stored = await _mutate(
+        wsId,
+        (w) => w.mapTabs(
+          (t) => t.id == tabId && t.autoName
+              ? t.copyWith(name: title, autoName: false)
+              : t,
+        ),
+        tab: tabId,
+      );
+      return stored != null;
+    } catch (_) {
+      // Nobody asked for this and nobody waits on it: a dropped connection or
+      // a closing app leaves the agent to be named another time.
+      return false;
+    }
   }
 
   /// Removes a tab: its agent is stopped first.
@@ -690,7 +734,7 @@ class AgentWorkspaces extends ChangeNotifier {
             ],
           ),
         );
-      });
+      }, tab: tabId);
     } else {
       _changed();
     }
@@ -711,7 +755,7 @@ class AgentWorkspaces extends ChangeNotifier {
           ],
         ),
       );
-    });
+    }, tab: tabId);
     return stored != null;
   }
 

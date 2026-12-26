@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_program.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -209,6 +210,83 @@ void main() {
     session.agentExe = r'C:\L\jeansh\jeansh-agent.exe';
     (await session.openChannel('$agentProgramToken ws list')).close();
     expect(host.opened.last, '"C:/L/jeansh/jeansh-agent.exe" ws list');
+  });
+
+  group('agent tabs', () {
+    OpenAgentTab open(SessionManager manager, String agent, {String? title}) =>
+        manager.openAgent(
+          _host,
+          workspaceId: 'w',
+          agentTabId: agent,
+          title: title ?? agent,
+        );
+
+    test('an agent opens once per window', () {
+      final manager = SessionManager();
+      final first = open(manager, 'backend');
+      final second = open(manager, 'frontend');
+      expect(manager.activeAgent, second);
+
+      // Again: the same tab, under the name given now.
+      expect(open(manager, 'backend', title: 'api'), same(first));
+      expect(manager.agentTabs, [first, second]);
+      expect(manager.activeAgent, first);
+      expect(first.title, 'api');
+
+      // Another window has a tab of its own for it.
+      final other = SessionManager();
+      expect(open(other, 'backend'), isNot(same(first)));
+      expect(other.agentTabs, hasLength(1));
+      expect(manager.agentTabs, hasLength(2));
+    });
+
+    test('closing an agent tab leaves the agent alone', () async {
+      final manager = SessionManager();
+      final host = _Host();
+      final session = manager.create(_host, transport: (_, _) => host);
+      await session.connect(secrets: _NoSecrets());
+      manager.add(session);
+      addTearDown(manager.closeAll);
+      await pumpEventQueue();
+      final asked = [...host.commands, ...host.opened];
+
+      manager.closeAgent(open(manager, 'backend'));
+      await pumpEventQueue();
+
+      expect(manager.agentTabs, isEmpty);
+      expect(manager.activeAgent, isNull);
+      expect(manager.activeId, session.id, reason: 'back where it was');
+      expect(session.isConnected, isTrue);
+      expect([...host.commands, ...host.opened], asked, reason: 'no stop');
+    });
+
+    test('a deleted host takes its agent tabs with it', () async {
+      final manager = SessionManager();
+      open(manager, 'backend');
+      await manager.closeHost(_host.id);
+      expect(manager.agentTabs, isEmpty);
+      expect(manager.activeAgent, isNull);
+    });
+
+    test('saved tabs hold no conversation text', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manager = SessionManager();
+      await manager.restoreTabs(hosts: [_host], databases: []);
+      // A name the app can make from the first thing that was said.
+      open(manager, 'backend', title: 'fix the login bug');
+      await pumpEventQueue();
+
+      final saved = (await SharedPreferences.getInstance()).getString(
+        SessionManager.defaultSavedKey,
+      );
+      expect(saved, isNot(contains('fix the login bug')));
+
+      // As v1's Agent window, it does not come back after a restart.
+      final restarted = SessionManager();
+      await restarted.restoreTabs(hosts: [_host], databases: []);
+      expect(restarted.agentTabs, isEmpty);
+      expect(restarted.sessions, isEmpty, reason: 'and starts nothing');
+    });
   });
 
   group('SessionManager resume rule', () {

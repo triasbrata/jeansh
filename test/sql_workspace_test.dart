@@ -247,7 +247,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(e.runs.last, isNot(contains('WHERE')));
 
-    await tester.tap(find.text('Column'));
+    await tester.tap(find.text('Column').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('name').last);
     await tester.pumpAndSettle();
@@ -272,7 +272,7 @@ void main() {
     final before = e.runs.length;
     await tester.tap(_btn('Filter'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Column'));
+    await tester.tap(find.text('Column').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('name').last);
     await tester.pumpAndSettle();
@@ -296,18 +296,18 @@ void main() {
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('filter-sheet')), findsNothing);
-      expect(find.text('OPERATOR'), findsOneWidget);
+      expect(find.text('Operator'), findsOneWidget);
 
       final p = _Engine(total: 5);
       await phone(tester, p);
-      expect(find.text('OPERATOR'), findsNothing);
+      expect(find.text('Operator'), findsNothing);
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('filter-sheet')), findsOneWidget);
-      expect(find.text('COLUMN'), findsOneWidget);
-      expect(find.text('OPERATOR'), findsOneWidget);
-      expect(find.text('BUILDER'), findsOneWidget);
-      expect(find.text('RAW'), findsOneWidget);
+      expect(find.text('Column'), findsWidgets);
+      expect(find.text('Operator'), findsOneWidget);
+      expect(find.text('Builder'), findsOneWidget);
+      expect(find.text('Raw'), findsOneWidget);
     });
 
     testWidgets('column, operator and value apply and close the sheet; '
@@ -316,7 +316,7 @@ void main() {
       await phone(tester, e);
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Column'));
+      await tester.tap(find.text('Column').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('name').last);
       await tester.pumpAndSettle();
@@ -347,9 +347,9 @@ void main() {
       await phone(tester, e);
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('RAW'));
+      await tester.tap(find.text('Raw'));
       await tester.pumpAndSettle();
-      expect(find.text('OPERATOR'), findsNothing);
+      expect(find.text('Operator'), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('raw-filter')),
         'id > 1; drop table people',
@@ -370,7 +370,7 @@ void main() {
       await _open(tester, e);
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('RAW'));
+      await tester.tap(find.text('Raw'));
       await tester.pumpAndSettle();
     }
 
@@ -380,12 +380,12 @@ void main() {
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('raw-filter')), findsNothing);
-      expect(find.text('OPERATOR'), findsOneWidget);
-      await tester.tap(find.text('RAW'));
+      expect(find.text('Operator'), findsOneWidget);
+      await tester.tap(find.text('Raw'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('raw-filter')), findsOneWidget);
-      expect(find.text('OPERATOR'), findsNothing);
-      await tester.tap(find.text('BUILDER'));
+      expect(find.text('Operator'), findsNothing);
+      await tester.tap(find.text('Builder'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('raw-filter')), findsNothing);
     });

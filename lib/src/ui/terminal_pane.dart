@@ -405,12 +405,12 @@ class TerminalPaneViewState extends State<TerminalPaneView>
         actions: [
           TuiButton(
             label: 'Deny',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.pop(ctx, _CopyAnswer.deny),
           ),
           TuiButton(
             label: 'Always for this host',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.pop(ctx, _CopyAnswer.always),
           ),
           TuiButton(

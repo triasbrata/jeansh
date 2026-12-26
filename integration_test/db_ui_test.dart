@@ -143,6 +143,42 @@ void main() {
     expect(int.parse((ttl.stdout as String).trim()), greaterThan(0));
   });
 
+  // ---- No host: dialled from this computer (#958) ----------------------------
+  dbTest('PostgreSQL with no host: opens from this computer, lists tables', (
+    tester,
+  ) async {
+    await dbLaunchWith(tester, [
+      (
+        dbConn(
+          'd',
+          DbKind.postgres,
+          dbPgPort,
+          user: 'postgres',
+          database: 'jeansh',
+          name: 'PG direct',
+          address: '127.0.0.1',
+          hostId: '',
+        ),
+        'pgsecret',
+      ),
+    ], 'PG direct');
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('people', exact: true)),
+      'the table list',
+    );
+    expect(dbOn(dbHas('pets', exact: true)), isTrue);
+    await tester.tap(dbHas('people', exact: true).first);
+    await dbUntil(
+      tester,
+      () => dbOn(dbHas('person1', exact: true)),
+      'the rows',
+    );
+    // The opposite: no SSH, so no host key was asked about.
+    expect(dbOn(dbHas('Trust & connect', exact: true)), isFalse);
+    expect(dbOn(dbHas('Cannot reach')), isFalse);
+  });
+
   // ---- PostgreSQL paging (DB-SQL-01) ----------------------------------------
   dbTest(
     'PostgreSQL: a 250-row table pages by 100 and the last page is exact',
@@ -582,14 +618,14 @@ void main() {
     final before = dbHas('last used').evaluate().length;
     await dbTap(tester, dbHas('Last used e2e'), 'the card');
     await dbUntil(tester, () {
-      final trust = dbHas('Trust', exact: true);
+      final trust = dbHas('Trust & connect', exact: true);
       if (dbOn(trust)) {
         tester.tap(trust.first);
         return false;
       }
       return dbOn(dbHas('people', exact: true));
     }, 'the tables');
-    await dbTap(tester, find.byTooltip('Home'), 'the Home tab');
+    await dbTap(tester, find.byTooltip('Hosts'), 'the Hosts tab');
     await dbUntil(
       tester,
       () => dbHas('last used').evaluate().length > before,
@@ -601,8 +637,7 @@ void main() {
   dbTest('Editor: an engine tile sets that engine\'s default port; SQLite has '
       'no port', (tester) async {
     await dbLaunchWith(tester, const [], 'none', openCard: false);
-    await dbTap(tester, dbHas('Add', exact: true), 'Add');
-    await dbTap(tester, dbHas('Database', exact: true), 'Database');
+    await dbTap(tester, dbHas('Add database', exact: true), 'Add database');
     Finder port(String v) => find.byWidgetPredicate(
       (w) => w is TextField && w.controller?.text == v,
     );

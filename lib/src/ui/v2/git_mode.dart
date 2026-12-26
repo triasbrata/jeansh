@@ -470,7 +470,7 @@ class _GitModeState extends State<GitMode> {
   Future<void> _confirmSwitch(GitBranch target) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'switch branch',
+      title: 'Switch branch',
       message: 'Switch from ${_git.branch} to ${target.name}?',
       detail:
           'The files in ${_git.repo?.name ?? widget.title} change to that '
@@ -519,7 +519,7 @@ class _GitModeState extends State<GitMode> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _git.cancelBranch,
             ),
           ),
@@ -569,7 +569,7 @@ class _GitModeState extends State<GitMode> {
             TuiButton(
               label: 'Push',
               logName: 'Push',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: push && !_git.acting
                   ? () => unawaited(_git.push())
                   : null,
@@ -581,7 +581,7 @@ class _GitModeState extends State<GitMode> {
             TuiButton(
               label: 'Pull',
               logName: 'Pull',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: pull && !_git.acting
                   ? () => unawaited(_git.pull())
                   : null,
@@ -1076,7 +1076,7 @@ class _Card extends StatelessWidget {
               child: TuiButton(
                 label: action,
                 logName: action,
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: onPressed,
               ),
             ),

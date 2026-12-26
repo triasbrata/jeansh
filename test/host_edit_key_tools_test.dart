@@ -115,6 +115,7 @@ Future<_Rig> _open(
   );
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
+  await openHostTab(tester, 'Sign-in');
   return rig;
 }
 
@@ -189,7 +190,7 @@ void main() {
       fingerprintOf(SSHKeyPair.fromPem(pem).first.toPublicKey().encode()),
     );
 
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(rig.saved?.authMethod, SshAuthMethod.privateKey);
     expect(await rig.secrets.read(SecretKeys.privateKey('box')), pem);
@@ -207,7 +208,7 @@ void main() {
     // The public half still shows, with the comment the dialog was given.
     expect(_line(tester), endsWith(' me@laptop'));
 
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(await rig.secrets.read(SecretKeys.passphrase('box')), 'open sesame');
     expect(
@@ -251,7 +252,8 @@ void main() {
     await tester.ensureVisible(findTuiButton('Generate key'));
     await tester.tap(findTuiButton('Generate key'));
     await tester.pumpAndSettle();
-    await tester.tap(findTuiButton('Cancel'));
+    // The generator's Cancel, over the editor's own.
+    await tester.tap(findTuiButton('Cancel').last);
     await tester.pumpAndSettle();
     expect(await _fieldText(tester), isEmpty);
     expect(find.byKey(const ValueKey('public-key-line')), findsNothing);
@@ -338,7 +340,7 @@ void main() {
     expect(await rig.secrets.read(SecretKeys.privateKey('box')), isNull);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(rig.saved?.authMethod, SshAuthMethod.privateKey);
     expect(await rig.secrets.read(SecretKeys.privateKey('box')), pem);
@@ -357,7 +359,8 @@ void main() {
     await tester.tap(findTuiButton('Install on this host'));
     await _toast(tester);
     expect(find.textContaining('already trusts that key'), findsOneWidget);
-    await tester.tap(findTuiButton('cancel'));
+    // The last one: the editor's dialog underneath has a Cancel of its own.
+    await tester.tap(findTuiButton('Cancel').last);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(rig.tested, isEmpty);
@@ -463,7 +466,7 @@ void main() {
       startsWith('ssh-ed25519 '),
     );
 
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(
       await rig.secrets.read(SecretKeys.privateKey('box')),

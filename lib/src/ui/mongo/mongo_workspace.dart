@@ -60,6 +60,15 @@ class MongoWorkspace extends StatefulWidget {
 }
 
 class MongoWorkspaceState extends State<MongoWorkspace> {
+  /// From this width the tree stays beside the collection: the same as the
+  /// database browser's side list, so a v2 card shows it where v1 did.
+  static const _wideFrom = 640.0;
+
+  /// The tree and the collection move between the wide and narrow layouts
+  /// with what was typed and scrolled in them.
+  final _treeKey = GlobalKey();
+  final _contentKey = GlobalKey();
+
   Map<String, List<MongoCollection>>? _tree;
   String? _treeError;
   final _counts = <String, int?>{};
@@ -185,7 +194,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     if (_pending.isEmpty || !mounted) return true;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_n(_pending.count)}?',
       detail:
           'They were never saved to the database, and there is no way back '
@@ -409,7 +418,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 key: const ValueKey('history-close'),
                 label: 'Close',
                 logName: 'Mongo history close',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => Navigator.of(ctx).pop(),
               ),
             ],
@@ -565,8 +574,8 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
         maxWidth: 640,
         actions: [
           TuiButton(
-            label: 'close',
-            variant: TuiButtonVariant.ghost,
+            label: 'Close',
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.of(ctx).pop(),
           ),
         ],
@@ -589,7 +598,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     if (!mounted) return;
     final go = await showTuiConfirmDialog(
       context,
-      title: 'unsaved',
+      title: 'Unsaved',
       message: 'Discard ${_n(_pending.count)}?',
       confirmLabel: 'Discard',
       cancelLabel: 'Keep editing',
@@ -671,7 +680,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
-      final wide = c.maxWidth >= 720;
+      final wide = c.maxWidth >= _wideFrom;
       if (wide) {
         return Row(
           children: [
@@ -690,6 +699,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     final tree = _tree;
     final q = _find.text.trim().toLowerCase();
     return Column(
+      key: _treeKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -833,6 +843,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
       );
     }
     return Column(
+      key: _contentKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(wide),
@@ -896,8 +907,8 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
           if (!wide)
             TuiButton(
               key: const ValueKey('mongo-back'),
-              label: '‹ collections',
-              variant: TuiButtonVariant.ghost,
+              label: '‹ Collections',
+              variant: TuiButtonVariant.secondary,
               onPressed: () async {
                 if (await mayDrop()) setState(() => _phoneList = true);
               },
@@ -940,9 +951,9 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             ),
             TuiButton(
               key: const ValueKey('mongo-insert'),
-              label: '+ document',
+              label: '+ Document',
               logName: 'Mongo insert document',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: _readOnly ? null : _insert,
             ),
           ],
@@ -1007,7 +1018,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                     key: const ValueKey('mongo-history'),
                     label: '◷ ▾',
                     logName: 'Mongo history',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _openHistory,
                   ),
                 ),
@@ -1088,14 +1099,14 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                   children: [
                     TuiButton(
                       key: const ValueKey('mongo-find'),
-                      label: 'find',
+                      label: 'Find',
                       logName: 'Mongo find',
                       onPressed: _problems.isEmpty ? _findNow : null,
                     ),
                     TuiButton(
                       key: const ValueKey('mongo-options'),
-                      label: 'options',
-                      variant: TuiButtonVariant.ghost,
+                      label: 'Options',
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () => setState(() => _options = !_options),
                     ),
                   ],
@@ -1292,18 +1303,18 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
               children: [
                 if (rows[sel].state == DocState.plain && !_readOnly) ...[
                   TuiButton(
-                    label: 'edit',
-                    variant: TuiButtonVariant.ghost,
+                    label: 'Edit',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _edit(rows[sel].original!),
                   ),
                   TuiButton(
-                    label: 'clone',
-                    variant: TuiButtonVariant.ghost,
+                    label: 'Clone',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => _clone(rows[sel].doc),
                   ),
                   TuiButton(
-                    label: 'delete',
-                    variant: TuiButtonVariant.ghost,
+                    label: 'Delete',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(
                       () => _pending.flagDelete(rows[sel].original!),
                     ),
@@ -1369,14 +1380,14 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
             children: [
               TuiButton(
                 key: const ValueKey('mongo-prev'),
-                label: '‹ prev',
-                variant: TuiButtonVariant.ghost,
+                label: '‹ Prev',
+                variant: TuiButtonVariant.secondary,
                 onPressed: page.skip > 0 ? () => _go(page.skip - _size) : null,
               ),
               TuiButton(
                 key: const ValueKey('mongo-next'),
-                label: 'next ›',
-                variant: TuiButtonVariant.ghost,
+                label: 'Next ›',
+                variant: TuiButtonVariant.secondary,
                 onPressed: page.hasMore ? () => _go(page.skip + _size) : null,
               ),
             ],

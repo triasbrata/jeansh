@@ -147,7 +147,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const ValueKey('waking')), findsOneWidget);
     expect(find.textContaining('Waking nas…'), findsOneWidget);
-    await tester.tap(find.text('CANCEL', findRichText: true));
+    await tester.tap(find.text('Cancel', findRichText: true));
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('waking')), findsNothing);
@@ -157,7 +157,7 @@ void main() {
     expect(find.text(_timeout), findsOneWidget);
     expect(woke, hasLength(1));
     gate.complete();
-    await tester.tap(find.text('CLOSE', findRichText: true));
+    await tester.tap(find.text('Close', findRichText: true));
     await tester.pumpAndSettle();
     expect(await shown, isFalse);
   });
