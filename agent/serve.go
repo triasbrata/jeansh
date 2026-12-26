@@ -704,9 +704,10 @@ type evProbe struct {
 		Subtype string `json:"subtype"`
 	} `json:"request"`
 	Response struct {
-		Subtype   string `json:"subtype"`
-		RequestID string `json:"request_id"`
-		Error     string `json:"error"`
+		Subtype   string          `json:"subtype"`
+		RequestID string          `json:"request_id"`
+		Error     string          `json:"error"`
+		Response  json.RawMessage `json:"response"`
 	} `json:"response"`
 }
 
@@ -757,6 +758,8 @@ func (s *server) onClaudeLine(line []byte) {
 			s.interruptRefusedLocked(p.Response.Error)
 			s.mu.Unlock()
 			return
+		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && s.intr.sendNow:
+			s.sendNowSparedLocked(p.Response.Response)
 		case p.Type == "result":
 			s.emitLocked(line)
 			s.interruptedLocked(p.Subtype)
@@ -1232,8 +1235,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 			kickIndex(sid) // for the next one; this one gets it all
 		}
 	}
+	// send_now: this relay passes a Send now on; an older one makes it a Stop.
 	attached := map[string]any{"relay": "attached", "protocol": Protocol, "session_id": sid,
-		"label": c.label, "first_seq": first, "last_seq": snap}
+		"label": c.label, "first_seq": first, "last_seq": snap, "send_now": true}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -1385,6 +1389,9 @@ func (s *server) handleInput(c *client, line []byte) {
 			Model    string         `json:"model"`
 			Settings map[string]any `json:"settings"`
 			TaskID   string         `json:"task_id"`
+			// Send now of one queued message, with an interrupt.
+			SendNow     bool   `json:"send_now"`
+			MessageUUID string `json:"message_uuid"`
 		} `json:"request"`
 		Response struct {
 			RequestID string `json:"request_id"`
@@ -1422,7 +1429,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		return
 	case "control_request":
 		if p.Request.Subtype == "interrupt" {
-			s.interrupt(c, p.RequestID)
+			s.interrupt(c, p.RequestID, p.Request.SendNow, p.Request.MessageUUID)
 			return
 		}
 		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)

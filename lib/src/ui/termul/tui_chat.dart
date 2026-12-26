@@ -8,6 +8,7 @@
 // finder can each reach it by that word.
 // TuiChatBubble takes a child, as TuiChatAnswer does, so the user's own
 // message can be drawn as Markdown; bubbleTextStyle names its text style.
+// It takes a footer, in place of the delivery note.
 
 import 'package:flutter/material.dart';
 
@@ -38,8 +39,12 @@ class TuiChatBubble extends StatelessWidget {
     this.child,
     this.delivery,
     this.failureReason,
+    this.footer,
     this.selectable = true,
   });
+
+  /// Jeansh: drawn under the bubble in place of the delivery note.
+  final Widget? footer;
 
   final String text;
 
@@ -108,7 +113,9 @@ class TuiChatBubble extends StatelessWidget {
                   ? SelectionArea(child: bubble)
                   : bubble,
             ),
-            if (note != null)
+            if (footer != null)
+              footer!
+            else if (note != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(

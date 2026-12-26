@@ -2705,6 +2705,7 @@ Widget drawAgentEntry(
   Widget? Function(ChatToolRun run)? refused,
   Widget Function(ChatRestore restore)? restore,
   Widget? header,
+  Widget? footer,
   Widget? Function(ChatToolRun run)? ended,
   Widget Function(ChatDbRequest request)? database,
   void Function(String selected, double near)? onQuote,
@@ -2712,6 +2713,7 @@ Widget drawAgentEntry(
   ChatSaid(mine: true) => _Bubble(
     said: entry,
     header: header,
+    footer: footer,
     onTapLink: onTapLink,
     onRetry: () {},
     onRemove: () {},
@@ -3017,10 +3019,14 @@ class _Bubble extends StatelessWidget {
     this.onEdit,
     this.onChooseFolder,
     this.header,
+    this.footer,
   });
 
   /// Inside the bubble, above its words: Agent mode's picture tiles.
   final Widget? header;
+
+  /// Under the bubble, in place of its note: Agent mode's queued line.
+  final Widget? footer;
 
   /// Offered beside Retry when the start was refused in its folder.
   final VoidCallback? onChooseFolder;
@@ -3125,6 +3131,7 @@ class _Bubble extends StatelessWidget {
       null => null,
     },
     failureReason: said.why,
+    footer: footer,
     child: _withHeader(
       _ChatMarkdown(
         text: said.text,

@@ -232,6 +232,16 @@ with the `request_id`, which a current relay never does for a Stop. Measured on 
 Stop ends the foreground command and the background sub-agents; background shells, jobs,
 scheduled jobs and wakeups go on; a message sent during the turn runs next.
 
+Send now. The same request with `"send_now":true` and the queued message's
+`"message_uuid":U` asks Claude to have the running turn give way to what waits, as the
+terminal's ctrl+x ctrl+s does (2.1.358, capability `interrupt_send_now_v1` on
+`system`/`init`). The queue keeps its order, so what was queued ahead of `U` runs before
+it, and background sub-agents go on. Claude may move the running command to the
+background instead of ending the turn; only when its answer says it stopped the turn (or
+says nothing, being from before Send now, which makes it a plain Stop) does the relay wait
+for the turn's end and log `interrupted`. A relay that passes the two fields says
+`"send_now":true` in `attached`; an older one drops them, making a Send now a Stop.
+
 Background work (#574). Claude prints `system` events for what it runs in the background
 (`task_started`, `task_progress`, `task_updated`, `task_notification`, and
 `background_tasks_changed` with the whole list of what still runs); a sub-agent's own

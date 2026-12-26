@@ -33,6 +33,7 @@ import '../../windows/windows.dart' show WindowKey;
 import 'agent_terminal.dart' show AgentTerminalView;
 import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
+import '../../telemetry/tap_log.dart';
 import '../../agent/agent_login.dart';
 import '../../agent/agent_permission_rules.dart';
 import '../anchored_scroll_view.dart';
@@ -857,6 +858,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     _text.removeListener(_onText);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
+    _chord?.cancel();
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -976,16 +978,10 @@ class _AgentTabViewState extends State<AgentTabView> {
   Future<void> _stop() async {
     final chat = _chat;
     if (chat == null || !chat.working || _confirmingStop) return;
-    final helpers = [
-      for (final t in chat.runningHelpers)
-        _helperName(t.name.isEmpty ? t.description : t.name),
-    ];
+    final helpers = _helperNames(chat);
     if (helpers.isNotEmpty) {
-      _confirmingStop = true;
-      final yes = await confirmStop(context, helpers);
-      _confirmingStop = false;
       // The turn may have ended while the question was open.
-      if (!yes || !mounted || !chat.working) return;
+      if (!await _okToEnd(helpers) || !chat.working) return;
     }
     if (!chat.interrupt() && mounted) {
       showToast(
@@ -995,6 +991,80 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
     }
   }
+
+  /// Asks before a turn's end takes the sub-agents in the background with it.
+  Future<bool> _okToEnd(List<String> helpers) async {
+    _confirmingStop = true;
+    final yes = await confirmStop(context, helpers);
+    _confirmingStop = false;
+    return yes && mounted;
+  }
+
+  /// Jumps the wait for [queued]: the CLI's send-now, which leaves helpers
+  /// running. Where the host's relay or Claude is from before it, it is a Stop
+  /// and asks as one does.
+  Future<void> _sendNow(ChatEntry queued) async {
+    final chat = _chat;
+    if (chat == null || _confirmingStop) return;
+    if (!chat.sendNowKeepsHelpers && chat.runningHelpers.isNotEmpty) {
+      final ok = await _okToEnd(_helperNames(chat));
+      if (!ok || !chat.isQueued(queued)) return;
+    }
+    if (!chat.sendNow(queued) && mounted) {
+      showToast(
+        context,
+        'Not sent now: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
+  List<String> _helperNames(AgentChat chat) => [
+    for (final t in chat.runningHelpers)
+      _helperName(t.name.isEmpty ? t.description : t.name),
+  ];
+
+  /// The first key of ⌃X ⌃S was pressed.
+  Timer? _chord;
+
+  /// Ctrl+X then Ctrl+S in the composer sends the last queued message now, as
+  /// in Claude Code's terminal. Ctrl+X is left to the field: it still cuts.
+  KeyEventResult _sendNowKey(KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is! KeyDownEvent || _modifierKeys.contains(key)) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    final ctrl =
+        keys.isControlPressed &&
+        !keys.isMetaPressed &&
+        !keys.isAltPressed &&
+        !keys.isShiftPressed;
+    final armed = _chord?.isActive ?? false;
+    _chord?.cancel();
+    final queued = _chat?.queued.whereType<ChatSaid>();
+    if (!ctrl || queued == null || queued.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.keyX) {
+      _chord = Timer(const Duration(seconds: 2), () {});
+    } else if (armed && key == LogicalKeyboardKey.keyS) {
+      unawaited(_sendNow(queued.last));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  static final _modifierKeys = {
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+  };
 
   static String _helperName(String description) {
     final d = description.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -1623,6 +1693,9 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (!_text.text.contains('\n') &&
         !_mentionOpen &&
         _jumpKey(event) == KeyEventResult.handled) {
+      return KeyEventResult.handled;
+    }
+    if (_sendNowKey(event) == KeyEventResult.handled) {
       return KeyEventResult.handled;
     }
     final hist = _historyKey(event, key);
@@ -2698,6 +2771,7 @@ class _AgentTabViewState extends State<AgentTabView> {
           drawAgentEntry(
             _withoutPictures(e),
             header: _sentTiles(e),
+            footer: _QueuedLine(onSendNow: () => unawaited(_sendNow(e))),
             onTapLink: _link,
           ),
         ),
@@ -3308,6 +3382,58 @@ class _InstallCard extends StatelessWidget {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+/// Under a queued message: "Queued · Send now".
+class _QueuedLine extends StatelessWidget {
+  const _QueuedLine({required this.onSendNow});
+
+  final VoidCallback onSendNow;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final style = TextStyle(
+      fontFamily: TermulFonts.ui,
+      fontSize: 11,
+      height: 1.35,
+      color: p.dim,
+    );
+    final link = Semantics(
+      // Its own node: the words above it must not merge into the button.
+      container: true,
+      button: true,
+      child: InkWell(
+        key: const ValueKey('send-now'),
+        onTap: () {
+          logTap(context, 'Send now', 'button');
+          onSendNow();
+        },
+        child: Padding(
+          // A finger needs more room than a pointer.
+          padding: EdgeInsets.symmetric(
+            horizontal: 4,
+            vertical: isDesktop ? 4 : 10,
+          ),
+          child: Text(
+            'Send now',
+            style: style.copyWith(
+              color: p.accent,
+              decoration: TextDecoration.underline,
+              decorationColor: p.accent,
+            ),
+          ),
+        ),
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Queued ·', style: style),
+        isDesktop ? TuiTooltip(message: '⌃X ⌃S', child: link) : link,
       ],
     );
   }
