@@ -207,7 +207,15 @@ void main() {
 
       test('one with no --exclude-dir takes the word as written', () async {
         grep(busybox);
-        // find would read the {} in its own arguments.
+        // BusyBox's find reads a {} anywhere in its own arguments, and takes
+        // only one.
+        File('${bin.path}/find').writeAsStringSync(
+          '#!/bin/sh\nn=0\n'
+          'for a; do case \$a in *"{}"*) n=\$((n+1));; esac; done\n'
+          '[ \$n -le 1 ] || exit 1\n'
+          'exec /usr/bin/find "\$@"\n',
+        );
+        Process.runSync('chmod', ['+x', '${bin.path}/find']);
         write('any.go', 'var x interface{}\n');
 
         expect((await look('interface{}'))!.total, 1);
