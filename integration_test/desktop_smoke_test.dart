@@ -24224,7 +24224,10 @@ touch '${done.path}'
   ) async {
     final k = await _EditorSave.start(tester, 'find.txt');
     await k.edit();
-    await tester.tap(find.byTooltip('Find'));
+    // Beside the sidebar Find is under the file header's ⋮.
+    await tester.tap(k.more);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('Find'));
     final bar = find.byType(TuiFindBar);
     TuiFindBar findBar() => tester.widget<TuiFindBar>(bar);
     await _until(
@@ -24258,20 +24261,15 @@ touch '${done.path}'
   ) async {
     final k = await _EditorSave.start(tester, 'button.txt');
     await k.edit();
-    final reload = Focus.of(
-      tester.element(
-        find.descendant(
-          of: find.byTooltip('Reload from host'),
-          matching: find.byType(Icon),
-        ),
-      ),
+    final more = Focus.of(
+      tester.element(find.descendant(of: k.more, matching: find.text('⋮'))),
     );
-    reload.requestFocus();
+    more.requestFocus();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(reload.hasPrimaryFocus, isTrue, reason: 'Reload not focused');
+    expect(more.hasPrimaryFocus, isTrue, reason: '⋮ not focused');
     await k.chord(save);
     await k.saved('$save+S on a toolbar button');
-    expect(find.byType(TuiDialog), findsNothing, reason: 'Reload pressed');
+    expect(find.text('Reload from host'), findsNothing, reason: '⋮ pressed');
     await _closeTabs(tester);
   });
 
@@ -25795,6 +25793,12 @@ class _EditorSave {
   /// The text, kept built behind a Markdown preview, so found offstage too.
   final editor = find.byType(CodeEditor, skipOffstage: false);
   final unsaved = find.text('Unsaved changes');
+
+  /// The file header's ⋮.
+  final more = find.descendant(
+    of: find.byType(FileEditorPage),
+    matching: find.byTooltip('More'),
+  );
   CodeEditor code() => tester.widget<CodeEditor>(editor);
   String text() => code().controller!.text;
 
