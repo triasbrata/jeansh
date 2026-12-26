@@ -457,8 +457,16 @@ Future<void> _paneMenu(WidgetTester tester, TerminalView of) async {
   await _click(tester, tester.getCenter(find.byWidget(of)), button: 3);
 }
 
-Color? _colorOf(WidgetTester tester, String label) =>
-    tester.widget<Text>(_label(label).first).style?.color;
+/// The colour a row's words are drawn in, faded as its row is: a row that is
+/// off keeps its colour and is seen through an [Opacity].
+Color _colorOf(WidgetTester tester, String label) {
+  final words = _label(label).first;
+  final color = tester.widget<Text>(words).style!.color!;
+  final row = find.ancestor(of: words, matching: find.byType(Opacity));
+  return color.withValues(
+    alpha: color.a * tester.widget<Opacity>(row.first).opacity,
+  );
+}
 
 Future<void> _closeMenu(WidgetTester tester) async {
   await _key('Escape');
