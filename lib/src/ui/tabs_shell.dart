@@ -1082,6 +1082,17 @@ class _TabsShellState extends State<TabsShell> {
   Future<bool> _closeById(String id) async {
     final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
     if (tab != null) {
+      // A file tab, or a shell taking its file tabs with it: an edit no draft
+      // keeps is asked about first.
+      final files = switch (tab.kind) {
+        TabKind.file => [tab.path!],
+        TabKind.terminal => tab.session.openFiles,
+        _ => const <String>[],
+      };
+      for (final path in files) {
+        final key = '${tab.session.host.id}:$path';
+        if (!await confirmClosingFile(context, key) || !mounted) return false;
+      }
       _closeTab(tab);
       return true;
     }
@@ -1140,7 +1151,7 @@ class _TabsShellState extends State<TabsShell> {
   /// A tab's ✕ or Close tab: asks first when Settings says so.
   Future<void> _askThenCloseTab(TabRef tab) async {
     if (!await confirmCloseTab(context)) return;
-    if (mounted) _closeTab(tab);
+    if (mounted) await _closeById(_idOf(tab));
   }
 
   void _closeTab(TabRef tab) => switch (tab.kind) {

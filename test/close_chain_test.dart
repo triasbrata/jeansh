@@ -4,7 +4,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -38,6 +40,10 @@ class _NoSecrets implements SecretStore {
 }
 
 class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
+  _Shell([this.newBrowser = FakeFileBrowser.new]);
+
+  final FakeFileBrowser Function() newBrowser;
+
   @override
   Future<TerminalSession> connect({
     required HostProfile host,
@@ -68,7 +74,7 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
   Future<void> dispose() async {}
 
   @override
-  FileBrowser openFileBrowser() => FakeFileBrowser();
+  FileBrowser openFileBrowser() => newBrowser();
 }
 
 final _linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -103,6 +109,7 @@ void main() {
     int shells = 1,
     DbOpener? openDatabase,
     TabsShellController? controller,
+    FakeFileBrowser Function() newBrowser = FakeFileBrowser.new,
   }) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -120,7 +127,7 @@ void main() {
     );
     await repository.upsert(host);
     Future<void> open(String id) => manager
-        .open(host, transport: (_, _) => _Shell())
+        .open(host, transport: (_, _) => _Shell(newBrowser))
         .connect(secrets: _NoSecrets());
     for (var i = 0; i < shells; i++) {
       await open('box');
@@ -262,6 +269,85 @@ void main() {
       await tester.pumpAndSettle();
       await pending;
       expect(manager.sessions, hasLength(2));
+    }, variant: _linux);
+  });
+
+  group('a file edited and no draft to keep it (#885)', () {
+    setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
+
+    const path = '/home/me/notes.txt';
+    // Past what a draft holds.
+    final big = 'x' * (256 * 1024 + 1);
+    final fileX = find.byTooltip('Close box · notes.txt');
+
+    Future<void> edit(WidgetTester tester, String text) async {
+      manager.openFile(manager.sessions.single.id, path);
+      await tester.pumpAndSettle();
+      tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text =
+          text;
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+    }
+
+    List<String> files() => manager.sessions.single.openFiles;
+
+    testWidgets('its tab ✕ asks, and Keep editing keeps it', (tester) async {
+      await pump(tester);
+      await edit(tester, big);
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(files(), [path]);
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      await tester.tap(button('Discard'));
+      await tester.pumpAndSettle();
+      expect(files(), isEmpty);
+    }, variant: _linux);
+
+    testWidgets('an edit a draft keeps closes without asking', (tester) async {
+      await pump(tester);
+      await edit(tester, 'small edit');
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsNothing);
+      expect(files(), isEmpty);
+      expect((await DraftStore.shared.read('box:$path'))?.text, 'small edit');
+    }, variant: _linux);
+
+    testWidgets('one opened with sudo asks however small', (tester) async {
+      await pump(
+        tester,
+        newBrowser: () => SudoFakeFileBrowser()
+          ..sudoPassword = null
+          ..failReadWith = const FileBrowserException(
+            'Could not open: permission denied.',
+            fault: FileBrowserFault.permissionDenied,
+          ),
+      );
+      manager.openFile(manager.sessions.single.id, path);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open with sudo'));
+      await tester.pumpAndSettle();
+      await edit(tester, 'root edit');
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+    }, variant: _linux);
+
+    testWidgets('its shell tab ✕, which takes it along, asks too', (
+      tester,
+    ) async {
+      await pump(tester);
+      await edit(tester, big);
+      await tester.tap(find.byTooltip('Close box'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(1));
+      expect(files(), [path]);
     }, variant: _linux);
   });
 
