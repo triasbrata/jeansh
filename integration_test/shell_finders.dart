@@ -64,6 +64,11 @@ Finder sidebarAgent(String name) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
 );
 
+/// The sidebar's row of the agent [name] while it says [state] under it, such
+/// as "Sleeping" or "Stopped".
+Finder sidebarAgentIn(String name, String state) =>
+    find.descendant(of: sidebarAgent(name), matching: find.text(state));
+
 /// The sidebar's workspace switcher, whose menu holds the workspace's and the
 /// host's actions.
 final sidebarSwitcher = find.byWidgetPredicate(
@@ -73,6 +78,11 @@ final sidebarSwitcher = find.byWidgetPredicate(
 /// The row of the project [name] in the sidebar's PROJECTS list.
 Finder sidebarProject(String name) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'Project' && w.label == name,
+);
+
+/// Every row of the sidebar's PROJECTS list.
+final sidebarProjects = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Project',
 );
 
 /// The sidebar's "New project", the + of its PROJECTS list.

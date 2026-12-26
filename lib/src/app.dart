@@ -1614,6 +1614,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       project: asked.project,
       tab: asked.tab,
       action: asked.action,
+      imported: asked.imported,
       done: () {
         asked.done?.call();
         // The dialog is gone: back to the tab's own agent.
