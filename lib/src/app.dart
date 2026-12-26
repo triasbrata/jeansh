@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:ui' show FlutterView;
+import 'dart:ui' show AppExitResponse, FlutterView;
 
 import 'app_name.dart';
 import 'session/open_command.dart' show localHome, writeOpenSecret;
@@ -43,7 +43,8 @@ import 'ui/connect_sheet.dart';
 import 'ui/host_actions.dart';
 import 'ui/host_edit_page.dart';
 import 'ui/duplicate_tab.dart';
-import 'ui/file_editor_page.dart' show hasUnsavedEdits;
+import 'ui/file_editor_page.dart'
+    show confirmDiscardFiles, flushDrafts, hasUnsavedEdits, unkeptFiles;
 import 'ui/html_outside.dart';
 import 'ui/markdown_rich_editor.dart' show MarkdownRichEditor;
 import 'ui/onboarding_page.dart';
@@ -224,18 +225,74 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final live = window.sessions.liveCount;
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return true;
+    final ends = live == 0
+        ? null
+        : '$live live ${live == 1 ? 'session' : 'sessions'} in it will end.';
+    // Edits the window would take with it are the one thing asked about.
+    final unkept = unkeptFiles(under: context);
+    if (unkept.isNotEmpty) return _askDiscard(context, unkept, also: ends);
     if (live == 0 && !askBeforeClosing.value) return true;
     return showTuiConfirmDialog(
       context,
       title: 'Close window',
       message: 'Close this window?',
-      detail: live == 0
-          ? null
-          : '$live live ${live == 1 ? 'session' : 'sessions'} in it will end.',
+      detail: ends,
       confirmLabel: 'Close window',
       cancelLabel: 'Keep it',
     );
   }
+
+  bool _askingDiscard = false;
+
+  /// The question for [files], one at a time: a close or a quit asked for while
+  /// it is up is refused, leaving it to be answered.
+  Future<bool> _askDiscard(
+    BuildContext context,
+    List<String> files, {
+    String? also,
+  }) async {
+    if (_askingDiscard) return false;
+    _askingDiscard = true;
+    try {
+      return await confirmDiscardFiles(context, files, also: also);
+    } finally {
+      _askingDiscard = false;
+    }
+  }
+
+  /// Before the app goes: one question for every file in any window whose edits
+  /// no draft keeps.
+  Future<bool> _mayQuit() async {
+    final files = unkeptFiles();
+    if (files.isEmpty) return true;
+    // Locked, nothing can be asked: the app stays until it is unlocked.
+    if (appLock.locked) return false;
+    final context = _navigator.currentContext;
+    if (context == null || !context.mounted) return true;
+    // Asked from the Dock, the window may be out of sight.
+    unawaited(_windowSet.backend.activate(_window.id));
+    return _askDiscard(context, files);
+  }
+
+  /// ⌘Q, the menu's Quit, and what the runner sends as its last window goes.
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (!_windowSet.quitting && !await _mayQuit()) {
+      return AppExitResponse.cancel;
+    }
+    await flushDrafts();
+    return AppExitResponse.exit;
+  }
+
+  /// A second ⌘Q while the question is up would quit with no answer: the Mac's
+  /// engine takes a quit asked twice as told to go. The key stops here.
+  KeyEventResult _onQuitKey(KeyEvent event) =>
+      _askingDiscard &&
+          defaultTargetPlatform == TargetPlatform.macOS &&
+          event.logicalKey == LogicalKeyboardKey.keyQ &&
+          HardwareKeyboard.instance.isMetaPressed
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
 
   /// Requests `jeansh` made that were right and could not be opened.
   void _openDropped(int count, String reason) {
@@ -315,7 +372,17 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     };
     WidgetsBinding.instance.addObserver(_resume);
     WidgetsBinding.instance.addObserver(this);
-    _windowSet.alwaysAsk = () => askBeforeClosing.value;
+    _windowSet.alwaysAsk = (window) {
+      final context = window.navigator.currentContext;
+      return askBeforeClosing.value ||
+          context != null && unkeptFiles(under: context).isNotEmpty;
+    };
+    // Restart to update quits too, and by a road no exit request travels.
+    mayRestart = () async {
+      if (!await _mayQuit()) return false;
+      await flushDrafts();
+      return true;
+    };
     LiveSession.keepTmuxOnClose = () => closeKeepsTmux.value;
     LiveSession.tmuxSessionLimit = () => tmuxSessionLimit.value;
     LiveSession.onManyTmuxSessions = _tellManyTmux;
@@ -336,6 +403,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       FocusManager.instance.addEarlyKeyEventHandler(_onNewWindowKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onCloseKey);
       FocusManager.instance.addEarlyKeyEventHandler(_onCycleKey);
+      FocusManager.instance.addEarlyKeyEventHandler(_onQuitKey);
     }
     FocusManager.instance.addEarlyKeyEventHandler(_onSidebarKey);
     if (defaultTargetPlatform != TargetPlatform.iOS) {
@@ -2039,6 +2107,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.removeEarlyKeyEventHandler(_onNewWindowKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSidebarKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onQuitKey);
+    mayRestart = null;
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeEarlyKeyEventHandler(_zoomKeys.handle);
     unawaited(_linkSubscription?.cancel());

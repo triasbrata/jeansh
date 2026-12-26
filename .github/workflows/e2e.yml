@@ -544,7 +544,7 @@ jobs:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
     # The release's Linux build runs on 22.04 (release.yml), so this does too.
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -614,8 +614,10 @@ jobs:
       # runner's loopback, as an older version, so there is something newer
       # to offer. The feed override is read by debug builds alone, never a
       # release.
+      # Shard 0 runs the window phases too and takes 40 minutes on a slow
+      # runner, with every test passing (run 51908701399).
       - name: Drive the desktop build
-        timeout-minutes: 40
+        timeout-minutes: 50
         env:
           # The several-windows phases are the job desktop-mw.
           E2E_NO_MW: "1"

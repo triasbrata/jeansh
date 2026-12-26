@@ -372,6 +372,9 @@ func TestARelayThatDiesMidAskSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	killPid(m.Pid) // the relay, one this test started
+	// A kill returns before the process is gone, and until then its lock makes
+	// `start` take it for a running agent and start nothing.
+	waitFor(t, "the killed relay to be gone", 30*time.Second, func() bool { return !r.alive("w", "t") })
 	r.start("w", "t", "--resume", sid)
 	done := r.attach("B").mustWait("done", card("done"))
 	if states(done) != "shell=not_restarted" || item(done, 0)["reason"] != "the agent was restarted" {

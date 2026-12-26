@@ -547,9 +547,14 @@ class WindowSet extends ChangeNotifier {
   /// it. Left unset, a window closes with no question.
   Future<bool> Function(AppWindow window)? mayClose;
 
-  /// Whether every close asks, the last window's included, which otherwise
-  /// quits the app with no question. Null: never.
-  bool Function()? alwaysAsk;
+  /// Whether a close of [window] asks even when it is the last one, which
+  /// otherwise quits the app with no question. Null: never.
+  bool Function(AppWindow window)? alwaysAsk;
+
+  /// The last window is closing, so the app is quitting: whatever it had to ask
+  /// was asked, and the quit the runner sends next asks nothing.
+  bool get quitting => _quitting;
+  bool _quitting = false;
 
   List<AppWindow> get windows => List.unmodifiable(_windows.values);
 
@@ -762,12 +767,13 @@ class WindowSet extends ChangeNotifier {
       return null;
     }
     Future<void> Function() quit() => () async {
+      _quitting = true;
       await backend.close(window.id);
       _log('runner close ${window.id} answered');
     };
     // The last window closing is the app quitting, which asks nothing unless
-    // every close is asked.
-    if (_windows.length <= 1 && alwaysAsk?.call() != true) {
+    // this close is one to ask about.
+    if (_windows.length <= 1 && alwaysAsk?.call(window) != true) {
       _log('close of the last window id=${window.id}: the app quits');
       return quit();
     }
