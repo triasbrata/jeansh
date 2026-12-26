@@ -152,11 +152,11 @@ Future<bool> _confirmDelete(BuildContext context, {bool sheet = false}) async {
   const message = 'Delete this database?';
   const detail = 'Its saved password goes too. Nothing changes on the server.';
   if (!sheet) {
+    // The board's: the question is the title.
     return showTuiConfirmDialog(
       context,
-      title: title,
-      message: message,
-      detail: detail,
+      title: message,
+      message: detail,
       confirmLabel: 'Delete',
       cancelLabel: 'Cancel',
     );
@@ -459,7 +459,7 @@ class _DbEditorState extends State<_DbEditor> {
 
                 return TuiDialog(
                   title: 'Import URI',
-                  maxWidth: 420,
+                  maxWidth: 480,
                   actions: [
                     TuiButton(
                       label: 'Cancel',
@@ -873,9 +873,10 @@ class _DbEditorState extends State<_DbEditor> {
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(flex: 11, child: left),
+                            // The board's widths: 412 and 268.
+                            Expanded(flex: 103, child: left),
                             const SizedBox(width: 32),
-                            Expanded(flex: 8, child: right),
+                            Expanded(flex: 67, child: right),
                           ],
                         );
                       },

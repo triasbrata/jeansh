@@ -319,10 +319,8 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'bob');
     await tester.tap(findTuiButton('Set'));
     await tester.pumpAndSettle();
-    // Delete the age row.
+    // Delete the age row: its cell opens the editor, and selects the row.
     await tester.tap(find.text('age'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('3'));
     await tester.pumpAndSettle();
     await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
@@ -585,8 +583,6 @@ void main() {
     ]);
 
     // With another change already pending there is no Save now.
-    await tester.tap(find.text('age'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('3'));
     await tester.pumpAndSettle();
     expect(findTuiButton('Save now'), findsOneWidget);

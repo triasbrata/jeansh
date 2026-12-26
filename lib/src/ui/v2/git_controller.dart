@@ -276,6 +276,8 @@ class GitModeController extends ChangeNotifier {
     final repo = this.repo;
     if (repo == null || acting) return null;
     acting = true;
+    // A refused switch counted the changes this may be about to alter.
+    branchError = null;
     _tell();
     String? why;
     try {

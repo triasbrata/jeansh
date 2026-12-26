@@ -13,7 +13,8 @@ build=("$flutter" build macos --release -t tools/conformance/app.dart
 # agent, and a home of the harness's own for the Local shell and Files.
 launch=(env -i "HOME=$STATE/home" "TMPDIR=${TMPDIR:-/tmp}" "TMUX_TMPDIR=$STATE/home"
   "USER=${USER:-demo}" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  "JEANSH_CONFORMANCE_SEED=$STATE/seed.json" "$APP/Contents/MacOS/Jeansh")
+  "JEANSH_CONFORMANCE_SEED=$STATE/seed.json" "JEANSH_CONFORMANCE_DRIVE=$STATE/drive"
+  "$APP/Contents/MacOS/Jeansh")
 
 if [ "${1:-}" = --dry-run ]; then
   echo "data folder: $DATA"
@@ -37,6 +38,9 @@ plist="$APP/Contents/Info.plist"
 codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$APP"
 [ "${1:-}" != --no-launch ] || { echo "built $APP"; exit 0; }
 
+# The boards are 1440x900: the window is opened at that size, where it fits.
+defaults write "$ID" "NSWindow Frame Jeansh" "100 100 1440 900 0 0 1440 900 "
+mkdir -p "$STATE/drive"
 nohup "${launch[@]}" >"$STATE/app.log" 2>&1 &
 echo $! >"$STATE/app.pid"
 echo "Jeansh Conformance is running, pid $!, data in $DATA"

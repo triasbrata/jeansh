@@ -550,6 +550,8 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Delete…');
       expect(find.text('Delete notes.txt?'), findsOneWidget);
+      // The question is the title, with no second heading above it.
+      expect(find.text('Delete file'), findsNothing);
       expect(
         find.text('This removes the file on dev-box. It cannot be undone.'),
         findsOneWidget,
