@@ -175,7 +175,7 @@ void main() {
       'the rows',
     );
     // The opposite: no SSH, so no host key was asked about.
-    expect(dbOn(dbHas('Trust', exact: true)), isFalse);
+    expect(dbOn(dbHas('Trust & connect', exact: true)), isFalse);
     expect(dbOn(dbHas('Cannot reach')), isFalse);
   });
 
@@ -637,8 +637,7 @@ void main() {
   dbTest('Editor: an engine tile sets that engine\'s default port; SQLite has '
       'no port', (tester) async {
     await dbLaunchWith(tester, const [], 'none', openCard: false);
-    await dbTap(tester, dbHas('Add', exact: true), 'Add');
-    await dbTap(tester, dbHas('Database', exact: true), 'Database');
+    await dbTap(tester, dbHas('Add database', exact: true), 'Add database');
     Finder port(String v) => find.byWidgetPredicate(
       (w) => w is TextField && w.controller?.text == v,
     );
