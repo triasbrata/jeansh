@@ -6086,6 +6086,9 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, card: true);
+      // The title from the first prompt is written after the answer: quitting
+      // before it lands would leave the agent unnamed.
+      await adeWait(tester, sidebarAgent('Hello'), 'the title');
       // Quit and open again: a new app over the same data.
       await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
@@ -8478,13 +8481,14 @@ touch '${done.path}'
 
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeAlpha/sub/deeper && '
             'echo x > $adeAlpha/sub/inner.txt && '
             "echo '<h1>hello-e2e</h1>' > $adeAlpha/page.html && "
             'touch $adeAlpha/.hidden-e2e',
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8613,7 +8617,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
 
       // The toggle is kept when the app is started again.
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
 
@@ -8666,11 +8670,12 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'git init -q $adeAlpha && mkdir -p $adeAlpha/sub && '
             'echo x > $adeAlpha/sub/inner.txt',
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final files = find.byKey(const ValueKey('files-body'));
       final git = find.byKey(const ValueKey('git-body'));
@@ -8768,13 +8773,19 @@ touch '${done.path}'
     'wide window and a narrow one',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      // The agent stays installed; what it kept goes.
+      await adeStart(tester, card: true);
+      // Its tab closed and the app quit: the agent stays installed; what it
+      // kept goes, and what the sidebar read of it, so the app knows of no
+      // workspace and has no agent's tab to bring back.
+      await _closeTabs(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
       await adeSh(
         'pkill -x jeansh-agent; pkill -x claude; sleep 0.3; '
         'rm -rf $adeWsDir $adeHome/.local/state/jeansh; true',
       );
-      await adeRestart(tester);
+      await (await SharedPreferences.getInstance()).remove(HomeStore.key);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9012,7 +9023,7 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
       await tester.ensureVisible(_homeCard(adeLabel));
       await tester.pump();
       await tester.tap(_homeCard(adeLabel));
@@ -9102,7 +9113,7 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
       await tester.ensureVisible(_homeCard(adeLabel));
       await tester.pump();
       await tester.tap(_homeCard(adeLabel));
@@ -9212,7 +9223,7 @@ touch '${done.path}'
         final done = await Process.run('git', args, workingDirectory: dir.path);
         expect(done.exitCode, 0, reason: '${done.stderr}');
       }
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
       final view = await _localShell(tester);
       _run(view, 'cd ${dir.path}');
 
@@ -9298,8 +9309,8 @@ touch '${done.path}'
     'a dialog',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      await adeRestart(tester);
+      await adeStart(tester, card: true);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9454,12 +9465,13 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeHome/e2e-edit && '
             "sqlite3 $adeHome/e2e-edit/one.sqlite 'create table marker_one(a)' && "
             "sqlite3 $adeHome/e2e-edit/two.sqlite 'create table marker_two(a)'",
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9578,20 +9590,26 @@ touch '${done.path}'
       );
       expect(inBar('READ-ONLY'), findsOneWidget);
 
-      // Reconnect dials the saved file: marker_two, never marker_one.
+      // Reconnect dials the saved file: marker_two, never marker_one. The
+      // tab's own: the sidebar, which remembers the host and has not dialled
+      // it, has a Reconnect of its own.
+      Finder onTab(String text) => find.descendant(
+        of: _kind('DbLinkGate', 'DbLinkGate'),
+        matching: _label(text),
+      );
       await _until(
         tester,
-        () => _label('Reconnect').evaluate().isNotEmpty,
+        () => onTab('Reconnect').evaluate().isNotEmpty,
         'Reconnect on the tab, its connection let go',
       );
-      await tester.tap(_label('Reconnect').last);
+      await tester.tap(onTab('Reconnect').last);
       await tester.pump(const Duration(milliseconds: 300));
       await _until(
         tester,
         () =>
-            _label('Reconnect').evaluate().isEmpty &&
-            _label('Connecting…').evaluate().isEmpty &&
-            _label('Not connected').evaluate().isEmpty,
+            onTab('Reconnect').evaluate().isEmpty &&
+            onTab('Connecting…').evaluate().isEmpty &&
+            onTab('Not connected').evaluate().isEmpty,
         'the tab connected again',
         timeout: const Duration(seconds: 40),
       );
@@ -9622,9 +9640,8 @@ touch '${done.path}'
 
   // The v2 sidebar's Git mode on a project of the job's host: the branch
   // switch asks first and refuses in the repository's words, and a change
-  // opens its diff split on a wide page. Behind the agent window, which is
-  // what the helpers above drive: the app is started again to be at Hosts,
-  // with its sidebar.
+  // opens its diff split on a wide page. The app is started again to be at
+  // Hosts, with its sidebar not yet connected.
   _test(
     'agent mode: the sidebar Git switches branch after a question, refuses '
     'with changes, and a change opens its diff split',
@@ -9632,6 +9649,7 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'cd $adeAlpha && git init -q -b main && '
             "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
@@ -9650,7 +9668,7 @@ touch '${done.path}'
       await adeSh(
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -10024,7 +10042,7 @@ touch '${done.path}'
         await prefs.setString(e.key, e.value);
       }
     });
-    await adeLaunch(tester);
+    await adeLaunch(tester, card: true);
     return (requests: files.requests, tamper: files.tamper, hold: files.hold);
   }
 
