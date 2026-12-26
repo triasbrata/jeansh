@@ -3,7 +3,8 @@
 # user demo, with what that host's screens show.
 set -eu
 role=$1
-packages="openssh tmux git bash"
+# grep: BusyBox's takes no --exclude-dir, which the content search passes.
+packages="openssh tmux git bash grep"
 [ "$role" != db ] || packages="$packages postgresql17"
 apk add -q --no-progress $packages
 adduser -D -s /bin/bash demo

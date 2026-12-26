@@ -622,11 +622,21 @@ void main() {
     test('a path that resolves longer than the app takes is said, writes '
         'nothing, and exits non-zero; one that resolves to the most still '
         'opens', () {
-      // A folder whose real path is 3900 bytes, reached through a short
-      // link: the script resolves the link, and the path it would send is
-      // the long one. Each name stays under a filesystem's 255 bytes.
-      const real = 3900;
-      var deep = '${dir.path}/r';
+      // A folder whose real path is just under the limit, reached through a
+      // short link: the script resolves the link, and the path it would send
+      // is the long one. Each name stays under a filesystem's 255 bytes.
+      // macOS holds no path over 1024 bytes, so there the script is run with
+      // a smaller limit in place of the app's.
+      final limit = Platform.isMacOS ? 900 : openLongestPath;
+      final script = File('${dir.path}/bin/jeansh');
+      final check = '-gt $openLongestPath ]';
+      expect(script.readAsStringSync(), contains(check));
+      script.writeAsStringSync(
+        script.readAsStringSync().replaceFirst(check, '-gt $limit ]'),
+      );
+      final real = limit - 196;
+      // Resolved, as the script resolves it: a Mac's temp folder is a link.
+      var deep = '${dir.resolveSymbolicLinksSync()}/r';
       while (real - deep.length > 201) {
         deep = '$deep/${'d' * 200}';
       }
@@ -634,8 +644,8 @@ void main() {
       expect(deep, hasLength(real));
       Directory(deep).createSync(recursive: true);
       Link('${dir.path}/s').createSync(deep);
-      final fits = File('${dir.path}/s/${'f' * (openLongestPath - real - 1)}');
-      final over = File('${dir.path}/s/${'g' * (openLongestPath - real)}');
+      final fits = File('${dir.path}/s/${'f' * (limit - real - 1)}');
+      final over = File('${dir.path}/s/${'g' * (limit - real)}');
       fits.writeAsStringSync('x');
       over.writeAsStringSync('x');
       // Removed through the short link: by their real paths they are too
@@ -672,17 +682,24 @@ void main() {
       expect(result.stderr, contains('2 of 7 not opened'));
 
       // A name that is not UTF-8, where iconv is there to tell (musl's takes
-      // any bytes).
+      // any bytes) and the disk holds such a name (a Mac's refuses it).
+      // Made and passed by the shell, Dart's own arguments being UTF-8.
       if (Process.runSync('sh', [
-            '-c',
-            r'printf "\377" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1',
-          ]).exitCode !=
-          0) {
+                '-c',
+                r'printf "\377" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1',
+              ]).exitCode !=
+              0 &&
+          Process.runSync(
+                'sh',
+                ['-c', r'printf x > "$(printf "b\377d")"'],
+                workingDirectory: dir.path,
+                stderrEncoding: latin1, // the refusal names it, not UTF-8
+              ).exitCode ==
+              0) {
         tty.writeAsStringSync('');
-        // Made and passed by the shell, Dart's own arguments being UTF-8.
         final bad = Process.runSync(
           'sh',
-          ['-c', r'n=$(printf "b\377d"); printf x > "$n"; sh bin/jeansh "$n"'],
+          ['-c', r'sh bin/jeansh "$(printf "b\377d")"'],
           workingDirectory: dir.path,
           environment: {'JEANSH_TTY': tty.path, 'HOME': dir.path},
           includeParentEnvironment: false,

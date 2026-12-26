@@ -44,6 +44,95 @@ void main() {
     await agentDefaults.setPermission('default');
     await agentDefaults.setIdle('15m');
     await agentDefaults.setNotify(true);
+    await agentDefaults.setEffort(null);
+  });
+
+  testWidgets('a default effort is saved and shown in the box', (tester) async {
+    await _open(tester);
+    Future<void> open() async {
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SelectBox && w.label == 'Default model',
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pick(String key) async {
+      await open();
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    // The composer's menu: the models, then the efforts in a row.
+    await open();
+    expect(find.byKey(const ValueKey('choice-sonnet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('effort-row')), findsOneWidget);
+    // What it says of a running agent is not said of a default.
+    expect(find.textContaining('next message'), findsNothing);
+    // Under the box, which is high on the page, and all of it on the screen.
+    final box = tester.getRect(find.byType(SelectBox).first);
+    final row = tester.getRect(find.byKey(const ValueKey('effort-row')));
+    expect(
+      tester.getRect(find.byKey(const ValueKey('choice-default'))).top,
+      greaterThan(box.bottom),
+    );
+    expect(row.bottom, lessThan(900));
+    // Esc, then a tap outside: closed with nothing changed.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+    await open();
+    await tester.tapAt(const Offset(10, 890));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+    expect(agentDefaults.effort.value, isNull);
+    expect(_box(tester, 'Default model'), 'Default');
+
+    await pick('effort-high');
+    expect(agentDefaults.effort.value, 'high');
+    expect(agentDefaults.value.model, 'default');
+    expect(_box(tester, 'Default model'), 'Default · High effort');
+    final back = AgentDefaults();
+    await back.load();
+    expect(back.effort.value, 'high');
+
+    await pick('choice-opus');
+    expect(_box(tester, 'Default model'), 'Opus · High effort');
+
+    await pick('effort-default');
+    expect(agentDefaults.effort.value, isNull);
+    expect(_box(tester, 'Default model'), 'Opus');
+    await back.load();
+    expect(back.effort.value, isNull);
+  });
+
+  testWidgets('on a phone the default model menu is a sheet, as the '
+      "composer's is", (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view
+      ..physicalSize = const Size(390, 850)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: const SettingsPage(initialSection: 'agents'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is SelectBox && w.label == 'Default model',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('effort-max')));
+    await tester.pumpAndSettle();
+    expect(_box(tester, 'Default model'), 'Default · Max effort');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Agents is a section with the model and the permission '

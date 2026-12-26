@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/files/local_file_browser.dart';
 import 'package:sshbox/src/files/project_search.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -144,6 +146,135 @@ void main() {
       expect(withGrep, usual);
     });
 
+    group('on a host with no ripgrep and a grep of its own', () {
+      late Directory bin;
+      late String path;
+
+      /// A `grep` on the PATH that runs [script], first of every other.
+      void grep(String script) {
+        File('${bin.path}/grep').writeAsStringSync('#!/bin/sh\n$script\n');
+        Process.runSync('chmod', ['+x', '${bin.path}/grep']);
+      }
+
+      /// As BusyBox's: no --exclude of any kind.
+      const busybox =
+          'for a; do case \$a in --exclude*) '
+          'echo "grep: unrecognized option: \$a" >&2; exit 2;; esac; done\n'
+          'exec /usr/bin/grep "\$@"';
+
+      setUp(() {
+        bin = Directory.systemTemp.createTempSync('bin');
+        path = '${bin.path}:/usr/bin:/bin';
+      });
+      tearDown(() => bin.deleteSync(recursive: true));
+
+      Future<ProjectHits?> look(String query) async {
+        final command = projectSearchCommand(
+          root.path,
+          query,
+        ).replaceFirst('command -v rg ', 'command -v no-such-rg ');
+        return parseProjectSearch(root.path, await _run(command, path: path));
+      }
+
+      List<String> names(Iterable<SearchHit> hits) => [
+        for (final hit in hits)
+          '${hit.path.substring(root.path.length + 1)}:${hit.line}',
+      ];
+
+      Future<List<SearchHit>> drawer(String query) => LocalFileBrowser(
+        process: (command) => Process.start(
+          '/bin/sh',
+          ['-c', command],
+          environment: {'PATH': path},
+          includeParentEnvironment: false,
+        ),
+      ).search(root: root.path, query: query).toList();
+
+      test('one with no --exclude-dir still finds, and still skips', () async {
+        grep(busybox);
+        write('deep/er/node_modules/x.js', 'rateLimit\n');
+        write('deep/er/.git/config', 'rateLimit\n');
+        // A worktree's .git is a file.
+        write('tree/.git', 'rateLimit\n');
+
+        expect(names((await look('rateLimit'))!.hits), [
+          '.env:1',
+          'ignored.txt:1',
+          'internal/limiter.go:2',
+          'internal/limiter_test.go:1',
+        ]);
+      });
+
+      test('one with no --exclude-dir takes the word as written', () async {
+        grep(busybox);
+        // BusyBox's find reads a {} anywhere in its own arguments, and takes
+        // only one.
+        File('${bin.path}/find').writeAsStringSync(
+          '#!/bin/sh\nn=0\n'
+          'for a; do case \$a in *"{}"*) n=\$((n+1));; esac; done\n'
+          '[ \$n -le 1 ] || exit 1\n'
+          'exec /usr/bin/find "\$@"\n',
+        );
+        Process.runSync('chmod', ['+x', '${bin.path}/find']);
+        write('any.go', 'var x interface{}\n');
+
+        expect((await look('interface{}'))!.total, 1);
+        expect((await look('\$(touch pwned)'))!.total, 1);
+        expect((await look("it's"))!.total, 1);
+        expect(File('${root.path}/pwned').existsSync(), isFalse);
+      });
+
+      test('the drawer finds with one too, .git left out', () async {
+        grep(busybox);
+
+        final hits = await drawer('rateLimit');
+
+        // The drawer's search minds the case, as it always has.
+        expect(names(hits)..sort(), [
+          'ignored.txt:1',
+          'node_modules/dep/index.js:1',
+        ]);
+        expect(await drawer('zzzz'), isEmpty);
+      });
+
+      test('a grep that will not run is not "nothing matches"', () async {
+        grep('echo "grep: broken" >&2; exit 2');
+
+        expect(await look('rateLimit'), isNull);
+        await expectLater(
+          drawer('rateLimit'),
+          throwsA(isA<FileBrowserException>()),
+        );
+      });
+
+      test('a searcher killed halfway did not finish', () async {
+        grep(
+          'for a; do last=\$a; done\n'
+          '[ "\$last" = /dev/null ] && exit 1\n'
+          'echo "./a:1:x"; kill -9 \$\$',
+        );
+
+        expect(await look('x'), isNull);
+      });
+
+      test('no grep at all says so', () async {
+        Link('${bin.path}/sh').createSync('/bin/sh');
+        path = bin.path;
+
+        expect(await look('rateLimit'), isNull);
+        await expectLater(
+          drawer('rateLimit'),
+          throwsA(
+            isA<FileBrowserException>().having(
+              (e) => e.message,
+              'message',
+              contains('no grep'),
+            ),
+          ),
+        );
+      });
+    });
+
     group('stopped', () {
       // A search that never finishes by itself, standing for one over a big
       // host: it says its pid and sleeps.
@@ -151,7 +282,13 @@ void main() {
       late File said;
 
       setUp(() {
-        write('bin/rg', '#!/bin/sh\necho \$\$ > "\$0.pid"\nexec sleep 60\n');
+        // /dev/null is the try-out before the search, with no match in it.
+        write(
+          'bin/rg',
+          '#!/bin/sh\nfor a; do last=\$a; done\n'
+              '[ "\$last" = /dev/null ] && exit 1\n'
+              'echo \$\$ > "\$0.pid"\nexec sleep 60\n',
+        );
         Process.runSync('chmod', ['+x', '${root.path}/bin/rg']);
         said = File('${root.path}/bin/rg.pid');
         path = '${root.path}/bin:/usr/bin:/bin';

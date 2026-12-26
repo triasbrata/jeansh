@@ -304,6 +304,28 @@ class FilesModeController extends ChangeNotifier {
     ]);
   }
 
+  /// Opens the folders down to [path], a search result in the project [id],
+  /// so the tree has it on show once the search is left, as v1's drawer did.
+  Future<void> reveal(String path, String id) async {
+    final top = _rootOf(id);
+    if (top == null || !RemotePath.isWithin(path, top)) return;
+    final down = [
+      for (
+        var at = RemotePath.parent(path);
+        at != top && at != '/';
+        at = RemotePath.parent(at)
+      )
+        at,
+    ];
+    _expanded.addAll(down);
+    _changed();
+    final of = _projects.where((p) => p.id == id).firstOrNull;
+    await Future.wait([
+      for (final at in down)
+        if (!_listings.containsKey(at)) _list(at, of),
+    ]);
+  }
+
   /// Hangs the tree from [folder], remembering where it hung.
   Future<void> setRoot(String folder) async {
     final from = root;
@@ -425,8 +447,19 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  void _fail(String id, AgentProject project, Object error) {
-    final gone = !host.isConnected();
+  /// The connection the tree was read over has dropped: the tree says so, and
+  /// so does a search under way.
+  void dropped() {
+    final project = this.project;
+    if (_disposed || project == null) return;
+    if (searching || searchFailure != null) _searchStopped(dropped: true);
+    _fail(project.id, project, null);
+    _changed();
+  }
+
+  /// Without an [error], the connection is known to have gone.
+  void _fail(String id, AgentProject project, Object? error) {
+    final gone = error == null || !host.isConnected();
     if (gone) _drop(true);
     _listings.remove(_rootOf(id));
     _failures[id] = (
@@ -1134,8 +1167,8 @@ class FilesModeController extends ChangeNotifier {
     return done.future;
   }
 
-  void _searchStopped() {
-    final gone = !host.isConnected();
+  void _searchStopped({bool dropped = false}) {
+    final gone = dropped || !host.isConnected();
     _stop();
     if (gone) _drop(true);
     searchFailure = (

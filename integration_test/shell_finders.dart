@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/v2/home_mode.dart' show SidebarSection;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 /// [test] on every widget but a sidebar row's: v2's sidebar lists This
@@ -93,6 +94,15 @@ final sidebarNewProject = find.byWidgetPredicate(
 /// The sidebar's "New agent", the + of its AGENTS list.
 final sidebarNewAgent = find.byWidgetPredicate(
   (w) => w is SidebarAction && w.tooltip == 'New agent',
+);
+
+/// The "New agent" of the AGENTS list of [project], for where more than one
+/// project is unfolded and each has one.
+Finder sidebarNewAgentOf(String project) => find.descendant(
+  of: find.byWidgetPredicate(
+    (w) => w is SidebarSection && w.title == 'Agents · $project',
+  ),
+  matching: sidebarNewAgent,
 );
 
 /// Opens the agent [name] from the sidebar, as a tab in the card: its row is

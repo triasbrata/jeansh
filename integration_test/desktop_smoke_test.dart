@@ -77,7 +77,8 @@ import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
-import 'package:sshbox/src/session/local_transport.dart' show localHost;
+import 'package:sshbox/src/session/local_transport.dart'
+    show localHost, localHostId;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/key_bar.dart'
@@ -105,14 +106,12 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
-import 'package:sshbox/src/ui/agent/agent_panel.dart' show AgentRightPanel;
-import 'package:sshbox/src/app.dart' show debugAgentWindows;
-import 'package:sshbox/src/ui/agent/agent_shell.dart'
-    show AgentChrome, AgentWorkspaceView;
+import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show agentPickFilesOverride;
+import 'package:sshbox/src/ui/agent/agent_launcher.dart' show AgentLauncher;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent_window.dart' show AgentWindowPage;
 import 'package:sshbox/src/ui/duplicate_tab.dart'
@@ -4749,14 +4748,9 @@ touch '${done.path}'
   // as `claude` on the host's PATH; JEANSH_AGENT_IDLE=3s and FAKE_CLAUDE_STATE
   // reach every channel through the sshd's SetEnv. The runner opens no window
   // through the test harness, so every test but the last answers
-  // "sshbox/windows supported" with false and the app does what a phone does:
-  // the Agent window is a page over Home, which a WidgetTester can drive. The
-  // last test is the one that asks for a real second window.
-  //
-  // A desktop opens an agent as a tab in the card (#869), which has no rail or
-  // header: the tests started with `card: true` drive that (#870), with the
-  // finders of shell_finders.dart. The rest are still the window's, so they
-  // ask for it (debugAgentWindows).
+  // "sshbox/windows supported" with false. An agent is a tab in the card
+  // (#869), found by the finders of shell_finders.dart (#870). The last test
+  // is the one that asks for a real second window.
   final adeSkip = !Platform.isLinux
       ? "the job's own sshd is the Linux job's"
       : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
@@ -4772,9 +4766,8 @@ touch '${done.path}'
 
   Future<String> adeSh(String command) => agentSh(command);
 
-  /// What a host starts every test from: no agents, no tmux, no helper, no
-  /// workspaces, no transcripts, and the two folders the projects use.
-  Future<void> adeReset() async {
+  /// The app's own memory of hosts and agents, which outlives a test.
+  Future<void> adeForgetKept() async {
     // Where an agent was left is kept on the device by workspace and agent
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
@@ -4790,6 +4783,12 @@ touch '${done.path}'
     // still be listed for the next, whose host has none.
     await prefs.remove(HomeStore.key);
     agentLayout.reset();
+  }
+
+  /// What a host starts every test from: no agents, no tmux, no helper, no
+  /// workspaces, no transcripts, and the two folders the projects use.
+  Future<void> adeReset() async {
+    await adeForgetKept();
     // The dock's terminals are tmux control clients, and a server told to
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
@@ -4832,6 +4831,7 @@ touch '${done.path}'
 
   /// No yes saved and no "Not now" remembered for the host, as a first visit.
   Future<void> adeForgetConsent(HostProfile host) async {
+    await agentConsent.record(host.id, null);
     final pins = await KnownHostStore().pinsFor(host);
     final key = agentTrustKey(
       username: host.username,
@@ -4844,9 +4844,8 @@ touch '${done.path}'
     await agentConsent.forget(key);
   }
 
-  /// The app started with one window, on a wide screen, at Home. Agents open
-  /// in an Agent window, or with [card] as a tab in the card.
-  Future<void> adeLaunch(WidgetTester tester, {bool card = false}) async {
+  /// The app started with one window, on a wide screen, at Home.
+  Future<void> adeLaunch(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -4860,18 +4859,16 @@ touch '${done.path}'
         null,
       ),
     );
-    debugAgentWindows = !card;
-    addTearDown(() => debugAgentWindows = false);
     await _launch(tester);
     await _closeTabs(tester);
   }
 
   /// The app quit and opened again over the same data: the whole tree goes
   /// first, since a second runApp of the same app keeps the first one's state.
-  Future<void> adeRestart(WidgetTester tester, {bool card = false}) async {
+  Future<void> adeRestart(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 500));
-    await adeLaunch(tester, card: card);
+    await adeLaunch(tester);
   }
 
   Finder adeConsent() => _label('Install jeansh-agent on $adeLabel?');
@@ -4881,7 +4878,6 @@ touch '${done.path}'
         w.key is ValueKey<String> &&
         (w.key! as ValueKey<String>).value.startsWith(prefix),
   );
-  Finder adeTabs() => adeKeyed('agent-tab-');
 
   /// The host's card tapped, the host key trusted, up to the consent question
   /// or, where it was given before, the workspaces.
@@ -4904,24 +4900,6 @@ touch '${done.path}'
     );
   }
 
-  /// The question answered Install, and the workspaces up.
-  Future<void> adeInstall(WidgetTester tester) async {
-    if (adeConsent().evaluate().isNotEmpty) {
-      await tester.tap(_label('Install'));
-    }
-    await _until(
-      tester,
-      () => adeWorkspaceView().evaluate().isNotEmpty,
-      'the workspaces after the install',
-      timeout: const Duration(seconds: 90),
-    );
-    await _until(
-      tester,
-      () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-      'the workspace rail',
-    );
-  }
-
   Future<void> adeFill(WidgetTester tester, String name, String folder) async {
     final fields = find.descendant(
       of: find.byType(TuiDialog),
@@ -4935,23 +4913,6 @@ touch '${done.path}'
     await tester.enterText(fields.at(0), name);
     await tester.enterText(fields.at(1), folder);
     await tester.pump();
-  }
-
-  Future<void> adeNewWorkspace(
-    WidgetTester tester,
-    String name,
-    String folder,
-  ) async {
-    await tester.tap(find.byKey(const ValueKey('new-workspace')));
-    await tester.pump(const Duration(milliseconds: 400));
-    await adeFill(tester, name, folder);
-    await tester.tap(_label('Create'));
-    await _until(
-      tester,
-      () => adeTabs().evaluate().isNotEmpty,
-      'the workspace with its first agent',
-      timeout: const Duration(seconds: 40),
-    );
   }
 
   Future<void> adeSend(WidgetTester tester, String text) async {
@@ -5107,12 +5068,18 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  /// ⌘T or the +: the launcher, [text] typed, "New agent" and then Enter in
+  /// The sidebar's +: the launcher, [text] typed, "New agent" and then Enter in
   /// the composer it opens: a new agent with [text] as its first message.
-  Future<void> adeNewAgent(WidgetTester tester, [String text = 'ping']) async {
-    // The window's own +, else the sidebar's beside the card.
-    final window = find.byKey(const ValueKey('agent-new'));
-    await tester.tap(window.evaluate().isNotEmpty ? window : sidebarNewAgent);
+  /// [project] says whose +, where more than one project is unfolded.
+  Future<void> adeNewAgent(
+    WidgetTester tester, [
+    String text = 'ping',
+    String? project,
+  ]) async {
+    final add = project == null ? sidebarNewAgent : sidebarNewAgentOf(project);
+    await tester.ensureVisible(add);
+    await tester.pump();
+    await tester.tap(add);
     await adeWait(
       tester,
       find.byKey(const ValueKey('launcher-field')),
@@ -5139,8 +5106,9 @@ touch '${done.path}'
     ),
   );
 
-  /// Set up tapped, the host key trusted, up to the install question.
-  Future<void> cardAsk(WidgetTester tester) async {
+  /// Set up tapped, the host key trusted, up to the install question, which
+  /// names [where].
+  Future<void> cardAsk(WidgetTester tester, [String where = adeLabel]) async {
     await tester.tap(cardIn(_label('Set up')).last);
     await _until(
       tester,
@@ -5149,7 +5117,7 @@ touch '${done.path}'
           tester.tap(_label('Trust & connect'));
           return false;
         }
-        return cardIn(_label('Install jeansh-agent on $adeLabel?'))
+        return cardIn(_label('Install jeansh-agent on $where?'))
             .evaluate()
             .isNotEmpty;
       },
@@ -5158,19 +5126,17 @@ touch '${done.path}'
     );
   }
 
-  /// The host's card tapped and its setup card gone through: the agent
-  /// installed, the workspace "alpha" made with its project, and the card
-  /// open with no agent in it yet.
-  Future<void> adeSetUp(WidgetTester tester) async {
-    await tester.ensureVisible(_homeCard(adeLabel));
-    await tester.pump();
-    await tester.tap(_homeCard(adeLabel));
-    await adeWait(
-      tester,
-      cardIn(_label('Set up $adeLabel for Agent mode')),
-      'the setup card',
-    );
-    await cardAsk(tester);
+  /// The setup card from its Set up button, for a host that asks about
+  /// [where], to the card of the workspace "alpha" made on [folder].
+  /// [atQuestion] looks at the install question first.
+  Future<void> adeSetUpCard(
+    WidgetTester tester, {
+    String where = adeLabel,
+    String folder = '$adeHome/work/alpha',
+    void Function()? atQuestion,
+  }) async {
+    await cardAsk(tester, where);
+    atQuestion?.call();
     await tester.tap(cardIn(_label('Install')).last);
     await adeWait(
       tester,
@@ -5182,21 +5148,24 @@ touch '${done.path}'
     await tester.pump();
     await tester.tap(cardIn(_label('Continue')).last);
     // The home folder is listed first, and would write over what is typed.
-    await _until(
-      tester,
-      () => cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1,
-      'the home folder listed from the host',
-    );
+    // PowerShell on This machine has no files to browse: there the card puts
+    // ~ in the field and lists nothing.
+    final browses = !(Platform.isWindows && where == 'this computer');
+    await _until(tester, () {
+      if (browses) {
+        return cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1;
+      }
+      final field = cardField('Folder on the host').evaluate();
+      return field.isNotEmpty &&
+          (field.first.widget as TextField).controller!.text == '~';
+    }, browses ? 'the home folder listed from the host' : 'the folder field');
     // Tapped first: this field has the name step's state, which Continue
     // left unfocused, and on a real binding enterText does not open the
     // keyboard again for a field it last typed into, so the folder would be
     // dropped and the project made in the home folder.
     await tester.tap(cardField('Folder on the host'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.enterText(
-      cardField('Folder on the host'),
-      '$adeHome/work/alpha',
-    );
+    await tester.enterText(cardField('Folder on the host'), folder);
     await tester.enterText(cardField('Project name'), 'alpha');
     await tester.pump();
     expect(
@@ -5204,7 +5173,7 @@ touch '${done.path}'
           .widget<TextField>(cardField('Folder on the host'))
           .controller!
           .text,
-      '$adeHome/work/alpha',
+      folder,
     );
     await tester.tap(cardIn(_label('Create project')).last);
     await adeWait(
@@ -5217,24 +5186,42 @@ touch '${done.path}'
     );
   }
 
+  /// The host's card tapped and its setup card gone through: the agent
+  /// installed, the workspace "alpha" made with its project, and the card
+  /// open with no agent in it yet.
+  Future<void> adeSetUp(
+    WidgetTester tester, {
+    String folder = '$adeHome/work/alpha',
+    void Function()? atQuestion,
+  }) async {
+    await tester.ensureVisible(_homeCard(adeLabel));
+    await tester.pump();
+    await tester.tap(_homeCard(adeLabel));
+    await adeWait(
+      tester,
+      cardIn(_label('Set up $adeLabel for Agent mode')),
+      'the setup card',
+    );
+    await adeSetUpCard(tester, folder: folder, atQuestion: atQuestion);
+  }
+
   /// The app started for a saved host whose agent opens in the card.
   Future<void> adeCardLaunch(WidgetTester tester) async {
     await agentConsent.record(adeHostId, null);
     // The setup card adds the wake hooks, and says so here.
     final prefs = await SharedPreferences.getInstance();
     addTearDown(() => prefs.remove(AgentWakeHooks.key(adeHostId)));
-    await adeLaunch(tester, card: true);
+    await adeLaunch(tester);
   }
 
-  /// A host with the agent installed, a workspace "alpha" on a folder, and
-  /// "hello" answered: what most tests begin from. With [card] through the
-  /// setup card and a tab in the card, else through the Agent window.
+  /// A host with the agent installed through the setup card, a workspace
+  /// "alpha" on a folder, and "hello" answered in a tab of the card: what
+  /// most tests begin from.
   Future<HostProfile> adeStart(
     WidgetTester tester, {
     String message = 'hello',
     String? answer,
     String? prep,
-    bool card = false,
   }) async {
     final files = agentFiles();
     final server = await files.server;
@@ -5244,24 +5231,16 @@ touch '${done.path}'
     if (prep != null) await adeSh(prep);
     final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
     await adeForgetConsent(host);
-    if (card) {
-      await adeCardLaunch(tester);
-      await adeSetUp(tester);
-      await adeNewAgent(tester, message);
-    } else {
-      await adeLaunch(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
-      await adeSend(tester, message);
-    }
+    await adeCardLaunch(tester);
+    await adeSetUp(tester);
+    await adeNewAgent(tester, message);
     await adeAnswer(tester, answer ?? 'echo: $message');
     return host;
   }
 
   _test(
-    'agent mode: Not now installs nothing and says so, and a host with the '
-    'switch off opens as a normal tab',
+    'agent mode: Cancel at the install question installs nothing, and a host '
+    'with the switch off opens as a normal tab',
     skip: adeSkip,
     (tester) async {
       final files = agentFiles();
@@ -5273,17 +5252,21 @@ touch '${done.path}'
       await adeSaveHost('e2e-ade-plain', 'e2e plain', agentMode: false);
       await adeForgetConsent(host);
       await adeLaunch(tester);
-      await adeTapCard(tester, adeLabel);
-      expect(adeConsent(), findsOneWidget);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
+      await tester.tap(_homeCard(adeLabel));
+      await adeWait(
+        tester,
+        cardIn(_label('Set up $adeLabel for Agent mode')),
+        'the setup card',
+      );
+      await cardAsk(tester);
       expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
-      await tester.tap(_label('Not now'));
+      await tester.tap(cardIn(_label('Cancel')).last);
       await _until(
         tester,
-        () =>
-            _textHas('Nothing was installed on $adeLabel')
-                .evaluate()
-                .isNotEmpty,
-        'the notice that nothing was installed',
+        () => find.byType(Dialog).evaluate().isEmpty,
+        'the card gone after Cancel',
       );
       expect(adeWorkspaceView(), findsNothing);
       expect(
@@ -5291,8 +5274,6 @@ touch '${done.path}'
         '',
         reason: 'no jeansh-agent file, no workspaces',
       );
-      await tester.tap(_label('Close window'));
-      await tester.pump(const Duration(seconds: 1));
       // The switch off: a tab, no Agent mode page, no second window.
       final views = ui.PlatformDispatcher.instance.views.length;
       await tester.ensureVisible(_homeCard('e2e plain'));
@@ -5317,16 +5298,15 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: Install opens the rail; a new workspace has a project and '
-    'an agent, its file on the host is v2 with the session, "hello" is '
-    'echoed, and a second project narrows the agents',
+    'agent mode: the setup card installs and makes a workspace with a '
+    'project, its file on the host is v2 with the session once "hello" is '
+    'echoed, and a second project gets an agent of its own',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
       final ws = await adeWsFile();
       expect(ws['v'], 2);
       final agents = adeAgents(ws).toList();
-      expect(agents.single['name'], 'main');
       expect(agents.single['path'], '$adeHome/work/alpha');
       expect(
         '${agents.single['session']}',
@@ -5339,37 +5319,23 @@ touch '${done.path}'
       );
 
       // A project outside the first one's parent, with an agent of its own.
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
-        tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project in the rail',
+      await adeWait(tester, sidebarProject('beta'), 'the second project');
+      await tester.tap(sidebarProject('beta'));
+      // In the card the project picked gets its first agent by itself.
+      await adeWait(tester, agentTab('Agent 1'), "the second project's agent");
+      var made = const <Map<String, dynamic>>[];
+      for (var i = 0; i < 40 && made.length < 2; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        made = adeAgents(await adeWsFile()).toList();
+      }
+      expect(
+        [for (final a in made) a['path']],
+        ['$adeHome/work/alpha', '$adeHome/other/beta'],
       );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeNewAgent(tester);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().isNotEmpty,
-        "the second project's agent",
-      );
-      // The project picked: only its agents.
-      await tester.tap(adeKeyed('project-').first);
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('main'), findsWidgets);
-      expect(find.text('Ping'), findsNothing);
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Ping'), findsWidgets);
-      expect(find.text('main'), findsNothing);
-      // The workspace picked: every agent, labelled project · agent.
-      await tester.tap(adeKeyed('workspace-'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('alpha · main'), findsWidgets);
-      expect(find.text('beta · Ping'), findsWidgets);
     },
   );
 
@@ -5379,7 +5345,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       // Three prompts, each answered at many screens' length.
-      await adeStart(tester, card: true, message: 'LONG 30', answer: 'msg 29');
+      await adeStart(tester, message: 'LONG 30', answer: 'msg 29');
       await adeSend(tester, 'LONG 31');
       await adeAnswer(tester, 'msg 30');
       await adeSend(tester, 'LONG 32');
@@ -5475,7 +5441,6 @@ touch '${done.path}'
           (await adeSh('sqlite3 $file "select count(*) from orders"')).trim();
       await adeStart(
         tester,
-        card: true,
         prep:
             'mkdir -p $adeHome/e2e-ai && rm -f $file && sqlite3 $file '
             '"create table orders(id integer primary key, email text); '
@@ -5593,7 +5558,6 @@ touch '${done.path}'
   Future<void> adeShopStart(WidgetTester tester) async {
     await adeStart(
       tester,
-      card: true,
       prep:
           'mkdir -p $adeHome/e2e-ai && rm -f $adeShop && sqlite3 $adeShop '
           '"create table orders(id integer primary key, email text); '
@@ -5631,8 +5595,12 @@ touch '${done.path}'
   }
 
   /// [item] of the workspace's menu, a right-click on the sidebar's field.
-  Future<void> adeWorkspaceMenu(WidgetTester tester, String item) async {
-    final field = _place(adeLabel, 'alpha');
+  Future<void> adeWorkspaceMenu(
+    WidgetTester tester,
+    String item, [
+    String machine = adeLabel,
+  ]) async {
+    final field = _place(machine, 'alpha');
     await adeWait(tester, field, 'the field at the workspace');
     await tester.tap(field, buttons: kSecondaryButton);
     await tester.pump(const Duration(milliseconds: 500));
@@ -5772,7 +5740,7 @@ touch '${done.path}'
     'closes the other with "Answered on", and the host got one answer',
     skip: adeSkip,
     (tester) async {
-      final host = await adeStart(tester, card: true);
+      final host = await adeStart(tester);
       await adeSend(tester, 'ASK');
       final card = adeKeyed('permission-');
       await _until(
@@ -5795,7 +5763,6 @@ touch '${done.path}'
               host: host,
               sessions: shell.sessions,
               secrets: KeystoreSecretStore(),
-              chrome: AgentChrome.card,
               onClose: () => Navigator.of(page).maybePop(),
             ),
           ),
@@ -5865,7 +5832,7 @@ touch '${done.path}'
     'Enter is a new line, a paste keeps its lines, and Ctrl+Enter sends them',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'QUESTION');
       final field = find.descendant(
         of: find.byType(ChatAskCard),
@@ -5926,7 +5893,7 @@ touch '${done.path}'
     'agent), the call runs, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       const cmd = 'make e2e-allow';
       Future<String> log() =>
           adeSh('cat $adeState/rules.log 2>/dev/null; true');
@@ -5990,7 +5957,7 @@ touch '${done.path}'
     'out what was called off and starts the rest again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'BG 3600 build');
       await adeAnswer(tester, 'started build');
       await adeSend(tester, 'CRON tick');
@@ -6054,7 +6021,7 @@ touch '${done.path}'
     'the project, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       const cmd = 'make e2e-always';
       await adeSend(tester, 'RUN $cmd');
       await _until(
@@ -6093,12 +6060,12 @@ touch '${done.path}'
     'conversation are the same, read from the host',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // The title from the first prompt is written after the answer: quitting
       // before it lands would leave the agent unnamed.
       await adeWait(tester, sidebarAgent('Hello'), 'the title');
       // Quit and open again: a new app over the same data.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeWait(tester, _place(adeLabel, 'alpha'), 'the workspace again');
       await adeWait(tester, sidebarProject('alpha'), 'the project again');
@@ -6116,7 +6083,7 @@ touch '${done.path}'
     'brings the title from its first prompt back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       Future<void> named(String name, String what) async {
         await adeWait(tester, sidebarAgent(name), '$what in the sidebar');
         await adeWait(tester, agentTab(name), '$what on the tab');
@@ -6141,7 +6108,7 @@ touch '${done.path}'
         contains('"Renamed on A"'),
       );
       // Another start of the app reads it from the host.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await named('Renamed on A', 'the name, read back');
       await adeAnswer(tester, 'echo: hello');
@@ -6179,14 +6146,14 @@ touch '${done.path}'
       // The sidebar's setup card adds the hooks with the install. The card
       // asks where the agent is there already and the hooks are not, as for
       // a host another device set up: so they are taken out again here.
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'rm -f $settings.jeansh-bak && '
         'printf \'{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command",'
         '"command":"say done"}]}]}}\' > $settings',
       );
       await prefs.remove(AgentWakeHooks.key(adeHostId));
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       final ask = find.textContaining('Add a hook to ~/.claude/settings.json');
       await adeWait(tester, ask, 'the question about the wake hooks');
@@ -6208,7 +6175,7 @@ touch '${done.path}'
         reason: 'the old file is kept',
       );
       // Started again: not asked a second time.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeAnswer(tester, 'echo: hello');
       await tester.pump(const Duration(seconds: 1));
@@ -6233,7 +6200,7 @@ touch '${done.path}'
     'and then the answer',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await _until(
         tester,
         () => adeStatus('Sleeping. A message wakes it.').evaluate().isNotEmpty,
@@ -6268,7 +6235,7 @@ touch '${done.path}'
     'is one per project, and outlives the window',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       await _until(
         tester,
@@ -6379,7 +6346,7 @@ touch '${done.path}'
     'back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       Future<int> rows() async {
         final out = await adeSh(
@@ -6422,7 +6389,7 @@ touch '${done.path}'
     'second session',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       final fold = find.byKey(const ValueKey('terminal-fold'));
       expect(
@@ -6467,26 +6434,34 @@ touch '${done.path}'
         await adeSh('$tmux ls'),
         matches(RegExp(r'^ade_alpha_[a-z0-9-]+_2:', multiLine: true)),
       );
+      // #997: its first lines are on screen, none above them to scroll to.
+      // Only the tab on show is onstage.
+      final shown = find.descendant(
+        of: find.byType(AgentTerminalDock),
+        matching: find.byType(TerminalView),
+      );
+      await _until(
+        tester,
+        () =>
+            shown.evaluate().isNotEmpty &&
+            _text(tester.widget<TerminalView>(shown)).join().trim().isNotEmpty,
+        "the new terminal's prompt",
+        timeout: const Duration(seconds: 20),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final terminal = tester.widget<TerminalView>(shown).terminal;
+      expect(terminal.buffer.lines.length, terminal.viewHeight);
     },
   );
 
   // Ctrl+T (⌘T on a Mac) opens New agent in the window and in the main
   // window, and the window's + sits right of the last tab, as a browser's does.
   _test(
-    'agent mode: Ctrl+T opens New agent in the window and the main window, and '
-    'the + sits right of the last tab',
+    'agent mode: Ctrl+T opens New agent over the card and over Hosts, and '
+    'Escape leaves what shows as it was',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      final plus = find.byKey(const ValueKey('agent-new'));
-      expect(plus, findsOneWidget);
-      final last = adeTabs().evaluate().length - 1;
-      expect(
-        tester.getRect(plus).left,
-        greaterThanOrEqualTo(tester.getRect(adeTabs().at(last)).right - 1),
-        reason: 'right of the last tab',
-      );
-      expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
       final field = find.byKey(const ValueKey('launcher-field'));
       expect(field, findsNothing);
       Future<void> launcher() async {
@@ -6499,21 +6474,17 @@ touch '${done.path}'
       await launcher();
       // Nothing typed: Go, and no new-agent row.
       expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
-      expect(find.textContaining('New agent'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AgentLauncher),
+          matching: find.textContaining('New agent'),
+        ),
+        findsNothing,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
 
-      // The main window, at Hosts: over it, and Escape leaves it as it was.
-      await adeRestart(tester);
-      debugAgentWindows = false;
-      await tester.tap(_homeCard(adeLabel));
-      await _until(
-        tester,
-        () => adeWorkspaceView().evaluate().isNotEmpty,
-        "the agent's card",
-        timeout: const Duration(seconds: 70),
-      );
-      await adeAnswer(tester, 'echo: hello');
+      // At Hosts: over it, and Escape leaves it as it was.
       final sessions = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .sessions;
@@ -6539,126 +6510,13 @@ touch '${done.path}'
     },
   );
 
-  // A workspace is an accordion in the rail: its name or chevron shuts it and
-  // opens it, and the state is kept when the app is opened again.
-  _test(
-    'agent mode: a workspace in the rail opens and shuts, and stays as it was '
-    'left after a restart',
-    skip: adeSkip,
-    (tester) async {
-      await adeStart(tester);
-      final project = adeKeyed('project-');
-      expect(project, findsWidgets);
-      await tester.tap(adeKeyed('chevron-'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(project, findsNothing, reason: 'shut');
-      await adeRestart(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
-        tester,
-        () => adeKeyed('workspace-').evaluate().isNotEmpty,
-        'the rail again',
-      );
-      expect(project, findsNothing, reason: 'still shut after the restart');
-      await tester.tap(adeKeyed('chevron-'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(project, findsWidgets, reason: 'open again');
-    },
-  );
-
-  _test(
-    'agent mode: Tab position Left gives WORKSPACES and AGENTS with a divider '
-    'and Top puts the agents back, with the split and the side kept after a '
-    'restart',
-    skip: adeSkip,
-    (tester) async {
-      await adeStart(tester);
-      // The sidebar's AGENTS divider; the right panel has a section so named.
-      Finder sideAgents() => find.byElementPredicate((e) {
-        final w = e.widget;
-        return w is Text &&
-            w.data == 'AGENTS' &&
-            e.findAncestorWidgetOfExactType<AgentRightPanel>() == null;
-      });
-      expect(sideAgents(), findsNothing);
-      // The agent tab's menu no longer offers it: Settings does.
-      await tester.tap(adeTabs().first, buttons: kSecondaryMouseButton);
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(_label('Move tabs to the side'), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump(const Duration(milliseconds: 300));
-      Future<void> toggleSettings() async {
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pump(const Duration(milliseconds: 600));
-      }
-
-      // One switch, the app's Tab position, moves the agents too, live.
-      Future<void> position(String label) async {
-        await toggleSettings();
-        await adeWait(tester, _label('Tabs'), 'Settings');
-        await tester.tap(_label('Tabs').first);
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(_label('Agent tabs'), findsNothing);
-        await adeWait(tester, _label(label), 'Tab position: $label');
-        await tester.tap(_label(label));
-        await tester.pump(const Duration(milliseconds: 500));
-        await toggleSettings();
-      }
-
-      await position('Left');
-      await _until(
-        tester,
-        () => sideAgents().evaluate().isNotEmpty,
-        'the AGENTS section',
-      );
-      await position('Top');
-      await _until(
-        tester,
-        () => sideAgents().evaluate().isEmpty,
-        'the agents back on top',
-      );
-      expect(adeTabs(), findsWidgets);
-      await position('Left');
-      await _until(
-        tester,
-        () => sideAgents().evaluate().isNotEmpty,
-        'the AGENTS section again',
-      );
-      expect(adeStatus('WORKSPACES'), findsOneWidget);
-      final handle = find.byKey(const ValueKey('agent-split-handle'));
-      expect(handle, findsOneWidget);
-      final before = tester.getCenter(handle).dy;
-      await tester.drag(handle, const Offset(0, -120));
-      await tester.pump(const Duration(seconds: 1));
-      final moved = tester.getCenter(handle).dy;
-      expect(moved, lessThan(before - 40), reason: 'the divider was dragged');
-      // Quit and open again.
-      await adeRestart(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
-        tester,
-        () => sideAgents().evaluate().isNotEmpty,
-        'the side layout again',
-      );
-      expect(
-        tester.getCenter(find.byKey(const ValueKey('agent-split-handle'))).dy,
-        closeTo(moved, 4),
-        reason: 'the split is where it was left',
-      );
-    },
-  );
-
   _test(
     'agent mode: Ctrl+P lists recent agents, finds a word from a message and '
     'scrolls to it, shows a stopped hit with Start and starts nothing, keeps '
     'a sleeping one asleep, and finds nothing in tool output',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, message: 'hello wombat');
+      await adeStart(tester, message: 'hello wombat');
       const first = 'Hello wombat';
       final ws = await adeWsFile();
       final main = adeAgents(ws).single;
@@ -6714,7 +6572,7 @@ touch '${done.path}'
 
       // Opened again, the agents are dormant: a stopped one then offers Start.
       // (Ctrl+P with the stopped agent on show is its own test below.)
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeWait(tester, sidebarAgent(first), 'both agents again');
       await adeWait(
@@ -6844,7 +6702,7 @@ touch '${done.path}'
     'focus has stopped',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeNewAgent(tester, 'EXIT3 giraffe');
       await adeWait(tester, agentTab('EXIT3 giraffe'), 'the second agent');
       await adeWait(
@@ -6897,7 +6755,7 @@ touch '${done.path}'
     'the closest one, and takes ~/ from the host\'s home',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'gamma', '/home/nowhere/gone');
@@ -6938,39 +6796,30 @@ touch '${done.path}'
   );
 
   // A project whose folder is not on the host: the agent says why it did not
-  // start instead of waiting for ever, the rail warns, and Change project
-  // folder points it at one that is there, after which the agent runs.
+  // start instead of waiting for ever, and Change project folder points it at
+  // one that is there, after which the agent runs.
   _test(
     'agent mode: an agent whose project folder is gone says so, and Change '
     'project folder lets it start',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
-        tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project',
-      );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
+      await adeWait(tester, sidebarProject('beta'), 'the second project');
+      await tester.tap(sidebarProject('beta'));
+      await adeWait(tester, agentTab('Agent 1'), "beta's first agent");
       // Its folder goes, as a home that is not the one the path was typed for
       // would not have it.
       await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
-      await adeNewAgent(tester);
+      // alpha stays unfolded above beta, with a + of its own.
+      await adeNewAgent(tester, 'ping', 'beta');
       final card = find.byKey(const ValueKey('start-error'));
       await adeWait(tester, card, 'the start error in the tab');
-      expect(find.text('Agent 1 did not start'), findsOneWidget);
+      expect(find.textContaining('did not start'), findsOneWidget);
       expect(find.textContaining('is not a folder'), findsWidgets);
-      expect(find.text('Starting Agent 1…'), findsNothing);
-      expect(
-        find.byKey(const ValueKey('project-missing-beta')),
-        findsOneWidget,
-        reason: 'the rail warns of the project',
-      );
       // Change project folder: the picker, ~ taken as the host's home.
       await tester.tap(_label('Change project folder'));
       final picker = find.byType(FolderPicker);
@@ -7005,11 +6854,6 @@ touch '${done.path}'
       );
       await adeSend(tester, 'hello after the fix');
       await adeAnswer(tester, 'echo: hello after the fix');
-      expect(
-        find.byKey(const ValueKey('project-missing-beta')),
-        findsNothing,
-        reason: 'the warning is gone with the folder',
-      );
     },
   );
 
@@ -7025,7 +6869,7 @@ touch '${done.path}'
     (tester) async {
       addTearDown(() => copyOnSelect.value = true);
       copyOnSelect.value = true;
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(
         tester,
         'compare these limiters\n\n| File | Change |\n|---|---|\n'
@@ -7170,7 +7014,7 @@ touch '${done.path}'
     'agent mode: / in the agent box lists the commands of its session',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await tester.enterText(
         find.descendant(of: agentComposer, matching: find.byType(EditableText)),
         '/',
@@ -7195,7 +7039,7 @@ touch '${done.path}'
     'host, and opens large',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // Noise, which no PNG makes small: well over what an echo carries.
       final random = Random(7);
       final pixels = Uint8List.fromList(
@@ -7348,7 +7192,7 @@ touch '${done.path}'
     'Retry restarts it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       Future<String> relayPid() async => (await adeSh(
         '$adeHome/.local/share/jeansh/jeansh-agent list | '
         '''grep -o '"pid": *[0-9]*' | head -1''',
@@ -7391,7 +7235,7 @@ touch '${done.path}'
     'once',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // The launcher gives no name: the app's own, until the prompt is sent.
       await adeNewAgent(tester, 'fix the login bug now please and run tests');
       await adeAnswer(
@@ -7426,7 +7270,7 @@ touch '${done.path}'
     'to it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       Future<void> launcher() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
@@ -7496,7 +7340,7 @@ touch '${done.path}'
     'same host',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // The agents' page has terminals of its own (the dock): what counts is
       // that the agents are left and a terminal is there.
       expect(adeWorkspaceView(), findsOneWidget);
@@ -7541,29 +7385,38 @@ touch '${done.path}'
       '"kind":"interactive","startedAt":1700000000000,"state":"done"}'
       ']';
 
-  /// The launcher on the sessions: by the rail's button, else by the
-  /// workspace's menu on the sidebar.
-  Future<void> impSessions(WidgetTester tester) async {
-    final rail = find.byKey(const ValueKey('import-sessions'));
-    if (rail.evaluate().isEmpty) {
-      await adeWorkspaceMenu(tester, 'Import Claude sessions…');
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('launcher-field')),
-        'the launcher on the sessions',
-      );
-      return;
-    }
-    await tester.ensureVisible(rail);
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(rail);
+  /// The launcher on the sessions, by the menu of the workspace "alpha" on
+  /// [machine]'s sidebar.
+  Future<void> impSessions(
+    WidgetTester tester, [
+    String machine = adeLabel,
+  ]) async {
+    await adeWorkspaceMenu(tester, 'Import Claude sessions…', machine);
+    await adeWait(
+      tester,
+      find.byKey(const ValueKey('launcher-field')),
+      'the launcher on the sessions',
+    );
   }
+
+  /// The file of the workspace "alpha" on [machine]: the host's is its user's,
+  /// This machine's is in the home of whoever runs the app.
+  Future<String> impWorkspace(String machine) => machine == adeLabel
+      ? adeSh('cat $adeWsDir/alpha.json')
+      : File(
+          '${Platform.environment['HOME']}'
+          '/.local/share/jeansh/workspaces/alpha.json',
+        ).readAsString();
 
   /// Each of [ids] picked in turn from the sessions: imported into the
   /// workspace showing and opened.
-  Future<void> impImport(WidgetTester tester, List<String> ids) async {
+  Future<void> impImport(
+    WidgetTester tester,
+    List<String> ids, [
+    String machine = adeLabel,
+  ]) async {
     for (final id in ids) {
-      await impSessions(tester);
+      await impSessions(tester, machine);
       await _until(
         tester,
         () =>
@@ -7580,7 +7433,7 @@ touch '${done.path}'
       // open again while an import is still going.
       await _until(
         tester,
-        () async => (await adeSh('cat $adeWsDir/alpha.json')).contains(id),
+        () async => (await impWorkspace(machine)).contains(id),
         'the session in the workspace',
       );
       await tester.pump(const Duration(milliseconds: 800));
@@ -7593,7 +7446,7 @@ touch '${done.path}'
     'look shows them as already in it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
         "printf '%s' '$impRows' > $adeState/agents.json",
@@ -7712,7 +7565,7 @@ touch '${done.path}'
     'projects and three agents, and are no longer offered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
         "printf '%s' '$impRows' > $adeState/agents.json",
@@ -7802,7 +7655,7 @@ touch '${done.path}'
     'it there asks, stops it and goes on here',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'mkdir -p $adeHome/work/imp-media && '
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
@@ -7877,7 +7730,7 @@ touch '${done.path}'
     'an agent of its own, and the tab keeps the copy\'s id',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'mkdir -p $adeHome/work/imp-media && '
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
@@ -7919,7 +7772,7 @@ touch '${done.path}'
     'from the transcript, and a message is answered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc && '
         "printf '%s' '[$impDoneRow]' > $adeState/agents.json",
@@ -7958,7 +7811,7 @@ touch '${done.path}'
     'file and is started with --permission-mode acceptEdits after a reopen',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // The new agent's chip, for this agent only.
       await tester.tap(sidebarNewAgent);
       await adeWait(
@@ -7996,7 +7849,7 @@ touch '${done.path}'
       // The card opens the agent last on show: the first, so that the new one
       // is opened only once both sleep.
       await openSidebarAgent(tester, 'Hello');
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeWait(tester, sidebarAgent('Hello'), 'both agents again');
       await adeWait(tester, sidebarAgent('Ping'), 'both agents again');
@@ -8030,7 +7883,7 @@ touch '${done.path}'
     'relay, and Bypass asks first and restarts Claude with --resume',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'remember pineapple');
       await adeAnswer(tester, 'echo: remember pineapple');
       final modeChip = find.byKey(const ValueKey('mode-chip'));
@@ -8141,7 +7994,7 @@ touch '${done.path}'
     'Stop while a turn runs',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       final folder = find.byKey(const ValueKey('composer-folder'));
       final machine = find.byKey(const ValueKey('composer-machine'));
       final composerBox = find.byKey(const ValueKey('composer-box'));
@@ -8221,11 +8074,30 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: Send now on a queued message interrupts the turn, and the '
+    'message is answered',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, card: true);
+      await adeSend(tester, 'HANG sendnow');
+      await adeWait(tester, _textHas('sleep 600 sendnow'), 'the command');
+      await adeSend(tester, 'sent now');
+      final line = find.byKey(const ValueKey('send-now'));
+      await adeWait(tester, line, 'Queued · Send now under the message');
+      await tester.tap(line);
+      await adeAnswer(tester, 'echo: sent now');
+      // Selectable, so find.text; the note is the relay's.
+      await adeWait(tester, find.text('Interrupted'), 'the note');
+      expect(find.byKey(const ValueKey('queued-messages')), findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: a file the agent wrote is listed as edited, a refused write '
     'lists nothing, and the peek shows the change and the whole file',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha|beta|gamma');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -8259,7 +8131,7 @@ touch '${done.path}'
     'output, and Stop process stops it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'BG 600 watcher');
       await adeAnswer(tester, 'started watcher');
       Finder keyed(String start) =>
@@ -8300,7 +8172,7 @@ touch '${done.path}'
     'cancelled by asking the agent',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'CRON watch');
       await adeAnswer(tester, 'scheduled watch');
       final tab = find.byKey(const ValueKey('schedules-tab'));
@@ -8344,7 +8216,7 @@ touch '${done.path}'
     '× and comes back from the header',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
       await adeWait(
@@ -8410,7 +8282,7 @@ touch '${done.path}'
     'recents get the file and not the folder',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
         'echo second > notes/two.txt',
@@ -8489,14 +8361,13 @@ touch '${done.path}'
 
       await adeStart(
         tester,
-        card: true,
         prep:
             'mkdir -p $adeAlpha/sub/deeper && '
             'echo x > $adeAlpha/sub/inner.txt && '
             "echo '<h1>hello-e2e</h1>' > $adeAlpha/page.html && "
             'touch $adeAlpha/.hidden-e2e',
       );
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8625,7 +8496,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
 
       // The toggle is kept when the app is started again.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
 
@@ -8678,12 +8549,11 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
-        card: true,
         prep:
             'git init -q $adeAlpha && mkdir -p $adeAlpha/sub && '
             'echo x > $adeAlpha/sub/inner.txt',
       );
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
 
       final files = find.byKey(const ValueKey('files-body'));
       final git = find.byKey(const ValueKey('git-body'));
@@ -8781,7 +8651,7 @@ touch '${done.path}'
     'wide window and a narrow one',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // Its tab closed and the app quit: the agent stays installed; what it
       // kept goes, and what the sidebar read of it, so the app knows of no
       // workspace and has no agent's tab to bring back.
@@ -8793,7 +8663,7 @@ touch '${done.path}'
         'rm -rf $adeWsDir $adeHome/.local/state/jeansh; true',
       );
       await (await SharedPreferences.getInstance()).remove(HomeStore.key);
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8925,11 +8795,11 @@ touch '${done.path}'
     'workspace moves the sidebar there',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // The title from the first prompt is written after the answer: quitting
       // before it lands would leave the agent unnamed.
       await adeWait(tester, sidebarAgent('Hello'), 'the title');
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       final picker = find.byKey(machinePickerKey);
       Finder line(String label) => find.descendant(
         of: picker,
@@ -9037,7 +8907,7 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester, card: true);
+      await adeLaunch(tester);
       await tester.ensureVisible(_homeCard(adeLabel));
       await tester.pump();
       await tester.tap(_homeCard(adeLabel));
@@ -9127,7 +8997,7 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester, card: true);
+      await adeLaunch(tester);
       await tester.ensureVisible(_homeCard(adeLabel));
       await tester.pump();
       await tester.tap(_homeCard(adeLabel));
@@ -9237,7 +9107,7 @@ touch '${done.path}'
         final done = await Process.run('git', args, workingDirectory: dir.path);
         expect(done.exitCode, 0, reason: '${done.stderr}');
       }
-      await adeLaunch(tester, card: true);
+      await adeLaunch(tester);
       final view = await _localShell(tester);
       _run(view, 'cd ${dir.path}');
 
@@ -9323,8 +9193,8 @@ touch '${done.path}'
     'a dialog',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
-      await adeRestart(tester, card: true);
+      await adeStart(tester);
+      await adeRestart(tester);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9479,13 +9349,12 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
-        card: true,
         prep:
             'mkdir -p $adeHome/e2e-edit && '
             "sqlite3 $adeHome/e2e-edit/one.sqlite 'create table marker_one(a)' && "
             "sqlite3 $adeHome/e2e-edit/two.sqlite 'create table marker_two(a)'",
       );
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9663,7 +9532,6 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
-        card: true,
         prep:
             'cd $adeAlpha && git init -q -b main && '
             "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
@@ -9682,7 +9550,7 @@ touch '${done.path}'
       await adeSh(
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
       );
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -10056,7 +9924,7 @@ touch '${done.path}'
         await prefs.setString(e.key, e.value);
       }
     });
-    await adeLaunch(tester, card: true);
+    await adeLaunch(tester);
     return (requests: files.requests, tamper: files.tamper, hold: files.hold);
   }
 
@@ -10332,7 +10200,7 @@ touch '${done.path}'
     'the file’s diff',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSh("cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt");
       await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
       await tester.tap(find.byTooltip('Refresh'));
@@ -10365,7 +10233,7 @@ touch '${done.path}'
     'section',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt && "
         'echo fresh > fresh.txt',
@@ -10432,7 +10300,7 @@ touch '${done.path}'
     'Reload shows the new content',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt first-body');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -10469,7 +10337,7 @@ touch '${done.path}'
     'and a URL is not',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSh("printf 'l1\\nl2\\nl3\\nl4\\n' > $adeAlpha/linkme.txt");
       await adeSend(tester, 'SAY linkme.txt:3');
       await _until(
@@ -10520,7 +10388,7 @@ touch '${done.path}'
     'the host, and opening the same file again selects that tab',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt original-text');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -10588,7 +10456,7 @@ touch '${done.path}'
     'state and the divider survive a restart',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true, prep: adeGitPrep);
+      await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha');
       await adeAnswer(tester, 'wrote notes.txt');
       await adeWait(
@@ -10648,7 +10516,7 @@ touch '${done.path}'
           .getTopLeft(find.byKey(const ValueKey('section-git')))
           .dy;
       expect(moved, lessThan(gitTop - 40), reason: 'the divider did not move');
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeWait(tester, agentPanel, 'the panel after the restart');
       await adeWait(
@@ -10680,7 +10548,6 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
-        card: true,
         prep:
             'mkdir -p $adeHome/work/alpha/src $adeHome/work/alpha/node_modules/x; '
             'echo a > $adeHome/work/alpha/src/main.dart; '
@@ -10738,7 +10605,7 @@ touch '${done.path}'
     (tester) async {
       final picture = File('${_scratch().path}/ade-picture.png')
         ..writeAsBytesSync(_onePixelPng);
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await _putPicture(picture.path);
       await tester.tap(
         find.descendant(of: agentComposer, matching: find.byType(EditableText)),
@@ -10805,7 +10672,7 @@ touch '${done.path}'
         (path: picture.path, name: 'ade-shot.png'),
       ];
       addTearDown(() => agentPickFilesOverride = null);
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSh('printf x > $adeHome/work/alpha/ade-notes.txt');
       final field = find.byKey(const ValueKey('launcher-field'));
       await tester.tap(sidebarNewAgent);
@@ -10863,7 +10730,7 @@ touch '${done.path}'
     'agent mode: a narrow window has the phone composer, and its card compacts',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // A phone's width, too narrow for the sidebar too.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
@@ -10908,7 +10775,7 @@ touch '${done.path}'
         dictationEnginesOverride = null;
         dictationEngine.value = null;
       });
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       final mic = find.byKey(const ValueKey('mic-button'));
       final stop = find.byKey(const ValueKey('dictation-stop'));
       Finder button(String label) =>
@@ -10957,7 +10824,7 @@ touch '${done.path}'
         (path: notes.path, name: 'ade-notes.txt'),
       ];
       addTearDown(() => agentPickFilesOverride = null);
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await adeWait(
         tester,
@@ -11037,7 +10904,7 @@ touch '${done.path}'
     'hover says the whole time',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       final ago = RegExp(r'^(just now|\d+ (minute|hour)s? ago)$');
       final times = find.byWidgetPredicate(
         (w) => w is TuiText && ago.hasMatch(w.data),
@@ -11068,7 +10935,7 @@ touch '${done.path}'
     'agent mode: a skipped tool call is a grey note, and no error tag shows',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'SKIPPED please');
       await adeAnswer(tester, 'skipped done');
       expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
@@ -11088,7 +10955,7 @@ touch '${done.path}'
     'shows its source',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
@@ -11124,7 +10991,7 @@ touch '${done.path}'
     'kept across another agent',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // With the panel expanded the conversation is narrow: walking back to a
       // place in it takes many steps.
       await tester.tap(find.byKey(const ValueKey('panel-expand')));
@@ -11207,7 +11074,7 @@ touch '${done.path}'
     'ten, and never scrolls sideways',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 300));
       final one = tester.getSize(agentInput).height;
@@ -11249,7 +11116,7 @@ touch '${done.path}'
     'under it and the context ring above',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       final chip = find.byKey(const ValueKey('model-chip'));
       final ring = find.byKey(const ValueKey('info-chip'));
       // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
@@ -11282,7 +11149,7 @@ touch '${done.path}'
     'opens as a page',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       tester.view.physicalSize = const Size(650, 720);
       final rail = find.byKey(const ValueKey('agent-panel-rail'));
       await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
@@ -11323,7 +11190,7 @@ touch '${done.path}'
     'agent mode: typing with no field focused goes into the message box',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       String text() => tester.widget<EditableText>(agentInput).controller.text;
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(const Duration(milliseconds: 300));
@@ -11352,7 +11219,7 @@ touch '${done.path}'
     'draft back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'ECHO one');
       await adeAnswer(tester, 'echo: ECHO one');
       await adeSend(tester, 'ECHO two');
@@ -11390,7 +11257,7 @@ touch '${done.path}'
     'keeps the draft',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'ECHO one');
       await adeAnswer(tester, 'echo: ECHO one');
       TextEditingController box() =>
@@ -11430,19 +11297,15 @@ touch '${done.path}'
     'agent mode: an agent opens as a tab in the card and answers',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // Back at Home, with the app as a user has it from here on.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
         () => adeWorkspaceView().evaluate().isNotEmpty,
         "the agent's card",
         timeout: const Duration(seconds: 70),
-      );
-      expect(
-        tester.widget<AgentWorkspaceView>(adeWorkspaceView()).chrome,
-        AgentChrome.card,
       );
       final shell = tester.widget<TabsShell>(find.byType(TabsShell));
       expect(shell.sessions.activeAgent, isNotNull);
@@ -11463,9 +11326,9 @@ touch '${done.path}'
     'agent mode: a sub-agent opens as a tab in the card and follows live',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       // Back at Home, with the app as a user has it from here on.
-      await adeRestart(tester, card: true);
+      await adeRestart(tester);
       await tester.tap(_homeCard(adeLabel));
       await adeAnswer(tester, 'echo: hello');
       // Long enough to be open in its tab while it still runs.
@@ -11515,7 +11378,6 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
-        card: true,
         message: 'the limiter is in `limiter.go`',
         answer: 'echo: the limiter is in limiter.go',
       );
@@ -11742,7 +11604,7 @@ touch '${done.path}'
     'and a program reading the mouse does not take the menu away',
     skip: adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
       var row = await adePrinted(tester, view, 'echo menuwordqx', 'menuwordqx');
@@ -11899,7 +11761,6 @@ touch '${done.path}'
       const url = 'https://example.invalid/e2e-ade-link';
       await adeStart(
         tester,
-        card: true,
         prep:
             "cd $adeHome/work/alpha && echo 'link target' > file.txt && "
             'mkdir -p adir',
@@ -11990,7 +11851,7 @@ touch '${done.path}'
       final file = File('${dir.path}/e2e-ade-drop.txt')
         ..writeAsStringSync('dropped into the ade terminal\n');
       final folder = Directory('${dir.path}/a folder')..createSync();
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
       final over = tester.getCenter(find.byType(TerminalView).first);
@@ -12088,7 +11949,7 @@ touch '${done.path}'
     (tester) async {
       PaneChrome.debugAlwaysExpanded = true;
       addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeFit(tester);
       await adeTerm(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
@@ -12169,7 +12030,7 @@ touch '${done.path}'
     'its own',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
       await adePrinted(
@@ -12204,7 +12065,7 @@ touch '${done.path}'
         ? "real X keys, on CI's own display"
         : adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeFit(tester);
       final view = await adeTerm(tester);
       String composerText() =>
@@ -12288,6 +12149,10 @@ touch '${done.path}'
   }
 
   Future<void> ladeReset() async {
+    // The setup card adds the wake hooks, and says so in the preferences.
+    await (await SharedPreferences.getInstance()).remove(
+      AgentWakeHooks.key(localHostId),
+    );
     await ladeSh(
       'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
       'rm -rf $ladeHome/.local/share/jeansh $ladeHome/.local/state/jeansh/agents '
@@ -12297,9 +12162,11 @@ touch '${done.path}'
     );
   }
 
-  Finder ladeConsent() => _label('Install jeansh-agent on This machine?');
+  Finder ladeConsent() =>
+      cardIn(_label('Install jeansh-agent on this computer?'));
+  Finder ladeCard() => cardIn(_label('Set up This machine for Agent mode'));
 
-  /// Home's Local row, its menu's Agent mode, up to the question or the
+  /// Home's Local row, its menu's Agent mode, up to the setup card or the
   /// workspaces.
   Future<void> ladeOpen(WidgetTester tester) async {
     await tester.ensureVisible(_homeCard('Local shell'));
@@ -12313,14 +12180,34 @@ touch '${done.path}'
     await _until(
       tester,
       () =>
-          ladeConsent().evaluate().isNotEmpty ||
+          ladeCard().evaluate().isNotEmpty ||
           adeWorkspaceView().evaluate().isNotEmpty,
-      'the consent question or the workspaces on This machine',
+      'the setup card or the workspaces on This machine',
       timeout: const Duration(seconds: 40),
     );
   }
 
+  /// Agent mode on This machine set up from nothing: installed, the workspace
+  /// "alpha" made on [folder], no agent in it yet.
+  Future<void> ladeSetUp(
+    WidgetTester tester, {
+    String? folder,
+    void Function()? atQuestion,
+  }) async {
+    await ladeOpen(tester);
+    expect(ladeCard(), findsOneWidget);
+    await adeSetUpCard(
+      tester,
+      where: 'this computer',
+      folder: folder ?? '$ladeHome/ade-proj/alpha',
+      atQuestion: atQuestion,
+    );
+  }
+
   Future<void> ladeForgetConsent() async {
+    await agentConsent.record(localHostId, null);
+    // What the sidebar remembered of this machine in an earlier test.
+    await (await SharedPreferences.getInstance()).remove(HomeStore.key);
     final key = localAgentTrustKey(localHost().username);
     await agentConsent.accept(key);
     await agentConsent.forget(key);
@@ -12344,34 +12231,23 @@ touch '${done.path}'
       addTearDown(ladeReset);
       await ladeForgetConsent();
       await adeLaunch(tester);
-      // The hint is not on Home, nor is anything installed yet.
-      expect(find.byKey(const ValueKey('other-devices-info')), findsNothing);
       expect(
         await ladeSh('ls $ladeHome/.local/share/jeansh 2>&1'),
         contains('No such file'),
       );
-      await ladeOpen(tester);
-      expect(ladeConsent(), findsOneWidget);
-      expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
-      await tester.tap(_label('Install'));
-      await _until(
+      await ladeSetUp(
         tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
+        atQuestion: () {
+          expect(ladeConsent(), findsOneWidget);
+          expect(_textHas('~/.local/share/jeansh/'), findsWidgets);
+        },
       );
       expect(
         await ladeSh('$ladeAgent version'),
         contains('"version":"1.2.3"'),
         reason: 'the real agent, in the same place a server has it',
       );
-      expect(
-        find.byKey(const ValueKey('other-devices-info')),
-        findsOneWidget,
-        reason: 'the info icon beside the status chip',
-      );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
-      await adeSend(tester, 'hello');
+      await adeNewAgent(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       // The workspace is the server's file, in the server's place.
       final ws = jsonDecode(
@@ -12400,12 +12276,7 @@ touch '${done.path}'
       // agent, which answers once more.
       await ladeOpen(tester);
       expect(ladeConsent(), findsNothing, reason: 'asked once, not again');
-      await _until(
-        tester,
-        () => adeTabs().evaluate().isNotEmpty,
-        'the workspace and its agent again',
-        timeout: const Duration(seconds: 40),
-      );
+      expect(ladeCard(), findsNothing);
       await adeAnswer(tester, 'echo: hello');
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
@@ -12427,16 +12298,8 @@ touch '${done.path}'
       addTearDown(ladeReset);
       await ladeForgetConsent();
       await adeLaunch(tester);
-      await ladeOpen(tester);
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
-      );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
-      await adeSend(tester, 'hello');
+      await ladeSetUp(tester);
+      await adeNewAgent(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
 
       final stop = find.byWidgetPredicate(
@@ -12525,15 +12388,9 @@ touch '${done.path}'
       addTearDown(ladeReset);
       await ladeForgetConsent();
       await adeLaunch(tester);
-      await ladeOpen(tester);
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
-      );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await ladeSetUp(tester);
+      await adeNewAgent(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
       const a = 'aaaaaaaa-0000-4000-8000-0000000000d1';
       const b = 'bbbbbbbb-0000-4000-8000-0000000000d2';
       final rows =
@@ -12549,7 +12406,7 @@ touch '${done.path}'
       );
       // Picked one at a time from the launcher, into the workspace showing:
       // alpha, whose project of that folder is reused, gamma a new one.
-      await impImport(tester, [a, b]);
+      await impImport(tester, [a, b], 'This machine');
       final ws = jsonDecode(
         await ladeSh('cat $ladeHome/.local/share/jeansh/workspaces/alpha.json'),
       ) as Map<String, dynamic>;
@@ -12565,7 +12422,7 @@ touch '${done.path}'
       expect(
         (alpha['tabs'] as List).length,
         2,
-        reason: 'main and the imported one',
+        reason: 'the first one and the imported one',
       );
       expect(
         [for (final e in await ladeAgents()) (e as Map)['session']],
@@ -12591,15 +12448,9 @@ touch '${done.path}'
       addTearDown(ladeReset);
       await ladeForgetConsent();
       await adeLaunch(tester);
-      await ladeOpen(tester);
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
-      );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
+      await ladeSetUp(tester);
+      await adeNewAgent(tester, 'hello');
+      await adeAnswer(tester, 'echo: hello');
       final row =
           '[{"id":"bg6c3f","sessionId":"$impB","cwd":"$ladeHome/ade-proj/alpha",'
           '"name":"tests","kind":"background","startedAt":1700000100000,'
@@ -12624,7 +12475,7 @@ touch '${done.path}'
         })}\n',
       );
       await ladeSh("printf '%s' '$row' > \"\${FAKE_CLAUDE_AGENTS}\"");
-      await impImport(tester, [impB]);
+      await impImport(tester, [impB], 'This machine');
       await _until(
         tester,
         () => find.byKey(const ValueKey('hold-banner')).evaluate().isNotEmpty,
@@ -12663,16 +12514,8 @@ touch '${done.path}'
       await ladeForgetConsent();
       // This machine first, so the store has a workspace and an agent.
       await adeLaunch(tester);
-      await ladeOpen(tester);
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail',
-        timeout: const Duration(seconds: 90),
-      );
-      await adeNewWorkspace(tester, 'alpha', '$ladeHome/ade-proj/alpha');
-      await adeSend(tester, 'hello');
+      await ladeSetUp(tester);
+      await adeNewAgent(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       final session = ((await ladeAgents()).single as Map)['session'];
       await adeRestart(tester);
@@ -12701,6 +12544,14 @@ touch '${done.path}'
       await tester.ensureVisible(_homeCard('e2e lade ssh'));
       await tester.pump();
       await tester.tap(_homeCard('e2e lade ssh'));
+      // New to this device: the setup card, which finds the agent and the
+      // workspace there and only connects.
+      await adeWait(
+        tester,
+        cardIn(_label('Set up e2e lade ssh for Agent mode')),
+        'the setup card',
+      );
+      await tester.tap(cardIn(_label('Set up')).last);
       await _until(
         tester,
         () {
@@ -12717,12 +12568,6 @@ touch '${done.path}'
       expect(
         find.textContaining('Install jeansh-agent on', findRichText: true),
         findsNothing,
-      );
-      await _until(
-        tester,
-        () => adeTabs().evaluate().isNotEmpty,
-        'the workspace the local window made, over SSH',
-        timeout: const Duration(seconds: 40),
       );
       await adeAnswer(tester, 'echo: hello');
       await adeSend(tester, 'from ssh');
@@ -12782,27 +12627,15 @@ touch '${done.path}'
       Directory(proj).createSync(recursive: true);
       await adeLaunch(tester);
       expect(File(ladeWinExe).existsSync(), isFalse);
-      await ladeOpen(tester);
-      expect(ladeConsent(), findsOneWidget);
-      expect(_textHas(ladeWinDir), findsWidgets, reason: 'says where');
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
-      );
-      final version = await Process.run(ladeWinExe, ['version']);
-      expect('${version.stdout}', contains('"version":"1.2.3"'));
-      expect(
-        find.byKey(const ValueKey('other-devices-info')),
-        findsOneWidget,
-        reason: 'the info icon beside the status chip',
-      );
-      // No tmux here, so no terminal dock.
-      expect(find.byType(AgentTerminalDock), findsNothing);
       try {
-        await adeNewWorkspace(tester, 'alpha', proj);
+        await ladeSetUp(
+          tester,
+          folder: proj,
+          atQuestion: () {
+            expect(ladeConsent(), findsOneWidget);
+            expect(_textHas(ladeWinDir), findsWidgets, reason: 'says where');
+          },
+        );
       } catch (_) {
         debugPrint('LADE app log: ${appLog.current}');
         final bash =
@@ -12821,7 +12654,9 @@ touch '${done.path}'
         debugPrint('LADE direct ws list -> ${ls.stdout} ${ls.stderr}');
         rethrow;
       }
-      await adeSend(tester, 'hello');
+      final version = await Process.run(ladeWinExe, ['version']);
+      expect('${version.stdout}', contains('"version":"1.2.3"'));
+      await adeNewAgent(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       final ws = Directory('$ladeWinDir\\workspaces')
           .listSync()
@@ -12845,12 +12680,7 @@ touch '${done.path}'
       );
       await ladeOpen(tester);
       expect(ladeConsent(), findsNothing, reason: 'asked once, not again');
-      await _until(
-        tester,
-        () => adeTabs().evaluate().isNotEmpty,
-        'the workspace and its agent again',
-        timeout: const Duration(seconds: 40),
-      );
+      expect(ladeCard(), findsNothing);
       await adeAnswer(tester, 'echo: hello');
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
@@ -12873,6 +12703,7 @@ touch '${done.path}'
   final ladeSshExe = '$ladeSshAppData\\jeansh\\jeansh-agent.exe';
 
   Future<void> ladeSshReset() async {
+    await adeForgetKept();
     await Process.run('taskkill', ['/F', '/IM', 'jeansh-agent.exe']);
     await Process.run('taskkill', ['/F', '/IM', 'claude.exe']);
     for (final d in ['$ladeSshAppData\\jeansh', r'C:\tmp\ade-proj']) {
@@ -12913,27 +12744,20 @@ touch '${done.path}'
       await adeForgetConsent(host);
       await adeLaunch(tester);
       expect(File(ladeSshExe).existsSync(), isFalse);
-      await adeTapCard(tester, adeLabel);
-      expect(adeConsent(), findsOneWidget);
-      expect(_textHas(r'AppData\Local\jeansh'), findsWidgets);
-      await adeInstall(tester);
+      await adeSetUp(
+        tester,
+        folder: r'C:\tmp\ade-proj\alpha',
+        atQuestion: () =>
+            expect(_textHas(r'AppData\Local\jeansh'), findsWidgets),
+      );
       expect(File(ladeSshExe).existsSync(), isTrue, reason: 'sent over SFTP');
-      // No tmux over there, so no terminal dock.
-      expect(find.byType(AgentTerminalDock), findsNothing);
-      await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
-      await adeSend(tester, 'hello');
+      await adeNewAgent(tester, 'hello');
       await adeAnswer(tester, 'echo: hello');
       final before = await ladeSshAgents();
       expect(before, hasLength(1));
       await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       expect(adeConsent(), findsNothing, reason: 'the agent is already there');
-      await _until(
-        tester,
-        () => adeTabs().evaluate().isNotEmpty,
-        'the workspace and its agent again',
-        timeout: const Duration(seconds: 40),
-      );
       await adeAnswer(tester, 'echo: hello');
       await adeSend(tester, 'again');
       await adeAnswer(tester, 'echo: again');
@@ -13063,16 +12887,9 @@ touch '${done.path}'
           '${Platform.environment['RUNNER_TEMP'] ?? Directory.systemTemp.path}\\ade-proj\\alpha';
       Directory(proj).createSync(recursive: true);
       await adeLaunch(tester);
-      await ladeOpen(tester);
-      await tester.tap(_label('Install'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('new-workspace')).evaluate().isNotEmpty,
-        'the workspace rail after the install',
-        timeout: const Duration(seconds: 90),
-      );
       await ladeWinRepo(proj);
-      await adeNewWorkspace(tester, 'alpha', proj);
+      await ladeSetUp(tester, folder: proj);
+      await adeNewAgent(tester);
       await ladeWinPanels(tester);
     },
   );
@@ -13090,10 +12907,9 @@ touch '${done.path}'
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
       await adeForgetConsent(host);
       await adeLaunch(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
       await ladeWinRepo(r'C:\tmp\ade-proj\alpha');
-      await adeNewWorkspace(tester, 'alpha', r'C:\tmp\ade-proj\alpha');
+      await adeSetUp(tester, folder: r'C:\tmp\ade-proj\alpha');
+      await adeNewAgent(tester);
       await ladeWinPanels(tester);
     },
   );
@@ -25882,22 +25698,25 @@ sequenceDiagram
   // open it takes the real clicks of any test after it (runs 51000101214,
   // 51006871564), so none may follow.
   _test(
-    'agent mode: tapping an Agent mode host opens a second window, and a '
-    'host with the switch off does not',
+    'agent mode: Open in new window on an agent tab opens a second window',
     skip: adeSkip,
     (tester) async {
-      final files = agentFiles();
-      final server = await files.server;
-      addTearDown(() => server.close(force: true));
-      await adeReset();
-      addTearDown(adeReset);
-      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
-      await adeForgetConsent(host);
-      // No mock here: the runner answers whether it opens windows.
-      debugAgentWindows = true;
-      addTearDown(() => debugAgentWindows = false);
+      await adeStart(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      // No mock from here: the runner answers whether it opens windows.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/windows'),
+        null,
+      );
       await _launch(tester);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
+      await tester.tap(_homeCard(adeLabel));
+      await adeAnswer(tester, 'echo: hello');
+      final strip = tester.widget<TabsShell>(find.byType(TabsShell));
+      final id = 'agent:${strip.sessions.agentTabs.single.id}';
       final before = ui.PlatformDispatcher.instance.views.length;
       // The new window opens under the X pointer, which reports into it at
       // once, before the test binding has a render view for it: its live
@@ -25907,13 +25726,14 @@ sequenceDiagram
       final binding = IntegrationTestWidgetsFlutterBinding.instance;
       binding.shouldPropagateDevicePointerEvents = true;
       try {
-        await tester.ensureVisible(_homeCard(adeLabel));
-        await tester.pump();
-        await tester.tap(_homeCard(adeLabel));
+        strip.controller!
+            .menuOf(id)
+            .firstWhere((e) => e.$1 == 'Open in new window')
+            .$2();
         await _until(
           tester,
           () => ui.PlatformDispatcher.instance.views.length == before + 1,
-          'a second window for the Agent mode host',
+          'a second window for the agent',
           timeout: const Duration(seconds: 30),
         );
       } finally {

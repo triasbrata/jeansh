@@ -945,7 +945,7 @@ void main() {
       addTearDown(() => agentPickFilesOverride = null);
       final h = _Harness();
       await _pump(tester, h);
-      await tester.tap(_key('agent-new'));
+      await _newAgent(tester);
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'zz');
       await tester.pump(const Duration(milliseconds: 500));
@@ -988,7 +988,7 @@ void main() {
         'chat is live', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      await tester.tap(_key('agent-new'));
+      await _newAgent(tester);
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'fix the login');
       await tester.pump();
@@ -1044,7 +1044,7 @@ void main() {
     ) async {
       final h = _Harness();
       await _pump(tester, h);
-      await tester.tap(_key('agent-new'));
+      await _newAgent(tester);
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'old tests');
       await tester.pump();
@@ -1078,7 +1078,7 @@ void main() {
         },
       ];
       await _pump(tester, h);
-      await tester.tap(_key('agent-new'));
+      await _newAgent(tester);
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'billing');
       await tester.pump();
@@ -1119,7 +1119,7 @@ void main() {
         },
       ];
       await _pump(tester, h);
-      await tester.tap(_key('agent-new'));
+      await _newAgent(tester);
       await tester.pumpAndSettle();
       expect(find.text('Import & resume'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1232,6 +1232,13 @@ extension on _Attach {
     });
     return (output: c.stream, write: (_) {}, close: () {});
   }
+}
+
+/// The new-agent chord, Ctrl+T.
+Future<void> _newAgent(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
 }
 
 Future<void> _pump(WidgetTester tester, _Harness h) async {

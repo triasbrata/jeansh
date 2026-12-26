@@ -1280,6 +1280,22 @@ void main() {
       );
     });
 
+    testWidgets('a result opened from a search is shown in the tree', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester);
+      await _search(tester, 'rateLimit');
+
+      await _tap(tester, _rowNamed('limiter.go'));
+      expect(fixture.opened, hasLength(1));
+      await _tap(tester, find.byTooltip('Clear'));
+      await _tap(tester, find.text('Name'));
+
+      // Its folder is open, though nobody opened it.
+      expect(_row(tester, 'internal').chevron, SidebarChevron.open);
+      expect(_rowNamed('limiter.go'), findsOneWidget);
+    });
+
     testWidgets('a match far along a line is brought into view', (
       tester,
     ) async {

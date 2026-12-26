@@ -13,5 +13,5 @@ repository with a staged, a changed and a new file and a second branch.
 | S4b | Content search for `greet`; open a hit |
 | S6 | Git mode: staged and changed, stage, message, branch menu |
 | S6b | A change's diff as a tab; another branch's history |
-| S5 | Database mode, "Demo shop": tables, `people` as a grid, an edit unsaved |
-| S11 | A query tab: run a select, History, Favorites; Add connection |
+| S5 | Database mode, "Demo shop": tables, `orders` as a grid, a query running, its result and an error; the connection stopped and removed |
+| S11 | Add connection: each engine, a host picked or not, Import URI, Production, a bad port; edit and delete |

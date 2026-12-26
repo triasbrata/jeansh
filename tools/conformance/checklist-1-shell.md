@@ -1,8 +1,9 @@
 # Pass 1 (#894): shell, Hosts, host dialog, Settings
 
-For every step: get there, then `tools/conformance/shot.sh <page> <name>-dark`,
-switch Settings › Theme to light, and `… <name>-light`. `<page>` is the Penpot
-page "Spaces · Flow <page>"; name the board you compare with.
+For every step: get there with `tools/conformance/drive.sh` (or by hand), then
+`tools/conformance/drive.sh shot <page> <name>`, which takes it in light and in
+dark. `<page>` is the Penpot page "Spaces · Flow <page>"; name the board you
+compare with.
 
 | Page | Get there |
 |---|---|
