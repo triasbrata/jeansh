@@ -27,6 +27,7 @@ class AgentFocus {
     this.tab,
     this.terminal,
     this.newAgent = false,
+    this.wake = true,
     this.launch,
     this.action,
     this.done,
@@ -46,6 +47,10 @@ class AgentFocus {
 
   /// The launcher for a new agent, on this project.
   final bool newAgent;
+
+  /// False shows [tab] as it is: an agent that is not running is not started,
+  /// as when its tab only moved here from another window.
+  final bool wake;
 
   /// What the launcher over the main window was answered with, for the view
   /// to carry out.

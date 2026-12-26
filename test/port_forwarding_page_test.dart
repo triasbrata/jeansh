@@ -15,7 +15,7 @@ import 'package:sshbox/src/ui/tui.dart';
 
 /// termul's field labelled [label], its text box.
 Finder _field(String label) => find.descendant(
-  of: find.widgetWithText(TuiField, label.toUpperCase()),
+  of: find.widgetWithText(TuiField, label),
   matching: find.byType(TextField),
 );
 

@@ -500,21 +500,21 @@ class TuiChatSessionList extends StatelessWidget {
       if (pinned.isNotEmpty) ...[
         const Padding(
           padding: EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Pinned'),
+          child: TuiSectionLabel('Pinned', caps: true),
         ),
         for (final s in pinned) _SessionRow(session: s, onSelect: onSelect),
       ],
       if (running.isNotEmpty) ...[
         const Padding(
           padding: EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Running'),
+          child: TuiSectionLabel('Running', caps: true),
         ),
         for (final s in running) _SessionRow(session: s, onSelect: onSelect),
       ],
       if (finished.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Finished (${finished.length})'),
+          child: TuiSectionLabel('Finished (${finished.length})', caps: true),
         ),
         for (final s in finished) _SessionRow(session: s, onSelect: onSelect),
       ],

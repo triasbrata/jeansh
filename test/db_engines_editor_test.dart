@@ -77,7 +77,7 @@ void main() {
 
     // A server kind has address, port, user and password.
     expect(_label('Address'), findsOneWidget);
-    expect(find.text('PASSWORD'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
     expect(_label('File on the host'), findsNothing);
 
     // The picker offers the three new engines.
@@ -95,7 +95,7 @@ void main() {
     expect(_label('Port'), findsNothing);
     expect(_label('User'), findsNothing);
     // (`password` is also a masked column of the AI part.)
-    expect(find.text('PASSWORD'), findsNothing);
+    expect(find.text('Password'), findsNothing);
 
     // No file named: refused. Then named, it saves with no port.
     await tester.tap(find.text('SAVE'));
