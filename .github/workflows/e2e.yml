@@ -217,7 +217,9 @@ jobs:
 
   android:
     needs: [android-plan, android-build]
-    runs-on: namespace-profile-jeansh
+    # GitHub's runner, not Namespace: flows that pass here fail there (the
+    # jeansh install on the host, html_tab, folder_zip), and it runs no udev.
+    runs-on: ubuntu-latest
     # A shard is about 24 minutes of flows (e2e/android_durations.tsv) and a
     # few of setup. 90 leaves room for a slow runner and for flows that fail
     # by timing out, which take far longer than they pass.
@@ -253,10 +255,14 @@ jobs:
       - name: Start an sshd for the flows
         run: tools/e2e_sshd.sh --login-proof
 
-      # The emulator needs hardware acceleration. A Namespace runner has
-      # /dev/kvm but no udev to set its mode, so it is set directly.
+      # The emulator needs hardware acceleration, which a GitHub runner has but
+      # does not hand to an unprivileged user until this rule says so.
       - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       # Maestro, pinned so a new release can't change a run underneath it, and
       # kept: its installer fetched the latest release on every run.
@@ -425,7 +431,7 @@ jobs:
   # builds its own AAB rather than the shards' APK.
   android-api30:
     if: ${{ inputs.only == 'android-api30' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -469,7 +475,11 @@ jobs:
           tools/e2e_sparse_apk.sh build/app/outputs/bundle/debug/app-debug.aab build/e2e-api30
 
       - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Cold launch on Android 11
         uses: reactivecircus/android-emulator-runner@v2
@@ -792,7 +802,7 @@ jobs:
   # own, against this runner's sshd.
   android-link:
     if: ${{ inputs.only == 'android-link' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -821,7 +831,11 @@ jobs:
         run: tools/e2e_sshd.sh
 
       - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Install Maestro
         timeout-minutes: 10
@@ -861,7 +875,7 @@ jobs:
   # read off the window, idle locking. A job of its own.
   android-lock:
     if: ${{ inputs.only == 'android-lock' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -896,7 +910,11 @@ jobs:
         run: tools/e2e_sshd.sh
 
       - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Install Maestro
         timeout-minutes: 10
@@ -2956,7 +2974,7 @@ jobs:
   # listener on the runner. Not a real broadcast: the emulator is behind NAT.
   android-wol:
     if: ${{ inputs.only == 'android-wol' }}
-    runs-on: namespace-profile-jeansh
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     continue-on-error: true
     steps:
@@ -2976,7 +2994,11 @@ jobs:
         timeout-minutes: 25
 
       - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
       - name: Install Maestro
         timeout-minutes: 10
