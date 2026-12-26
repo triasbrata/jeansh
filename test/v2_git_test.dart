@@ -2419,8 +2419,16 @@ void main() {
       await _settle(tester);
       expect(files(notConnected), findsNothing);
       expect(_row('sub'), findsOneWidget);
-      // And it says so again the next time.
-      await dropAll(tester, rig, term);
+      // The terminal's connection alone, the sidebar's still up.
+      final status = term.status as ValueNotifier<SessionStatus>;
+      status.value = SessionStatus.failed;
+      await _settle(tester);
+      expect(files(notConnected), findsOneWidget);
+      status.value = SessionStatus.connected;
+      await _settle(tester);
+      expect(files(notConnected), findsNothing);
+      status.value = SessionStatus.failed;
+      await _settle(tester);
       expect(files(notConnected), findsOneWidget);
 
       rig.sessions.close(session.id);
