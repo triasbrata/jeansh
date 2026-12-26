@@ -6272,7 +6272,7 @@ touch '${done.path}'
     'is one per project, and outlives the window',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       await _until(
         tester,
@@ -6304,11 +6304,8 @@ touch '${done.path}'
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
       await adeNewAgent(tester);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
+      await adeWait(tester, agentTab('Ping'), 'the second agent');
+      expect(agentTab('Hello'), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
       expect(
         RegExp(
@@ -6330,18 +6327,14 @@ touch '${done.path}'
       );
       final first = (tester.widget(dock).key as ValueKey).value;
       // An agent of another project has a terminal of its own.
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
-        tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project',
-      );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeNewAgent(tester);
+      await adeWait(tester, sidebarProject('beta'), 'the second project');
+      await tester.tap(sidebarProject('beta'));
+      // In the card the project picked gets its first agent by itself.
+      await adeWait(tester, agentTab('Agent 1'), 'the other project\'s agent');
       await _until(
         tester,
         () =>
@@ -6358,22 +6351,22 @@ touch '${done.path}'
         '2',
         reason: 'the other project has its own tmux session',
       );
-      // The window closes the way any window does (there is no ✕ on the bar);
-      // here, as a page over Home, by its route.
-      for (var i = 0; i < 4 && adeWorkspaceView().evaluate().isNotEmpty; i++) {
-        final page = find.byType(AgentWindowPage);
-        final nav = page.evaluate().isNotEmpty
-            ? Navigator.of(tester.element(page.first))
-            : tester.state<NavigatorState>(find.byType(Navigator).first);
-        debugPrint('ade close: pop $i, can pop ${nav.canPop()}');
-        await nav.maybePop();
+      // The card goes with its host's last agent tab, each closed on the strip,
+      // the one on show last.
+      for (final name in ['Hello', 'Ping', 'Agent 1']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TabStrip),
+            matching: find.byTooltip('Close $name'),
+          ),
+        );
         await tester.pump(const Duration(seconds: 1));
       }
       expect(adeWorkspaceView(), findsNothing);
       expect(
         await adeSh('$tmux ls'),
         matches(RegExp(r'^ade_', multiLine: true)),
-        reason: 'the tmux session outlives the window',
+        reason: 'the tmux session outlives the card',
       );
       expect(
         await adeSh('pgrep -u e2e -x jeansh-agent | wc -l'),
@@ -6390,7 +6383,7 @@ touch '${done.path}'
     'back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       Future<int> rows() async {
         final out = await adeSh(
@@ -6433,7 +6426,7 @@ touch '${done.path}'
     'second session',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       final fold = find.byKey(const ValueKey('terminal-fold'));
       expect(
@@ -11708,7 +11701,7 @@ touch '${done.path}'
     'and a program reading the mouse does not take the menu away',
     skip: adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       var row = await adePrinted(tester, view, 'echo menuwordqx', 'menuwordqx');
@@ -11865,6 +11858,7 @@ touch '${done.path}'
       const url = 'https://example.invalid/e2e-ade-link';
       await adeStart(
         tester,
+        card: true,
         prep:
             "cd $adeHome/work/alpha && echo 'link target' > file.txt && "
             'mkdir -p adir',
@@ -11917,6 +11911,11 @@ touch '${done.path}'
       final fileAt = await printed('./file.txt', './file', 4);
       await clickWith(fileAt, null);
       expect(find.byType(FileEditorPage), findsNothing);
+      final tab = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.textContaining('file.txt'),
+      );
+      expect(tab, findsNothing);
       await clickWith(fileAt, _linkKey);
       await _until(
         tester,
@@ -11924,9 +11923,14 @@ touch '${done.path}'
         'Ctrl+click to open ./file.txt',
       );
       await tester.pump(const Duration(seconds: 1));
+      expect(tab, findsOneWidget);
       expect(
-        find.byKey(const ValueKey('file-tab-$adeHome/work/alpha/file.txt')),
-        findsOneWidget,
+        tester
+            .widget<TabsShell>(find.byType(TabsShell))
+            .sessions
+            .sessions
+            .expand((s) => s.openFiles),
+        ['$adeAlpha/file.txt'],
         reason: 'the file tab of ./file.txt, resolved from the project folder',
       );
     }),
@@ -11945,7 +11949,7 @@ touch '${done.path}'
       final file = File('${dir.path}/e2e-ade-drop.txt')
         ..writeAsStringSync('dropped into the ade terminal\n');
       final folder = Directory('${dir.path}/a folder')..createSync();
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       final over = tester.getCenter(find.byType(TerminalView).first);
@@ -12043,7 +12047,7 @@ touch '${done.path}'
     (tester) async {
       PaneChrome.debugAlwaysExpanded = true;
       addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       await adeTerm(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
@@ -12124,7 +12128,7 @@ touch '${done.path}'
     'its own',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       await adePrinted(
@@ -12159,18 +12163,11 @@ touch '${done.path}'
         ? "real X keys, on CI's own display"
         : adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
-      final composer = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      String composerText() => tester
-          .widget<EditableText>(
-            find.descendant(of: composer, matching: find.byType(EditableText)),
-          )
-          .controller
-          .text;
+      String composerText() =>
+          tester.widget<EditableText>(agentInput).controller.text;
 
       // Positive: a click on the terminal, then the keys go to the pty.
       final at = tester.getCenter(find.byType(TerminalView).first);
@@ -12187,9 +12184,7 @@ touch '${done.path}'
 
       // Negative: with the composer focused the typing stays there, through
       // a fold and an unfold and a window that lost focus and came back.
-      await tester.tap(
-        find.descendant(of: composer, matching: find.byType(EditableText)),
-      );
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 400));
       await _xType(tester, 'inone', enter: false);
       expect(composerText(), contains('inone'));
