@@ -6112,7 +6112,8 @@ touch '${done.path}'
       }
 
       // The sidebar's Rename…: a double-click on the card's tab names the tab
-      // alone, on this device.
+      // alone, on this device. The title from the first prompt comes first.
+      await named('Hello', 'the title');
       await tester.tap(sidebarAgent('Hello'), buttons: kSecondaryButton);
       await tester.pump(const Duration(milliseconds: 500));
       await adeTap(tester, _label('Rename…'), 'Rename… in the menu');
