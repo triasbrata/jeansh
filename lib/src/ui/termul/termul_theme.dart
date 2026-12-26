@@ -97,6 +97,17 @@ abstract final class TermulButtons {
     border: Colors.transparent,
   );
 
+  /// A bare button in the accent, as the changes bar draws Discard and
+  /// Preview.
+  static TermulButtonColors link(TermulPalette p) => (
+    fill: Colors.transparent,
+    hover: p.selection,
+    pressed: Color.alphaBlend(p.border, p.panel),
+    ink: p.accent,
+    hoverInk: p.accent,
+    border: Colors.transparent,
+  );
+
   /// What an icon alone is washed with under the pointer and held down.
   static Color iconHover(TermulPalette p) =>
       p.text.withValues(alpha: p.isLight ? .05 : .08);
