@@ -221,6 +221,9 @@ class _Harness {
   /// What the sidebar asks the window to show.
   final focus = ValueNotifier<AgentFocus?>(null);
 
+  /// The files the window was asked to open.
+  final opened = <String>[];
+
   /// Opens a terminal's tmux in control mode instead of a pty, when set.
   final _Control? control;
 
@@ -247,6 +250,7 @@ class _Harness {
       ),
       tabView: (context, t) => Text('VIEW ${t.project.name}/${t.tab.name}'),
       editor: (context, path, line, close) => Text('EDITOR $path'),
+      onOpenFile: (path, line) => opened.add(path),
     ),
   );
 }
@@ -281,6 +285,17 @@ Finder _k(String key) => find.byKey(ValueKey(key));
 
 Future<void> _select(WidgetTester tester, String key) async {
   await tester.tap(_k(key));
+  await _frames(tester, 8);
+}
+
+/// Picks a project, or an agent in it, as the sidebar does.
+Future<void> _show(
+  WidgetTester tester,
+  _Harness h,
+  String project, [
+  String? tab,
+]) async {
+  h.focus.value = AgentFocus(workspace: 'blur', project: project, tab: tab);
   await _frames(tester, 8);
 }
 
@@ -371,13 +386,13 @@ void main() {
     }
 
     await ctrlTap(3, ctrl: false);
-    expect(find.textContaining('EDITOR'), findsNothing);
+    expect(h.opened, isEmpty);
 
     await ctrlTap(3);
-    expect(find.text('EDITOR /srv/svc/notes.txt'), findsOneWidget);
+    expect(h.opened, ['/srv/svc/notes.txt']);
 
     await ctrlTap(15);
-    expect(find.text('EDITOR /home/me/todo.md'), findsOneWidget);
+    expect(h.opened, ['/srv/svc/notes.txt', '/home/me/todo.md']);
 
     await ctrlTap(30);
     expect(find.text('Not a file: /srv/svc/src'), findsOneWidget);
@@ -568,20 +583,20 @@ void main() {
         'keeps it, and another project has its own', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      await _select(tester, 'project-blur-svc');
+      await _show(tester, h, 'svc');
       expect(find.text('VIEW svc/a'), findsOneWidget);
-      await _select(tester, 'agent-tab-svc-b');
+      await _show(tester, h, 'svc', 'svc-b');
       expect(find.text('VIEW svc/b'), findsOneWidget);
-      await _select(tester, 'agent-tab-svc-a');
+      await _show(tester, h, 'svc', 'svc-a');
       // One terminal for the project, opened once.
       expect(h.tmux.created, ['ade_blur_svc_1']);
       expect(h.ptys.opened, ['ade_blur_svc_1']);
 
-      await _select(tester, 'project-blur-media');
+      await _show(tester, h, 'media');
       expect(h.tmux.created, ['ade_blur_svc_1', 'ade_blur_media_1']);
       expect(h.ptys.opened, ['ade_blur_svc_1', 'ade_blur_media_1']);
       // Back: the first is still there, not opened again, and not ended.
-      await _select(tester, 'project-blur-svc');
+      await _show(tester, h, 'svc');
       expect(h.ptys.opened, hasLength(2));
       expect(h.ptys.closed, isEmpty);
       expect(
@@ -622,20 +637,16 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a project whose folder is not on the host is warned of in the '
-        'rail, and its terminal header says so instead of the path', (
-      tester,
-    ) async {
+    testWidgets('a project whose folder is not on the host has a terminal '
+        'header that says so instead of the path', (tester) async {
       // /srv/svc is gone; the media project's folder is there.
       final h = _Harness(files: _Files({'/srv/media'}));
       await _pump(tester, h);
       await _frames(tester, 12);
-      expect(_k('project-missing-svc'), findsOneWidget);
-      expect(_k('project-missing-media'), findsNothing);
-      await _select(tester, 'project-blur-svc');
+      await _show(tester, h, 'svc');
       expect(find.text('folder missing, opened in ~'), findsOneWidget);
       expect(find.text('/srv/svc'), findsNothing);
-      await _select(tester, 'project-blur-media');
+      await _show(tester, h, 'media');
       expect(find.text('folder missing, opened in ~'), findsNothing);
       await _end(tester);
     });
@@ -644,14 +655,13 @@ void main() {
         'project', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      await _select(tester, 'workspace-blur');
-      await _select(tester, 'agent-tab-svc-a');
+      await _show(tester, h, 'svc', 'svc-a');
       expect(
         tester.getSize(_k('terminal-dock-blur-svc')).height,
         greaterThan(100),
       );
       expect(_k('terminal-dock-blur-media'), findsNothing);
-      await _select(tester, 'agent-tab-media-c');
+      await _show(tester, h, 'media', 'media-c');
       expect(
         tester.getSize(_k('terminal-dock-blur-media')).height,
         greaterThan(100),
@@ -928,7 +938,8 @@ void main() {
     ) async {
       final path = '/srv/${'a-very-long-folder-name/' * 8}svc';
       final h = _Harness(path: path);
-      await _pump(tester, h, size: const Size(1450, 800));
+      // No sidebar of its own any more: narrower, so the bar is as tight.
+      await _pump(tester, h, size: const Size(1200, 800));
       for (var i = 0; i < 2; i++) {
         await tester.tap(_k('terminal-add'));
         await _frames(tester, 10);
