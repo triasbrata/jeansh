@@ -26,7 +26,7 @@ import 'phone_tabs.dart' show showTabSheet;
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
 
-/// The sidebar's Home: the workspace picked, its projects, the open one's
+/// The sidebar's Home: the workspace picked, its projects, the unfolded ones'
 /// agents and terminals, the host's open shells, and the open tabs that are
 /// not shells. A tab's row opens its menu.
 class HomeMode extends StatelessWidget {
@@ -229,7 +229,7 @@ class HomeMode extends StatelessWidget {
     ];
   }
 
-  /// The projects, then the open one's agents and terminals; or, with no
+  /// The projects, then each unfolded one's agents and terminals; or, with no
   /// workspace to show, the way to make one.
   List<Widget> _workspace(
     BuildContext context,
@@ -241,12 +241,20 @@ class HomeMode extends StatelessWidget {
       return [NoWorkspace(store: store, inList: true)];
     }
     final p = TermulThemeData.of(context).palette;
-    final open = store.project;
+    final current = store.project?.id;
+    final unfolded = store.unfolded;
+    final shown = {for (final project in unfolded) project.id};
     final away = !store.connected;
     final unavailable =
         'Not available while ${host.displayName} is disconnected';
     Widget dim(Widget child) =>
         away ? Opacity(opacity: 0.45, child: child) : child;
+    // A tap under a project is work on it: Files and Git go there too.
+    void openAgent(AgentProject project, AgentFocus focus) {
+      store.openProject(project.id);
+      onOpenAgent(host, focus);
+    }
+
     return [
       dim(
         Column(
@@ -258,24 +266,31 @@ class HomeMode extends StatelessWidget {
               onAdd: () => unawaited(store.addProject(context)),
             ),
             for (final project in store.projects)
-              _project(context, host, ws, project, project.id == open?.id),
+              _project(
+                context,
+                host,
+                ws,
+                project,
+                current: project.id == current,
+                unfolded: shown.contains(project.id),
+              ),
             if (store.archived.isNotEmpty) _archived(context),
-            if (open != null) ...[
+            for (final project in unfolded) ...[
               SidebarSection(
-                'Agents · ${open.name}',
+                'Agents · ${project.name}',
                 add: 'New agent',
-                onAdd: () => onOpenAgent(
-                  host,
+                onAdd: () => openAgent(
+                  project,
                   AgentFocus(
                     workspace: ws.id,
-                    project: open.id,
+                    project: project.id,
                     newAgent: true,
                   ),
                 ),
               ),
               if (away)
                 _Line(unavailable, color: p.dim)
-              else if (open.tabs.isEmpty) ...[
+              else if (project.tabs.isEmpty) ...[
                 _Line('No agents yet', color: p.dim),
                 // A phone has no page beside the list to start one from.
                 if (listShells)
@@ -285,40 +300,46 @@ class HomeMode extends StatelessWidget {
                       label: 'New agent',
                       logName: 'New agent',
                       centered: true,
-                      onPressed: () => onOpenAgent(
-                        host,
+                      onPressed: () => openAgent(
+                        project,
                         AgentFocus(
                           workspace: ws.id,
-                          project: open.id,
+                          project: project.id,
                           newAgent: true,
                         ),
                       ),
                     ),
                   ),
               ] else
-                for (final tab in open.tabs)
-                  _agent(context, host, ws, open, tab),
+                for (final tab in project.tabs)
+                  _agent(context, host, ws, project, tab),
               SidebarSection(
-                'Terminals · ${open.name}',
+                'Terminals · ${project.name}',
                 add: 'New terminal',
-                onAdd: () => unawaited(_newTerminal(context, host, ws, open)),
+                onAdd: () {
+                  store.openProject(project.id);
+                  unawaited(_newTerminal(context, host, ws, project));
+                },
               ),
               if (away)
                 _Line(unavailable, color: p.dim)
-              else if (!store.tmux && shells.isEmpty)
-                _Line('Terminals are in the agent window', color: p.dim)
-              else if (store.terminals.isEmpty && shells.isEmpty)
-                _Line('No terminals yet', color: p.dim)
-              else
-                for (final terminal in store.terminals)
-                  _terminal(host, ws, open, terminal),
+              // The shells follow the last project's terminals.
+              else if (project != unfolded.last || shells.isEmpty)
+                if (!store.tmux)
+                  _Line('Terminals are in the agent window', color: p.dim)
+                else if (store.terminalsOf(project).isEmpty)
+                  _Line('No terminals yet', color: p.dim),
+              if (!away)
+                for (final terminal in store.terminalsOf(project))
+                  _terminal(host, ws, project, terminal),
             ],
           ],
         ),
       ),
       // Outside the dimming: a shell's tab is there whatever the workspace's
       // connection is doing.
-      if (open == null && shells.isNotEmpty) const SidebarSection('Terminals'),
+      if (unfolded.isEmpty && shells.isNotEmpty)
+        const SidebarSection('Terminals'),
       ...shells,
     ];
   }
@@ -327,9 +348,10 @@ class HomeMode extends StatelessWidget {
     BuildContext context,
     HostProfile host,
     Workspace ws,
-    AgentProject project,
-    bool open,
-  ) {
+    AgentProject project, {
+    required bool current,
+    required bool unfolded,
+  }) {
     void menu(Offset at) => unawaited(
       showActionsAt(context, at, [
         TuiMenuItem(
@@ -404,7 +426,9 @@ class HomeMode extends StatelessWidget {
       onLongPressStart: (d) => menu(d.globalPosition),
       child: SidebarRow(
         label: project.name,
-        chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+        chevron: unfolded ? SidebarChevron.open : SidebarChevron.closed,
+        onChevron: () => store.toggleUnfolded(project.id),
+        chevronLabel: '${unfolded ? 'Fold' : 'Unfold'} ${project.name}',
         icon: missing ? Icons.warning_amber_outlined : Icons.folder_outlined,
         iconColor: missing ? TermulThemeData.of(context).palette.yellow : null,
         subtitle: missing
@@ -419,10 +443,13 @@ class HomeMode extends StatelessWidget {
               )
             : null,
         badge: project.id == store.defaultProject ? 'default' : null,
-        bold: open,
+        bold: current,
         logName: 'Project',
         onTap: () {
-          store.openProject(project.id);
+          // On the one already open the row folds and unfolds it.
+          current
+              ? store.toggleUnfolded(project.id)
+              : store.openProject(project.id);
           // An agent's card on show follows to the project.
           if (sessions.activeAgent?.hostId == host.id) {
             onOpenAgent(
@@ -477,10 +504,14 @@ class HomeMode extends StatelessWidget {
       HomeAgentStatus.stopped => p.red,
       _ => p.dim,
     };
-    void open() => onOpenAgent(
-      host,
-      AgentFocus(workspace: ws.id, project: project.id, tab: tab.id),
-    );
+    void open() {
+      store.openProject(project.id);
+      onOpenAgent(
+        host,
+        AgentFocus(workspace: ws.id, project: project.id, tab: tab.id),
+      );
+    }
+
     void ask(AgentMenuAction action) =>
         _ask(host, ws, action, project: project, tab: tab);
     void menu(Offset at) => unawaited(
@@ -544,10 +575,13 @@ class HomeMode extends StatelessWidget {
     icon: Icons.terminal,
     subtitle: _Under(project.path),
     logName: 'Terminal',
-    onTap: () => onOpenAgent(
-      host,
-      AgentFocus(workspace: ws.id, project: project.id, terminal: terminal.n),
-    ),
+    onTap: () {
+      store.openProject(project.id);
+      onOpenAgent(
+        host,
+        AgentFocus(workspace: ws.id, project: project.id, terminal: terminal.n),
+      );
+    },
   );
 
   Future<void> _newTerminal(

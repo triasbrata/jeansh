@@ -33,6 +33,8 @@ class SidebarRow extends StatelessWidget {
     this.emphasize = const [],
     this.depth = 0,
     this.chevron,
+    this.onChevron,
+    this.chevronLabel,
     this.icon,
     this.leading,
     this.after,
@@ -62,6 +64,11 @@ class SidebarRow extends StatelessWidget {
 
   /// Null leaves no room for one.
   final SidebarChevron? chevron;
+
+  /// A tap on the chevron alone, which does not run [onTap]; [chevronLabel]
+  /// is what it says it does.
+  final VoidCallback? onChevron;
+  final String? chevronLabel;
   final IconData? icon;
 
   /// Drawn in the icon's place, such as git's letter in its box.
@@ -264,7 +271,30 @@ class SidebarRow extends StatelessWidget {
                     ? CrossAxisAlignment.center
                     : CrossAxisAlignment.start,
                 children: [
-                  if (lead != null) ...[lead, const SizedBox(width: 4)],
+                  if (lead != null && onChevron != null)
+                    Semantics(
+                      button: true,
+                      label: chevronLabel,
+                      child: InkWell(
+                        onTap: () {
+                          logTap(context, logName, 'chevron');
+                          onChevron!();
+                        },
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            0,
+                            subtitle == null ? 8 : 0,
+                            4,
+                            8,
+                          ),
+                          child: lead,
+                        ),
+                      ),
+                    )
+                  else if (lead != null) ...[
+                    lead,
+                    const SizedBox(width: 4),
+                  ],
                   if (leading != null) ...[leading!, const SizedBox(width: 7)],
                   if (icon != null) ...[
                     Padding(
