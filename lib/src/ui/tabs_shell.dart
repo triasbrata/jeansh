@@ -3424,6 +3424,21 @@ class _TabStripState extends State<TabStrip> {
 
   static const _tagLength = 10;
 
+  /// [tag], unless [label] already says one of the machine's [names] as a word
+  /// of its own: 'work box [work box]' says nothing twice.
+  static String? _unsaid(String? tag, String label, List<String> names) =>
+      names.any(
+        (name) =>
+            name.isNotEmpty &&
+            RegExp(
+              '(?<![\\p{L}\\p{N}])${RegExp.escape(name)}(?![\\p{L}\\p{N}])',
+              caseSensitive: false,
+              unicode: true,
+            ).hasMatch(label),
+      )
+      ? null
+      : tag;
+
   /// A host's name, or its address where it has none.
   static String _hostName(HostProfile host) =>
       host.label.trim().isEmpty ? host.host : host.label.trim();
@@ -3523,7 +3538,11 @@ class _TabStripState extends State<TabStrip> {
         split: widget.groups?.of(id) != null,
         icon: _iconOf(tab),
         label: name,
-        machine: machines[id],
+        // A file or a chat says the machine's own name, a shell the list's.
+        machine: _unsaid(machines[id], name, [
+          _hostName(tab.session.host),
+          tab.session.fileTabHost,
+        ]),
         cutFirst:
             (tab.kind == TabKind.file ||
                     tab.kind == TabKind.chat ||
@@ -3592,7 +3611,9 @@ class _TabStripState extends State<TabStrip> {
         icon: _dbIcon(tab),
         mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
-        machine: machines[id],
+        machine: _unsaid(machines[id], dbName, [
+          tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
+        ]),
         selected: id == active,
         expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
@@ -3645,7 +3666,7 @@ class _TabStripState extends State<TabStrip> {
             ? null
             : status?.label,
         label: name,
-        machine: machines[id],
+        machine: _unsaid(machines[id], name, [_hostName(tab.host)]),
         selected: id == active,
         expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),

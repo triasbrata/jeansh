@@ -111,7 +111,19 @@ void main() {
       'room for one', (tester) async {
     final one = _shell(tester, 'host-1', 'box');
     final two = _shell(tester, 'host-2', 'other');
-    final three = _shell(tester, 'host-3', 'third');
+    // Not a shell: one here is named for its host, and needs no tag.
+    final sessions = SessionManager();
+    addTearDown(sessions.closeAll);
+    final three = sessions.openDb(
+      const DbConnection(
+        id: 'db',
+        kind: DbKind.redis,
+        hostId: 'host-3',
+        port: 6379,
+      ),
+      'cache',
+      hostName: 'third',
+    );
     final groups = TabGroups();
     addTearDown(groups.dispose);
     groups.join('terminal:${two.session.id}:', 'terminal:${one.session.id}:');
@@ -122,7 +134,8 @@ void main() {
             child: SizedBox(
               width: 220,
               child: TabStrip(
-                tabs: [one, two, three],
+                tabs: [one, two],
+                databases: [three],
                 groups: groups,
                 side: TabPosition.left,
                 activeIndex: 1,

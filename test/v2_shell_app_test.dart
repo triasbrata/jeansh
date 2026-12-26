@@ -1190,14 +1190,30 @@ void main() {
       await shellOn(localHost().copyWith(profileId: work));
       expect(tags, findsNothing);
 
+      Future<void> rename(int id, String title) async {
+        final sessions = _sessions(tester);
+        final name = sessions.sessions.firstWhere((s) => s.id == id).tmuxName;
+        sessions.setTabTitle('t:$name', title);
+        await _settle(tester);
+      }
+
+      // A shell called by its host's name says the machine already, so two
+      // machines open and no tag: 'work box [work box]' says it twice.
       final far = await shellOn(theirs);
-      expect(tag('local'), findsNWidgets(2));
+      expect(tags, findsNothing);
+      // One called something else says it in the tag.
+      await rename(far, 'build');
       expect(tag('work box'), findsOneWidget);
+      final here = await shellOn(localHost().copyWith(profileId: work));
+      expect(tag('local'), findsNothing);
+      await rename(here, 'logs');
+      expect(tag('local'), findsOneWidget);
 
       // A long name is cut at ten characters.
       final long = await shellOn(
         theirs.copyWith(id: 'long', label: 'production-db-01'),
       );
+      await rename(long, 'db');
       expect(tag('productio…'), findsOneWidget);
       expect(tag('work box'), findsOneWidget);
 
