@@ -161,6 +161,7 @@ import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
+import 'shard_plan.dart';
 import 'shell_finders.dart';
 
 import '../test/fake_dictation.dart';
@@ -1259,7 +1260,7 @@ void _test(
   String? skip,
   bool semantics = true,
 }) {
-  final mine = _inShard(_declared++);
+  final mine = _inShard(name, _declared++);
   if (skip != null) {
     debugPrint('Skipped on ${Platform.operatingSystem}: $name: $skip');
   }
@@ -1286,18 +1287,25 @@ void _test(
 /// How many tests have been declared, for the shard each belongs to.
 var _declared = 0;
 
-/// JEANSH_E2E_SHARD=i/n runs the tests whose place in this file is i modulo n,
-/// the others skipped, so one runner's share of the file fits its step: the
-/// whole file took 31 min 50 s of a 32 minute step on Linux, 93 tests of which
-/// 11 minutes were waits for a screen and the rest taps, pumps and checks,
-/// each test starting from a cold app of its own and none leaning on another.
-/// Unset, every test runs.
-bool _inShard(int index) {
+/// JEANSH_E2E_SHARD=i/n runs this shard's tests and skips the others, so one
+/// runner's share of the file fits its step: the whole file takes about an
+/// hour and a half on Linux, each test starting from a cold app of its own and
+/// none leaning on another. The shares are balanced by measured time
+/// (shard_plan.dart, e2e/desktop_durations.tsv). Unset, every test runs.
+bool _inShard(String name, int declared) {
   final shard = Platform.environment['JEANSH_E2E_SHARD'];
   if (shard == null || shard.isEmpty) return true;
   final parts = shard.split('/').map(int.parse).toList();
-  return index % parts[1] == parts[0];
+  // Read from the project root, where flutter test runs the app; a table that
+  // cannot be read fails the run.
+  _plan ??= planShards(
+    readDurations(File('e2e/desktop_durations.tsv').readAsStringSync()),
+    parts[1],
+  );
+  return shardOf(_plan!, name, declared, parts[1]) == parts[0];
 }
+
+Map<String, int>? _plan;
 
 /// Where a test's time went, by step, printed after it as `time:`: a Linux
 /// run of the whole file had passed its 32 minutes, and the log said only

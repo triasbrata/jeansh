@@ -529,17 +529,13 @@ jobs:
   # releases the moment it landed. It reports until it has been green a while,
   # as every new check here does, and joins the gate only by choice.
   #
-  # Two shards at once, each a runner of its own and each half of the tests
-  # (JEANSH_E2E_SHARD, integration_test/desktop_smoke_test.dart), three shards
-  # since 2026-12-15: shard 0 of two ran 30 of its 32 minutes and timed out the
-  # release gate twice in a week (v1.0.150, run 49531820532): the whole
-  # file took 31 min 50 s of its 32 minute step in one run (run
-  # 45952998535, 93 tests), so each shard is about a quarter of an hour. The
-  # profile measure, the keychain and the no-portal download run in shard 0.
-  #
-  # The drive step has 40 minutes: shard 0, with the window phases on top of
-  # its third of the tests, runs about 27, and a slow runner took it past the
-  # 32 it had with every test passing (run 51790066668).
+  # Five shards at once, each a runner of its own (JEANSH_E2E_SHARD), balanced
+  # by the seconds each test took (e2e/desktop_durations.tsv, shard_plan.dart):
+  # split by place in the file, shard 0 of three ran 40 minutes against 26 for
+  # the others (run 51914163246, 140 tests). About 90 minutes of tests and
+  # extras in all, so each shard is about 20 minutes, setup and build apart.
+  # The window phases, the profile measure, the keychain and the no-portal
+  # download run in shard 0, which gets that much less of the tests.
   desktop:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
     # The release's Linux build runs on 22.04 (release.yml), so this does too.
@@ -549,7 +545,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -614,17 +610,17 @@ jobs:
       # runner's loopback, as an older version, so there is something newer
       # to offer. The feed override is read by debug builds alone, never a
       # release.
-      # Shard 0 runs the window phases too and takes 40 minutes on a slow
-      # runner, with every test passing (run 51908701399).
+      # A slow runner has taken a quarter longer than the usual one over the
+      # same tests (run 51908701399), so the limit leaves room.
       - name: Drive the desktop build
         timeout-minutes: 50
         env:
           # The several-windows phases are the job desktop-mw.
           E2E_NO_MW: "1"
           E2E_SHOTS: ${{ runner.temp }}/shots
-          JEANSH_E2E_SHARD: ${{ matrix.shard }}/3
+          JEANSH_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # A hand run's plain_name narrows the smoke tests to those whose name
-          # contains it (flutter test --plain-name), in both shards; empty
+          # contains it (flutter test --plain-name), in every shard; empty
           # (always, for a release) runs them all.
           PLAIN_NAME: ${{ inputs.plain_name }}
         run: |
