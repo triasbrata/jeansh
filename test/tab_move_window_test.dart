@@ -1,8 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -10,11 +19,16 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/windows/windows.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
 
 class _NoSecrets implements SecretStore {
@@ -73,6 +87,8 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
 /// A runner that opens windows, numbering them from 1.
 class _Runner implements WindowBackend {
   final activated = <int>[];
+  final closed = <int>[];
+  final say = StreamController<WindowEvent>.broadcast();
   int _next = 1;
 
   @override
@@ -82,13 +98,13 @@ class _Runner implements WindowBackend {
   Future<int> get firstView async => 0;
 
   @override
-  Stream<WindowEvent> get events => const Stream.empty();
+  Stream<WindowEvent> get events => say.stream;
 
   @override
   Future<int?> open({WindowFrame? frame}) async => _next++;
 
   @override
-  Future<void> close(int id) async {}
+  Future<void> close(int id) async => closed.add(id);
 
   @override
   Future<void> activate(int id) async => activated.add(id);
@@ -132,6 +148,178 @@ String _idOf(LiveSession s) => 'terminal:${s.id}:';
 
 Future<String?> _pref(String key) async =>
     (await SharedPreferences.getInstance()).getString(key);
+
+/// [_Shell] whose host has a jeansh-agent with one workspace: [FakeAgentHost]
+/// answers what the agent view runs, and an attach just stays open. Every
+/// window's connection is this one, so what it is asked is all in one place.
+class _AgentShell extends _Shell implements ChannelCapable {
+  final host = FakeAgentHost()
+    ..files['shop'] = {
+      'v': 2,
+      'id': 'shop',
+      'name': 'shop',
+      'projects': [_apiProject()],
+      'updated': 'u0',
+      'by': 'x',
+    };
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final output = StreamController<Uint8List>();
+    final answer = host.run(command);
+    if (!command.contains(' attach ')) {
+      unawaited(
+        answer.then((out) {
+          output.add(utf8.encode(out));
+          return output.close();
+        }),
+      );
+    }
+    return (output: output.stream, write: (_) {}, close: () {});
+  }
+
+  /// The commands since [from] that have [verb] and name the tab [tab].
+  Iterable<String> asked(String verb, String tab, {int from = 0}) => host
+      .commands
+      .skip(from)
+      .where((c) => c.contains(' $verb ') && c.contains("--tab '$tab'"));
+}
+
+/// A project with the agents `one` and `two`.
+Map<String, dynamic> _apiProject() => {
+  'id': 'api',
+  'name': 'api',
+  'path': '/srv/api',
+  'tabs': [
+    {'id': 'one', 'name': 'one', 'session': 'a'},
+    {'id': 'two', 'name': 'two', 'session': 'b'},
+  ],
+};
+
+/// A second view, for the second window.
+class _ExtraView extends TestFlutterView {
+  _ExtraView(FlutterView view)
+    : super(
+        view: view,
+        platformDispatcher: view.platformDispatcher as TestPlatformDispatcher,
+        display: view.display as TestDisplay,
+      );
+
+  @override
+  int get viewId => 1;
+
+  @override
+  void render(Scene scene, {Size? size}) {}
+
+  @override
+  void updateSemantics(SemanticsUpdate update) {}
+}
+
+class _BareNotifications extends FlutterLocalNotificationsPlatform {}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// The whole app on a host in Agent mode, its workspace as last read, with
+/// [runner] to open windows.
+Future<_AgentShell> _startApp(WidgetTester tester, _Runner runner) async {
+  const host = HostProfile(
+    id: 'box',
+    label: 'box',
+    host: '127.0.0.1',
+    port: 1,
+    username: 'me',
+    agentMode: true,
+  );
+  FlutterSecureStorage.setMockInitialValues({});
+  final shell = _AgentShell();
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    'sshbox.hosts.v1': jsonEncode([host.toJson()]),
+    HomeStore.key: jsonEncode({
+      'picked': <String, String>{},
+      'hosts': {
+        host.id: {
+          'ws': 'shop',
+          'open': <String, String>{},
+          'cache': [shell.host.files['shop']],
+        },
+      },
+    }),
+  });
+  tester.view.physicalSize = const Size(1200, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  FlutterLocalNotificationsPlatform.instance = _BareNotifications();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('com.llfbandit.app_links/messages'),
+    (_) async => null,
+  );
+  messenger.setMockStreamHandler(
+    const EventChannel('com.llfbandit.app_links/events'),
+    MockStreamHandler.inline(onListen: (_, _) {}),
+  );
+  final extra = _ExtraView(tester.view);
+  await tester.pumpWidget(
+    SshboxApp(
+      windows: runner,
+      multiWindow: true,
+      transport: (_, _) => shell,
+      viewOf: (id) => id == 0 ? tester.view : (id == 1 ? extra : null),
+      agentEnsure: (_, _) async => const AgentInstall.installed(
+        path: '/h/jeansh-agent',
+        version: '1.0.1',
+      ),
+    ),
+    wrapWithView: false,
+  );
+  await _settle(tester);
+  // An agent's rows are drawn over the sidebar's own connection.
+  final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+  unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
+  await _settle(tester);
+  return shell;
+}
+
+/// Window [window]'s tabs, in the order the windows were opened.
+SessionManager _tabsOf(WidgetTester tester, int window) => tester
+    .widgetList<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+    .elementAt(window)
+    .sessions;
+
+List<String> _agents(SessionManager sessions) => [
+  for (final tab in sessions.agentTabs) tab.agentTabId,
+];
+
+Future<void> _openRow(WidgetTester tester, String name) async {
+  await tester.tap(
+    find.byWidgetPredicate(
+      (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+    ),
+  );
+  await _settle(tester);
+}
+
+/// The first window's strip: right-click the chip [name], then [entry].
+Future<void> _chipMenu(WidgetTester tester, String name, String entry) async {
+  await tester.tapAt(
+    tester.getCenter(
+      find.descendant(
+        of: find.byType(TabStrip).first,
+        matching: find.text(name),
+      ),
+    ),
+    buttons: kSecondaryButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await _settle(tester);
+  await tester.tap(find.text(entry));
+  await _settle(tester);
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -666,5 +854,158 @@ void main() {
       expect(first.sessions.sessions, hasLength(1));
       await closeAll(tester, set);
     });
+  });
+
+  group('an agent tab', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('an agent tab moves to a new window without restarting', (
+      tester,
+    ) async {
+      final runner = _Runner();
+      final shell = await _startApp(tester, runner);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+      // It has stopped on the host since: only a start would bring it back.
+      shell.host.states.remove('shop/one');
+      final ran = shell.host.commands.length;
+
+      await _chipMenu(tester, 'one', 'Move to new window');
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+
+      final moved = _tabsOf(tester, 1);
+      expect(_agents(moved), ['one']);
+      expect(moved.activeAgent?.agentTabId, 'one');
+      expect(runner.activated, [1]);
+      // The same view, on its own connection, and the agent left as it was.
+      expect(shell.asked('start', 'one', from: ran), isEmpty);
+      expect(shell.asked('stop', 'one', from: ran), isEmpty);
+      expect(
+        find.byType(AgentWorkspaceView, skipOffstage: false),
+        findsNWidgets(2),
+      );
+      // Negative: nothing was typed into anything on the way.
+      expect(shell.asked('attach', 'one', from: ran), isEmpty);
+    }, variant: linux);
+
+    testWidgets('its siblings stay', (tester) async {
+      final runner = _Runner();
+      final shell = await _startApp(tester, runner);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+      final view = tester.state(find.byType(AgentWorkspaceView));
+
+      await _chipMenu(tester, 'one', 'Move to new window');
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+
+      // The first window keeps the other agent, in the view it had.
+      final first = _tabsOf(tester, 0);
+      expect(_agents(first), ['two']);
+      expect(first.activeAgent?.agentTabId, 'two');
+      expect(tester.state(find.byType(AgentWorkspaceView).first), same(view));
+      // A running agent is attached to from the window it went to, and the
+      // one that stayed is not attached to a second time.
+      expect(shell.asked('attach', 'one'), hasLength(2));
+      expect(shell.asked('attach', 'two'), hasLength(1));
+      expect(shell.host.commands.where((c) => c.contains(' stop ')), isEmpty);
+
+      // The last one to the window that is open now: the first window stays,
+      // on its host list, and the one taking it starts nothing either.
+      shell.host.states.remove('shop/two');
+      final ran = shell.host.commands.length;
+      await _chipMenu(tester, 'two', 'Move to window…');
+      await tester.tap(
+        find.descendant(of: find.byType(TuiDialog), matching: find.text('one')),
+      );
+      await _settle(tester);
+
+      expect(first.agentTabs, isEmpty);
+      expect(first.activeAgent, isNull);
+      expect(first.activeId, isNull);
+      expect(runner.closed, isEmpty);
+      final second = _tabsOf(tester, 1);
+      expect(_agents(second), ['one', 'two']);
+      expect(second.activeAgent?.agentTabId, 'two');
+      expect(shell.asked('start', 'two', from: ran), isEmpty);
+    }, variant: linux);
+
+    testWidgets("a sub-agent's tab goes with its agent's, and not alone", (
+      tester,
+    ) async {
+      final runner = _Runner();
+      await _startApp(tester, runner);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+      final first = _tabsOf(tester, 0);
+      final mine = first.activeAgent!;
+      final sub = first.openAgent(
+        mine.host,
+        workspaceId: mine.workspaceId,
+        agentTabId: mine.agentTabId,
+        title: 'Explore',
+        chain: ['s1'],
+      );
+      await _settle(tester);
+      first.select(null, agent: mine);
+      await _settle(tester);
+
+      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
+      final entries = [
+        for (final e in shell.controller!.menuOf('agent:${sub.id}')) e.$1,
+      ];
+      expect(entries, isNot(contains('Move to new window')));
+
+      await _chipMenu(tester, 'one', 'Move to new window');
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+
+      expect(_agents(first), ['two']);
+      final moved = _tabsOf(tester, 1);
+      expect(moved.agentTabs, [mine, sub]);
+      expect(moved.activeAgent, same(mine));
+    }, variant: linux);
+
+    test('one the other window has already is one tab there', () async {
+      final set = _set(_Runner());
+      await set.start();
+      final first = set.windows.single;
+      final second = (await set.openNew())!;
+      OpenAgentTab open(SessionManager sessions) => sessions.openAgent(
+        _host('one'),
+        workspaceId: 'shop',
+        agentTabId: 'one',
+        title: 'one',
+      );
+      final mine = open(first.sessions);
+      final theirs = open(second.sessions);
+      second.sessions.select(null);
+
+      await set.moveTabs(first, TabMove(agents: [mine]), to: second);
+
+      expect(first.sessions.agentTabs, isEmpty);
+      expect(second.sessions.agentTabs, [theirs]);
+      expect(second.sessions.activeAgent, same(theirs));
+      // It was there all along: picking it starts it, as a tap does.
+      expect(theirs.takeArrived(), isFalse);
+    });
+
+    testWidgets('an Agent mode window is no place to move one to', (
+      tester,
+    ) async {
+      final runner = _Runner();
+      await _startApp(tester, runner);
+      await _openRow(tester, 'one');
+      await _chipMenu(tester, 'one', 'Open in new window');
+      runner.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+
+      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
+      final id = 'agent:${_tabsOf(tester, 0).agentTabs.single.id}';
+      final entries = [for (final e in shell.controller!.menuOf(id)) e.$1];
+      expect(entries, contains('Move to new window'));
+      expect(entries, isNot(contains('Move to window…')));
+    }, variant: linux);
   });
 }

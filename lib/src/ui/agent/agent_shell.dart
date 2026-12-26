@@ -1011,7 +1011,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     // Made in the sidebar since this window last read the host.
-    if (!known()) await _ws.load();
+    if (!known()) {
+      await _ws.load();
+    } else if (!asked.wake) {
+      // Nothing is to be started, and the states may be a poll old.
+      await _ws.refreshStates();
+    }
     if (!mounted || !identical(asked, _focused)) return;
     if (!known()) {
       showToast(context, 'That is gone.', type: TuiToastType.warning);
@@ -1071,7 +1076,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     final tab = asked.tab;
     if (tab != null) {
-      _noWake.remove('${asked.workspace}/$tab');
+      final key = '${asked.workspace}/$tab';
+      asked.wake ? _noWake.remove(key) : _noWake.add(key);
       _ws.selectTab(tab);
     } else if (card && project != null) {
       final seen = _lastSeen['${asked.workspace}/$project'];

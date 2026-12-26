@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +32,7 @@ import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -552,6 +552,12 @@ void _changes(_Host host) {
   host.write('api/limiter.go', 'one\ntwo!\nthree\n');
   host.workspace(folder: '~/api');
 }
+
+/// The sidebar's field, saying [words].
+Finder _at(String words) => find.byWidgetPredicate(
+  (w) => w is PlaceField && [w.machine, ?w.workspace].join(' › ') == words,
+  description: 'field $words',
+);
 
 void main() {
   testWidgets('shows the branch, what is staged and changed with their lines, '
@@ -1584,10 +1590,11 @@ void main() {
       final rig = await _open(tester, before: _changes);
       bool phone() => tester.widget<GitMode>(find.byType(GitMode)).phone;
       expect(phone(), isFalse);
-      // The sidebar stays as it was.
+      // The sidebar stays as it was, its field naming where this is.
       expect(tester.getSize(_action('Refresh')), const Size(24, 24));
       expect(tester.getSize(_row('limiter.go')).height, lessThan(44));
-      expect(tester.getSize(_row('shop · my box')).height, lessThan(44));
+      expect(_at('my box › shop'), findsOneWidget);
+      expect(_row('shop · my box'), findsNothing);
 
       await _phone(tester);
 
@@ -2797,18 +2804,16 @@ void main() {
       expect(find.text('Name your workspace'), findsNothing);
     }
 
-    testWidgets('the sidebar says so in Home, Files and Git, its switcher '
-        'naming the host', (tester) async {
+    testWidgets('the sidebar says so in Home, Files and Git, its field '
+        'naming the host alone', (tester) async {
       final rig = await _open(tester, before: (_) {}, connect: false);
-      // Database needs no workspace: its connections, and no switcher.
+      // Database needs no workspace: its connections alone.
       await _tap(tester, _named('Database').first);
-      expect(_row('No workspace · my box'), findsNothing);
-      expect(_row('my box'), findsNothing);
       expect(title, findsNothing);
       expect(_action('Add connection'), findsOneWidget);
       for (final mode in ['Git', 'Files', 'Home']) {
         await _tap(tester, _named(mode).first);
-        expect(_row('No workspace · my box'), findsOneWidget, reason: mode);
+        expect(_at('my box'), findsOneWidget, reason: mode);
         expect(title, findsOneWidget, reason: mode);
         expect(detail, findsOneWidget, reason: mode);
         expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
@@ -2848,39 +2853,6 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('a long host name is cut before the chevron, No workspace '
-        'left whole', (tester) async {
-      final rig = await _open(tester, before: (_) {}, connect: false);
-      const name = 'the-build-machine-in-the-other-office';
-      await rig.repository.upsert(mine.copyWith(label: name));
-      await _settle(tester);
-      await _tap(tester, _named('Files').first);
-      final row = _row('No workspace · $name');
-      // The label's own paragraph: an icon is a RichText too.
-      final words = find.descendant(
-        of: row,
-        matching: find.byWidgetPredicate(
-          (w) => w is RichText && w.text.toPlainText().startsWith('No work'),
-        ),
-      );
-      final text = tester.renderObject<RenderParagraph>(words);
-      final chevron = find.descendant(
-        of: row,
-        matching: find.byIcon(Icons.keyboard_arrow_down),
-      );
-      expect(text.didExceedMaxLines, isTrue);
-      expect(
-        tester.getTopRight(words).dx,
-        lessThanOrEqualTo(tester.getTopLeft(chevron).dx),
-      );
-      final whole = text.getOffsetForCaret(
-        const TextPosition(offset: 'No workspace'.length),
-        Rect.zero,
-      );
-      expect(whole.dx, inExclusiveRange(0, text.size.width - 1));
-      await _end(tester, rig);
-    }, variant: mac);
-
     testWidgets('a host that was never read is not said to have none', (
       tester,
     ) async {
@@ -2891,7 +2863,7 @@ void main() {
         reachable: false,
       );
       await _tap(tester, _named('Files').first);
-      expect(_row('my box'), findsOneWidget);
+      expect(_at('my box'), findsOneWidget);
       expect(title, findsNothing);
       expect(detail, findsOneWidget);
       await _end(tester, rig);
