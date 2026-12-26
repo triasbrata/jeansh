@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 
@@ -443,4 +444,74 @@ void main() {
       expect(folderName('~'), 'home');
     },
   );
+
+  group('two copies of one host, as the sidebar and the card are', () {
+    late AgentWorkspaces other;
+    setUp(() async {
+      await ws.create(name: 'w', path: '/a/svc');
+      other = AgentWorkspaces(AgentCli(host.run, device: 'mac'));
+      await other.load();
+    });
+
+    test('a change of one is kept under the other\'s next write', () async {
+      final theirs = await other.addProject('w', name: 'media', path: '/b/x');
+      // The same name: the ids are told apart on what the host has now.
+      final mine = await ws.addProject('w', name: 'media', path: '/c/x');
+      expect(mine!.id, isNot(theirs!.id));
+      expect(ws.selected!.projects, hasLength(3));
+      expect(ws.notice, isNull);
+
+      await other.create(name: 'late', path: '/a/late');
+      final second = await ws.create(name: 'late', path: '/a/more');
+      expect(second!.id, isNot(other.selectedId));
+      expect(host.files, hasLength(3));
+      expect(ws.notice, isNull);
+    });
+
+    test('a change to what the other removed is said, not dropped', () async {
+      await other.removeTab('w', 'svc-main');
+      expect(await ws.renameTab('w', 'svc-main', 'Mine'), isFalse);
+      expect(ws.notice, contains('another device'));
+
+      ws.notice = null;
+      await other.removeProject('w', 'svc');
+      expect(await ws.addTab('w', 'svc'), isNull);
+      expect(ws.notice, contains('another device'));
+      expect(ws.selected!.projects, isEmpty);
+    });
+
+    test('removing a project stops an agent the other added to it', () async {
+      final added = await other.addTab('w', 'svc', name: 'late');
+      expect(await ws.removeProject('w', 'svc'), isTrue);
+      expect(host.states.keys, isNot(contains('w/${added!.id}')));
+    });
+
+    test('an import is kept beside a change of the other\'s', () async {
+      await other.addProject('w', name: 'media', path: '/b/media');
+      final out = await ws.importSessions([
+        ImportSession(sessionId: 's', cwd: '/a/svc', name: 'n'),
+      ], wsId: 'w');
+      expect(out.error, isNull);
+      expect(out.imported, 1);
+      expect(ws.selected!.projects, hasLength(2));
+    });
+
+    test('an import into a workspace the other deleted says so', () async {
+      await other.delete('w');
+      final out = await ws.importSessions([
+        ImportSession(sessionId: 's', cwd: '/a/svc', name: 'n'),
+      ], wsId: 'w');
+      expect(out.error, contains('another device'));
+      expect(host.files, isEmpty);
+    });
+
+    test('listeners hear of a removal only once it is stored', () async {
+      // Told in between, the card would start the agent again.
+      final told = <int>[];
+      ws.addListener(() => told.add(ws.workspaces.single.allTabs.length));
+      expect(await ws.removeTab('w', 'svc-main'), isTrue);
+      expect(told, isNotEmpty);
+      expect(told, everyElement(0));
+    });
+  });
 }

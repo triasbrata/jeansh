@@ -2487,6 +2487,49 @@ void main() {
       expect(shell.host.files['shop'].toString(), isNot(contains('id: one')));
     }, variant: linux);
 
+    testWidgets('a card write right after a sidebar change keeps both', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester, workspace: _shop());
+      // The card is up, and has read the workspace.
+      await _openRow(tester, 'one');
+
+      await tester.tap(find.bySemanticsLabel('New project'));
+      await _settle(tester);
+      final fields = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.first, 'late');
+      await tester.enterText(fields.last, '/srv/late');
+      await tester.tap(find.bySemanticsLabel('Add project'));
+      await _settle(tester);
+      expect(shell.host.files['shop'].toString(), contains('name: late'));
+
+      // The card writes next, on the copy it read before that. The sidebar
+      // shows the new project, so go back to the agent's.
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is SidebarRow && w.label == 'api'),
+      );
+      await _settle(tester);
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Rename…'));
+      await _settle(tester);
+      await tester.enterText(fields, 'renamed');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+
+      final kept = shell.host.files['shop'].toString();
+      expect(kept, contains('name: renamed'));
+      expect(kept, contains('name: late'));
+      expect(find.textContaining('changed from another device'), findsNothing);
+    }, variant: linux);
+
     testWidgets("a sub-agent and a file open as tabs of the window's strip", (
       tester,
     ) async {
