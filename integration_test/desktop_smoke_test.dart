@@ -8917,8 +8917,11 @@ touch '${done.path}'
     'workspace moves the sidebar there',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      await adeRestart(tester);
+      await adeStart(tester, card: true);
+      // The title from the first prompt is written after the answer: quitting
+      // before it lands would leave the agent unnamed.
+      await adeWait(tester, sidebarAgent('Hello'), 'the title');
+      await adeRestart(tester, card: true);
       final picker = find.byKey(machinePickerKey);
       Finder line(String label) => find.descendant(
         of: picker,
@@ -8977,7 +8980,10 @@ touch '${done.path}'
       );
       await adeWait(
         tester,
-        find.descendant(of: find.byType(HomeMode), matching: _label('main')),
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: sidebarAgent('Hello'),
+        ),
         'the workspace\'s agent in the sidebar',
       );
     },
@@ -11416,10 +11422,9 @@ touch '${done.path}'
     'agent mode: an agent opens as a tab in the card and answers',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // Back at Home, with the app as a user has it from here on.
-      await adeRestart(tester);
-      debugAgentWindows = false;
+      await adeRestart(tester, card: true);
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
@@ -11450,10 +11455,9 @@ touch '${done.path}'
     'agent mode: a sub-agent opens as a tab in the card and follows live',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // Back at Home, with the app as a user has it from here on.
-      await adeRestart(tester);
-      debugAgentWindows = false;
+      await adeRestart(tester, card: true);
       await tester.tap(_homeCard(adeLabel));
       await adeAnswer(tester, 'echo: hello');
       // Long enough to be open in its tab while it still runs.
@@ -11503,6 +11507,7 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         message: 'the limiter is in `limiter.go`',
         answer: 'echo: the limiter is in limiter.go',
       );

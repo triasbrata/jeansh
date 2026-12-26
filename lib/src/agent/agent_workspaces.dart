@@ -381,6 +381,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String? model,
     String? permissionMode,
     bool onlyIfShown = false,
+    void Function()? onListed,
   }) async {
     // No name typed: "Agent N", to be replaced by a title from the first
     // prompt (see [nameFromPrompt]).
@@ -408,6 +409,7 @@ class AgentWorkspaces extends ChangeNotifier {
       _selected = wsId;
       _selectedTab = tab.id;
     }
+    onListed?.call();
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;
