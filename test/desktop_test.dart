@@ -435,6 +435,7 @@ void main() {
         onOpenLocal: () async => opened++,
         onResumeLocal: () async => resumed++,
       );
+      await tester.ensureVisible(find.byType(TuiMenuButton<VoidCallback>));
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Resume session…'));
@@ -461,6 +462,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(TuiMenuButton<VoidCallback>));
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Resume session…'));
@@ -478,6 +480,7 @@ void main() {
         onOpenLocal: () async => opened++,
         onOpenLocalAgent: () async => agent++,
       );
+      await tester.ensureVisible(find.byType(TuiMenuButton<VoidCallback>));
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
       await tester.pumpAndSettle();
       // Negative: nothing to resume, so no such entry.
@@ -506,6 +509,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(TuiMenuButton<VoidCallback>));
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Agent mode'));
@@ -531,7 +535,7 @@ void main() {
 
       await _pumpHome(tester, onOpenLocal: () async {}, sessions: sessions);
 
-      expect(find.text('2 OPEN'), findsOneWidget);
+      expect(find.text('2 open'), findsOneWidget);
     }, variant: _desktop);
 
     testWidgets('is not drawn on a phone, which has no shell to open', (
@@ -856,6 +860,7 @@ void main() {
       expect(find.text('Debian'), findsOneWidget);
       expect(find.text('A WSL shell'), findsNWidgets(2));
 
+      await tester.ensureVisible(find.text('Debian'));
       await tester.tap(find.text('Debian'));
       await tester.pump();
       expect(opened, ['Debian']);
@@ -877,7 +882,7 @@ void main() {
         sessions: sessions,
       );
 
-      expect(find.text('1 OPEN'), findsOneWidget);
+      expect(find.text('1 open'), findsOneWidget);
       expect(find.text('A shell on this machine'), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 

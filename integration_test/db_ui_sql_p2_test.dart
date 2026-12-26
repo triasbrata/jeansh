@@ -235,7 +235,7 @@ void main() {
     await dbTap(tester, find.byTooltip('Database'), 'Database mode');
     await dbTap(tester, dbHas('New query', exact: true), 'New query');
     await dbUntil(tester, () async {
-      final trust = dbHas('Trust', exact: true);
+      final trust = dbHas('Trust & connect', exact: true);
       if (dbOn(trust)) {
         await tester.pump(const Duration(milliseconds: 600));
         if (dbOn(trust)) await tester.tap(trust.first);

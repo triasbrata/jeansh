@@ -8,10 +8,14 @@
 // finder can each reach it by that word.
 // Its label is written and set as [TuiField]'s.
 // The box and the open list are drawn as the v2 design's (TermulInputs).
+// A [TuiDropdown.tag] beside the label, and a × that clears what is picked
+// ([TuiDropdown.onClear]), as the database editor's optional Host has.
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_text.dart';
+import 'tui_tooltip.dart';
 
 /// One row in [TuiDropdown] / [showTuiDropdownMenu].
 class TuiDropdownOption<T> {
@@ -49,7 +53,17 @@ class TuiDropdown<T> extends StatefulWidget {
     this.maxMenuHeight = 280,
     this.emptyLabel = 'None',
     this.allowClear = false,
+    this.tag,
+    this.onClear,
+    this.clearLabel,
   });
+
+  /// A word in a pill after the label, such as `optional`.
+  final String? tag;
+
+  /// Where set, a × in the box calls it; [clearLabel] names that button.
+  final VoidCallback? onClear;
+  final String? clearLabel;
 
   final String label;
   final List<TuiDropdownOption<T>> options;
@@ -134,10 +148,27 @@ class _TuiDropdownState<T> extends State<TuiDropdown<T>> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              widget.label,
-              style: TermulInputs.label(p)
-                  .copyWith(color: hasError ? p.red : null),
+            Row(
+              spacing: 6,
+              children: [
+                // Flexible, so a narrow box wraps the label as before.
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: TermulInputs.label(p)
+                        .copyWith(color: hasError ? p.red : null),
+                  ),
+                ),
+                if (widget.tag case final tag?)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: p.text.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: TuiText(tag, tone: TuiTextTone.muted, size: 10),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             Material(
@@ -187,6 +218,28 @@ class _TuiDropdownState<T> extends State<TuiDropdown<T>> {
                           ],
                         ),
                       ),
+                      if (widget.onClear != null)
+                        Semantics(
+                          container: true,
+                          button: true,
+                          label: widget.clearLabel,
+                          child: TuiTooltip(
+                            message: widget.clearLabel ?? '',
+                            excludeFromSemantics: true,
+                            child: InkWell(
+                              onTap: widget.onClear,
+                              child: SizedBox(
+                                width: 36,
+                                height: 32,
+                                child: Icon(
+                                  Icons.close,
+                                  size: 16,
+                                  color: p.muted,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       const SizedBox(width: 8),
                       Icon(
                         _open
@@ -449,7 +502,7 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                   autocorrect: false,
                   enableSuggestions: false,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 13,
                     color: p.text,
                   ),
@@ -458,14 +511,14 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                     isDense: true,
                     hintText: 'Filter…',
                     hintStyle: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 13,
                       color: p.dim,
                     ),
                     border: InputBorder.none,
                     prefixText: '/ ',
                     prefixStyle: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       color: p.dim,
                     ),
                   ),
@@ -487,7 +540,7 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                   'No matches',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 12,
                     color: p.dim,
                   ),
@@ -567,7 +620,7 @@ class _Row extends StatelessWidget {
                   Text(
                     '✓',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 14,
                       color: p.accent,
                       height: 1,

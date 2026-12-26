@@ -8,24 +8,35 @@
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
 // TermulButtons holds the shapes and colours of the v2 design's buttons,
-// TermulCards those of its dialogs, sheets, toasts and tooltips, and
-// TermulInputs those of its fields, controls and menus.
+// TermulCards those of its dialogs, sheets, toasts and tooltips,
+// TermulInputs those of its fields, controls and menus, and TermulDiff those
+// of a diff.
 
 import 'package:flutter/material.dart';
 
 import '../../platform.dart';
-import '../settings_page.dart' show terminalSettings;
+import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
 
-/// The font families: in Jeansh, both are the one the user picked in
-/// Settings, a bundled font or one installed on the machine.
+/// The font families. Code is in the one the user picked for the terminal in
+/// Settings, a bundled font or one installed on the machine; the app around
+/// it in [ui], which Settings' UI font picks.
 ///
 /// - Display: termul's Space Grotesk
 /// - Mono: termul's JetBrains Mono
 abstract final class TermulFonts {
-  static String get display => terminalSettings.value.fontFamily;
   static String get mono => terminalSettings.value.fontFamily;
+
+  /// Menus, tabs, buttons, labels and chat's words: Inter, or the terminal's
+  /// font as Jeansh had it.
+  static String get ui => uiFont.value == UiFont.inter ? 'Inter' : mono;
+
+  static String get display => ui;
+
+  /// termul's tracking is a monospace's; Inter wants none.
+  static double tracking(double mono) =>
+      uiFont.value == UiFont.inter ? 0 : mono;
 }
 
 /// The colours of one kind of button, at rest, under the pointer and held
@@ -87,6 +98,17 @@ abstract final class TermulButtons {
     border: Colors.transparent,
   );
 
+  /// A bare button in the accent, as the changes bar draws Discard and
+  /// Preview.
+  static TermulButtonColors link(TermulPalette p) => (
+    fill: Colors.transparent,
+    hover: p.selection,
+    pressed: Color.alphaBlend(p.border, p.panel),
+    ink: p.accent,
+    hoverInk: p.accent,
+    border: Colors.transparent,
+  );
+
   /// What an icon alone is washed with under the pointer and held down.
   static Color iconHover(TermulPalette p) =>
       p.text.withValues(alpha: p.isLight ? .05 : .08);
@@ -102,7 +124,7 @@ abstract final class TermulButtons {
       return hsl.withLightness((hsl.lightness + by).clamp(0, 1)).toColor();
     }
 
-    final ink = p.isLight ? p.panel : p.bg;
+    final ink = p.onFill ?? (p.isLight ? p.panel : p.bg);
     return (
       fill: fill,
       hover: shade(p.isLight ? -.07 : .06),
@@ -166,7 +188,7 @@ abstract final class TermulCards {
       : Colors.black.withValues(alpha: .64);
 
   static TextStyle title(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 17,
     fontWeight: FontWeight.w600,
     height: 1.35,
@@ -174,7 +196,7 @@ abstract final class TermulCards {
   );
 
   static TextStyle body(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 14,
     height: 1.5,
     color: p.muted,
@@ -186,7 +208,7 @@ abstract final class TermulCards {
   );
 
   static TextStyle tooltipText(TermulPalette p) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 12,
     fontWeight: FontWeight.w500,
     height: 1.25,
@@ -221,7 +243,7 @@ abstract final class TermulInputs {
 
   /// A row of a menu or of a dropdown's list.
   static TextStyle row(TermulPalette p, [Color? color]) =>
-      _mono(13, color ?? p.text, weight: FontWeight.w500);
+      _words(13, color ?? p.text, weight: FontWeight.w500);
 
   /// The wash behind a menu row under the pointer or the keyboard.
   static Color lit(TermulPalette p, {bool danger = false}) => danger
@@ -231,19 +253,19 @@ abstract final class TermulInputs {
   static Color ring(TermulPalette p) => p.accent.withValues(alpha: .4);
 
   static TextStyle label(TermulPalette p) =>
-      _mono(12, p.muted, weight: FontWeight.w600);
+      _words(12, p.muted, weight: FontWeight.w600);
 
-  static TextStyle text(TermulPalette p) => _mono(14, p.text);
+  static TextStyle text(TermulPalette p) => _words(14, p.text);
 
   static TextStyle note(TermulPalette p, [Color? color]) =>
-      _mono(12, color ?? p.dim);
+      _words(12, color ?? p.dim);
 
-  static TextStyle _mono(
+  static TextStyle _words(
     double size,
     Color color, {
     FontWeight weight = FontWeight.w400,
   }) => TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: size,
     fontWeight: weight,
     height: 1.4,
@@ -271,6 +293,36 @@ abstract final class TermulInputs {
               )
             : OutlineInputBorder(borderRadius: radius, borderSide: side);
       });
+}
+
+/// A diff's colours ("Spaces · Flow S6 · Git"), grown from the theme's own
+/// palette as the rest are.
+abstract final class TermulDiff {
+  /// The wash under an added line, its number and its code alike.
+  static Color added(TermulPalette p) =>
+      p.green.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// The wash under a removed line.
+  static Color removed(TermulPalette p) =>
+      p.red.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// A split row's empty side, a faded wash of what the other side did.
+  static Color filler(TermulPalette p, {required bool old}) =>
+      (old ? removed(p) : added(p)).withValues(
+        alpha: (p.isLight ? .12 : .21) * .35,
+      );
+
+  /// A hunk's `@@` header: quiet words, with no band behind them.
+  static Color hunk(TermulPalette p) => p.dim;
+
+  /// A changed line's tint is rounded on a wide screen; a phone's runs from
+  /// edge to edge.
+  static const radius = BorderRadius.all(Radius.circular(6));
+
+  /// Behind a match of Find, and behind the one gone to: a highlighter's
+  /// amber and orange in every theme.
+  static final match = Colors.amber.withValues(alpha: .35);
+  static final current = Colors.orange.withValues(alpha: .8);
 }
 
 /// An outline with the design's focus ring, 2 wide, 1 clear of it.
@@ -427,11 +479,11 @@ class TermulTheme {
       double tracking = 0.2,
       Color? color,
     }) => TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       fontSize: size,
       fontWeight: weight,
       height: height,
-      letterSpacing: tracking,
+      letterSpacing: TermulFonts.tracking(tracking),
       color: color ?? palette.text,
     );
 
@@ -466,7 +518,7 @@ class TermulTheme {
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: palette.bg,
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: palette.accent,

@@ -17,6 +17,7 @@ import '../../data/host_repository.dart';
 import '../../data/known_host_store.dart';
 import '../../data/secret_store.dart';
 import '../../models/host_profile.dart';
+import '../../models/profile.dart' show defaultProfileId;
 import '../../session/terminal_session.dart';
 import '../../telemetry/app_log.dart';
 import '../db_session.dart';
@@ -130,10 +131,15 @@ class AdeDatabases extends ChangeNotifier {
     await dbAiPolicy.load();
     final out = <DbLocal>[];
     for (final db in await loadDatabases()) {
+      // With no host it is this device's own, of the profile it was saved in.
       final via = _hosts[db.hostId];
-      if (via == null || via.profile != host.profile) continue;
-      final pin = await KnownHostStore(via.profile)
-          .pinnedKey(via.host, via.port);
+      final profile = db.direct
+          ? db.profileId ?? defaultProfileId
+          : via?.profile;
+      if (profile != host.profile) continue;
+      final pin = via == null
+          ? null
+          : await KnownHostStore(via.profile).pinnedKey(via.host, via.port);
       out.add(
         DbLocal(
           db: db,

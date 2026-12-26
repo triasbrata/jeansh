@@ -448,7 +448,7 @@ class TuiTabGroupChip extends StatelessWidget {
                     child: Text(
                       '×',
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 14,
                         color: p.dim,
                       ),
@@ -536,7 +536,7 @@ class _GroupLeadState extends State<_GroupLead> {
             child: Text(
               stacked ? '☰' : '▥',
               style: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 13,
                 color: p.accent,
               ),
@@ -589,7 +589,7 @@ class TuiTabChip extends StatelessWidget {
                 child: Text(
                   '×',
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 12,
                     color: p.dim,
                   ),

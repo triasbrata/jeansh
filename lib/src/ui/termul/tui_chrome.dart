@@ -31,7 +31,7 @@ class TuiSectionLabel extends StatelessWidget {
       child: Text(
         caps ? title.toUpperCase() : title,
         style: TextStyle(
-          fontFamily: TermulFonts.mono,
+          fontFamily: TermulFonts.ui,
           fontSize: caps ? 11 : 13,
           fontWeight: FontWeight.w600,
           letterSpacing: caps ? .4 : 0,

@@ -258,7 +258,7 @@ class _RowState extends State<_Row> {
                         color: ink,
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                       ),
                     ),
                   ),
@@ -274,7 +274,7 @@ class _RowState extends State<_Row> {
                         style: TextStyle(
                           color: selected ? p.accent : p.text,
                           fontSize: 11,
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                         ),
                       ),
                     ),

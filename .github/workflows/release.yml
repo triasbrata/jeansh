@@ -43,7 +43,7 @@ concurrency: release
 
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     outputs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
@@ -77,7 +77,7 @@ jobs:
 
   android:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     environment: release
     steps:
@@ -302,7 +302,7 @@ jobs:
     needs: [version, desktop]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 10
     environment: release
     permissions:
@@ -392,7 +392,7 @@ jobs:
     needs: [version, feed]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 15
     permissions:
       contents: write
@@ -428,7 +428,7 @@ jobs:
     needs: [version, android, desktop, feed]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 15
     environment: release
     permissions:

@@ -587,6 +587,10 @@ void cancelDownload() {
   if (cancel != null && !cancel.isCompleted) cancel.complete();
 }
 
+/// Asked before [restartToUpdate] quits this copy: false keeps it running. The
+/// app sets it, to ask about what quitting would lose.
+Future<bool> Function()? mayRestart;
+
 /// Restart to update, from the dialog or Settings: see [Updater.restartInto].
 /// Throws what stopped it, with the file handed over in the Downloads instead
 /// and this copy as it was.
@@ -596,6 +600,7 @@ Future<void> restartToUpdate() async {
   if (ready == null || file == null || ready.phase != DownloadPhase.ready) {
     return;
   }
+  if (!(await mayRestart?.call() ?? true)) return;
   updateDownload.value = UpdateDownload._(
     ready.update,
     DownloadPhase.installing,

@@ -53,8 +53,9 @@ class _Shell implements SessionTransport, TerminalSession {
   Future<void> dispose() async {}
 }
 
+// One machine for them all, so no tab wears a tag that would name it twice.
 HostProfile _host(String id) =>
-    HostProfile(id: id, label: id, host: '10.0.2.2', username: 'me');
+    HostProfile(id: 'box', label: id, host: '10.0.2.2', username: 'me');
 
 String _idOf(TabRef t) => 'terminal:${t.session.id}:';
 

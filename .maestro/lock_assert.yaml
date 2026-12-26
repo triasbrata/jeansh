@@ -12,7 +12,7 @@ appId: cloud.brata.terminal
       - launchApp:
           clearState: false
       - extendedWaitUntil:
-          visible: "(?i).*terminal buddy in your pocket.*"
+          visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
           timeout: 20000
 - runFlow:
     when:
@@ -21,7 +21,7 @@ appId: cloud.brata.terminal
       - extendedWaitUntil:
           visible: "Locked"
           timeout: 20000
-      - assertNotVisible: "(?i).*terminal buddy in your pocket.*"
+      - assertNotVisible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
 - runFlow:
     when:
       true: ${SEE == 'unlocked' || SEE == 'home'}

@@ -50,7 +50,9 @@ List<DbCardChoice> dbChoices(AdeDatabases databases) => [
         fp: l.fp ?? dbUnpinnedKey(l.db),
         name: l.name,
         engine: engineName(l.db.kind),
-        via: databases.hosts[l.db.hostId]?.displayName ?? '',
+        via: l.db.direct
+            ? thisMachine
+            : databases.hosts[l.db.hostId]?.displayName ?? '',
         env: l.db.safety.env,
         never: l.never,
       ),

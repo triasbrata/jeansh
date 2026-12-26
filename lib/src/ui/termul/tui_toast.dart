@@ -473,7 +473,7 @@ class _TuiToastCardState extends State<TuiToastCard>
                 child: Text(
                   '×',
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 14,
                     height: 1,
                     color: p.dim,
@@ -576,7 +576,7 @@ class _ToastTextButton extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: size,
             fontWeight: FontWeight.w600,
             color: p.accent,

@@ -163,7 +163,7 @@ class _TuiIconButtonState extends State<TuiIconButton> {
                         : Text(
                             widget.icon,
                             style: TextStyle(
-                              fontFamily: TermulFonts.mono,
+                              fontFamily: TermulFonts.ui,
                               fontSize: widget.iconSize,
                               height: 1,
                               color: ink,

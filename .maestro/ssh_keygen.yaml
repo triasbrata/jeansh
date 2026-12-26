@@ -19,7 +19,7 @@ env:
     timeout: 15000
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"
@@ -30,8 +30,15 @@ env:
 - longPressOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Edit session…"
 - extendedWaitUntil:
-    visible: "Edit host"
+    visible: "Edit host.*"
     timeout: 10000
+# The key tools are on the Sign-in page of Host options.
+- scrollUntilVisible:
+    element:
+      text: "(?s)Host options.*"
+    direction: DOWN
+- tapOn: "(?s)Host options.*"
+- tapOn: "(?s)Sign-in.*"
 
 # A connected tab offers the key; nothing is made yet.
 - assertNotVisible: "Install on this host"
@@ -100,6 +107,9 @@ env:
 # Leave the editor WITHOUT saving: a saved host would sign in with the key
 # from now on, and the runner takes the key off the host afterwards, so every
 # flow after this one would find a host that no longer lets it in.
+# Back goes up a level at a time: Sign-in, Host options, then the editor.
+- pressKey: Back
+- pressKey: Back
 - pressKey: Back
 - extendedWaitUntil:
     visible: "Upload a file to /tmp"

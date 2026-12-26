@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
+import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 /// [test] on every widget but a sidebar row's: v2's sidebar lists This
@@ -54,3 +56,70 @@ Future<void> tapShellAction(WidgetTester tester, String action) async {
   await tester.tap(entry.last);
   await frames(6);
 }
+
+// ---- an agent in the card (#870) -------------------------------------------
+
+/// The row of the agent [name] in the sidebar's AGENTS list.
+Finder sidebarAgent(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+);
+
+/// The sidebar's row of the agent [name] while it says [state] under it, such
+/// as "Sleeping" or "Stopped".
+Finder sidebarAgentIn(String name, String state) =>
+    find.descendant(of: sidebarAgent(name), matching: find.text(state));
+
+/// The sidebar's workspace switcher, whose menu holds the workspace's and the
+/// host's actions.
+final sidebarSwitcher = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Workspace switcher',
+);
+
+/// The row of the project [name] in the sidebar's PROJECTS list.
+Finder sidebarProject(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Project' && w.label == name,
+);
+
+/// Every row of the sidebar's PROJECTS list.
+final sidebarProjects = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Project',
+);
+
+/// The sidebar's "New project", the + of its PROJECTS list.
+final sidebarNewProject = find.byWidgetPredicate(
+  (w) => w is SidebarAction && w.tooltip == 'New project',
+);
+
+/// The sidebar's "New agent", the + of its AGENTS list.
+final sidebarNewAgent = find.byWidgetPredicate(
+  (w) => w is SidebarAction && w.tooltip == 'New agent',
+);
+
+/// Opens the agent [name] from the sidebar, as a tab in the card: its row is
+/// there once the sidebar has read the host again.
+Future<void> openSidebarAgent(WidgetTester tester, String name) async {
+  final row = sidebarAgent(name);
+  for (var i = 0; i < 300 && row.hitTestable().evaluate().isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await tester.tap(row);
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+/// The tab of the agent [name] in the card's tab strip.
+Finder agentTab(String name) =>
+    find.descendant(of: find.byType(TabStrip), matching: find.text(name));
+
+/// The message box of the agent on show.
+final agentComposer = find.byWidgetPredicate(
+  (w) => w is TuiInput && w.hint.startsWith('Message'),
+);
+
+/// Where [agentComposer] is typed into.
+final agentInput = find.descendant(
+  of: agentComposer,
+  matching: find.byType(EditableText),
+);
+
+/// The agent's File and Git panel.
+final agentPanel = find.byKey(const ValueKey('agent-panel'));

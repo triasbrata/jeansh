@@ -54,7 +54,8 @@ List<String> _answerAsAMac(WidgetTester tester) {
 
 TabRef _shell(String id, String label) {
   final session = LiveSession(
-    host: HostProfile(id: id, label: label, host: '10.0.2.2', username: 'me'),
+    // One machine for them all, so no tab wears a tag that would name it twice.
+    host: HostProfile(id: 'box', label: label, host: '10.0.2.2', username: 'me'),
     transport: (_, _) => _Unused(),
   );
   addTearDown(session.dispose);

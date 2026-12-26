@@ -202,6 +202,26 @@ void main() {
     expect(release.fetches, 1);
   }, variant: linux);
 
+  testWidgets('Restart to update that the app refuses installs nothing', (
+    tester,
+  ) async {
+    final release = _Release();
+    await _start(tester, release);
+    await _downloadHalf(tester, release);
+    await tester.tapAt(const Offset(4, 4));
+    await _settle(tester);
+    await _openSettingsAt(tester, downloading);
+    await release.rest();
+    await _settle(tester);
+
+    // What the app answers when the user keeps an edit no draft holds.
+    mayRestart = () async => false;
+    await tester.tap(find.bySemanticsLabel('Restart to update'));
+    await _settle(tester);
+    expect(release.updater.installed, isEmpty);
+    expect(updateDownload.value!.phase, DownloadPhase.ready);
+  }, variant: linux);
+
   testWidgets('Esc leaves it running, and asking again — Home\'s chip, the '
       'menu — shows the same download rather than starting another', (
     tester,
