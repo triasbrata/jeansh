@@ -381,6 +381,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String? model,
     String? permissionMode,
     bool onlyIfShown = false,
+    void Function()? onListed,
   }) async {
     // No name typed: "Agent N", to be replaced by a title from the first
     // prompt (see [nameFromPrompt]).
@@ -408,6 +409,7 @@ class AgentWorkspaces extends ChangeNotifier {
       _selected = wsId;
       _selectedTab = tab.id;
     }
+    onListed?.call();
     _changed();
     await ensureStarted(wsId, tab.id, permissionMode: permissionMode);
     return tab;
@@ -601,16 +603,22 @@ class AgentWorkspaces extends ChangeNotifier {
     if (ws == null || tab == null || !tab.autoName) return false;
     final title = agentTitleFrom(prompt);
     if (title.isEmpty) return false;
-    final stored = await _mutate(
-      wsId,
-      (w) => w.mapTabs(
-        (t) => t.id == tabId && t.autoName
-            ? t.copyWith(name: title, autoName: false)
-            : t,
-      ),
-      tab: tabId,
-    );
-    return stored != null;
+    try {
+      final stored = await _mutate(
+        wsId,
+        (w) => w.mapTabs(
+          (t) => t.id == tabId && t.autoName
+              ? t.copyWith(name: title, autoName: false)
+              : t,
+        ),
+        tab: tabId,
+      );
+      return stored != null;
+    } catch (_) {
+      // Nobody asked for this and nobody waits on it: a dropped connection or
+      // a closing app leaves the agent to be named another time.
+      return false;
+    }
   }
 
   /// Removes a tab: its agent is stopped first.

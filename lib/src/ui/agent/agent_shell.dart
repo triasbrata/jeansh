@@ -1043,7 +1043,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (!mounted) return;
       final ws = _ws.workspaces.firstWhere((w) => w.id == asked.workspace);
       _ws.selectWorkspace(ws.id);
-      final show = await _carryOut(ws, choice);
+      final show = await _carryOut(ws, choice, asked);
       if (!mounted) return;
       if (identical(asked, _focused)) {
         _picked = asked;
@@ -1712,12 +1712,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   /// Does what the launcher was answered with, in [ws]; true where there is
-  /// now an agent to show.
-  Future<bool> _carryOut(Workspace ws, LauncherChoice choice) async {
+  /// now an agent to show. [asked] is the focus that brought the choice, where
+  /// one did.
+  Future<bool> _carryOut(
+    Workspace ws,
+    LauncherChoice choice, [
+    AgentFocus? asked,
+  ]) async {
     final before = _ws.selectedTabId;
     switch (choice) {
       case LaunchNew():
-        await _startNew(ws, choice);
+        await _startNew(ws, choice, asked);
       case LaunchSwitch():
         openAgent(choice.ws, choice.tab, null);
         return _ws.selectedTabId == choice.tab;
@@ -1731,13 +1736,23 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   bool _launcherOpen = false;
 
-  Future<void> _startNew(Workspace ws, LaunchNew made) async {
+  Future<void> _startNew(
+    Workspace ws,
+    LaunchNew made,
+    AgentFocus? asked,
+  ) async {
     final tab = await _guard(
       () => _ws.addTab(
         ws.id,
         made.projectId,
         model: made.model,
         permissionMode: made.permission == 'default' ? null : made.permission,
+        // The new agent is the one asked for: opened as soon as it is listed,
+        // so that the open joins this start. Opened only afterwards it would
+        // send a second one, with --resume.
+        onListed: () {
+          if (asked != null && identical(asked, _focused)) _picked = asked;
+        },
       ),
     );
     if (tab is! AgentTab || (made.text.isEmpty && made.images.isEmpty)) return;

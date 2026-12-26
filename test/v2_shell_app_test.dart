@@ -141,8 +141,9 @@ class _Noting extends _FilesShell {
 class _AgentShell extends _Shell implements ChannelCapable {
   final host = FakeAgentHost()..files['shop'] = _shop();
 
-  /// The attaches left open, newest last.
+  /// The attaches left open, newest last, and what was written to them.
   final attached = <StreamController<Uint8List>>[];
+  final written = StringBuffer();
 
   @override
   Future<CommandChannel> open(String command) async {
@@ -158,7 +159,11 @@ class _AgentShell extends _Shell implements ChannelCapable {
         }),
       );
     }
-    return (output: output.stream, write: (_) {}, close: () {});
+    return (
+      output: output.stream,
+      write: (Uint8List bytes) => written.write(utf8.decode(bytes)),
+      close: () {},
+    );
   }
 }
 
@@ -2846,6 +2851,70 @@ void main() {
         ),
         isEmpty,
       );
+    }, variant: linux);
+
+    /// A new agent with a first message, written in the launcher.
+    Future<void> startNew(WidgetTester tester) async {
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'fix the build',
+      );
+      await _settle(tester);
+      if (find.byKey(const ValueKey('launcher-send')).evaluate().isEmpty) {
+        await tester.tap(row('new'));
+        await _settle(tester);
+      }
+      await tester.tap(find.byKey(const ValueKey('launcher-send')));
+      await _settle(tester);
+    }
+
+    Iterable<String> commands(_AgentShell shell, String verb, String tab) =>
+        shell.host.commands.where(
+          (c) => c.contains(' $verb ') && c.contains("--tab '$tab'"),
+        );
+
+    testWidgets('a new agent from the card sends one start', (tester) async {
+      final shell = await _startAgents(tester);
+      // The host takes a while over it, as a real one does.
+      shell.host.startDelay = const Duration(milliseconds: 100);
+      await startNew(tester);
+
+      final made = shown(tester)!;
+      expect(commands(shell, 'start', made), hasLength(1));
+      expect(
+        commands(shell, 'start', made).single,
+        isNot(contains('--resume')),
+      );
+      expect(commands(shell, 'attach', made), hasLength(1));
+      expect(_sessions(tester).agentTabs, hasLength(1));
+
+      // What was typed still reaches it, once, when its relay is live.
+      for (final ev in [
+        {'relay': 'attached', 'protocol': 1},
+        {'relay': 'live', 'upto': 0},
+      ]) {
+        shell.attached.single.add(
+          utf8.encode('${jsonEncode({'seq': 0, 'ev': ev})}\n'),
+        );
+      }
+      await _settle(tester);
+      expect('fix the build'.allMatches('${shell.written}'), hasLength(1));
+    }, variant: linux);
+
+    testWidgets('a new agent the host refuses is not started a second time', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      shell.host.failNextStart = 'start: no such folder';
+      await startNew(tester);
+
+      expect(commands(shell, 'start', shown(tester)!), hasLength(1));
+      // Its own tab, which says why; the one standing in for it is gone.
+      expect(find.byKey(const ValueKey('start-error')), findsOneWidget);
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
     }, variant: linux);
 
     testWidgets('Esc returns focus', (tester) async {
