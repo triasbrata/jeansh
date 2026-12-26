@@ -175,7 +175,7 @@ Widget _wide(String label, String logName, VoidCallback onPressed) => SizedBox(
   child: TuiButton(
     label: label,
     logName: logName,
-    variant: TuiButtonVariant.ghost,
+    variant: TuiButtonVariant.secondary,
     onPressed: onPressed,
   ),
 );
@@ -492,7 +492,7 @@ class _OpenLine extends StatelessWidget {
         _small(
           'Open in Database tab',
           'Open database result',
-          TuiButtonVariant.ghost,
+          TuiButtonVariant.secondary,
           onOpen,
         ),
         const SizedBox(width: 14),
@@ -718,7 +718,7 @@ class DbAskCard extends StatelessWidget {
       child: TuiButton(
         label: 'Deny',
         logName: 'Database deny',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         centered: true,
         onPressed: onDeny,
       ),
@@ -792,7 +792,7 @@ class DbAskCard extends StatelessWidget {
           child: _small(
             'Open in Database tab',
             'Open database result',
-            TuiButtonVariant.ghost,
+            TuiButtonVariant.secondary,
             onOpen,
           ),
         )

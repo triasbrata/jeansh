@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../app_name.dart';
+
 /// The `jeansh` command: `jeansh <file>...` opens each file in a file tab of
 /// the terminal it is typed in, as `code <file>` does in VS Code's. A POSIX
 /// sh script that needs only `base64` and `tr`, which Linux and macOS have.
@@ -14,12 +16,12 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 const openCommandMarker = '# jeansh-open: installed by Jeansh';
 
 /// Where, under the home folder, the secret the command signs with is kept:
-/// a file of its own that Jeansh rewrites on every connect. Never the
+/// a file of its own that the app rewrites on every connect. Never the
 /// environment, which a shell hands on to an `ssh` started from it.
 const openSecretDir = '.config/jeansh';
 const openSecretFile = 'open-secret';
 
-/// Where `~` is for what Jeansh writes into this computer's home — the
+/// Where `~` is for what the app writes into this computer's home — the
 /// local shell's secret and the `jeansh` command — when nothing names one:
 /// HOME, unless this is set. Every test sets it to a folder of its own, see
 /// test/flutter_test_config.dart, so none writes into the real home.
@@ -34,9 +36,12 @@ String? localHome() => homeOverride ?? Platform.environment['HOME'];
 const openMostFiles = 5;
 const openLongestPath = 4096;
 
-const openCommandScript = r'''#!/bin/sh
+const openCommandScript =
+    r'''#!/bin/sh
 # jeansh-open: installed by Jeansh
-# Usage: jeansh <file>...   Opens each file in Jeansh's file tab.
+# Usage: jeansh <file>...   Opens each file in a file tab of '''
+    '$appName'
+    r'''.
 #        jeansh notify [title] <body>   Sends a notification to the phone.
 if [ $# -eq 0 ]; then
   echo "usage: jeansh <file>... | jeansh notify [title] <body>" >&2
@@ -46,7 +51,9 @@ if [ "$1" = notify ] && [ $# -ge 2 ] && [ $# -le 3 ]; then
   shift
   if [ $# -eq 1 ]; then title=; body=$1; else title=$1; body=$2; fi
   # The direct way first, down this connection, while it is open. The
-  # secret is in a file Jeansh writes on every connect, a line a port, the
+  # secret is in a file '''
+    '$appName'
+    r''' writes on every connect, a line a port, the
   # port being the one in this shell's LC_SSHBOX_NOTIFY_URL; an older
   # connection's environment still serves. A link, or a file that is not
   # ours, is not read. It reaches curl as a config on its standard input,
@@ -70,7 +77,9 @@ if [ "$1" = notify ] && [ $# -ge 2 ] && [ $# -le 3 ]; then
       >/dev/null 2>&1; then
     exit 0
   fi
-  # Then the relay, signed with this host's key, which is in a file Jeansh
+  # Then the relay, signed with this host's key, which is in a file '''
+    '$appName'
+    r'''
   # writes on every connect, not in the environment. A link, or a file that
   # is not ours, is not read.
   kf="$HOME/.config/jeansh/notify-key"
@@ -79,7 +88,9 @@ if [ "$1" = notify ] && [ $# -ge 2 ] && [ $# -le 3 ]; then
     IFS= read -r key <"$kf"
   fi
   if [ -z "$key" ]; then
-    echo "jeansh: no push key on this host: connect to it from Jeansh, which writes ~/.config/jeansh/notify-key" >&2
+    echo "jeansh: no push key on this host: connect to it from '''
+    '$appName'
+    r''', which writes ~/.config/jeansh/notify-key" >&2
     exit 1
   fi
   if ! command -v openssl >/dev/null 2>&1; then
@@ -114,7 +125,9 @@ EOF
     -H "X-EXTERNAL-ID: $id" -H "X-SIGNATURE: $sig" \
     --data-binary "$data"
 fi
-# The secret is in a file Jeansh rewrites on every connect, not in the
+# The secret is in a file '''
+    '$appName'
+    r''' rewrites on every connect, not in the
 # environment. A link, or a file that is not ours, is not read.
 f="$HOME/.config/jeansh/open-secret"
 s=
@@ -122,7 +135,9 @@ if [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ]; then
   IFS= read -r s <"$f"
 fi
 if [ -z "$s" ]; then
-  echo "jeansh: not running in a Jeansh terminal" >&2
+  echo "jeansh: not running in a '''
+    '$appName'
+    r''' terminal" >&2
   exit 1
 fi
 # JEANSH_TTY is only for tests, which have no terminal to write to.

@@ -16,8 +16,12 @@ appId: cloud.brata.terminal
     clearState: false
 
 - extendedWaitUntil:
-    visible: "Port forwarding"
+    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "Port forwarding"
+    direction: DOWN
 - tapOn: "Port forwarding"
 - tapOn: "Add port forward"
 - extendedWaitUntil:

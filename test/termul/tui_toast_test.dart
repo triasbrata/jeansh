@@ -107,10 +107,10 @@ void main() {
 
     final toast = tester.widget<TuiToastCard>(card('Host key changed'));
     expect(toast.type, TuiToastType.error);
-    expect(find.text('x'), findsOneWidget); // error glyph
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
     expect(find.text('Check the fingerprint.'), findsOneWidget);
 
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     await tester.pump();
     await tester.pump(); // post-frame action
     expect(tapped, isTrue);
@@ -132,7 +132,7 @@ void main() {
     expect(find.text('Copied'), findsNothing);
   });
 
-  testWidgets('card alone renders with external progress', (tester) async {
+  testWidgets('card alone renders its type as an icon', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: TermulTheme.of(TermulPalette.mocha),
@@ -140,9 +140,8 @@ void main() {
           body: Center(
             child: TuiToastCard(
               title: 'Static',
-              body: 'No timer',
+              body: 'No host',
               type: TuiToastType.success,
-              progress: 0.4,
             ),
           ),
         ),
@@ -150,7 +149,7 @@ void main() {
     );
 
     expect(find.text('Static'), findsOneWidget);
-    expect(find.text('+'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
   });
 
   testWidgets('taps beside the toast reach content underneath', (tester) async {

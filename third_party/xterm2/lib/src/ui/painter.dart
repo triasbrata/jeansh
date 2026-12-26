@@ -15,6 +15,13 @@ const _specialReverseColor = 3;
 const _specialItalicColor = 4;
 const _defaultParagraphCacheSize = 2048;
 
+/// What a code font's ligatures are made of: `->`, `!=`, `>=`, `|>`, `::`.
+/// Letters and digits are left a cell each.
+final _ligatureCodes = '!#\$%&*+-./:;<=>?@\\^_|~'.codeUnits.toSet();
+
+/// A longer row of them, a rule of dashes, is shaped in pieces.
+const _maxLigatureRun = 64;
+
 /// Encapsulates the logic for painting various terminal elements.
 class TerminalPainter {
   TerminalPainter({
@@ -121,6 +128,16 @@ class TerminalPainter {
   Size get cellSize => _cellSize;
 
   int get paragraphCacheLength => _paragraphCache.length;
+
+  /// Whether a run of punctuation is shaped as one text, so that a font with
+  /// ligatures draws them. Off, every cell is shaped by itself.
+  bool get ligatures => _ligatures;
+  bool _ligatures = false;
+  set ligatures(bool value) {
+    if (value == _ligatures) return;
+    _ligatures = value;
+    _paragraphCache.clear();
+  }
 
   Color get foregroundColor => _foregroundColorOverride ?? _theme.foreground;
 
@@ -365,6 +382,7 @@ class TerminalPainter {
     Color? cursorForeground,
     Color? foregroundOverride,
     bool ensureSelectionContrast = false,
+    Set<int> ligatureBreaks = const {},
   }) {
     final cellData = CellData.empty();
     final cellWidth = _cellSize.width;
@@ -384,6 +402,26 @@ class TerminalPainter {
       final cellOffset = offset.translate(i * cellWidth, 0);
       if (cellData.flags & CellFlags.blink != 0) {
         hasBlinkingText = true;
+      }
+
+      if (_ligatures) {
+        final end = _ligatureRunEnd(line, i, cellData, ligatureBreaks);
+        if (end - i >= 2 &&
+            _paintLigatureRun(
+              canvas,
+              cellOffset,
+              line,
+              i,
+              end,
+              cellData,
+              blinkVisible: blinkVisible,
+              activeHyperlinkId: activeHyperlinkId,
+              foregroundOverride: foregroundOverride,
+              ensureSelectionContrast: ensureSelectionContrast,
+            )) {
+          i = end - 1;
+          continue;
+        }
       }
 
       paintCellForeground(
@@ -408,6 +446,121 @@ class TerminalPainter {
       }
     }
     return hasBlinkingText;
+  }
+
+  /// The column after the last one that can be shaped with [start], whose
+  /// cell is [first]: ligature punctuation drawn the same way, not crossing a
+  /// column of [breaks] (where the cursor or a selection begins or ends).
+  int _ligatureRunEnd(
+    BufferLine line,
+    int start,
+    CellData first,
+    Set<int> breaks,
+  ) {
+    if (!_canLigate(line, start, first)) return start;
+    final next = CellData.empty();
+    var end = start + 1;
+    while (end < line.length &&
+        end - start < _maxLigatureRun &&
+        !breaks.contains(end)) {
+      line.getCellData(end, next);
+      if (!_canLigate(line, end, next) ||
+          next.foreground != first.foreground ||
+          next.background != first.background ||
+          next.flags != first.flags ||
+          next.hyperlinkId != first.hyperlinkId ||
+          next.underlineColor != first.underlineColor) {
+        break;
+      }
+      end++;
+    }
+    return end;
+  }
+
+  bool _canLigate(BufferLine line, int column, CellData cell) =>
+      cell.content >> CellContent.widthShift == 1 &&
+      _ligatureCodes.contains(cell.content & CellContent.codepointMask) &&
+      cell.flags & (CellFlags.invisible | CellAttr.frameMask) == 0 &&
+      (!line.hasCombiningCharacters ||
+          line.getCombiningCharacters(column) == null);
+
+  /// Draws the cells from [start] to [end] as one text. False, with nothing
+  /// drawn, where the font does not keep to the grid when shaping them, as a
+  /// proportional one does not: the caller draws them a cell at a time.
+  bool _paintLigatureRun(
+    Canvas canvas,
+    Offset offset,
+    BufferLine line,
+    int start,
+    int end,
+    CellData first, {
+    required bool blinkVisible,
+    required int? activeHyperlinkId,
+    required Color? foregroundOverride,
+    required bool ensureSelectionContrast,
+  }) {
+    final cellFlags = first.flags;
+    if (cellFlags & CellFlags.blink != 0 && !blinkVisible) return false;
+    final isActiveHyperlink =
+        first.hyperlinkId != 0 && first.hyperlinkId == activeHyperlinkId;
+    final color = switch (ensureSelectionContrast) {
+      true => resolveSelectionForegroundColor(
+          first,
+          foregroundOverride: foregroundOverride,
+        ),
+      false => resolveCellForegroundColor(
+          first,
+          foregroundOverride: foregroundOverride,
+        ),
+    };
+    final decorationColor = switch (first.underlineColor) {
+      0 => _underlineDecorationColor(cellFlags, color),
+      _ => resolveForegroundColor(first.underlineColor),
+    };
+    final text = String.fromCharCodes([
+      for (var i = start; i < end; i++) line.getCodePoint(i),
+    ]);
+    final visualFlags = cellFlags & CellAttr.visualMask;
+    final cacheKey = (
+      color,
+      decorationColor,
+      visualFlags | (isActiveHyperlink ? CellAttr.hyperlinkMarker : 0),
+      text,
+      _textScaler,
+      'ligatures',
+    );
+    var paragraph = _paragraphCache.getLayoutFromCache(cacheKey);
+    paragraph ??= _paragraphCache.performAndCacheLayout(
+      text,
+      _textStyle.toTextStyle(
+        color: color,
+        decorationColor: decorationColor,
+        bold: cellFlags & CellFlags.bold != 0,
+        italic: cellFlags & CellFlags.italic != 0,
+        underline: _hasUnderline(cellFlags) || isActiveHyperlink,
+        doubleUnderline: _hasDoubleUnderline(cellFlags, isActiveHyperlink),
+        decorationStyle: _decorationStyle(cellFlags),
+        strikethrough: cellFlags & CellAttr.strikethrough != 0,
+        overline: cellFlags & CellAttr.overline != 0,
+        ligatures: true,
+      ),
+      _textScaler,
+      cacheKey,
+    );
+
+    final width = _cellSize.width * (end - start);
+    if ((paragraph.maxIntrinsicWidth - width).abs() > 0.5) return false;
+    if (paragraph.height <= _cellSize.height) {
+      canvas.drawParagraph(paragraph, offset);
+      return true;
+    }
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(offset.dx, offset.dy, width, _cellSize.height),
+    );
+    canvas.drawParagraph(paragraph, offset);
+    canvas.restore();
+    return true;
   }
 
   @pragma('vm:prefer-inline')

@@ -70,9 +70,9 @@ void main() {
     expect(shown, [('Deploy', 'selesai')]);
   });
 
-  test('with no title it is Jeansh, and the body is trimmed', () async {
+  test('with no title it is Wren, and the body is trimmed', () async {
     await send(request(body: 'body=%20%20done%0A'));
-    expect(shown, [('Jeansh', 'done')]);
+    expect(shown, [('Wren', 'done')]);
   });
 
   test('a long body and title are cut, between whole characters', () async {
@@ -89,7 +89,7 @@ void main() {
   test('a request split across reads is put back together', () async {
     final reply = await send(request(body: 'body=done'), chunk: 7);
     expect(reply, startsWith('HTTP/1.1 200'));
-    expect(shown, [('Jeansh', 'done')]);
+    expect(shown, [('Wren', 'done')]);
   });
 
   test('a wrong or missing secret is refused', () async {

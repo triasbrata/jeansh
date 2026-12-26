@@ -60,7 +60,7 @@ workspace's entries.
 
 ## Databases (`jeansh-db`)
 
-Claude uses the databases the user saved in the Jeansh app (#548): credentials and
+Claude uses the databases the user saved in the Wren app (#548): credentials and
 statements stay with the app, which runs them on its own connection.
 
 - Every agent's claude gets the MCP server `jeansh-db` (`--mcp-config <agent>/mcp.json`,
@@ -71,7 +71,7 @@ statements stay with the app, which runs them on its own connection.
   ways. Its first line is `{"t":"hello","v":1,"device":ID,"connections":[{fp,name,engine,env,read_only}],"never":[fp]}`;
   the answer is `{"t":"welcome","v":1,"host_grants_path":DIR}`. It listens on a private
   socket in `~/.local/share/jeansh/db/bridges` that `mcp-db` processes dial; with none,
-  the tools answer `Jeansh is not connected`. Then: `connections`, `active`, and replies by
+  the tools answer `Wren is not connected`. Then: `connections`, `active`, and replies by
   `id` to `check`, `run`, `ask`, `pick` and `setup`.
 - **A write runs only after a tap, once.** Anything the device does not call a read is a
   write and is asked on every device; the first answer wins, that one alone gets `go`,
@@ -213,6 +213,12 @@ logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `--resume` (`restarted`, then `started` with `resumed:true`). It is refused, with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
 takes the mode for its next start; a control request to a sleeping agent is rejected.
+While an agent is `waking`, both `set_permission_mode` and `jeansh_restart` are taken:
+the relay stores the mode, logs `settings_changed`, and the Claude coming up runs with it
+(if its arguments were already built it is closed and started again, `restarted`, before
+it is given any message). Once a queued message has been handed to it, a new mode is
+refused like any other during a turn. `set_model` and `apply_flag_settings` are
+still rejected while waking.
 
 Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
 which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's

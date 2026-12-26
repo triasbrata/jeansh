@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import 'sidebar_row.dart';
 
@@ -32,6 +35,23 @@ Future<String?> shellFolder(LiveSession shell) async {
   } catch (_) {
     return null;
   }
+}
+
+/// [folder] with the home it is under as ~: this computer's, or the one
+/// the login's name says on a host.
+String folderFromHome(String folder, HostProfile host) {
+  final user = host.username;
+  final homes = host.id == localHostId
+      ? [Platform.environment['HOME'] ?? '']
+      : user == 'root'
+      ? ['/root']
+      : ['/home/$user', '/Users/$user'];
+  for (final home in homes) {
+    if (home.length > 1 && RemotePath.isWithin(folder, home)) {
+      return '~${folder.substring(home.length)}';
+    }
+  }
+  return folder;
 }
 
 /// Builds on the folder [shell] is in, or the host's root where it cannot say.

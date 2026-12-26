@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,14 +198,22 @@ func TestNewClaudeKeepsTheIdleClock(t *testing.T) {
 	a := r.attach("A")
 	a.user("hello")
 	a.mustWait("answer", resultText("echo: hello"))
-	said := time.Now()
 	install("2.0.0 (fake)")
-	a.mustWait("reloaded", reloadedFor("2.0.0 (fake)"))
-	a.mustWait("sleeping", func(e env) bool {
-		return e.typ() == "relay:sleeping" && a.count(func(x env) bool { return x.typ() == "relay:sleeping" }) >= 2
-	})
-	if d := time.Since(said); d > 8500*time.Millisecond {
-		t.Errorf("slept %v after the answer: the restart set the idle clock back", d)
+	// The new claude, not `claude_reloaded`: that waits for `claude --version`,
+	// and a relay asleep again by the time it answers does not say it yet.
+	back := a.mustWait("restarted", func(e env) bool { return e.typ() == "relay:started" && e.Ev["resumed"] == true })
+	slept := a.mustWait("sleeping again", func(e env) bool { return e.typ() == "relay:sleeping" && e.Seq > back.Seq })
+	// The answer was a settle (3 s) old at the restart, so at most 3 s of the
+	// 6 were left; a clock the restart set back would have all 6 to run.
+	at := func(e env) time.Time {
+		ts, err := time.Parse(time.RFC3339, fmt.Sprint(e.Ev["ts"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ts
+	}
+	if d := at(slept).Sub(at(back)); d > 5*time.Second {
+		t.Errorf("slept %v after the restart: it set the idle clock back", d)
 	}
 }
 

@@ -7,6 +7,8 @@ import '../agent/agent_cli.dart';
 import '../agent/agent_ensure.dart';
 import '../agent/agent_focus.dart';
 import '../agent/agent_install.dart';
+import '../agent/workspace.dart' show AgentTab;
+import '../app_name.dart';
 import '../data/secret_store.dart';
 import '../db/ai/ade_databases.dart';
 import '../db/ai/db_bridge.dart' show dbTapGate;
@@ -54,8 +56,15 @@ class AgentWindowPage extends StatefulWidget {
     this.onOpenDatabase,
     this.phoneBar,
     this.focus,
+    this.chrome = AgentChrome.window,
+    this.active = true,
+    this.onShowAgent,
+    this.onAgentRemoved,
+    this.subTabs,
+    this.onOpenSubTab,
+    this.onOpenFile,
     @visibleForTesting this.connect,
-    @visibleForTesting this.ensure,
+    this.ensure,
     @visibleForTesting this.body,
   });
 
@@ -85,6 +94,17 @@ class AgentWindowPage extends StatefulWidget {
 
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;
+
+  /// [AgentChrome.card] where the page is a tab of a window, not one itself.
+  final AgentChrome chrome;
+  final bool active;
+  final void Function(String workspaceId, AgentTab tab)? onShowAgent;
+  final void Function(String workspaceId, String tabId)? onAgentRemoved;
+
+  /// The card's: see [AgentWorkspaceView].
+  final AgentSubTabs? subTabs;
+  final OpenSubTab? onOpenSubTab;
+  final void Function(String path, int? line)? onOpenFile;
   final AgentConnect? connect;
   final AgentEnsure? ensure;
 
@@ -105,6 +125,9 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
 
   /// The databases the agents here may ask for, while the window is open.
   AdeDatabases? _databases;
+
+  String get _closeLabel =>
+      widget.chrome == AgentChrome.card ? 'Close tab' : 'Close window';
 
   AdeDatabases _databasesOf(LiveSession session) {
     final databases = AdeDatabases(
@@ -241,6 +264,13 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onOpenGit: widget.onOpenGit,
             phoneBar: widget.phoneBar,
             focus: widget.focus,
+            chrome: widget.chrome,
+            active: widget.active,
+            onShowAgent: widget.onShowAgent,
+            subTabs: widget.subTabs,
+            onOpenSubTab: widget.onOpenSubTab,
+            onOpenFile: widget.onOpenFile,
+            onAgentRemoved: widget.onAgentRemoved,
             onReconnect: () => connectInSheet(
               context,
               session,
@@ -268,13 +298,13 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
                   'settings to open it as a plain terminal, or open it again to '
                   'install the helper.',
         onClose: _close,
-        closeLabel: 'Close window',
+        closeLabel: _closeLabel,
       ),
       _Phase.failed => _Notice(
         title: 'Agent mode could not start',
         text: _message ?? 'jeansh-agent could not be set up on this host.',
         onClose: _close,
-        closeLabel: 'Close window',
+        closeLabel: _closeLabel,
         onRetry: () => unawaited(_retry()),
       ),
       _ => _Notice(
@@ -361,20 +391,20 @@ class _Notice extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(text, style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      if (onRetry != null) ...[
+                      if (onRetry != null)
                         TuiButton(
                           label: 'Try again',
                           logName: 'Agent window retry',
                           onPressed: onRetry,
                         ),
-                        const SizedBox(width: 8),
-                      ],
                       TuiButton(
                         label: closeLabel,
-                        variant: TuiButtonVariant.ghost,
+                        variant: TuiButtonVariant.secondary,
                         logName: 'Agent window close',
                         onPressed: onClose,
                       ),
@@ -428,7 +458,7 @@ class OtherDevicesInfo extends StatelessWidget {
           ),
           for (var i = 0; i < steps.length; i++)
             TextSpan(text: '${i + 1}. ${steps[i]}\n'),
-          const TextSpan(text: 'Jeansh does not turn it on.'),
+          const TextSpan(text: '$appName does not turn it on.'),
         ],
       ),
       child: Padding(

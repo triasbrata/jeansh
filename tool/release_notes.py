@@ -30,11 +30,11 @@ API = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "anthropic/claude-sonnet-5"
 MAX_CHANGES = 30_000  # characters of pull requests and commits sent
 MAX_PR_BODY = 4_000  # characters of one pull request's description
-FEED_LINE = ("The builds are served from Jeansh's own host; this release "
+FEED_LINE = ("The builds are served from Wren's own host; this release "
              "carries only latest.json, which the app reads to find them.")
 
 PROMPT = """\
-You write the release notes for Jeansh, an SSH client for Android, iOS and
+You write the release notes for Wren, an SSH client for Android, iOS and
 the desktop: tabs and tmux panes, a files drawer and code editor, port
 forwarding, Tailscale, a database browser, chat with Claude Code, and
 notifications from servers.
@@ -145,7 +145,7 @@ def pr_changes(prs, commits=""):
 def release_body(name, notes):
     """The tag's GitHub release text: English, then Indonesian, then where
     the builds are."""
-    out = [f"Jeansh {name}"]
+    out = [f"Wren {name}"]
     for lang, heading, how, changes in (
             ("en", "What's new", "How to use it", "Other changes"),
             ("id", "Yang baru", "Cara pakai", "Perubahan lain")):
@@ -182,7 +182,7 @@ def ask(key, model, changes):
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://jeansh.brata.cloud",
-        "X-Title": "Jeansh release notes",
+        "X-Title": "Wren release notes",
     })
     try:
         with urllib.request.urlopen(request, timeout=120) as reply:

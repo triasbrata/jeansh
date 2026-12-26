@@ -306,14 +306,14 @@ void main() {
       expect(find.text("Claude isn't signed in on mbpm1"), findsOneWidget);
       expect(find.textContaining('Not logged in'), findsNothing);
       // Sign in is the first action; the token is the fallback beneath it.
-      await tester.tap(find.text('SIGN IN'));
+      await tester.tap(find.text('Sign in'));
       expect(typed, ['claude']);
-      await tester.tap(find.text('SET UP A TOKEN'));
+      await tester.tap(find.text('Set up a token'));
       expect(typed.last, 'claude setup-token');
-      await tester.tap(find.text('UNLOCK KEYCHAIN'));
+      await tester.tap(find.text('Unlock keychain'));
       expect(typed.last, macUnlockCommand);
       expect(written, isEmpty, reason: 'nothing sent to Claude');
-      await tester.tap(find.text('RETRY'));
+      await tester.tap(find.text('Retry'));
       expect(written.single, {'type': 'jeansh_restart'});
       expect(chat.notSignedIn, isTrue, reason: 'until the relay restarts it');
     });
@@ -346,7 +346,7 @@ void main() {
       );
       expect(field, findsOneWidget, reason: 'a password field');
       await tester.enterText(field, '  sk-ant-oat01-SECRET  ');
-      await tester.tap(find.text('SAVE TOKEN'));
+      await tester.tap(find.text('Save token'));
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -373,7 +373,7 @@ void main() {
         find.byWidgetPredicate((w) => w is EditableText && w.obscureText),
         'sk-ant-SECRET',
       );
-      await tester.tap(find.text('SAVE TOKEN'));
+      await tester.tap(find.text('Save token'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.text('Could not reach the host to save it.'), findsOneWidget);
@@ -443,10 +443,10 @@ void main() {
       tester,
     ) async {
       final (_, _, typed) = await pump(tester, const OsInfo(id: 'ubuntu'));
-      expect(find.text('UNLOCK KEYCHAIN'), findsNothing);
-      expect(find.text('SET UP A TOKEN'), findsNothing);
-      expect(find.text('SAVE TOKEN'), findsNothing);
-      await tester.tap(find.text('SIGN IN'));
+      expect(find.text('Unlock keychain'), findsNothing);
+      expect(find.text('Set up a token'), findsNothing);
+      expect(find.text('Save token'), findsNothing);
+      await tester.tap(find.text('Sign in'));
       expect(typed, ['claude']);
     });
 

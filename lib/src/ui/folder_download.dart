@@ -91,7 +91,7 @@ Future<void> _noTool(
   VoidCallback? onPlain, {
   required bool sheet,
 }) {
-  const title = 'download as zip';
+  const title = 'Download as zip';
   final message = 'No zip tool on $host';
   final detail =
       'Looked for zip, 7z, bsdtar and tar with gzip, and found none. Install '
@@ -101,7 +101,7 @@ Future<void> _noTool(
     TuiButton(
       label: onPlain == null ? 'OK' : 'Cancel',
       logName: 'Close',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(),
     ),
     if (onPlain != null)
@@ -203,7 +203,7 @@ Future<void> downloadFolderPlain(
                 app.mounted &&
                 await showTuiConfirmDialog(
                   app,
-                  title: 'large folder',
+                  title: 'Large folder',
                   message:
                       '${found.files.length} files, '
                       '${formatBytes(found.totalBytes)}',
@@ -263,7 +263,7 @@ Future<void> downloadFolderPlain(
     await showDialog<void>(
       context: app,
       builder: (context) => TuiDialog(
-        title: 'download folder',
+        title: 'Download folder',
         message: 'Saved $saved files$beside; some were not',
         detail: _list(failed: [...failed, ...unreadable], skipped: skipped),
         actions: [
@@ -316,7 +316,7 @@ Future<({int saved, String name})> _fetchTree(
         app.mounted &&
         await showTuiConfirmDialog(
           app,
-          title: 'replace folder',
+          title: 'Replace folder',
           message: 'Replace $base?',
           detail: '$target is there already.',
           confirmLabel: 'Replace',

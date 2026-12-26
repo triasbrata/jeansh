@@ -21,6 +21,7 @@ import 'package:sshbox/src/ui/mermaid_canvas.dart';
 import 'package:sshbox/src/ui/mermaid_view.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/text_size.dart';
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_file_browser.dart';
@@ -28,6 +29,8 @@ import 'fake_file_picker.dart';
 import 'fake_web_view.dart';
 
 import 'package:sshbox/src/ui/tui.dart';
+
+import 'tui_finders.dart';
 
 /// How many times the app log holds [line]: a test compares before and after.
 int _logged(String line) => line.allMatches(appLog.current).length;
@@ -375,6 +378,190 @@ void main() {
     expect(find.text('Changed on the host'), findsNothing);
   });
 
+  group('in the v2 card', () {
+    Widget card(
+      FakeFileBrowser browser, {
+      bool beside = true,
+      String path = '/home/me/notes.txt',
+      int? line,
+      VoidCallback? onClose,
+    }) => MaterialApp(
+      home: ShellScope(
+        beside: beside,
+        child: FileEditorPage(
+          browser: browser,
+          path: path,
+          line: line,
+          onClose: onClose ?? () {},
+        ),
+      ),
+    );
+
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'the header shows path, unsaved mark and the designed actions',
+      (tester) async {
+        final browser = _CountingBrowser();
+        var closed = 0;
+        await tester.pumpWidget(card(browser, onClose: () => closed++));
+        await tester.pumpAndSettle();
+
+        // Clean: the name and where it is, and nothing but ⋮.
+        expect(find.byType(AppBar), findsNothing);
+        expect(find.byType(TuiAppBar), findsNothing);
+        expect(find.text('notes.txt'), findsOneWidget);
+        expect(find.text('/home/me'), findsOneWidget);
+        expect(find.text('Unsaved changes'), findsNothing);
+        expect(find.byTooltip('Save to host'), findsNothing);
+        for (final gone in ['Find', 'Reload from host', 'Close file']) {
+          expect(find.byTooltip(gone), findsNothing, reason: gone);
+        }
+        await openMenu(tester);
+        for (final entry in [
+          'Find',
+          'Reload from host',
+          'Download',
+          'Copy content',
+          'Find and replace',
+          'Go to line…',
+          'Word wrap',
+          'Larger text',
+          'Smaller text',
+          'Close file',
+        ]) {
+          expect(find.text(entry), findsOneWidget, reason: entry);
+        }
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+
+        // Edited: the mark and Save.
+        _editor(tester).text = 'rewritten\n';
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved changes'), findsOneWidget);
+
+        // ⋮ Close file asks, as the ✕ did.
+        await openMenu(tester);
+        await tester.tap(find.text('Close file'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(closed, 0);
+
+        await tester.tap(find.byTooltip('Save to host'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(browser.contents['/home/me/notes.txt'], 'rewritten\n');
+        expect(browser.writes, 1);
+        expect(find.text('Unsaved changes'), findsNothing);
+        expect(find.byTooltip('Save to host'), findsNothing);
+        await tester.pumpAndSettle(const Duration(seconds: 5));
+      },
+    );
+
+    testWidgets('Find floats at the top right, and a narrowing window keeps '
+        'the editor', (tester) async {
+      tester.view.physicalSize = const Size(1100, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final browser = FakeFileBrowser();
+      await tester.pumpWidget(card(browser));
+      await tester.pumpAndSettle();
+
+      await openMenu(tester);
+      await tester.tap(find.text('Find'));
+      await tester.pumpAndSettle();
+      final bar = tester.getRect(find.byType(TuiFindBar));
+      expect(bar.width, 380);
+      expect(bar.right, 1100 - 8);
+
+      // Under 480 px the words go and the dot says it.
+      _editor(tester).text = 'x';
+      final editor = tester.state(find.byType(CodeEditor));
+      tester.view.physicalSize = const Size(440, 700);
+      await tester.pumpAndSettle();
+      expect(find.text('Unsaved changes'), findsNothing);
+      expect(_labelled('Unsaved changes'), findsOneWidget);
+
+      // No sidebar: the app bar is back, over the same editor.
+      await tester.pumpWidget(card(browser, beside: false));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Reload from host'), findsOneWidget);
+      expect(find.byTooltip('Close file'), findsOneWidget);
+      expect(tester.state(find.byType(CodeEditor)), same(editor));
+    });
+
+    testWidgets('Ctrl+S saves with the header\'s ⋮ focused', (tester) async {
+      final browser = _CountingBrowser();
+      await tester.pumpWidget(card(browser));
+      await tester.pumpAndSettle();
+      _editor(tester).text = 'x';
+      await tester.pump();
+      final more = Focus.of(
+        tester.element(
+          find.descendant(of: find.byTooltip('More'), matching: find.text('⋮')),
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(more.hasPrimaryFocus, isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(browser.writes, 1);
+      expect(find.text('Reload from host'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    testWidgets('Find from the ⋮ focuses its field, and Ctrl+S there saves', (
+      tester,
+    ) async {
+      final browser = _CountingBrowser();
+      await tester.pumpWidget(card(browser));
+      await tester.pumpAndSettle();
+      _editor(tester).text = 'x';
+      await tester.pump();
+
+      await openMenu(tester);
+      await tester.tap(find.text('Find'));
+      await tester.pumpAndSettle();
+      final bar = tester.widget<TuiFindBar>(find.byType(TuiFindBar));
+      expect(bar.findFocusNode!.hasPrimaryFocus, isTrue);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(browser.writes, 1);
+      expect(bar.findFocusNode!.hasPrimaryFocus, isTrue);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    testWidgets('tints the line a file was opened at', (tester) async {
+      await tester.pumpWidget(card(FakeFileBrowser(), line: 2));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      expect(editor.style!.cursorLineColor, isNotNull);
+    });
+
+    testWidgets('a picture has the same header, with no Save', (tester) async {
+      final browser = FakeFileBrowser()..binary['/home/me/pic.png'] = _png;
+      await tester.pumpWidget(card(browser, path: '/home/me/pic.png'));
+      await _settleImages(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(TuiAppBar), findsNothing);
+      expect(find.text('pic.png'), findsOneWidget);
+      expect(find.textContaining('/home/me · 1 × 1'), findsOneWidget);
+      await openMenu(tester);
+      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('Close file'), findsOneWidget);
+    });
+  });
+
   testWidgets('will not save over a version someone else saved', (
     tester,
   ) async {
@@ -507,7 +694,7 @@ void main() {
       ),
       '2',
     );
-    await tester.tap(find.bySemanticsLabel('go'));
+    await tester.tap(find.bySemanticsLabel('Go'));
     await tester.pumpAndSettle();
 
     expect(_editor(tester).selection.extentIndex, 1);
@@ -811,9 +998,9 @@ void main() {
       final browser = SudoFakeFileBrowser()..failReadWith = denied;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
-      expect(find.bySemanticsLabel('sudo password'), findsOneWidget);
+      expect(find.bySemanticsLabel('Sudo password'), findsOneWidget);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
       await tester.pumpAndSettle();
@@ -847,7 +1034,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
@@ -868,10 +1055,10 @@ void main() {
         ..sudoPassword = null;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await tester.pumpAndSettle();
 
-      expect(find.bySemanticsLabel('sudo password'), findsNothing);
+      expect(find.bySemanticsLabel('Sudo password'), findsNothing);
       expect(text(tester), 'first line\nsecond line\n');
     });
 
@@ -881,14 +1068,14 @@ void main() {
       final browser = SudoFakeFileBrowser()..failReadWith = denied;
       await _pumpEditor(tester, browser);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'wrong');
       await tester.tap(find.bySemanticsLabel('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('sudo did not accept that password.'), findsOneWidget);
 
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await untilPrompted(tester);
       await tester.enterText(passwordField, 'hunter2');
       await tester.tap(find.bySemanticsLabel('Continue'));
@@ -921,7 +1108,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(TuiToastCard),
-          matching: find.text('SAVE WITH SUDO'),
+          matching: find.text('Save with sudo'),
         ),
       );
       await untilPrompted(tester);
@@ -941,7 +1128,7 @@ void main() {
       await _pumpEditor(tester, browser);
 
       expect(find.text('Could not open: permission denied.'), findsOneWidget);
-      expect(find.text('OPEN WITH SUDO'), findsNothing);
+      expect(find.text('Open with sudo'), findsNothing);
     });
   });
 
@@ -1174,7 +1361,7 @@ void main() {
 
       expect(find.byType(MarkdownRichEditor), findsOneWidget);
       await expectOnMenu();
-      await tester.tap(find.bySemanticsLabel('source'));
+      await tester.tap(find.bySemanticsLabel('Source'));
       await tester.pumpAndSettle();
       expect(find.byType(MarkdownRichEditor), findsNothing);
       await expectOnMenu();
@@ -1218,7 +1405,7 @@ void main() {
       expect(picker.saved, isNull);
 
       await _download(tester);
-      await tester.tap(find.bySemanticsLabel('Download'));
+      await tester.tap(findTuiButton('Download'));
       await tester.pumpAndSettle();
       expect(picker.saved?.bytes, utf8.encode('first line\nsecond line\n'));
       // The edit stays, still unsaved.
@@ -1237,7 +1424,7 @@ void main() {
         )
         ..sudoPassword = null;
       await _pumpEditor(tester, browser);
-      await tester.tap(find.text('OPEN WITH SUDO'));
+      await tester.tap(find.text('Open with sudo'));
       await tester.pumpAndSettle();
 
       await _download(tester);
@@ -1319,8 +1506,8 @@ void main() {
       tester,
     ) async {
       await _pumpEditor(tester, FakeFileBrowser());
-      expect(find.bySemanticsLabel('rich text'), findsNothing);
-      expect(find.bySemanticsLabel('source'), findsNothing);
+      expect(find.bySemanticsLabel('Rich text'), findsNothing);
+      expect(find.bySemanticsLabel('Source'), findsNothing);
       expect(find.byType(MarkdownRichEditor), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
@@ -1334,7 +1521,7 @@ void main() {
       expect(find.byType(MarkdownRichBar), findsOneWidget);
       expect(find.byType(EditorKeyBar), findsNothing);
 
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       expect(find.byType(MarkdownRichEditor), findsNothing);
       expect(find.byType(EditorKeyBar), findsOneWidget);
     });
@@ -1373,18 +1560,18 @@ void main() {
       tester,
     ) async {
       await pumpReadme(tester, '# Title\n\nfirst paragraph\n');
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       final editor = tester.state(find.byType(CodeEditor));
       _editor(tester)
         ..text = '# Edited\n\nsecond paragraph\n'
         ..selection = const CodeLineSelection.collapsed(index: 2, offset: 3);
       await tester.pumpAndSettle();
 
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Rich text');
       expect(_rich(tester).text, '# Edited\n\nsecond paragraph\n');
       expect(_canSave(tester), isTrue);
 
-      await toggle(tester, 'source');
+      await toggle(tester, 'Source');
       expect(_editor(tester).text, '# Edited\n\nsecond paragraph\n');
       expect(_editor(tester).selection.extentIndex, 2);
       expect(_editor(tester).selection.extentOffset, 3);
@@ -1413,8 +1600,8 @@ void main() {
       expect(at(), left);
 
       // Source throws the rich text away as surely as a reload does.
-      await toggle(tester, 'source');
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Source');
+      await toggle(tester, 'Rich text');
       expect(at(), left);
     });
 
@@ -1925,7 +2112,7 @@ Run `make` first.
         expect(rendered(find.textContaining('A --> B')), findsNothing);
         expect(find.text('echo hello'), findsOneWidget);
 
-        await toggle(tester, 'source');
+        await toggle(tester, 'Source');
         expect(find.byType(MermaidBlock), findsNothing);
         expect(_editor(tester).text, contains('```mermaid\nflowchart LR\n'));
       },
@@ -2097,7 +2284,7 @@ After it.
       );
       await tester.pumpAndSettle();
       // Asked for again, it stays in Source.
-      await toggle(tester, 'rich text');
+      await toggle(tester, 'Rich text');
       expect(find.byType(MarkdownRichEditor), findsNothing);
       await tester.pumpAndSettle();
     });
@@ -2441,10 +2628,10 @@ After it.
       expect(browser.writes, 1);
       expect(browser.contents[readme], '# Edited\n');
 
-      await tester.tap(find.bySemanticsLabel('source'));
+      await tester.tap(find.bySemanticsLabel('Source'));
       await tester.pumpAndSettle();
       _editor(tester).text = '# Again\n';
-      await tester.tap(find.bySemanticsLabel('rich text'));
+      await tester.tap(find.bySemanticsLabel('Rich text'));
       await tester.pumpAndSettle();
       await chord(tester, LogicalKeyboardKey.keyS, command());
       expect(browser.writes, 2);

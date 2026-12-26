@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../security/app_lock.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
@@ -90,7 +91,7 @@ class _SecuritySettingsState extends State<SecuritySettings> {
             if (!on) ...[
               const SizedBox(height: 8),
               const TuiText(
-                'Ask for a PIN or password to open Jeansh. Sessions stay '
+                'Ask for a PIN or password to open $appName. Sessions stay '
                 'connected while it is locked.',
                 tone: TuiTextTone.muted,
                 size: 12,
@@ -142,13 +143,13 @@ class _SecuritySettingsState extends State<SecuritySettings> {
                   TuiButton(
                     label: 'Lock now',
                     logName: 'Lock now',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _lock.lock,
                   ),
                   TuiButton(
                     label: 'Change PIN',
                     logName: 'Change PIN',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _change,
                   ),
                 ],
@@ -220,7 +221,7 @@ class _SetPinDialogState extends State<_SetPinDialog> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(label: 'Save', logName: 'Save PIN', onPressed: _save),
@@ -290,7 +291,7 @@ class _AskPinDialogState extends State<_AskPinDialog> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The app was called Jeansh before 2.0; see CMakeLists.txt.
+exec "$(dirname "$(readlink -f "$0")")/wren" "$@"

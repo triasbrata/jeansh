@@ -8,19 +8,25 @@
 // finder can each reach it by that word.
 // A TuiIconButton's glyph is not selectable, so a drag over the text beside
 // it in a SelectionArea does not copy the glyph along.
+// A TuiIconButton is drawn as the v2 design draws it (TermulButtons): a muted
+// icon in a 32 square with rounded corners, washed under the pointer and held
+// down, faded when disabled; a phone keeps the 36 it had.
+// The tooltip is drawn as the v2 design draws it (TermulCards): the text's
+// ink as its fill, rounded, with no outline.
 
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 
 /// Default wait before a hover tooltip appears.
-const tuiTooltipWait = Duration(milliseconds: 450);
+const tuiTooltipWait = TermulCards.tooltipWait;
 
 /// How long a touch long-press tooltip stays up.
 const tuiTooltipShow = Duration(seconds: 2);
 
-/// Termul-styled tooltip — mono label, sharp panel, hairline border.
+/// Termul-styled tooltip — a short mono label on a rounded dark card.
 ///
 /// Desktop: appears on hover after [waitDuration].
 /// Touch: appears on long-press ([TooltipTriggerMode.longPress]).
@@ -53,7 +59,6 @@ class TuiTooltip extends StatelessWidget {
     if (!enabled || message.trim().isEmpty) return child;
 
     final p = TermulThemeData.of(context).palette;
-    final look = _TuiTooltipLook.of(p);
 
     return Tooltip(
       message: message,
@@ -62,11 +67,11 @@ class TuiTooltip extends StatelessWidget {
       preferBelow: preferBelow,
       excludeFromSemantics: excludeFromSemantics,
       triggerMode: TooltipTriggerMode.longPress,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: TermulCards.tooltipPadding,
       margin: const EdgeInsets.symmetric(horizontal: 8),
       verticalOffset: 12,
-      decoration: look.decoration,
-      textStyle: look.textStyle,
+      decoration: TermulCards.tooltip(p),
+      textStyle: TermulCards.tooltipText(p),
       child: showOnTap
           ? Builder(
               builder: (context) => GestureDetector(
@@ -89,14 +94,14 @@ class TuiTooltip extends StatelessWidget {
 ///
 /// Use for app-bar actions, tab close, key-bar icons — anything that would
 /// otherwise be a bare glyph with no visible label.
-class TuiIconButton extends StatelessWidget {
+class TuiIconButton extends StatefulWidget {
   const TuiIconButton({
     super.key,
     required this.icon,
     required this.tooltip,
     this.onPressed,
-    this.size = 36,
-    this.iconSize = 16,
+    this.size,
+    this.iconSize = TermulButtons.icon,
     this.data,
     this.color,
   });
@@ -109,47 +114,62 @@ class TuiIconButton extends StatelessWidget {
   final Color? color;
   final String tooltip;
   final VoidCallback? onPressed;
-  final double size;
+
+  /// The side of its square, where not the design's.
+  final double? size;
   final double iconSize;
+
+  @override
+  State<TuiIconButton> createState() => _TuiIconButtonState();
+}
+
+class _TuiIconButtonState extends State<TuiIconButton> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final enabled = onPressed != null;
+    final enabled = widget.onPressed != null;
+    final side =
+        widget.size ??
+        (isDesktop ? TermulButtons.square : TermulButtons.phoneSquare);
+    final ink = widget.color ?? (enabled && _hover ? p.text : p.muted);
 
     return TuiTooltip(
-      message: tooltip,
+      message: widget.tooltip,
       child: Semantics(
         container: true,
         button: true,
         enabled: enabled,
-        label: tooltip,
+        label: widget.tooltip,
         child: InkWell(
-          onTap: onPressed,
-          hoverColor: p.selection,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Center(
-              // A glyph, not words: a drag over the text beside it never
-              // takes it along.
-              child: ExcludeSemantics(
-                child: SelectionContainer.disabled(
-                  child: data != null
-                      ? Icon(
-                          data,
-                          size: iconSize,
-                          color: enabled ? color ?? p.text : p.dim,
-                        )
-                      : Text(
-                          icon,
-                          style: TextStyle(
-                            fontFamily: TermulFonts.mono,
-                            fontSize: iconSize,
-                            height: 1,
-                            color: enabled ? p.text : p.dim,
+          onTap: widget.onPressed,
+          onHover: (hover) => setState(() => _hover = hover),
+          hoverColor: TermulButtons.iconHover(p),
+          highlightColor: TermulButtons.iconPressed(p),
+          borderRadius: TermulButtons.radius,
+          child: Opacity(
+            opacity: enabled ? 1 : TermulButtons.disabled,
+            child: SizedBox(
+              width: side,
+              height: side,
+              child: Center(
+                // A glyph, not words: a drag over the text beside it never
+                // takes it along.
+                child: ExcludeSemantics(
+                  child: SelectionContainer.disabled(
+                    child: widget.data != null
+                        ? Icon(widget.data, size: widget.iconSize, color: ink)
+                        : Text(
+                            widget.icon,
+                            style: TextStyle(
+                              fontFamily: TermulFonts.ui,
+                              fontSize: widget.iconSize,
+                              height: 1,
+                              color: ink,
+                            ),
                           ),
-                        ),
+                  ),
                 ),
               ),
             ),
@@ -161,44 +181,13 @@ class TuiIconButton extends StatelessWidget {
 }
 
 /// App-wide [TooltipThemeData] matching [TuiTooltip] visuals.
-TooltipThemeData tuiTooltipTheme(TermulPalette palette) {
-  final look = _TuiTooltipLook.of(palette);
-  return TooltipThemeData(
-    waitDuration: tuiTooltipWait,
-    showDuration: tuiTooltipShow,
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    margin: const EdgeInsets.symmetric(horizontal: 8),
-    verticalOffset: 12,
-    triggerMode: TooltipTriggerMode.longPress,
-    decoration: look.decoration,
-    textStyle: look.textStyle,
-  );
-}
-
-class _TuiTooltipLook {
-  const _TuiTooltipLook({required this.decoration, required this.textStyle});
-
-  final BoxDecoration decoration;
-  final TextStyle textStyle;
-
-  factory _TuiTooltipLook.of(TermulPalette p) {
-    // Light themes: deep indigo field + bone type.
-    // Dark themes: raised surface + muted border.
-    final bg = p.isLight ? p.deep : p.surface;
-    final fg = p.isLight ? p.panel : p.text;
-    return _TuiTooltipLook(
-      decoration: BoxDecoration(
-        color: bg,
-        border: Border.all(color: p.isLight ? p.deep : p.border),
-      ),
-      textStyle: TextStyle(
-        fontFamily: TermulFonts.mono,
-        fontSize: 11,
-        fontWeight: FontWeight.w500,
-        letterSpacing: 0.2,
-        height: 1.25,
-        color: fg,
-      ),
-    );
-  }
-}
+TooltipThemeData tuiTooltipTheme(TermulPalette palette) => TooltipThemeData(
+  waitDuration: tuiTooltipWait,
+  showDuration: tuiTooltipShow,
+  padding: TermulCards.tooltipPadding,
+  margin: const EdgeInsets.symmetric(horizontal: 8),
+  verticalOffset: 12,
+  triggerMode: TooltipTriggerMode.longPress,
+  decoration: TermulCards.tooltip(palette),
+  textStyle: TermulCards.tooltipText(palette),
+);

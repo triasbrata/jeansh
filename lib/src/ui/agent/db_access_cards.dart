@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../app_name.dart';
 import '../../db/ai/db_identity.dart';
 import '../../db/safety/safety_gate.dart';
 import '../termul/components.dart';
@@ -101,7 +102,7 @@ class DbStorageNote extends StatelessWidget {
                 style: style,
               ),
               Text(
-                '$subject on $host (your server), not on a Jeansh server.',
+                '$subject on $host (your server), not on a $appName server.',
                 style: style,
               ),
             ],
@@ -399,7 +400,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
     final notNow = TuiButton(
       label: 'Not now',
       logName: 'Database not now',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: widget.onNotNow,
     );
     final allow = TuiButton(
@@ -604,7 +605,7 @@ class DbNoticeCard extends StatelessWidget {
   const DbNoticeCard.notConnected({Key? key})
     : this(
         key: key,
-        title: 'Jeansh is not connected',
+        title: '$appName is not connected',
         text: 'No device with your connections has this workspace open.',
         icon: Icons.storage_outlined,
       );
@@ -630,7 +631,7 @@ class DbNoticeCard extends StatelessWidget {
           label: action,
           logName: actionLog,
           variant: other == null
-              ? TuiButtonVariant.ghost
+              ? TuiButtonVariant.secondary
               : TuiButtonVariant.primary,
           centered: phone,
           onPressed: onAction,
@@ -639,7 +640,7 @@ class DbNoticeCard extends StatelessWidget {
         TuiButton(
           label: second,
           logName: 'Database not now',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           centered: phone,
           onPressed: onOther,
         ),
@@ -765,7 +766,7 @@ class DbDiffersCard extends StatelessWidget {
     final notNow = TuiButton(
       label: 'Not now',
       logName: 'Database not now',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       centered: phone,
       onPressed: onNotNow,
     );
@@ -994,7 +995,7 @@ class _DbAccessListState extends State<DbAccessList> {
           child: TuiButton(
             label: '+ Add connection',
             logName: 'Database add connection',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => setState(() => _adding = !_adding),
           ),
         ),

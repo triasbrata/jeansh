@@ -48,6 +48,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 
 import 'fake_web_view.dart';
 import 'log_messages.dart';
+import 'tui_finders.dart';
 
 /// Takes every link it is handed and remembers it: what would have gone to
 /// the phone's browser, or to whatever app answers the link's scheme.
@@ -566,7 +567,7 @@ final _menuGlyph = find
 /// Picks the finished session [name] from the list, on a phone's drawer:
 /// it is continued in place, by a Claude of this chat's own.
 Future<void> _continue(WidgetTester tester, String name) async {
-  await tester.tap(find.text('SESSIONS ON THIS HOST'));
+  await tester.tap(find.text('Sessions on this host'));
   await _settlePickUp(tester);
   await tester.tap(find.text(name));
   await _settlePickUp(tester);
@@ -581,6 +582,16 @@ const _host = HostProfile(
 );
 
 void main() {
+  // The tests that name no size are a narrow chat's, its sessions in a drawer:
+  // the widest page without the sidebar, at the test view's density of 3.
+  setUp(() {
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .implicitView!;
+    view.physicalSize = const Size(759 * 3, 600 * 3);
+    addTearDown(view.resetPhysicalSize);
+  });
+
   // "tab di session chat ketika di click kanan ada menu untuk merge dengan
   // tab lain": a session in the sidebar is no tab, so a right-click on it
   // must not reach the tab's menu, while the message area's still does.
@@ -1018,7 +1029,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('SESSIONS ON THIS HOST'));
+    await tester.tap(find.text('Sessions on this host'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -1292,7 +1303,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('choice-bypass')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await _settlePickUp(tester);
 
     // The question no longer waits on anybody here: no buttons, and it says so.
@@ -1466,10 +1477,10 @@ void main() {
     Finder insideButton(String label) => find
         .descendant(
           of: find.ancestor(
-            of: find.text(label.toUpperCase()),
+            of: find.text(label),
             matching: find.byType(FocusableActionDetector),
           ),
-          matching: find.text(label.toUpperCase()),
+          matching: find.text(label),
         )
         .first;
 
@@ -1660,7 +1671,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('SESSIONS ON THIS HOST'));
+    await tester.tap(find.text('Sessions on this host'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     // The row says it waits for an answer.
@@ -1756,7 +1767,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('SESSIONS ON THIS HOST'));
+    await tester.tap(find.text('Sessions on this host'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -1796,7 +1807,7 @@ void main() {
     // In view without asking: no sheet, no drawer, and no button in the empty
     // tab to show what is already showing.
     expect(find.text('the nightly build'), findsOneWidget);
-    expect(find.text('SESSIONS ON THIS HOST'), findsNothing);
+    expect(findTuiButton('Sessions on this host'), findsNothing);
 
     await tester.tap(find.text('the nightly build'));
     await _settlePickUp(tester);
@@ -1899,6 +1910,69 @@ void main() {
     expect(find.text('the nightly build'), findsOneWidget);
     // In a drawer, which closes by its scrim: no « to fold.
     expect(find.bySemanticsLabel('Collapse the sessions'), findsNothing);
+  });
+
+  testWidgets("the sessions panel follows the page's width, not the window's", (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(1400, 800)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final shell = _Shell()
+      ..listing = jsonEncode([
+        {
+          'pid': 4079548,
+          'id': '81badf4a',
+          'cwd': '/srv/app',
+          'kind': 'background',
+          'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+          'name': 'the nightly build',
+          'status': 'idle',
+          'state': 'done',
+        },
+      ]);
+    final session = LiveSession(host: _host, transport: (_, _) => shell);
+    addTearDown(session.dispose);
+    await session.connect(secrets: _NoSecrets());
+    // What the v2 card leaves of an 840 window with the sidebar collapsed, on
+    // a Mac: its rail by the window's buttons, and the card's margin.
+    final page = ValueNotifier<double>(840 - 70 - 8);
+    addTearDown(page.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: page,
+            builder: (context, width, child) => Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: width, child: child),
+            ),
+            child: ChatPage(session: session),
+          ),
+        ),
+      ),
+    );
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'half a thought');
+
+    // The same window with the sidebar open: no room, though the window has.
+    page.value = 840 - 256 - 8;
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsNothing);
+    expect(find.text('half a thought'), findsOneWidget);
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
+    // The menu's item, over the empty chat's button of the same name.
+    expect(find.text('Sessions on this host'), findsNWidgets(2));
+    await tester.tapAt(const Offset(1300, 20));
+    await tester.pumpAndSettle();
+
+    page.value = 1000;
+    await _settlePickUp(tester);
+    expect(find.text('the nightly build'), findsOneWidget);
+    expect(find.text('half a thought'), findsOneWidget);
   });
 
   testWidgets('on a wide screen the ⋮ has no sessions entry: the sidebar and '
@@ -3638,7 +3712,7 @@ void main() {
         }
       }
 
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await frames();
       await tester.tap(find.text('Sel'));
       await frames();
@@ -3820,7 +3894,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(TuiToastCard),
-          matching: find.text('COPY'),
+          matching: find.text('Copy'),
         ),
       );
       await tester.pumpAndSettle();
@@ -4360,7 +4434,7 @@ void main() {
         ),
       );
       await _frames(tester);
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await _settlePickUp(tester);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
@@ -4488,7 +4562,7 @@ void main() {
         ),
       );
       await _frames(tester);
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await _settlePickUp(tester);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
@@ -4553,7 +4627,7 @@ void main() {
       addTearDown(tester.view.resetViewInsets);
       await _frames(tester);
       expect(position.maxScrollExtent - position.pixels, lessThan(2));
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
     });
 
     testWidgets('following keeps the end in view when the last row grows in '
@@ -4658,7 +4732,7 @@ void main() {
       await tester.sendEventToBinding(pointer.scroll(const Offset(0, -40)));
       await tester.pump();
 
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
       await longReply(tester, shell, 4);
       expect(position.maxScrollExtent - position.pixels, lessThan(2));
     });
@@ -4711,7 +4785,7 @@ void main() {
       await longReply(tester, shell, 2);
       final position = _conversationAt(tester);
       expect(position.maxScrollExtent - position.pixels, lessThan(2));
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
       expect(find.textContaining('Long answer 2, line 25'), findsOneWidget);
     });
 
@@ -4723,7 +4797,7 @@ void main() {
       final kept = _conversationAt(tester).pixels;
       await longReply(tester, shell, 2);
       expect(_conversationAt(tester).pixels, kept);
-      expect(find.textContaining('LATEST'), findsOneWidget);
+      expect(find.textContaining('Latest'), findsOneWidget);
     });
 
     testWidgets('a pixel up is enough to stop following, until the reader '
@@ -4756,23 +4830,23 @@ void main() {
         await longReply(tester, shell, n);
       }
       // At the end: no button.
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
 
       final position = _conversationAt(tester);
       await wheel(tester, -800);
-      expect(find.text('LATEST'), findsOneWidget);
+      expect(find.text('Latest'), findsOneWidget);
       await longReply(tester, shell, 4);
-      expect(find.text('LATEST · 1 NEW'), findsOneWidget);
+      expect(find.text('Latest · 1 new'), findsOneWidget);
       // It sits over the list, clear of the box below.
       expect(
-        tester.getRect(find.text('LATEST · 1 NEW')).bottom,
+        tester.getRect(find.text('Latest · 1 new')).bottom,
         lessThan(tester.getRect(find.byType(TextField)).top),
       );
 
-      await tester.tap(find.text('LATEST · 1 NEW'));
+      await tester.tap(find.text('Latest · 1 new'));
       await _frames(tester);
       expect(position.maxScrollExtent - position.pixels, lessThan(2));
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
 
       // Following from there on.
       await longReply(tester, shell, 5);
@@ -4795,7 +4869,7 @@ void main() {
       position.forcePixels(position.maxScrollExtent + 200);
       position.goBallistic(0);
       await _frames(tester);
-      expect(find.textContaining('LATEST'), findsNothing);
+      expect(find.textContaining('Latest'), findsNothing);
       await longReply(tester, shell, 4);
       expect(position.maxScrollExtent - position.pixels, lessThan(2));
     });
@@ -4818,7 +4892,7 @@ void main() {
         ),
       );
       await _frames(tester);
-      expect(find.textContaining('LATEST'), findsOneWidget);
+      expect(find.textContaining('Latest'), findsOneWidget);
       final kept = position.pixels;
       await longReply(tester, shell, 4);
       expect(position.pixels, kept);
@@ -4838,7 +4912,7 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
       await _frames(tester);
-      expect(find.textContaining('LATEST'), findsOneWidget);
+      expect(find.textContaining('Latest'), findsOneWidget);
       final kept = position.pixels;
       await longReply(tester, shell, 4);
       expect(position.pixels, kept);
@@ -4884,7 +4958,7 @@ void main() {
         ),
       );
       await _frames(tester);
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await _settlePickUp(tester);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
@@ -5947,6 +6021,167 @@ void main() {
       expect(find.bySemanticsLabel('View shot.png'), findsOneWidget);
     });
 
+    /// A clipboard that answers when told to, as a slow one does.
+    List<Completer<Object?>> slowClipboard(WidgetTester tester) {
+      final asked = <Completer<Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/share'),
+        (call) {
+          final answer = Completer<Object?>();
+          asked.add(answer);
+          return answer.future;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('sshbox/share'),
+          null,
+        ),
+      );
+      return asked;
+    }
+
+    Map<String, String> onClipboard(String name) {
+      final file = File('${dir.path}/$name')..writeAsBytesSync(pixel);
+      return {'path': file.path, 'name': name};
+    }
+
+    Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    /// Lets the file work after an answer run.
+    Future<void> settle(WidgetTester tester, void Function() answer) async {
+      answer();
+      for (var turn = 0; turn < 10; turn++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('Send while a paste is still being read sends one message, '
+        'with the picture, once it is there', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await tester.enterText(find.byType(TextField), 'look ');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(shell.written, isEmpty, reason: 'the picture is not in yet');
+      expect(box(tester), 'look ');
+      expect(find.text('attaching…'), findsOneWidget);
+      // Lit, and another press adds nothing.
+      await tester.tap(find.byTooltip('Attaching…'));
+      await tester.pump();
+
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      final content =
+          ((jsonDecode(shell.written.single.trim()) as Map)['message']
+                  as Map)['content']
+              as List;
+      expect((content.first as Map)['text'], 'look [Image #1]');
+      expect((content.last as Map)['type'], 'image');
+      expect(box(tester), isEmpty);
+      expect(find.text('attaching…'), findsNothing);
+    });
+
+    testWidgets('an empty box sends the picture being pasted from the Send '
+        'button', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(shell.written, isEmpty);
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      expect(shell.written.single, contains('"image"'));
+    });
+
+    testWidgets('a paste that fails under a waiting send sends nothing: the '
+        'words stay, and a card says why until removed', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      await tester.enterText(find.byType(TextField), 'look');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await settle(
+        tester,
+        () => asked.single.completeError(
+          PlatformException(code: 'x', message: 'the app took it back'),
+        ),
+      );
+      expect(shell.written, isEmpty);
+      expect(box(tester), 'look');
+      expect(find.text('Not attached'), findsOneWidget);
+      expect(find.text('the app took it back'), findsWidgets);
+
+      // Not without it either, while the card is there.
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(shell.written, isEmpty);
+      expect(
+        find.textContaining('remove the attachment that failed'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Remove the failed attachment'));
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text('Not attached'), findsNothing);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(shell.written, hasLength(1));
+    });
+
+    testWidgets('a picture the keyboard is still handing over goes with the '
+        'message', (tester) async {
+      final shell = await continued(tester);
+      final insert = tester
+          .widget<TextField>(find.byType(TextField))
+          .contentInsertionConfiguration!
+          .onContentInserted;
+      await tester.enterText(find.byType(TextField), 'this');
+      await tester.pump();
+      insert(
+        KeyboardInsertedContent(
+          mimeType: 'image/png',
+          uri: 'content://keyboard/1',
+          data: pixel,
+        ),
+      );
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(shell.written, isEmpty);
+      await settle(tester, () {});
+      expect(shell.written.single, contains('"image"'));
+      expect(shell.written.single, contains('this [Image #1]'));
+    });
+
+    testWidgets('a send still waiting is dropped when another conversation '
+        'is opened', (tester) async {
+      final asked = slowClipboard(tester);
+      final shell = await continued(tester);
+      // Wide, so the sessions and their New chat are beside the box.
+      tester.view
+        ..physicalSize = const Size(1280, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _settlePickUp(tester);
+      await tester.enterText(find.byType(TextField), 'for this one');
+      await ctrl(tester, LogicalKeyboardKey.keyV);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(find.text('attaching…'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('New chat').first);
+      await _settlePickUp(tester);
+      expect(find.text('attaching…'), findsNothing);
+      await settle(tester, () => asked.single.complete(onClipboard('a.png')));
+      expect(shell.written, isEmpty);
+      expect(box(tester), contains('for this one'));
+    });
+
     testWidgets('a picture message that could not go has Retry and Remove, '
         'and Retry sends it again with its picture, through the one way in', (
       tester,
@@ -6035,7 +6270,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('the nightly build'));
@@ -6602,7 +6837,7 @@ void main() {
       tester,
     ) async {
       await open(tester, running: running, size: const Size(360, 740));
-      await tester.tap(find.text('SESSIONS ON THIS HOST'));
+      await tester.tap(find.text('Sessions on this host'));
       await _settlePickUp(tester);
       await tester.tap(find.text('the nightly build'));
       await _settlePickUp(tester);
@@ -6804,7 +7039,7 @@ void main() {
       for (final size in [const Size(360, 740), const Size(1280, 800)]) {
         await open(tester, running: running, size: size);
         if (size.width < 840) {
-          await tester.tap(find.text('SESSIONS ON THIS HOST'));
+          await tester.tap(find.text('Sessions on this host'));
           await _settlePickUp(tester);
         }
         await tester.tap(find.text('the nightly build'));
@@ -6928,7 +7163,7 @@ void main() {
         );
         await _frames(tester);
         if (size.width < 840) {
-          await tester.tap(find.text('SESSIONS ON THIS HOST'));
+          await tester.tap(find.text('Sessions on this host'));
           await _settlePickUp(tester);
         }
         await tester.tap(find.text('the nightly build'));
@@ -8111,7 +8346,7 @@ void main() {
       final shell = await page(tester);
       await openPicker(tester);
       await tester.enterText(dialogField(), '/srv/proj');
-      await tester.tap(find.text('USE THIS FOLDER'));
+      await tester.tap(find.text('Use this folder'));
       await _frames(tester);
       expect(find.text('▸ proj'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'hello');
@@ -8156,7 +8391,7 @@ void main() {
         tester.widget<EditableText>(dialogField()).controller.text,
         '/home/me/dev',
       );
-      await tester.tap(find.text('USE THIS FOLDER'));
+      await tester.tap(find.text('Use this folder'));
       await _frames(tester);
       expect(find.text('▸ dev'), findsOneWidget);
       expect(
@@ -8185,7 +8420,7 @@ void main() {
       await page(tester);
       await openPicker(tester);
       await tester.enterText(dialogField(), '/srv/a\x07b');
-      await tester.tap(find.text('USE THIS FOLDER'));
+      await tester.tap(find.text('Use this folder'));
       await tester.pump();
       expect(find.textContaining('control character'), findsOneWidget);
       expect(find.byType(TuiDialog), findsOneWidget);
@@ -8199,14 +8434,14 @@ void main() {
       await tester.tap(find.byIcon(Icons.send));
       await _settlePickUp(tester);
       expect(find.textContaining('Not started in /srv/app'), findsOneWidget);
-      expect(find.text('RETRY'), findsOneWidget);
-      expect(find.text('REMOVE'), findsOneWidget);
-      await tester.tap(find.text('CHOOSE ANOTHER FOLDER'));
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Remove'), findsOneWidget);
+      await tester.tap(find.text('Choose another folder'));
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await _frames(tester);
       expect(find.byType(TuiDialog), findsOneWidget);
       await tester.enterText(dialogField(), '/srv/proj');
-      await tester.tap(find.text('USE THIS FOLDER'));
+      await tester.tap(find.text('Use this folder'));
       await _frames(tester);
       expect(find.textContaining('Retry to start it there'), findsOneWidget);
       expect(find.text('▸ proj'), findsOneWidget);
@@ -8218,8 +8453,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.send));
       await _settlePickUp(tester);
-      expect(find.text('RETRY'), findsOneWidget);
-      expect(find.text('CHOOSE ANOTHER FOLDER'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Choose another folder'), findsNothing);
     });
   });
 
@@ -8969,7 +9204,7 @@ void main() {
         find.text('Context 85% full · Compact frees space'),
         findsOneWidget,
       );
-      await tester.tap(find.text('COMPACT'));
+      await tester.tap(find.text('Compact'));
       await typing(tester);
       expect(shell.typed.single.first, '/compact');
       // The session never records it here: the wait for that ends.
@@ -8981,7 +9216,10 @@ void main() {
       tester,
     ) async {
       await watching(tester, tokens: 169000);
-      expect(tester.widget<ContextGauge>(find.byType(ContextGauge)).warn, false);
+      expect(
+        tester.widget<ContextGauge>(find.byType(ContextGauge)).warn,
+        false,
+      );
       expect(find.byKey(const ValueKey('context-full-bar')), findsNothing);
     });
 
@@ -9030,10 +9268,7 @@ void main() {
       await _settlePickUp(tester);
       gauge = tester.widget<ContextGauge>(find.byType(ContextGauge));
       expect(gauge.fraction, closeTo(0.21, 0.01));
-      expect(
-        find.bySemanticsLabel(RegExp(r'context 21%')),
-        findsOneWidget,
-      );
+      expect(find.bySemanticsLabel(RegExp(r'context 21%')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('context compacted')), findsNothing);
       semantics.dispose();
     });
@@ -9283,8 +9518,10 @@ void main() {
       await tester.pump();
       await _frames(tester);
       expect(
-        find.textContaining('The mode was not changed: Cannot set permission '
-            'mode to auto. Restart Claude to apply it.'),
+        find.textContaining(
+          'The mode was not changed: Cannot set permission '
+          'mode to auto. Restart Claude to apply it.',
+        ),
         findsOneWidget,
       );
       expect(modeLabel(tester), 'Accept edits');
@@ -9338,17 +9575,17 @@ void main() {
       final process = shell.commands.length;
 
       await chooseMode(tester, 'bypass');
-      expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-      await tester.tap(find.text('CANCEL'));
+      expect(find.text('Turn on Bypass?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pump();
       await _frames(tester);
-      expect(find.text('TURN ON BYPASS?'), findsNothing);
+      expect(find.text('Turn on Bypass?'), findsNothing);
       expect(shell.written.length, written);
       expect(shell.commands.length, process);
       expect(modeLabel(tester), 'Accept edits');
 
       await chooseMode(tester, 'bypass');
-      await tester.tap(find.text('TURN ON BYPASS'));
+      await tester.tap(find.text('Turn on Bypass'));
       await _settlePickUp(tester);
       // Not a live request: the live one is refused unless started with it.
       expect(shell.commands.length, process + 1);
@@ -9453,7 +9690,10 @@ void main() {
       expect(find.byTooltip('90%'), findsOneWidget);
       expect(find.byTooltip('12%'), findsOneWidget);
       expect(find.text('resets in 50m'), findsOneWidget);
-      expect(find.text('resets in 3d 0h').evaluate().length, lessThanOrEqualTo(1));
+      expect(
+        find.text('resets in 3d 0h').evaluate().length,
+        lessThanOrEqualTo(1),
+      );
     });
 
     testWidgets('a limit reached shuts the box, says when it lifts, and '

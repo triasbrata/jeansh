@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_name.dart';
 import '../files/file_browser.dart' show formatBytes;
 import '../update/updater.dart';
 import 'toast.dart';
@@ -66,7 +67,7 @@ class _UpdateTileState extends State<UpdateTile> {
                 // Its download, once there is one, says all the offer would.
                 if (update != null && update.label != shown?.update.label) ...[
                   TuiButton(
-                    label: 'Jeansh ${update.version} is available',
+                    label: '$appName ${update.version} is available',
                     prefix: '↑',
                     onPressed: () =>
                         showUpdate(context, update, using: _updater),
@@ -82,7 +83,7 @@ class _UpdateTileState extends State<UpdateTile> {
             TuiButton(
               label: 'Check for updates', logName: 'Check for updates',
               prefix: '↻',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: enabled && !_checking ? _check : null,
             ),
             if (_checking) ...[
@@ -93,7 +94,7 @@ class _UpdateTileState extends State<UpdateTile> {
         ),
         note(
           enabled
-              ? 'This is Jeansh ${_updater.version}. Jeansh also looks once '
+              ? 'This is $appName ${_updater.version}. $appName also looks once '
                     'a day while it runs.'
               : _noUpdates,
         ),
@@ -135,7 +136,7 @@ Future<Update?> _ask(BuildContext context, Updater updater) async {
     return null;
   }
   if (update == null && context.mounted) {
-    showToast(context, 'Jeansh is up to date', type: TuiToastType.success);
+    showToast(context, '$appName is up to date', type: TuiToastType.success);
   }
   return update;
 }
@@ -214,9 +215,9 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   UpdateDownload? _last = updateDownload.value;
 
   static const _installs =
-      'Jeansh then offers to put it in place of this copy and restart.';
+      '$appName then offers to put it in place of this copy and restart.';
   static const _handsOver =
-      'It goes to your Downloads — Jeansh cannot install it here.';
+      'It goes to your Downloads — $appName cannot install it here.';
 
   @override
   void initState() {
@@ -257,17 +258,18 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   }
 
   /// What to do with the file, which differs per platform because each ships
-  /// differently: for when Jeansh cannot put it in place itself.
+  /// differently: for when $appName cannot put it in place itself.
   String get _howToInstall => switch (defaultTargetPlatform) {
     TargetPlatform.windows =>
-      'Unzip it, and run Jeansh.exe from the folder it makes. Close this '
-          'Jeansh first — Windows will not replace a running program.',
+      'Unzip it, and run $appName.exe from the folder it makes. Close this '
+          '$appName first — Windows will not replace a running program.',
     TargetPlatform.macOS =>
-      'Unzip it and drag Jeansh.app into Applications, over the old one. '
-          'Quit this Jeansh first.',
+      'Quit this $appName, unzip it and drag $appName.app into Applications. '
+          'If the old one there is still called Jeansh.app, move it to the '
+          'Bin.',
     _ =>
-      'Unpack it and run jeansh from the folder it makes, in place of the '
-          'folder you run now.',
+      'Unpack it and run ${appName.toLowerCase()} from the folder it makes, '
+          'in place of the folder you run now.',
   };
 
   @override
@@ -282,25 +284,25 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         ? state
         : null;
     final update = shown?.update ?? widget.update;
-    Widget close(String label, {bool ghost = true}) => TuiButton(
+    Widget close(String label, {bool secondary = true}) => TuiButton(
       label: label,
-      variant: ghost ? TuiButtonVariant.ghost : TuiButtonVariant.primary,
+      variant: secondary ? TuiButtonVariant.secondary : TuiButtonVariant.primary,
       onPressed: () => Navigator.of(context).pop(),
     );
 
     switch (shown?.phase) {
       case DownloadPhase.installing:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Installing Jeansh ${update.version}',
+          message: 'Installing $appName ${update.version}',
           child: const Row(
             children: [
               SizedBox(width: 20, height: 20, child: TuiSpinner()),
               SizedBox(width: 16),
               Expanded(
                 child: TuiText(
-                  'Jeansh restarts when it is in place.',
+                  '$appName restarts when it is in place.',
                   tone: TuiTextTone.muted,
                   size: 11,
                 ),
@@ -310,12 +312,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.ready when shown!.handOver == null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Jeansh ${update.version} is ready',
+          message: '$appName ${update.version} is ready',
           detail:
               'It was checked against the release. Restart to update closes '
-              'this Jeansh — open sessions end, and a tmux session goes on '
+              'this $appName — open sessions end, and a tmux session goes on '
               'running on its host — and starts ${update.version} in its '
               'place.',
           actions: [
@@ -330,24 +332,24 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       case DownloadPhase.ready:
         final file = shown!.file!;
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Jeansh ${update.version} is in your Downloads',
+          message: '$appName ${update.version} is in your Downloads',
           detail: '${shown.handOver}\n\n${file.path}\n\n$_howToInstall',
           actions: [
             TuiButton(
               label: 'Open folder', logName: 'Open folder',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => unawaited(launchUrl(Uri.file(file.parent.path))),
             ),
-            close('Done', ghost: false),
+            close('Done', secondary: false),
           ],
         );
       case DownloadPhase.failed:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Jeansh ${update.version} did not download',
+          message: '$appName ${update.version} did not download',
           detail: shown!.error,
           actions: [
             close('Not now'),
@@ -360,16 +362,16 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case DownloadPhase.downloading:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Downloading Jeansh ${update.version}',
+          message: 'Downloading $appName ${update.version}',
           actions: [
             close('Hide'),
             // Cancel stays up until the next chunk arrives, so it can be
             // tapped again in that window; cancelDownload takes that.
             TuiButton(
               label: 'Cancel', logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: cancelDownload,
             ),
           ],
@@ -377,13 +379,13 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         );
       case null:
         return TuiDialog(
-          title: 'update',
+          title: 'Update',
           maxWidth: 420,
-          message: 'Jeansh ${update.version} is out',
+          message: '$appName ${update.version} is out',
           detail:
               'You have ${widget.updater.version}. The download is '
               '${formatBytes(update.size)}, and it is checked against the '
-              "release's SHA-256 before Jeansh keeps it.\n\n"
+              "release's SHA-256 before $appName keeps it.\n\n"
               '${widget.updater.installRefusal == null ? _installs : _handsOver}',
           actions: [
             close('Not now'),
@@ -466,7 +468,7 @@ class _DownloadRow extends StatelessWidget {
       DownloadPhase.downloading => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TuiText('Jeansh $version is downloading'),
+          TuiText('$appName $version is downloading'),
           const SizedBox(height: 8),
           DownloadProgress(d),
           const SizedBox(height: 8),
@@ -474,7 +476,7 @@ class _DownloadRow extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: TuiButton(
               label: 'Cancel', logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: cancelDownload,
             ),
           ),
@@ -485,12 +487,12 @@ class _DownloadRow extends StatelessWidget {
           SizedBox(width: 16, height: 16, child: TuiSpinner()),
           SizedBox(width: 12),
           Expanded(
-            child: TuiText('Installing — Jeansh restarts when it is in place.'),
+            child: TuiText('Installing — $appName restarts when it is in place.'),
           ),
         ],
       ),
       DownloadPhase.ready when d.handOver == null => row(
-        'Jeansh $version is downloaded and checked.',
+        '$appName $version is downloaded and checked.',
         [
           TuiButton(
             label: 'Restart to update', logName: 'Restart to update',
@@ -500,18 +502,18 @@ class _DownloadRow extends StatelessWidget {
         ],
       ),
       DownloadPhase.ready => row(
-        'Jeansh $version was downloaded to ${d.file!.path}',
+        '$appName $version was downloaded to ${d.file!.path}',
         [
           TuiButton(
             label: 'Open folder', logName: 'Open folder',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () =>
                 unawaited(launchUrl(Uri.file(d.file!.parent.path))),
           ),
         ],
       ),
       DownloadPhase.failed => row(
-        'Jeansh $version did not download: ${d.error}',
+        '$appName $version did not download: ${d.error}',
         [TuiButton(label: 'Try again', logName: 'Try again', prefix: '↻', onPressed: retryDownload)],
       ),
     };

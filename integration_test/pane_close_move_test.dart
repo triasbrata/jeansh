@@ -232,6 +232,8 @@ Future<void> _launch(WidgetTester tester) async {
 Future<void> _shell(WidgetTester tester, {bool tmux = true}) async {
   await _launch(tester);
   await localTmux.choose(on: tmux);
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   await _until(
     tester,
@@ -331,7 +333,7 @@ Future<String> _xdo(List<String> args) async {
 }
 
 Future<String> _window() async =>
-    (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+    (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
         .split('\n')
         .first;
 
@@ -992,6 +994,8 @@ bool _anyTerminalSays(String text) =>
 
 /// A right-click on the Local shell row, and its Resume session… item.
 Future<void> _resume(WidgetTester tester) async {
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await _click(tester, tester.getCenter(_homeCard('Local shell')), button: 3);
   await _click(tester, await _menuItem(tester, 'Resume session…'));
 }
@@ -1096,6 +1100,8 @@ Future<void> _h3(WidgetTester tester) async {
     () => _homeCard('Local shell').evaluate().isNotEmpty,
     'Home',
   );
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await _click(tester, tester.getCenter(_homeCard('Local shell')));
   await _until(
     tester,

@@ -7,10 +7,11 @@ import 'package:flutter/services.dart';
 
 import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_cli.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ChatModel;
+import '../../chat/claude_chat.dart' show ChatModel, ClaudeChat;
 import '../../chat/slash_commands.dart';
 import '../composer_chips.dart'
     show
@@ -19,6 +20,7 @@ import '../composer_chips.dart'
         confirmBypass,
         modeIcon,
         showComposerPopup;
+import '../attach_gate.dart';
 import '../dictation_ui.dart';
 import '../slash_command_menu.dart';
 import '../toast.dart';
@@ -142,6 +144,73 @@ Future<LauncherChoice?> showAgentLauncher(
   ),
 );
 
+/// [showAgentLauncher] over one host, where [run] runs a command: [cli] is its
+/// jeansh-agent and [open] the channel its conversations are searched over.
+/// The agents offered are [workspaces]', the last used ([recent]) first, each
+/// doing what [status] says.
+Future<LauncherChoice?> showHostLauncher(
+  BuildContext context, {
+  required AgentRun run,
+  required AgentCli cli,
+  required AgentSearchOpen open,
+  required AgentRecent recent,
+  required List<Workspace> Function() workspaces,
+  required String Function(String ws, String tab) status,
+  required List<AgentProject> projects,
+  AgentProject? project,
+  bool sessionsOnly = false,
+  String machine = '',
+  (String ws, String tab)? current,
+}) async {
+  final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
+  int rank(LauncherAgent a) {
+    final i = used.indexOf('${a.ws}/${a.tab}');
+    return i < 0 ? 1 << 20 : i;
+  }
+
+  final agents = <LauncherAgent>[
+    for (final w in workspaces())
+      for (final p in w.projects)
+        for (final t in p.tabs)
+          LauncherAgent(
+            ws: w.id,
+            tab: t.id,
+            name: t.name,
+            where: '${w.name} › ${p.name}',
+            status: status(w.id, t.id),
+          ),
+  ]..sort((a, b) => rank(a).compareTo(rank(b)));
+  if (!context.mounted) return null;
+  final search = AgentSearch(open);
+  try {
+    return await showAgentLauncher(
+      context,
+      loadCommands: (cwd) async {
+        final said = await run(ClaudeChat.slashCommandsCommand(cwd: cwd))
+            .timeout(const Duration(seconds: 30));
+        return SlashCommand.parse(said) ??
+            (throw const FormatException('The host listed no commands.'));
+      },
+      loadFiles: (cwd) async =>
+          ProjectFiles.parse(await run(AgentCommands.files(cwd))),
+      projects: projects,
+      project: project,
+      agents: agents,
+      search: search,
+      sessionsOnly: sessionsOnly,
+      machine: machine,
+      current: current,
+      loadSessions: () async => [
+        for (final g in await cli.importList())
+          for (final s in g.sessions)
+            if (importedInto(s.sessionId, workspaces()) == null) s,
+      ],
+    );
+  } finally {
+    search.dispose();
+  }
+}
+
 class _Item {
   const _Item(
     this.id,
@@ -221,6 +290,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// The pictures of the first message, and a tick for their list.
   final _images = <ComposerAttachment>[];
   final _attachTick = ValueNotifier(0);
+
+  /// The pictures a send waits for.
+  late final _gate = AttachGate(() {
+    if (mounted) setState(() {});
+  });
 
   /// Each folder's commands and files, once asked for.
   final _commands = <String, AsyncSnapshot<List<SlashCommand>>>{};
@@ -439,6 +513,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   void _back() {
+    _gate.cancel();
     setState(() {
       _writing = false;
       _backFrom = _typed;
@@ -461,10 +536,22 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   /// A bare `/` is a command not yet chosen, not a message.
   bool get _sendable =>
-      _images.isNotEmpty || (_typed.isNotEmpty && _typed != '/');
+      _images.isNotEmpty || _gate.busy || (_typed.isNotEmpty && _typed != '/');
 
   void _send() {
     if (_dictation.busy) return;
+    // A picture still being read goes in this message too.
+    if (_gate.busy) {
+      unawaited(
+        _gate.sendAfter(() {
+          if (mounted) _send();
+        }),
+      );
+      return;
+    }
+    if (_images.any((a) => a.error != null)) {
+      return _refuse('Not sent: remove the attachment that failed first.');
+    }
     if (!_sendable) return;
     final command = SlashCommand.named(_typed);
     if (_images.isEmpty &&
@@ -628,42 +715,64 @@ class _AgentLauncherState extends State<AgentLauncher> {
             for (final f in await FilePicker.pickFiles(type: FileType.image))
               if (f.path case final path?) (path: path, name: f.name),
           ];
-    for (final file in picked) {
-      try {
-        final bytes = await File(file.path).readAsBytes();
-        final image = await prepareImage(bytes, file.name);
-        if (!mounted) return;
-        setState(() => _images.add(ComposerAttachment.picture(image)));
-        _attachTick.value++;
-      } on AttachException catch (error) {
-        _refuse(error.message);
-      } on FileSystemException catch (error) {
-        _refuse('${file.name} could not be read: ${error.message}');
+    // Held once picked: a picker that never answers must not hold Send.
+    await _gate.hold(() async {
+      for (final file in picked) {
+        try {
+          final bytes = await File(file.path).readAsBytes();
+          final image = await prepareImage(bytes, file.name);
+          if (!mounted) return;
+          setState(() => _images.add(ComposerAttachment.picture(image)));
+          _attachTick.value++;
+        } on AttachException catch (error) {
+          _refuse(error.message, name: file.name);
+        } on FileSystemException catch (error) {
+          _refuse(
+            '${file.name} could not be read: ${error.message}',
+            name: file.name,
+          );
+        }
       }
-    }
+    });
     _refocus();
   }
 
-  void _refuse(String why) {
-    if (mounted) showToast(context, why, type: TuiToastType.warning);
+  /// Says why; under a waiting send [name] stays as a chip saying so, and
+  /// the send does not go.
+  void _refuse(String why, {String name = 'Attachment'}) {
+    if (!mounted) return;
+    if (_gate.fail()) {
+      var label = name;
+      for (var i = 2; _images.any((a) => a.name == label); i++) {
+        label = '$name ($i)';
+      }
+      setState(() => _images.add(ComposerAttachment.failed(label, why)));
+      _attachTick.value++;
+    }
+    showToast(context, why, type: TuiToastType.warning);
   }
 
   List<AttachItem> _imageItems() => [
     for (final a in _images)
       AttachItem(
         name: a.name,
-        subtitle: humanSize(a.size),
+        subtitle: a.error ?? humanSize(a.size),
+        failed: a.error != null,
         thumb: a.image?.bytes,
-        onOpen: () => unawaited(
-          showAttachmentPreview(
-            context,
-            AttachmentSource(
-              name: a.name,
-              size: a.size,
-              imageBytes: a.image?.bytes,
+        onOpen: () {
+          // One that failed has nothing to show.
+          if (a.error != null) return;
+          unawaited(
+            showAttachmentPreview(
+              context,
+              AttachmentSource(
+                name: a.name,
+                size: a.size,
+                imageBytes: a.image?.bytes,
+              ),
             ),
-          ),
-        ),
+          );
+        },
         onRemove: () {
           setState(() => _images.remove(a));
           _attachTick.value++;
@@ -928,12 +1037,16 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               listenable: _text,
                               builder: (context, _) => TuiButton(
                                 key: const ValueKey('launcher-send'),
-                                label: 'Send',
+                                // While it waits it says so in words.
+                                label: _gate.waiting ? 'Attaching…' : 'Send',
                                 logName: 'Launcher send',
-                                icon: Icons.arrow_upward,
+                                icon: _gate.waiting ? null : Icons.arrow_upward,
+                                leading: _gate.waiting
+                                    ? const TuiSpinner(size: 10)
+                                    : null,
                                 variant: _sendable && !_dictation.busy
                                     ? TuiButtonVariant.primary
-                                    : TuiButtonVariant.ghost,
+                                    : TuiButtonVariant.secondary,
                                 onPressed: _sendable && !_dictation.busy
                                     ? _send
                                     : null,

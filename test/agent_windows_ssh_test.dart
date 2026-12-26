@@ -308,7 +308,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('INSTALL JEANSH-AGENT ON BOX', findRichText: true),
+        find.textContaining('Install jeansh-agent on box', findRichText: true),
         findsOneWidget,
       );
       expect(
@@ -320,7 +320,7 @@ void main() {
       );
       expect(remote.uploads, isEmpty, reason: 'nothing before the answer');
       remote.version = '1.2.3';
-      await tester.tap(find.text('INSTALL', findRichText: true));
+      await tester.tap(find.text('Install', findRichText: true));
       final done = await tester.runAsync(() => result);
       expect(done!.status, AgentStatus.installed, reason: '${done.message}');
       expect(session.agentWindowsSsh, isTrue);
@@ -343,7 +343,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.text('NOT NOW', findRichText: true));
+      await tester.tap(find.text('Not now', findRichText: true));
       final done = await tester.runAsync(() => result);
       expect(done!.status, AgentStatus.declined);
       await tester.pumpAndSettle();
@@ -360,7 +360,7 @@ void main() {
         ),
       );
       expect(again!.status, AgentStatus.declined);
-      expect(find.text('INSTALL', findRichText: true), findsNothing);
+      expect(find.text('Install', findRichText: true), findsNothing);
     });
 
     testWidgets('an older agent is updated with no question, a current one '

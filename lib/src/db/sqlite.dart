@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../app_name.dart';
 import 'sql_engine.dart';
 import 'wire.dart';
 
@@ -62,24 +63,26 @@ class SqliteEngine implements SqlEngine {
 
   /// Finds `sqlite3` on the host and opens the file once, so a missing
   /// binary, a missing file or a file that is no database is said at
-  /// connect and not at the first query. Throws a [DbException].
+  /// connect and not at the first query. Throws a [DbException], naming the
+  /// machine as [where] does.
   static Future<SqliteEngine> connect(
     SqliteExec exec,
     String path, {
     bool readOnly = true,
     bool create = false,
+    String where = 'the host',
   }) async {
     if (path.trim().isEmpty) {
-      throw const DbException('Pick the SQLite file on the host.');
+      throw DbException('Pick the SQLite file on $where.');
     }
     final probe = await (await exec(
       "sh -c 'command -v sqlite3 >/dev/null 2>&1 && echo found || echo missing'",
     )).output;
     if (probe.trim() != 'found') {
-      throw const DbException(
-        'sqlite3 is not installed on the host. Install it there, as '
+      throw DbException(
+        'sqlite3 is not installed on $where. Install it there, as '
         '`sudo apt install sqlite3`, `sudo dnf install sqlite`, '
-        '`sudo apk add sqlite` or `brew install sqlite`. Jeansh installs '
+        '`sudo apk add sqlite` or `brew install sqlite`. $appName installs '
         'nothing on a host by itself.',
       );
     }
@@ -106,7 +109,7 @@ class SqliteEngine implements SqlEngine {
         parts[0]! < 3 ||
         (parts[0] == 3 && parts[1]! < 16)) {
       throw DbException(
-        'sqlite3 $version on the host is too old: this needs 3.16 or newer.',
+        'sqlite3 $version on $where is too old: this needs 3.16 or newer.',
       );
     }
     // Some sqlite3 builds open a file only when the first statement reads it:

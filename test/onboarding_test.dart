@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart'
@@ -87,6 +89,16 @@ void main() {
   testWidgets('the first run\'s word about telemetry waits until the slides '
       'are done, rather than lying over them', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    // What is measured below is how tall the words make the notice. The test
+    // font is far wider than the app's, so load the app's own.
+    final inter = FontLoader('Inter');
+    for (final weight in const ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      final bytes = File('assets/fonts/inter/Inter-$weight.ttf');
+      inter.addFont(
+        Future.value(ByteData.sublistView(bytes.readAsBytesSync())),
+      );
+    }
+    await inter.load();
     final messenger = tester.binding.defaultBinaryMessenger;
     for (final name in [
       'sshbox/share',
@@ -111,23 +123,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.bySemanticsLabel('Skip'), findsOneWidget);
-    expect(find.textContaining('Jeansh reports crashes'), findsNothing);
+    expect(find.textContaining('Wren reports crashes'), findsNothing);
 
     await tester.tap(find.bySemanticsLabel('Skip'));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    final notice = find.textContaining('Jeansh reports crashes');
+    final notice = find.textContaining('Wren reports crashes');
     expect(notice, findsOneWidget);
     // Low on Home, where it lands: clear of the header, the title and Add.
     final card = tester.getRect(
       find.ancestor(of: notice, matching: find.byType(TuiToastCard)),
     );
     for (final (what, finder) in [
-      ('the header', find.bySemanticsLabel('Jeansh')),
-      ('Settings', find.byTooltip('Settings')),
-      ('the title', find.text('No hosts\nyet')),
-      ('Add', find.bySemanticsLabel('Add')),
+      ('the title', find.text('Welcome to Wren')),
+      ('the words', find.text('No hosts yet')),
+      ('Add host', find.bySemanticsLabel('Add host')),
     ]) {
       expect(
         card.overlaps(tester.getRect(finder.first)),

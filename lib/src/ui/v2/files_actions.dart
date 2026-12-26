@@ -149,9 +149,54 @@ Future<void> pickAndUpload(
       ),
     );
   }
+  final sent = <String>[];
   for (final job in jobs) {
-    await files.upload(job);
+    if (await files.upload(job)) sent.add(job.name);
   }
+  if (app.mounted) _sayUploaded(app, sent, folder);
+}
+
+/// Sends [job] again, after its row's Retry.
+Future<void> retryUpload(
+  BuildContext context,
+  FilesModeController files,
+  FilesJob job,
+) async {
+  final app = Navigator.of(context, rootNavigator: true).context;
+  final arrived = await files.upload(job);
+  if (arrived && app.mounted) _sayUploaded(app, [job.name], job.anchor);
+}
+
+/// One word for all that arrived in [folder]; nothing when nothing did.
+void _sayUploaded(BuildContext app, List<String> sent, String folder) {
+  if (sent.isEmpty) return;
+  _sayDone(
+    app,
+    sent.length == 1
+        ? 'Uploaded ${sent.single} to $folder'
+        : 'Uploaded ${sent.length} files to $folder',
+  );
+}
+
+void _sayDone(BuildContext app, String message) =>
+    showToast(app, message, type: TuiToastType.success);
+
+/// Does what the name field asks and says so. Answers with the path made or
+/// renamed to, or null when nothing was done.
+Future<String?> commitName(
+  BuildContext context,
+  FilesModeController files,
+) async {
+  final app = Navigator.of(context, rootNavigator: true).context;
+  final kind = files.editing?.kind;
+  final path = await files.commitEdit();
+  if (path == null || !app.mounted) return path;
+  final name = RemotePath.basename(path);
+  _sayDone(
+    app,
+    kind == FilesEditKind.rename ? 'Renamed to $name' : 'Created $name',
+  );
+  return path;
 }
 
 /// True to replace, false to keep both, null to leave this file.
@@ -161,20 +206,20 @@ Future<bool?> _askClash(
   String bothName, {
   required bool sheet,
 }) {
-  const title = 'upload';
+  const title = 'Upload';
   final message = '$name already exists';
   final detail = 'Keep both sends the new one as "$bothName".';
   List<Widget> actions(BuildContext context) => [
     TuiButton(
       label: 'Cancel',
       logName: 'Cancel',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(),
     ),
     TuiButton(
       label: 'Keep both',
       logName: 'Keep both',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: () => Navigator.of(context).pop(false),
     ),
     TuiButton(
@@ -215,7 +260,7 @@ Future<bool> confirmDelete(
   final app = Navigator.of(context, rootNavigator: true).context;
   final folder = entry.kind == RemoteEntryKind.directory;
   final host = files.host.name;
-  final title = folder ? 'delete folder' : 'delete file';
+  final title = folder ? 'Delete folder' : 'Delete file';
   final message = 'Delete ${entry.name}?';
   final detail = folder
       ? 'This removes the folder and everything in it on $host. It cannot '
@@ -241,7 +286,10 @@ Future<bool> confirmDelete(
         );
   if (confirmed != true) return false;
   final error = await files.delete(entry);
-  if (error == null) return true;
+  if (error == null) {
+    if (app.mounted) _sayDone(app, 'Deleted ${entry.name}');
+    return true;
+  }
   if (app.mounted) showToast(app, error, type: TuiToastType.error);
   return false;
 }

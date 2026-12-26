@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../terminal_prefs.dart';
 import '../agent/agent_program.dart'
     show
         parseWindowsShell,
@@ -15,6 +16,7 @@ import '../agent/agent_program.dart'
         windowsAgentCall,
         windowsSshAgentCommand,
         withAgentProgram;
+import '../app_name.dart';
 import '../chat/claude_chat.dart';
 import '../net/mac_discovery.dart';
 import '../chat/outbox.dart';
@@ -193,7 +195,7 @@ class LiveSession extends ChangeNotifier {
   /// And a program may copy to the clipboard but never read it: see
   /// [ClipboardTerminal].
   Terminal _newTerminal() => ClipboardTerminal(
-    maxLines: 10000,
+    maxLines: terminalScrollback.value,
     onPrivateOSC: (code, args) => openRequests.handle(code, args),
     inputHandler: const _ReleaseOnlyIfAsked(
       CascadeInputHandler([
@@ -1872,12 +1874,12 @@ class LiveSession extends ChangeNotifier {
       openLeftAlone =>
         "The jeansh command was not put on this host: ~/.local/bin/jeansh is "
             "not the app's own, so it was left alone. jeansh <file> there "
-            "will not open files in Jeansh.",
+            "will not open files in $appName.",
       openSecretLink =>
-        'Jeansh did not set up $what on this host: ~/.config/jeansh is a '
+        '$appName did not set up $what on this host: ~/.config/jeansh is a '
             'link, so nothing was written there.',
       _ when timedOut =>
-        'The host did not answer in time when Jeansh set up $what, so it '
+        'The host did not answer in time when $appName set up $what, so it '
             'may not be there.',
       _ => 'Setting up $what on this host failed, so it is not there.',
     };
@@ -2241,7 +2243,7 @@ class DbTab {
 
   /// The host the database is reached through, as a table's or a query's
   /// header names it.
-  final String hostName;
+  String hostName;
 
   /// A query's text, kept with the tab while its page is not built.
   String? draft;
@@ -2282,6 +2284,59 @@ class DbTab {
   };
 }
 
+/// An agent of a host open in a tab of its own, or with a [chain] one of its
+/// sub-agents. It hangs off no session: the
+/// agent runs on the host, so closing the tab stops nothing. Not saved with
+/// the tabs, as the Agent window was never brought back after a restart.
+class OpenAgentTab {
+  OpenAgentTab._(
+    this.host,
+    this.workspaceId,
+    this.agentTabId,
+    this.title, [
+    this.chain = const [],
+  ]);
+
+  /// Names the tab for as long as it is open.
+  final int id = _nextId++;
+  static int _nextId = 0;
+
+  HostProfile host;
+  final String workspaceId;
+
+  /// The agent's id in the workspace, as the host keeps it.
+  final String agentTabId;
+
+  /// The agent's name, as last known; a sub-agent's for a tab of one.
+  String title;
+
+  /// The sub-agents from the agent's own down to the one the tab shows; empty
+  /// for the agent's own tab.
+  List<String> chain;
+
+  bool get isSubAgent => chain.isNotEmpty;
+
+  String get hostId => host.id;
+
+  /// What its order, tag and title are kept under.
+  String get stableKey =>
+      ['agent:$hostId/$workspaceId/$agentTabId', ?chain.lastOrNull].join('/');
+
+  bool _arrived = false;
+
+  /// Whether another window just moved the tab here, said once: the view
+  /// that takes it over shows the agent as it is, and starts nothing.
+  bool takeArrived() {
+    final arrived = _arrived;
+    _arrived = false;
+    return arrived;
+  }
+}
+
+/// A host's sub-agent tabs, and the one the card shows: the one last picked,
+/// while the card is out of sight.
+typedef AgentSubTabs = ({List<OpenAgentTab> open, OpenAgentTab? shown});
+
 /// A tab of the app's own, on no host and in every profile. After every other
 /// tab, in this order, and never saved with them.
 enum AppPage {
@@ -2311,6 +2366,7 @@ typedef _Landing = ({
   String? path,
   WebTab? web,
   DbTab? db,
+  OpenAgentTab? agent,
   AppPage? page,
 });
 
@@ -2408,6 +2464,7 @@ class SessionManager extends ChangeNotifier {
       path: null,
       web: null,
       db: null,
+      agent: null,
       page: null,
     ),
   ];
@@ -2418,6 +2475,7 @@ class SessionManager extends ChangeNotifier {
     path: _activePath,
     web: _activeWeb,
     db: _activeDb,
+    agent: _activeAgent,
     page: _activePage,
   );
 
@@ -2432,6 +2490,7 @@ class SessionManager extends ChangeNotifier {
   bool _stillOpen(_Landing tab) {
     if (tab.page != null) return _pages.contains(tab.page);
     if (tab.db != null) return _dbTabs.contains(tab.db);
+    if (tab.agent != null) return _agentTabs.contains(tab.agent);
     final id = tab.id;
     if (id == null) return true;
     final session = _sessions[id];
@@ -2450,6 +2509,9 @@ class SessionManager extends ChangeNotifier {
   /// are every profile's.
   bool _ofProfile(_Landing tab) {
     if (tab.db case final db?) return profileStore.shows(db.db.profileId);
+    if (tab.agent case final agent?) {
+      return profileStore.shows(agent.host.profileId);
+    }
     final session = _sessions[tab.id];
     return session == null || profileStore.shows(session.host.profileId);
   }
@@ -2463,7 +2525,10 @@ class SessionManager extends ChangeNotifier {
           (tab) =>
               _stillOpen(tab) &&
               _ofProfile(tab) &&
-              (tab.id != null || tab.db != null || tab.page != null),
+              (tab.id != null ||
+                  tab.db != null ||
+                  tab.agent != null ||
+                  tab.page != null),
         )
         .firstOrNull;
     if (tab != null) {
@@ -2484,6 +2549,13 @@ class SessionManager extends ChangeNotifier {
       select(null, db: db);
       return true;
     }
+    final agent = _agentTabs
+        .where((tab) => profileStore.shows(tab.host.profileId))
+        .firstOrNull;
+    if (agent != null) {
+      select(null, agent: agent);
+      return true;
+    }
     final page = appPages.firstOrNull;
     if (page != null) {
       select(null, page: page);
@@ -2498,6 +2570,7 @@ class SessionManager extends ChangeNotifier {
     path: tab.path,
     web: tab.web,
     db: tab.db,
+    agent: tab.agent,
     page: tab.page,
   );
 
@@ -2509,7 +2582,11 @@ class SessionManager extends ChangeNotifier {
     final tab =
         _recent.reversed
             .where(
-              (tab) => tab.id != null || tab.db != null || tab.page != null,
+              (tab) =>
+                  tab.id != null ||
+                  tab.db != null ||
+                  tab.agent != null ||
+                  tab.page != null,
             )
             .firstOrNull ??
         _recent.lastOrNull;
@@ -2552,6 +2629,17 @@ class SessionManager extends ChangeNotifier {
 
   DbTab? get activeDb => _activeDb;
 
+  /// Agents open in tabs, after the databases': see [openAgent].
+  final List<OpenAgentTab> _agentTabs = [];
+
+  List<OpenAgentTab> get agentTabs => List.unmodifiable(_agentTabs);
+
+  /// The agent whose tab is showing; [activeId] is null then, as for a
+  /// database's.
+  OpenAgentTab? _activeAgent;
+
+  OpenAgentTab? get activeAgent => _activeAgent;
+
   final Set<AppPage> _pages = {};
 
   /// The app's own tabs on the strip, after every other: see [showPage].
@@ -2574,13 +2662,14 @@ class SessionManager extends ChangeNotifier {
   final askedAgain = ValueNotifier<int>(0);
 
   /// null selects the pinned host list, or with [db], that database's tab,
-  /// or with [page], that tab of the app's own.
+  /// with [agent], that agent's, or with [page], that tab of the app's own.
   void select(
     int? id, {
     TabKind kind = TabKind.terminal,
     String? path,
     WebTab? web,
     DbTab? db,
+    OpenAgentTab? agent,
     AppPage? page,
   }) {
     // A files-only session has no terminal tab to show: one of its others.
@@ -2595,12 +2684,13 @@ class SessionManager extends ChangeNotifier {
         }
       }
     }
-    final showPage = id == null && db == null ? page : null;
+    final showPage = id == null && db == null && agent == null ? page : null;
     if (_activeId == id &&
         _activeKind == kind &&
         _activePath == path &&
         _activeWeb == web &&
         _activeDb == db &&
+        _activeAgent == agent &&
         _activePage == showPage) {
       askedAgain.value++;
       return;
@@ -2613,6 +2703,7 @@ class SessionManager extends ChangeNotifier {
     _activePath = kind == TabKind.file || kind == TabKind.diff ? path : null;
     _activeWeb = kind == TabKind.web ? web : null;
     _activeDb = id == null ? db : null;
+    _activeAgent = id == null ? agent : null;
     _activePage = showPage;
     if (showPage != null) _pages.add(showPage);
     _activeLine = null;
@@ -2651,7 +2742,7 @@ class SessionManager extends ChangeNotifier {
   /// The saved database [id] was edited, or removed when [now] is null: its
   /// shared connection is let go, so the next one dials what is saved, and
   /// its open tabs take the new settings, or close where it is gone.
-  void databaseChanged(String id, DbConnection? now) {
+  void databaseChanged(String id, DbConnection? now, {String? hostName}) {
     dbLinks.disconnect(id);
     for (final tab in [..._dbTabs]) {
       if (tab.db.id != id) continue;
@@ -2659,6 +2750,7 @@ class SessionManager extends ChangeNotifier {
         closeDb(tab);
       } else {
         tab.db = now;
+        tab.hostName = hostName ?? tab.hostName;
       }
     }
     notifyListeners();
@@ -2680,6 +2772,79 @@ class SessionManager extends ChangeNotifier {
       select(null, db: _dbTabs[index - 1]);
     } else {
       select(_sessions.keys.lastOrNull);
+    }
+  }
+
+  /// Opens the agent [agentTabId] of [host] in a tab, and shows it. One
+  /// already open here just goes back to its tab, under the name given now.
+  /// With a [chain] the tab is its sub-agent's, beside the agent's own.
+  OpenAgentTab openAgent(
+    HostProfile host, {
+    required String workspaceId,
+    required String agentTabId,
+    required String title,
+    List<String> chain = const [],
+  }) {
+    // This machine is no profile's own: its agent's tab is the showing one's.
+    final of = isLocalHostId(host.id)
+        ? host.copyWith(profileId: profileStore.activeId)
+        : host;
+    bool ofAgent(OpenAgentTab tab) =>
+        tab.hostId == host.id &&
+        tab.workspaceId == workspaceId &&
+        tab.agentTabId == agentTabId;
+    var tab = _agentTabs
+        .where((t) => ofAgent(t) && t.chain.lastOrNull == chain.lastOrNull)
+        .firstOrNull;
+    if (tab == null) {
+      appLog.add('tab: opened ${chain.isEmpty ? 'agent' : 'sub-agent'} tab');
+      tab = OpenAgentTab._(of, workspaceId, agentTabId, title, chain);
+      final beside = chain.isEmpty ? -1 : _agentTabs.lastIndexWhere(ofAgent);
+      _agentTabs.insert(beside < 0 ? _agentTabs.length : beside + 1, tab);
+    } else {
+      tab
+        ..host = of
+        ..title = title
+        ..chain = chain;
+    }
+    select(null, agent: tab);
+    // Selecting the tab already showing tells no one of the new name.
+    notifyListeners();
+    return tab;
+  }
+
+  /// The host calls an open agent something else now.
+  void renameAgent(OpenAgentTab tab, String title) {
+    if (tab.title == title) return;
+    tab.title = title;
+    notifyListeners();
+  }
+
+  /// Closes an agent's tab, and the tab only: nothing is asked of the host,
+  /// where the agent goes on. The one showing lands as a database's does.
+  void closeAgent(OpenAgentTab tab) {
+    if (!_agentTabs.remove(tab)) return;
+    appLog.add('tab: closed agent tab');
+    if (_activeAgent != tab) {
+      notifyListeners();
+      return;
+    }
+    // A sub-agent's tab closes back to its agent's.
+    final parent = tab.isSubAgent
+        ? _agentTabs
+              .where(
+                (t) =>
+                    !t.isSubAgent &&
+                    t.hostId == tab.hostId &&
+                    t.workspaceId == tab.workspaceId &&
+                    t.agentTabId == tab.agentTabId,
+              )
+              .firstOrNull
+        : null;
+    if (parent != null) {
+      select(null, agent: parent);
+    } else if (!_landOnRecent()) {
+      select(null);
     }
   }
 
@@ -2937,6 +3102,7 @@ class SessionManager extends ChangeNotifier {
       _activePath = null;
       _activeWeb = null;
       _activeDb = null;
+      _activeAgent = null;
       _activePage = null;
       _remember();
     }
@@ -3011,6 +3177,7 @@ class SessionManager extends ChangeNotifier {
       _activePath = null;
       _activeWeb = null;
       _activeDb = null;
+      _activeAgent = null;
       _activePage = null;
       // Better than the neighbour: the tab the user was in before this one.
       _landOnRecent();
@@ -3045,6 +3212,7 @@ class SessionManager extends ChangeNotifier {
       _activePath = null;
       _activeWeb = null;
       _activeDb = null;
+      _activeAgent = null;
       _activePage = null;
       _landOnRecent();
     }
@@ -3086,6 +3254,21 @@ class SessionManager extends ChangeNotifier {
     select(null, db: own ?? tab);
   }
 
+  /// Takes an agent's tab in from another window, and shows it unless [show]
+  /// is false. An agent already open here just goes back to its tab.
+  void adoptAgent(OpenAgentTab tab, {bool show = true}) {
+    var own = _agentTabs.where((t) => t.stableKey == tab.stableKey).firstOrNull;
+    if (own == null) {
+      appLog.add('tab: took in agent tab');
+      _agentTabs.add(own = tab.._arrived = true);
+    }
+    if (show) {
+      select(null, agent: own);
+    } else {
+      notifyListeners();
+    }
+  }
+
   /// Hands an edited profile to every session open on its host, so their
   /// tab names, next reconnects and file tree roots follow the edit instead
   /// of the profile as it was when each tab opened.
@@ -3093,10 +3276,16 @@ class SessionManager extends ChangeNotifier {
     for (final session in sessionsFor(host.id)) {
       session.host = host;
     }
+    for (final tab in _agentTabs) {
+      if (tab.hostId == host.id) tab.host = host;
+    }
   }
 
-  /// Closes every session on this host — what deleting the host needs.
+  /// Closes every tab on this host — what deleting the host needs.
   Future<void> closeHost(String hostId) async {
+    for (final tab in [..._agentTabs]) {
+      if (tab.hostId == hostId) closeAgent(tab);
+    }
     for (final session in sessionsFor(hostId)) {
       await close(session.id);
     }
@@ -3487,7 +3676,7 @@ class SessionManager extends ChangeNotifier {
               QueryTabView() => (entry as Map)['title'] as String,
             },
             view: view,
-            hostName: host?.displayName ?? 'a deleted host',
+            hostName: db.hostName(host),
           ),
         );
       }

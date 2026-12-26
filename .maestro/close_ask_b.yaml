@@ -9,6 +9,10 @@ env:
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
 - tapOn: "Keyboard"
 - scrollUntilVisible:

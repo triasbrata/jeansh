@@ -26,6 +26,15 @@ class ComposerAttachment {
     this.localPath,
   }) : image = null;
 
+  /// One a waiting send could not take: it holds the send until removed.
+  ComposerAttachment.failed(this.name, String this.error)
+    : size = 0,
+      image = null,
+      uploading = false;
+
+  /// Why it could not be attached.
+  String? error;
+
   final AttachedImage? image;
   final String name;
   final int size;
@@ -56,6 +65,7 @@ class AttachItem {
     this.onRemove,
     this.uploading = false,
     this.loading = false,
+    this.failed = false,
   });
 
   final String name;
@@ -71,6 +81,9 @@ class AttachItem {
 
   /// A sent picture on its way from the host.
   final bool loading;
+
+  /// It could not be attached, which [subtitle] says why, in red.
+  final bool failed;
 }
 
 /// The most chips a strip shows; the rest are behind "+N more".
@@ -328,7 +341,9 @@ class _AttachmentListState extends State<_AttachmentList> {
                             TuiText(
                               rows[i].subtitle,
                               size: 11,
-                              tone: TuiTextTone.dim,
+                              tone: rows[i].failed
+                                  ? TuiTextTone.red
+                                  : TuiTextTone.dim,
                             ),
                           ],
                         ),
@@ -431,7 +446,7 @@ class _Chip extends StatelessWidget {
                       ),
                       TuiText(
                         item.uploading ? 'uploading…' : item.subtitle,
-                        tone: TuiTextTone.dim,
+                        tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
                         size: 11,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -501,7 +516,7 @@ class _Tile extends StatelessWidget {
                       ),
                       TuiText(
                         item.uploading ? 'uploading…' : item.subtitle,
-                        tone: TuiTextTone.dim,
+                        tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
                         size: 10,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

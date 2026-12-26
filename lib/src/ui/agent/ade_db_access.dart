@@ -93,7 +93,7 @@ class _DbAccessState extends State<_DbAccess> {
           TuiButton(
             label: 'Try again',
             logName: 'Database access retry',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               setState(() => _error = null);
               unawaited(_load());

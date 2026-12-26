@@ -2,14 +2,15 @@
 // lib/components/tui_checkbox.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh:
+// Drawn as the v2 design's checkbox (TermulInputs).
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_text.dart';
 
-/// Sharp square checkbox — SQL filter rows, multi-select lists.
+/// Rounded square checkbox — SQL filter rows, multi-select lists.
 ///
 /// Prefer [TuiSwitch] for settings toggles. Use [tristate] when a parent row
 /// represents a mixed selection (`value == null` → indeterminate).
@@ -56,22 +57,18 @@ class TuiCheckbox extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final enabled = onChanged != null;
-    final size = dense ? 16.0 : 18.0;
+    const size = 16.0;
 
     final Color border;
     final Color fill;
     final Color mark;
 
-    if (!enabled) {
-      border = p.border;
-      fill = p.surface;
-      mark = p.dim;
-    } else if (_checked || _indeterminate) {
+    if (_checked || _indeterminate) {
       border = p.accent;
       fill = p.accent;
       mark = p.isLight ? p.panel : p.bg;
     } else {
-      border = p.border;
+      border = TermulInputs.strong(p);
       fill = p.panel;
       mark = p.text;
     }
@@ -84,34 +81,43 @@ class TuiCheckbox extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? _tap : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: fill,
-            border: Border.all(color: border, width: 1),
+        child: TuiHover(
+          builder: (context, hovered) => AnimatedContainer(
+            duration: const Duration(milliseconds: 80),
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: hovered && enabled ? p.accent : border,
+                width: 1.5,
+              ),
+            ),
+            child: _checked
+                ? Text(
+                    '✓',
+                    style: TextStyle(
+                      fontFamily: TermulFonts.ui,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: mark,
+                      height: 1,
+                    ),
+                  )
+                : _indeterminate
+                ? Container(width: 8, height: 2, color: mark)
+                : null,
           ),
-          child: _checked
-              ? Text(
-                  '✓',
-                  style: TextStyle(
-                    fontFamily: TermulFonts.mono,
-                    fontSize: dense ? 11 : 12,
-                    fontWeight: FontWeight.w700,
-                    color: mark,
-                    height: 1,
-                  ),
-                )
-              : _indeterminate
-              ? Container(width: size - 8, height: 2, color: mark)
-              : null,
         ),
       ),
     );
+    final faded = enabled
+        ? box
+        : Opacity(opacity: TermulInputs.disabled, child: box);
 
-    if (label == null) return box;
+    if (label == null) return faded;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -119,8 +125,8 @@ class TuiCheckbox extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          box,
-          SizedBox(width: dense ? 6 : 8),
+          faded,
+          const SizedBox(width: 10),
           Flexible(
             child: TuiText(
               label!,

@@ -146,7 +146,7 @@ class _PaneRecordPageState extends State<PaneRecordPage> {
                   ? TuiButton(
                       label: 'Load earlier', logName: 'Load earlier',
                       prefix: '↑',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: _loading ? null : _earlier,
                     )
                   : Text(

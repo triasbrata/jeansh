@@ -24,10 +24,8 @@ sudo sh -c 'for f in /etc/ssh/sshd_config.d/*.conf; do [ -e "$f" ] && { echo "--
 # Loopback only: the emulator arrives there, and nothing else should.
 printf 'ListenAddress 127.0.0.1\nPasswordAuthentication yes\n' |
   sudo tee /etc/ssh/sshd_config.d/00-e2e.conf >/dev/null
-# Ubuntu 24.04 starts sshd from ssh.socket, which listens on every address
-# whatever ListenAddress says. The service reads the config.
-sudo systemctl disable --now ssh.socket 2>/dev/null || true
-sudo systemctl restart ssh
+# With systemd or without it, and back only once the port answers.
+"$(dirname "$0")/e2e_sshd_service.sh" restart
 
 # The configuration sshd will really use, not the one we meant to give it.
 effective=$(sudo sshd -T 2>/dev/null)
@@ -39,13 +37,6 @@ echo "$effective" | grep -qx 'passwordauthentication yes' ||
 # masked value, so the flows would get an empty password.
 echo "SSH_PASSWORD=$password" >>"$GITHUB_ENV"
 echo "SSH_USER=e2e" >>"$GITHUB_ENV"
-
-# Listening: the restart returns before sshd has bound its port.
-for _ in $(seq 20); do
-  (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && break
-  sleep 1
-done
-(exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null || { echo "::error::sshd did not start"; exit 1; }
 
 if [ "${1:-}" = --login-proof ]; then
   # Prove it here, in seconds, rather than learn it from the emulator ten

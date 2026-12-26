@@ -58,13 +58,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::set_terminate(OnTerminate);
   std::atexit(OnExit);
 
-  // One Jeansh at a time, as on Android, macOS and Linux: started again, it
+  // One Wren at a time, as on Android, macOS and Linux: started again, it
   // brings the window already up forward and leaves, since two copies would
   // each save their own tabs over the other's. The mutex goes with the
   // process.
   ::CreateMutexW(nullptr, FALSE, L"Local\\cloud.brata.terminal");
   if (::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Jeansh");
+    HWND running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Wren");
+    // A copy from before 2.0 still running.
+    if (running == nullptr) {
+      running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Jeansh");
+    }
     if (running != nullptr) {
       ::ShowWindow(running, ::IsIconic(running) ? SW_RESTORE : SW_SHOW);
       ::SetForegroundWindow(running);
@@ -92,7 +96,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Jeansh", origin, size)) {
+  if (!window.Create(L"Wren", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

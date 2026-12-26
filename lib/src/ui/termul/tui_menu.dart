@@ -191,7 +191,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontFamily: TermulFonts.mono,
+          fontFamily: TermulFonts.ui,
           fontSize: 10,
           fontWeight: FontWeight.w700,
           color: p.muted,
@@ -258,7 +258,7 @@ class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
           Text(
             entry.label,
             style: TextStyle(
-              fontFamily: TermulFonts.mono,
+              fontFamily: TermulFonts.ui,
               fontSize: 12,
               fontWeight: FontWeight.w500,
               color: p.text,
@@ -267,17 +267,24 @@ class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
             ),
           ),
           const SizedBox(width: 16),
-          for (final swatch in entry.swatches)
-            TuiSwatch(
-              color: swatch.color,
-              label: swatch.label,
-              selected: swatch.selected,
-              size: 20,
-              onTap: () {
-                logTap(widget.opener, entry.logName, 'menu item');
-                Navigator.of(context).pop<T>(swatch.value);
-              },
+          // Onto a second line when they are more than the menu is wide.
+          Flexible(
+            child: Wrap(
+              children: [
+                for (final swatch in entry.swatches)
+                  TuiSwatch(
+                    color: swatch.color,
+                    label: swatch.label,
+                    selected: swatch.selected,
+                    size: 20,
+                    onTap: () {
+                      logTap(widget.opener, entry.logName, 'menu item');
+                      Navigator.of(context).pop<T>(swatch.value);
+                    },
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -326,7 +333,7 @@ class _TuiMenuRow extends StatelessWidget {
                 : Text(
                     checked! ? '✓' : '',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 12,
                       color: p.accent,
                       height: 1,
@@ -338,7 +345,7 @@ class _TuiMenuRow extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: fg,
@@ -352,7 +359,7 @@ class _TuiMenuRow extends StatelessWidget {
             Text(
               shortcut!,
               style: TextStyle(
-                fontFamily: TermulFonts.mono,
+                fontFamily: TermulFonts.ui,
                 fontSize: 11,
                 color: p.dim,
                 height: 1.25,
@@ -417,7 +424,7 @@ class TuiMenuButton<T> extends StatelessWidget {
                   child: Text(
                     icon,
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 16,
                       height: 1,
                       color: enabled ? p.text : p.dim,
@@ -497,19 +504,19 @@ PopupMenuThemeData tuiPopupMenuTheme(TermulPalette p) => PopupMenuThemeData(
   shadowColor: Colors.transparent,
   elevation: 0,
   textStyle: TextStyle(
-    fontFamily: TermulFonts.mono,
+    fontFamily: TermulFonts.ui,
     fontSize: 12,
     color: p.text,
   ),
   labelTextStyle: WidgetStateProperty.resolveWith((states) {
     if (states.contains(WidgetState.disabled)) {
       return TextStyle(
-        fontFamily: TermulFonts.mono,
+        fontFamily: TermulFonts.ui,
         fontSize: 12,
         color: p.dim,
       );
     }
-    return TextStyle(fontFamily: TermulFonts.mono, fontSize: 12, color: p.text);
+    return TextStyle(fontFamily: TermulFonts.ui, fontSize: 12, color: p.text);
   }),
   shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
 );
@@ -622,7 +629,7 @@ class TuiTextMenu extends StatelessWidget {
                     child: Text(
                       item.label,
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                         color: p.text,

@@ -198,7 +198,7 @@ class _GitPageState extends State<GitPage> {
   Future<void> _switch(GitBranch target) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'switch branch',
+      title: 'Switch branch',
       message: 'Switch from $_branch to ${target.name}?',
       detail:
           'The files in ${_repos.selected?.name ?? 'the repository'} change '
@@ -749,7 +749,7 @@ class _Message extends StatelessWidget {
                 label: 'Try again',
                 logName: 'Try again',
                 prefix: '↻',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: onRetry,
               ),
             ],

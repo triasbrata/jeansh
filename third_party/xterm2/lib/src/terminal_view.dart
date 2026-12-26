@@ -119,6 +119,7 @@ class TerminalView extends StatefulWidget {
     this.keyboardAppearance = Brightness.dark,
     this.cursorType = TerminalCursorType.block,
     this.alwaysShowCursor = false,
+    this.ligatures = false,
     this.deleteDetection = false,
     this.shortcuts,
     this.onKeyEvent,
@@ -199,6 +200,9 @@ class TerminalView extends StatefulWidget {
   /// Whether to always show the cursor. This is useful for debugging.
   /// [false] by default.
   final bool alwaysShowCursor;
+
+  /// Whether runs of punctuation are shaped together, for a font's ligatures.
+  final bool ligatures;
 
   /// Workaround to detect delete key for platforms and IMEs that does not
   /// emit hardware delete event. Prefered on mobile platforms. [false] by
@@ -444,6 +448,7 @@ class TerminalViewState extends State<TerminalView> {
           focusNode: _focusNode,
           cursorType: widget.cursorType,
           alwaysShowCursor: widget.alwaysShowCursor,
+          ligatures: widget.ligatures,
           activeHyperlinkId: _activeHyperlinkId,
           onEditableRect: _onEditableRect,
           composingText: _composingText,
@@ -834,6 +839,7 @@ class _TerminalView extends LeafRenderObjectWidget {
     required this.focusNode,
     required this.cursorType,
     required this.alwaysShowCursor,
+    required this.ligatures,
     this.activeHyperlinkId,
     this.onEditableRect,
     this.composingText,
@@ -863,6 +869,8 @@ class _TerminalView extends LeafRenderObjectWidget {
 
   final bool alwaysShowCursor;
 
+  final bool ligatures;
+
   final int? activeHyperlinkId;
 
   final EditableRectCallback? onEditableRect;
@@ -884,6 +892,7 @@ class _TerminalView extends LeafRenderObjectWidget {
       focusNode: focusNode,
       cursorType: cursorType,
       alwaysShowCursor: alwaysShowCursor,
+      ligatures: ligatures,
       activeHyperlinkId: activeHyperlinkId,
       onEditableRect: onEditableRect,
       composingText: composingText,
@@ -905,6 +914,7 @@ class _TerminalView extends LeafRenderObjectWidget {
       ..focusNode = focusNode
       ..cursorType = cursorType
       ..alwaysShowCursor = alwaysShowCursor
+      ..ligatures = ligatures
       ..activeHyperlinkId = activeHyperlinkId
       ..onEditableRect = onEditableRect
       ..composingText = composingText;

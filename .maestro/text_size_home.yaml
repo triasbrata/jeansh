@@ -10,8 +10,12 @@ appId: cloud.brata.terminal
     clearState: false
 
 - extendedWaitUntil:
-    visible: "Text size"
+    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "Text size"
+    direction: DOWN
 - tapOn: "Text size"
 - extendedWaitUntil:
     visible: "(?s).*UI text size.*"
@@ -29,15 +33,19 @@ appId: cloud.brata.terminal
 - tapOn: "(?i)done"
 
 # Settings' slider says the same.
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN
     timeout: 15000
 - assertVisible: "(?s).*110%.*"
-# The content text size is another setting: noted here at 110%, and the same
-# at 100% below.
+# The chat and editor text size is another setting: noted here at 110%, and
+# the same at 100% below.
 - scrollUntilVisible:
     element: "[0-9]+px"
     direction: DOWN
@@ -49,6 +57,10 @@ appId: cloud.brata.terminal
 - back
 
 # Reset, back to 100%, and the slider with it.
+- scrollUntilVisible:
+    element:
+      text: "Text size"
+    direction: DOWN
 - tapOn: "Text size"
 - extendedWaitUntil:
     visible: "UI text size 110 percent"
@@ -58,8 +70,12 @@ appId: cloud.brata.terminal
     visible: "UI text size 100 percent"
     timeout: 3000
 - tapOn: "(?i)done"
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element: "(?s).*Set the UI text size.*"
     direction: DOWN

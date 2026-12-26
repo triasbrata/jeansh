@@ -11,6 +11,7 @@ import 'package:pointycastle/ecc/curves/prime256v1.dart';
 import 'package:pointycastle/macs/hmac.dart';
 import 'package:pointycastle/signers/ecdsa_signer.dart';
 
+import '../app_name.dart';
 import '../data/secret_store.dart';
 
 /// The relay servers send a push through: jeansh-notify, a Cloudflare Worker
@@ -57,7 +58,7 @@ class RelayKey {
       // included.
       if (listEquals(key.pkcs8, der)) return key;
     }
-    throw const FormatException('Not a P-256 PKCS#8 key as Jeansh writes one');
+    throw const FormatException('Not a P-256 PKCS#8 key as $appName writes one');
   }
 
   /// The private scalar.

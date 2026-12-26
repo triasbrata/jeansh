@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
@@ -14,6 +15,7 @@ import '../platform.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
 import 'tui.dart';
+import 'v2/shell.dart' show V2Shell;
 
 /// Another terminal on [host], connected in a sheet and given its tab by
 /// [sessions] once it is up, or once its sign-in has gone to a web tab beside
@@ -77,6 +79,87 @@ Future<LiveSession?> openInSheet(
   return session;
 }
 
+/// Whether the connect and its questions are sheets, on a narrow window,
+/// rather than dialogs.
+bool _narrow(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < V2Shell.narrowBelow;
+
+/// Shows [child] as this window draws a question: a bottom sheet on a narrow
+/// one, a dialog on a wide one. With [dismissible] off a tap or a drag
+/// beside it does nothing; the system's back still closes it, answered null.
+Future<T?> _present<T>(
+  BuildContext context,
+  Widget child, {
+  bool dismissible = true,
+}) {
+  if (_narrow(context)) {
+    return showTuiSheet<T>(
+      context,
+      isDismissible: dismissible,
+      enableDrag: dismissible,
+      builder: (_) => Flexible(child: child),
+    );
+  }
+  final p = TermulThemeData.of(context).palette;
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: dismissible,
+    barrierColor: p.text.withValues(alpha: 0.35),
+    builder: (_) => Dialog(
+      backgroundColor: p.panel,
+      shape: const RoundedRectangleBorder(),
+      insetPadding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Padding(padding: const EdgeInsets.only(top: 12), child: child),
+      ),
+    ),
+  );
+}
+
+/// How the connect of a host just added ended: it came up, or is carrying on
+/// at a sign-in; the user keeps it unconnected; goes back to the editor; or
+/// gives it up.
+enum NewHostEnd { up, save, edit, drop }
+
+/// [connectInSheet] for a host just added and not saved yet. [keep] saves it,
+/// and is called the moment the user trusts its key, so the host is there
+/// while the connect goes on; refusing the key leaves it unsaved. A connect
+/// that fails before that offers Retry, Edit host, "Save without connecting"
+/// and Cancel.
+Future<NewHostEnd> connectNewHost(
+  BuildContext context,
+  LiveSession session, {
+  required SecretStore secrets,
+  required Future<void> Function() keep,
+  required void Function(Uri url) inTab,
+}) async {
+  final result = await _present<Object>(
+    context,
+    _ConnectSheet(
+      session: session,
+      secrets: secrets,
+      taken: const {},
+      wake: const WakeHooks(),
+      keep: keep,
+    ),
+    // A stray tap must not throw away a host just typed in.
+    dismissible: false,
+  );
+  if (result != true) {
+    session.abandon();
+    return result is NewHostEnd ? result : NewHostEnd.drop;
+  }
+  final url = session.authUrl;
+  if (session.connecting && url != null) inTab(url);
+  return NewHostEnd.up;
+}
+
+/// Opens the saved [host] in its editor: what "Edit host" does on a phone's
+/// failed connect. The app's, since the lists listen to its repository and the
+/// open sessions follow an edit. Null offers no button.
+Future<void> Function(BuildContext context, HostProfile host)? editSavedHost;
+
 /// Connects [session] in a bottom sheet over [context]: a new one, or one
 /// whose tab has ended. The sheet names the host and shows how the connect
 /// is going — a host key to rule on, a sign-in to finish, or why it failed,
@@ -87,7 +170,8 @@ Future<LiveSession?> openInSheet(
 /// closes itself once the session is through — see [LiveSession.openWeb].
 ///
 /// True once connected, or carrying on at a sign-in. Closed before that —
-/// swiped away, Close, or Cancel on a host key — the connect is given up: see
+/// swiped away, Close, Cancel on a host key, or Edit host, which opens the
+/// editor ([editSavedHost]) — the connect is given up: see
 /// [LiveSession.abandon].
 ///
 /// [taken] are the tmux sessions not to offer, when the session asks which
@@ -100,19 +184,18 @@ Future<bool> connectInSheet(
   Set<String> taken = const {},
   WakeHooks wake = const WakeHooks(),
 }) async {
-  final kept = await showTuiSheet<bool>(
+  // Outlives [context], which a page that closes on a failed connect takes
+  // with it: what the editor is opened over.
+  final navigator = Navigator.of(context);
+  final kept = await _present<Object>(
     context,
-    builder: (_) => Flexible(
-      child: _ConnectSheet(
-        session: session,
-        secrets: secrets,
-        taken: taken,
-        wake: wake,
-      ),
-    ),
+    _ConnectSheet(session: session, secrets: secrets, taken: taken, wake: wake),
   );
   if (kept != true) {
     session.abandon();
+    if (kept == NewHostEnd.edit && navigator.mounted) {
+      unawaited(editSavedHost?.call(navigator.context, session.host));
+    }
     return false;
   }
   // Closed by Open link, with the connect still going: its sign-in.
@@ -126,12 +209,12 @@ Future<bool> connectInSheet(
 /// connect sheet on screen. Anything but Trust or Replace key refuses it.
 Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
   if (!context.mounted) return false;
-  final trusted = await showTuiSheet<bool>(
+  final trusted = await _present<bool>(
     context,
-    builder: (context) => Flexible(
-      child: SingleChildScrollView(
-        child: TuiSheet(
-          title: 'Host key',
+    Builder(
+      builder: (context) => SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
           child: _HostKeyPrompt(
             check: check,
             onAnswer: (trusted) => Navigator.of(context).pop(trusted),
@@ -238,7 +321,7 @@ class _AuthPromptFormState extends State<AuthPromptForm> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => widget.onAnswer(null),
             ),
             const SizedBox(width: 8),
@@ -260,12 +343,16 @@ class _ConnectSheet extends StatefulWidget {
     required this.secrets,
     required this.taken,
     required this.wake,
+    this.keep,
   });
 
   final LiveSession session;
   final SecretStore secrets;
   final Set<String> taken;
   final WakeHooks wake;
+
+  /// Saves the host just added: see [connectNewHost]. Null for a saved one.
+  final Future<void> Function()? keep;
 
   @override
   State<_ConnectSheet> createState() => _ConnectSheetState();
@@ -291,6 +378,15 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   int _wakeAttempt = 0;
 
   LiveSession get _session => widget.session;
+
+  /// A host just added that is saved by now.
+  bool _kept = false;
+
+  Future<void> _keep() async {
+    if (_kept) return;
+    await widget.keep!();
+    if (mounted) setState(() => _kept = true);
+  }
 
   /// Handed a session already disposed — its tab closed while this sheet was
   /// on its way: nothing is attached, and the sheet closes itself.
@@ -358,6 +454,19 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     );
     if (!mounted) return;
     if (_session.isDisposed) return _close();
+    // A host whose key was trusted before this connect asked nothing: it
+    // counts as trusted, and a failure does not unsave it.
+    if (widget.keep != null && !_kept && !_session.isConnected) {
+      final host = _session.host;
+      final pins = KnownHostStore(host.profile);
+      for (final address in host.addresses) {
+        if (await pins.pinnedFor(host, address) != null) {
+          await _keep();
+          break;
+        }
+      }
+    }
+    if (!mounted) return;
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive || !_session.isConnected) return;
     // By route rather than a plain pop when another sheet has opened over
@@ -441,7 +550,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   Future<void> _end(String name) async {
     final ok = await showTuiConfirmDialog(
       context,
-      title: 'end session',
+      title: 'End session',
       message: 'End the tmux session $name?',
       detail: 'Everything running in it stops.',
       confirmLabel: 'End session',
@@ -475,14 +584,21 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 
   /// Trust or Replace key carries on; Cancel closes the sheet, which gives
   /// the connect up.
-  void _rule(bool trusted) {
-    _answer?.complete(trusted);
+  Future<void> _rule(bool trusted) async {
+    final answer = _answer;
+    final check = _check;
     _answer = null;
-    if (trusted) {
-      setState(() => _check = null);
-    } else {
+    if (!trusted) {
+      answer?.complete(false);
       Navigator.of(context).pop(false);
+      return;
     }
+    setState(() => _check = null);
+    // The new host's own key, not a jump host's on the way to it.
+    if (widget.keep != null && check?.host.id == _session.host.id) {
+      await _keep();
+    }
+    answer?.complete(true);
   }
 
   @override
@@ -493,10 +609,55 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     final found = _found;
     final error = _session.connecting ? null : _session.error;
     final url = _session.connecting ? _session.authUrl : null;
+    final added = widget.keep != null;
+
+    // A phone's failure is drawn as the design draws it (S20p). The two tmux
+    // ones are not a failed connect and stay as they were.
+    if (error != null &&
+        found == null &&
+        !_waking &&
+        !_session.tmuxGone &&
+        !_session.tmuxNone &&
+        _narrow(context)) {
+      final who = isLocalHostId(host.id)
+          ? localShellDetail(host)
+          : '${host.username}@${host.host}'
+                '${host.port == 22 ? '' : ':${host.port}'}';
+      return SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: _ConnectFailure(
+            message: '$who · $error',
+            onRetry: () => unawaited(_connect()),
+            onWake: host.canWake && _onLan && isWakeableFailure(error)
+                ? () => unawaited(_wakeAndRetry())
+                : null,
+            onEdit: added || (editSavedHost != null && !isLocalHostId(host.id))
+                ? () => Navigator.of(context).pop(NewHostEnd.edit)
+                : null,
+            onSave: added && !_kept
+                ? () => Navigator.of(context).pop(NewHostEnd.save)
+                : null,
+            discards: added && !_kept,
+            onClose: () => Navigator.of(context).pop(false),
+          ),
+        ),
+      );
+    }
+
+    // The question is the whole of what shows: it has a title of its own.
+    if (check != null) {
+      return SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: _HostKeyPrompt(check: check, onAnswer: _rule, added: added),
+        ),
+      );
+    }
 
     return SingleChildScrollView(
       child: TuiSheet(
-        title: 'Connect',
+        title: added && error != null ? "Couldn't connect" : 'Connect',
         message: host.displayName,
         detail: isLocalHostId(host.id)
             ? localShellDetail(host)
@@ -505,9 +666,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (check != null)
-              _HostKeyPrompt(check: check, onAnswer: _rule)
-            else if (found != null) ...[
+            if (found != null) ...[
               TmuxSessionList(
                 sessions: found,
                 taken: widget.taken,
@@ -519,7 +678,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                 child: TuiButton(
                   label: 'Cancel',
                   logName: 'Cancel',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: () => Navigator.of(context).pop(false),
                 ),
               ),
@@ -541,7 +700,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                     TuiButton(
                       label: 'Cancel',
                       logName: 'Cancel wake',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: () {
                         _wakeCancelled = true;
                         setState(() => _waking = false);
@@ -570,6 +729,14 @@ class _ConnectSheetState extends State<_ConnectSheet> {
                   unawaited(_connect());
                 },
                 onClose: () => Navigator.of(context).pop(false),
+                closeLabel: added && !_kept ? 'Cancel' : null,
+                onEdit: added
+                    ? () => Navigator.of(context).pop(NewHostEnd.edit)
+                    : null,
+                onSave: added && !_kept
+                    ? () => Navigator.of(context).pop(NewHostEnd.save)
+                    : null,
+                note: added && !_kept ? _discards : null,
               )
             else if (url != null)
               // Closed with a yes: the connect carries on, and the link opens
@@ -587,6 +754,100 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   }
 }
 
+const _discards = 'Cancel discards the host. Nothing is saved.';
+
+/// Why a connect failed on a phone: the login and the reason in one box, and
+/// the ways on stacked under it, Retry first.
+class _ConnectFailure extends StatelessWidget {
+  const _ConnectFailure({
+    required this.message,
+    required this.onRetry,
+    required this.onClose,
+    required this.discards,
+    this.onWake,
+    this.onEdit,
+    this.onSave,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onClose;
+
+  /// Closing throws a just added host away: said on the button and under it.
+  final bool discards;
+  final VoidCallback? onWake;
+  final VoidCallback? onEdit;
+  final VoidCallback? onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = TermulThemeData.of(context).palette;
+    final error = theme.colorScheme.error;
+    Widget button(
+      String label,
+      VoidCallback? onPressed, {
+      Key? key,
+      TuiButtonVariant variant = TuiButtonVariant.secondary,
+    }) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TuiButton(
+        key: key,
+        label: label,
+        logName: label,
+        variant: variant,
+        centered: true,
+        onPressed: onPressed,
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            "Couldn't connect",
+            style: theme.textTheme.headlineMedium!.copyWith(
+              color: p.text,
+              fontSize: 18,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          color: error.withValues(alpha: 0.16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber, size: 18, color: error),
+              const SizedBox(width: 10),
+              Expanded(child: Text(message)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        button('Retry', onRetry, variant: TuiButtonVariant.primary),
+        if (onWake != null)
+          button('Wake and retry', onWake, key: const ValueKey('wake-retry')),
+        if (onEdit != null) button('Edit host', onEdit),
+        if (onSave != null) button('Save without connecting', onSave),
+        button(discards ? 'Cancel' : 'Close', onClose),
+        if (discards) ...[
+          const SizedBox(height: 12),
+          Text(
+            _discards,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall!.copyWith(color: p.muted),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// A host key that is not the one pinned for its host: the first connect to
 /// it, or a key that has changed since, shown beside the old one. Named by
 /// the address that answered, never by the address the host is saved with:
@@ -596,14 +857,31 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 /// a jump host and the host behind it can ask one after the other.
 /// [onAnswer] with true, from Trust or Replace key, is the only yes.
 class _HostKeyPrompt extends StatelessWidget {
-  const _HostKeyPrompt({required this.check, required this.onAnswer});
+  const _HostKeyPrompt({
+    required this.check,
+    required this.onAnswer,
+    this.added = false,
+  });
 
   final HostKeyCheck check;
   final void Function(bool trusted) onAnswer;
 
+  /// Asked of a host being added, which Cancel discards.
+  final bool added;
+
+  /// `ED25519`, `RSA` or `ECDSA`; blank for a type not known.
+  static String _kind(String keyType) => switch (keyType) {
+    'ssh-ed25519' => 'ED25519 ',
+    'ssh-rsa' => 'RSA ',
+    _ when keyType.startsWith('ecdsa') => 'ECDSA ',
+    _ => '',
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final p = TermulThemeData.of(context).palette;
+    final narrow = _narrow(context);
     final host = check.host;
     final where = host.port == 22
         ? check.address
@@ -613,7 +891,11 @@ class _HostKeyPrompt extends StatelessWidget {
     final other = check.otherAddress;
     final error = theme.colorScheme.error;
     final mono = TextStyle(fontFamily: TermulFonts.mono, fontSize: 13);
-    Widget boxed(String fingerprint) => Container(
+    final muted = theme.textTheme.bodySmall!.copyWith(
+      color: p.muted,
+      height: 1.45,
+    );
+    Widget boxed(String label, String fingerprint) => Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -621,12 +903,41 @@ class _HostKeyPrompt extends StatelessWidget {
         color: theme.colorScheme.surfaceContainerHighest,
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
-      child: SelectableText(fingerprint, style: mono),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: muted),
+          const SizedBox(height: 4),
+          SelectableText(fingerprint, style: mono),
+        ],
+      ),
+    );
+    final title = pinned != null
+        ? 'Host key of $where changed'
+        : narrow
+        ? 'First connection to ${host.displayName}'
+        : 'Trust ${host.displayName}?';
+    final at = alternative ? 'its alternative address, $where' : where;
+    final cancel = TuiButton(
+      label: 'Cancel',
+      logName: 'Cancel',
+      variant: TuiButtonVariant.secondary,
+      centered: narrow,
+      onPressed: () => onAnswer(false),
+    );
+    final trust = TuiButton(
+      label: pinned == null ? 'Trust & connect' : 'Replace key',
+      logName: pinned == null ? 'Trust & connect' : 'Replace key',
+      variant: pinned == null
+          ? TuiButtonVariant.primary
+          : TuiButtonVariant.danger,
+      centered: narrow,
+      onPressed: () => onAnswer(true),
     );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
@@ -635,32 +946,33 @@ class _HostKeyPrompt extends StatelessWidget {
               const SizedBox(width: 8),
             ],
             Expanded(
-              child: Text(
-                pinned == null ? 'Trust $where?' : 'Host key of $where changed',
-                style: theme.textTheme.titleMedium,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: theme.textTheme.headlineMedium!.copyWith(
+                    color: p.text,
+                    fontSize: 18,
+                  ),
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        Text(switch ((pinned, alternative)) {
-          (final String _, _) =>
-            'Something at $where is answering for ${host.displayName} with '
-                'a key that is not the one pinned for that address. The '
-                'server may have been rebuilt — or something may be '
-                'intercepting the connection.',
-          (null, true) =>
-            'First connection to ${host.displayName} at its alternative '
-                'address, $where. Trust it only if this fingerprint '
-                'matches the one '
-                '`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` '
-                'prints on the server.',
-          (null, false) =>
-            'First connection to ${host.displayName} at $where. Trust it '
-                'only if this fingerprint matches the one '
-                '`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` '
-                'prints on the server.',
-        }),
+        Text(
+          pinned != null
+              ? 'Something at $where is answering for ${host.displayName} '
+                    'with a key that is not the one pinned for that address. '
+                    'The server may have been rebuilt — or something may be '
+                    'intercepting the connection.'
+              : narrow
+              ? "The authenticity of $at can't be established. Check that "
+                    "this matches the server's fingerprint."
+              : 'First connection to ${host.displayName} '
+                    '${alternative ? 'at $at' : '($where)'}. Check the '
+                    'fingerprint before you trust it.',
+        ),
         if (other != null) ...[
           const SizedBox(height: 12),
           Text(
@@ -670,38 +982,36 @@ class _HostKeyPrompt extends StatelessWidget {
             'something sitting on $where.',
             style: TextStyle(color: error),
           ),
-          const SizedBox(height: 12),
-          Text('Pinned for ${other.address}'),
-          boxed(other.fingerprint),
+          const SizedBox(height: 8),
+          boxed('Pinned for ${other.address}', other.fingerprint),
         ],
         if (pinned != null) ...[
           const SizedBox(height: 12),
-          const Text('Pinned'),
-          boxed(pinned),
+          boxed('Pinned', pinned),
         ],
         const SizedBox(height: 12),
-        Text(pinned == null ? 'Fingerprint' : 'Now'),
-        boxed(check.fingerprint),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            TuiButton(
-              label: 'Cancel',
-              logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
-              onPressed: () => onAnswer(false),
-            ),
-            const SizedBox(width: 8),
-            TuiButton(
-              label: pinned == null ? 'Trust' : 'Replace key',
-              variant: pinned == null
-                  ? TuiButtonVariant.primary
-                  : TuiButtonVariant.danger,
-              onPressed: () => onAnswer(true),
-            ),
-          ],
+        boxed(
+          pinned == null ? '${_kind(check.keyType)}key fingerprint' : 'Now',
+          check.fingerprint,
         ),
+        if (added && !narrow) ...[
+          const SizedBox(height: 12),
+          Text(_discards, style: muted),
+        ],
+        const SizedBox(height: 16),
+        if (narrow) ...[
+          trust,
+          const SizedBox(height: 8),
+          cancel,
+          if (added) ...[
+            const SizedBox(height: 12),
+            Text(_discards, textAlign: TextAlign.center, style: muted),
+          ],
+        ] else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [cancel, const SizedBox(width: 8), trust],
+          ),
       ],
     );
   }
@@ -836,7 +1146,7 @@ class TmuxSessionList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('Resume a tmux session', style: theme.textTheme.titleMedium),
-        if (headings) heading("Jeansh's own"),
+        if (headings) heading("$appName's own"),
         for (final session in mine) row(session),
         if (headings) heading('Started on the host'),
         for (final session in theirs) row(session),

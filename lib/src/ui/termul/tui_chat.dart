@@ -115,7 +115,7 @@ class TuiChatBubble extends StatelessWidget {
                   note,
                   textAlign: TextAlign.end,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 11,
                     color: failed ? p.red : p.dim,
                     height: 1.35,
@@ -171,7 +171,7 @@ class TuiChatAnswer extends StatelessWidget {
                 child: Text(
                   '▍',
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 13,
                     color: p.accent,
                   ),
@@ -291,7 +291,7 @@ class _TuiToolRowState extends State<TuiToolRow> {
                               mark,
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontFamily: TermulFonts.mono,
+                                fontFamily: TermulFonts.ui,
                                 fontSize: 13,
                                 color: markColor,
                               ),
@@ -301,7 +301,7 @@ class _TuiToolRowState extends State<TuiToolRow> {
                     Text(
                       widget.name,
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: p.text,
@@ -314,7 +314,7 @@ class _TuiToolRowState extends State<TuiToolRow> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                           fontSize: 11,
                           color: p.dim,
                         ),
@@ -323,7 +323,7 @@ class _TuiToolRowState extends State<TuiToolRow> {
                     Text(
                       _open ? '▾' : '▸',
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 12,
                         color: p.dim,
                       ),
@@ -353,7 +353,7 @@ class _TuiToolRowState extends State<TuiToolRow> {
                   child: Text(
                     running ? 'Running…' : '(no payload)',
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 11,
                       color: p.dim,
                     ),
@@ -391,7 +391,7 @@ class _ToolBlock extends StatelessWidget {
           Text(
             label.toUpperCase(),
             style: TextStyle(
-              fontFamily: TermulFonts.mono,
+              fontFamily: TermulFonts.ui,
               fontSize: 10,
               letterSpacing: 0.6,
               color: p.dim,
@@ -410,7 +410,7 @@ class _ToolBlock extends StatelessWidget {
               child: SelectableText(
                 text,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 11,
                   height: 1.4,
                   color: danger ? p.red : p.text,
@@ -500,21 +500,21 @@ class TuiChatSessionList extends StatelessWidget {
       if (pinned.isNotEmpty) ...[
         const Padding(
           padding: EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Pinned'),
+          child: TuiSectionLabel('Pinned', caps: true),
         ),
         for (final s in pinned) _SessionRow(session: s, onSelect: onSelect),
       ],
       if (running.isNotEmpty) ...[
         const Padding(
           padding: EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Running'),
+          child: TuiSectionLabel('Running', caps: true),
         ),
         for (final s in running) _SessionRow(session: s, onSelect: onSelect),
       ],
       if (finished.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TuiSectionLabel('Finished (${finished.length})'),
+          child: TuiSectionLabel('Finished (${finished.length})', caps: true),
         ),
         for (final s in finished) _SessionRow(session: s, onSelect: onSelect),
       ],
@@ -548,7 +548,7 @@ class TuiChatSessionList extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontFamily: TermulFonts.mono,
+                      fontFamily: TermulFonts.ui,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: p.text,
@@ -576,7 +576,7 @@ class TuiChatSessionList extends StatelessWidget {
               child: Text(
                 hint!,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 10,
                   color: p.dim,
                   height: 1.4,
@@ -590,7 +590,7 @@ class TuiChatSessionList extends StatelessWidget {
                     child: Text(
                       'loading…',
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         color: p.dim,
                       ),
                     ),
@@ -603,7 +603,7 @@ class TuiChatSessionList extends StatelessWidget {
                         errorMessage!,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontFamily: TermulFonts.mono,
+                          fontFamily: TermulFonts.ui,
                           fontSize: 12,
                           color: p.red,
                         ),
@@ -615,7 +615,7 @@ class TuiChatSessionList extends StatelessWidget {
                     child: Text(
                       emptyMessage,
                       style: TextStyle(
-                        fontFamily: TermulFonts.mono,
+                        fontFamily: TermulFonts.ui,
                         fontSize: 12,
                         color: p.dim,
                       ),
@@ -660,7 +660,7 @@ class _SessionRow extends StatelessWidget {
               Text(
                 mark,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 11,
                   color: session.kind == TuiChatSessionKind.running
                       ? p.green
@@ -729,7 +729,7 @@ class _StatusMark extends StatelessWidget {
     Widget glyph(String text, Color color) => Text(
       text,
       style: TextStyle(
-        fontFamily: TermulFonts.mono,
+        fontFamily: TermulFonts.ui,
         fontSize: 11,
         height: 1,
         fontWeight: FontWeight.w700,
@@ -807,7 +807,7 @@ class _IconGlyph extends StatelessWidget {
               child: Text(
                 glyph,
                 style: TextStyle(
-                  fontFamily: TermulFonts.mono,
+                  fontFamily: TermulFonts.ui,
                   fontSize: 14,
                   color: onPressed == null ? p.dim : p.text,
                 ),

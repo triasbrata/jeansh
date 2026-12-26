@@ -31,7 +31,7 @@ Future<T?> showMenuSheet<T>(
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: p.text,

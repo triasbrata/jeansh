@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
+import '../app_name.dart';
 import 'port_forwards.dart';
 import 'session_manager.dart';
 
@@ -98,7 +99,7 @@ class SessionKeepAlive {
 
     await FlutterForegroundTask.startService(
       serviceTypes: const [ForegroundServiceTypes.dataSync],
-      notificationTitle: 'Jeansh',
+      notificationTitle: appName,
       notificationText: text,
       // The same white icon FCM uses, from the manifest. Without one the
       // plugin falls back to the launcher picture, which Android shows as a

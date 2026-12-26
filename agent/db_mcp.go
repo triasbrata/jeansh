@@ -17,11 +17,11 @@ import (
 
 const dbServerName = "jeansh-db"
 
-const dbInstructions = "Databases the user saved in their Jeansh app, reached through the app: " +
+const dbInstructions = "Databases the user saved in their " + appName + " app, reached through the app: " +
 	"their credentials never come here. Call list_connections first. Reads may wait for the user's approval, " +
 	"and a write always does. At most 200 rows come back, long values are cut and sensitive columns are masked. " +
 	"Results you read are sent to Anthropic like the rest of the conversation. " +
-	"If a tool says Jeansh is not connected, tell the user to open this workspace in the Jeansh app."
+	"If a tool says " + appName + " is not connected, tell the user to open this workspace in the " + appName + " app."
 
 func dbTools() []map[string]any {
 	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
@@ -148,7 +148,7 @@ func (s *mcpServer) call(ctx context.Context, id json.RawMessage, p mcpCall) {
 				select {
 				case <-t.C:
 					s.send(map[string]any{"method": "notifications/progress", "params": map[string]any{
-						"progressToken": p.Meta.ProgressToken, "progress": n, "message": "Waiting for Jeansh"}})
+						"progressToken": p.Meta.ProgressToken, "progress": n, "message": "Waiting for " + appName}})
 				case <-stop:
 					return
 				}

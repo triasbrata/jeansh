@@ -3,18 +3,22 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh:
-// TuiSectionLabel is named to a screen reader as written, not in the
-// capitals it is drawn in, and as a node of its own.
+// TuiSectionLabel is drawn as written, as the v2 design's section headers,
+// or in [TuiSectionLabel.caps] where the design draws small capitals; it is
+// named to a screen reader as written, and as a node of its own.
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 
-/// Uppercase section heading used in settings and gallery rails.
+/// Section heading used in settings and gallery rails.
 class TuiSectionLabel extends StatelessWidget {
-  const TuiSectionLabel(this.title, {super.key});
+  const TuiSectionLabel(this.title, {super.key, this.caps = false});
 
   final String title;
+
+  /// The small capitals over a sidebar's or a menu's rows.
+  final bool caps;
 
   @override
   Widget build(BuildContext context) {
@@ -25,11 +29,14 @@ class TuiSectionLabel extends StatelessWidget {
       label: title,
       excludeSemantics: true,
       child: Text(
-        title.toUpperCase(),
-        style: Theme.of(context).textTheme.labelSmall!.copyWith(
-          color: p.accent,
-          fontWeight: FontWeight.w500,
-          letterSpacing: 0.4,
+        caps ? title.toUpperCase() : title,
+        style: TextStyle(
+          fontFamily: TermulFonts.ui,
+          fontSize: caps ? 11 : 13,
+          fontWeight: FontWeight.w600,
+          letterSpacing: caps ? .4 : 0,
+          height: 1.4,
+          color: caps ? p.dim : p.muted,
         ),
       ),
     );

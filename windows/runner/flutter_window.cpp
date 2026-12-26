@@ -582,7 +582,7 @@ void FlutterWindow::OnWindowsCall(
     // Each a little lower and to the right of the last, as a window manager
     // would place them; a saved frame replaces that.
     unsigned int step = 40 * static_cast<unsigned int>(id % 8);
-    if (!window->Create(L"Jeansh", Point(10 + step, 10 + step),
+    if (!window->Create(L"Wren", Point(10 + step, 10 + step),
                         Size(1280, 720))) {
       delete window;
       result->Error("no-window", "The window could not be made");

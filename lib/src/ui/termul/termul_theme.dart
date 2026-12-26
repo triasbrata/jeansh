@@ -7,21 +7,392 @@
 // display alike, rather than naming bundled families: the user chose that
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
+// TermulButtons holds the shapes and colours of the v2 design's buttons,
+// TermulCards those of its dialogs, sheets, toasts and tooltips,
+// TermulInputs those of its fields, controls and menus, and TermulDiff those
+// of a diff.
 
 import 'package:flutter/material.dart';
 
-import '../settings_page.dart' show terminalSettings;
+import '../../platform.dart';
+import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
 
-/// The font families: in Jeansh, both are the one the user picked in
-/// Settings, a bundled font or one installed on the machine.
+/// The font families. Code is in the one the user picked for the terminal in
+/// Settings, a bundled font or one installed on the machine; the app around
+/// it in [ui], which Settings' UI font picks.
 ///
 /// - Display: termul's Space Grotesk
 /// - Mono: termul's JetBrains Mono
 abstract final class TermulFonts {
-  static String get display => terminalSettings.value.fontFamily;
   static String get mono => terminalSettings.value.fontFamily;
+
+  /// Menus, tabs, buttons, labels and chat's words: Inter, or the terminal's
+  /// font as Jeansh had it.
+  static String get ui => uiFont.value == UiFont.inter ? 'Inter' : mono;
+
+  static String get display => ui;
+
+  /// termul's tracking is a monospace's; Inter wants none.
+  static double tracking(double mono) =>
+      uiFont.value == UiFont.inter ? 0 : mono;
+}
+
+/// The colours of one kind of button, at rest, under the pointer and held
+/// down.
+typedef TermulButtonColors = ({
+  Color fill,
+  Color hover,
+  Color pressed,
+  Color ink,
+  Color hoverInk,
+  Color border,
+});
+
+/// The design's buttons ("Spaces · Components", Buttons): sizes, corner and
+/// colours. Every colour is grown from the theme's own palette, so another
+/// theme keeps its colours in the same shapes.
+abstract final class TermulButtons {
+  static const radius = BorderRadius.all(Radius.circular(8));
+  static const weight = FontWeight.w600;
+  static const gap = 6.0;
+  static const icon = 16.0;
+  static const disabled = 0.4;
+
+  /// The square of an icon alone, and the one a phone keeps for a finger: the
+  /// board draws none for it, so it is the size it was.
+  static const square = 32.0;
+  static const phoneSquare = 36.0;
+
+  static const small = (height: 28.0, padding: 12.0, font: 12.0);
+  static const medium = (height: 32.0, padding: 16.0, font: 13.0);
+  static const large = (height: 40.0, padding: 20.0, font: 14.0);
+
+  /// Every button on a phone, whatever its size on a desktop.
+  static const phone = (height: 44.0, padding: 20.0, font: 16.0);
+
+  static TermulButtonColors primary(TermulPalette p) => _filled(p, p.accent);
+
+  static TermulButtonColors danger(TermulPalette p) => _filled(p, p.red);
+
+  static TermulButtonColors secondary(TermulPalette p) {
+    // A theme's hairline is often see-through: laid on the button's own fill.
+    final hover = Color.alphaBlend(p.border, p.panel);
+    return (
+      fill: p.panel,
+      hover: hover,
+      pressed: Color.alphaBlend(p.text.withValues(alpha: .07), hover),
+      ink: p.text,
+      hoverInk: p.text,
+      border: p.border,
+    );
+  }
+
+  static TermulButtonColors ghost(TermulPalette p) => (
+    fill: Colors.transparent,
+    hover: p.selection,
+    pressed: Color.alphaBlend(p.border, p.panel),
+    ink: p.muted,
+    hoverInk: p.text,
+    border: Colors.transparent,
+  );
+
+  /// A bare button in the accent, as the changes bar draws Discard and
+  /// Preview.
+  static TermulButtonColors link(TermulPalette p) => (
+    fill: Colors.transparent,
+    hover: p.selection,
+    pressed: Color.alphaBlend(p.border, p.panel),
+    ink: p.accent,
+    hoverInk: p.accent,
+    border: Colors.transparent,
+  );
+
+  /// What an icon alone is washed with under the pointer and held down.
+  static Color iconHover(TermulPalette p) =>
+      p.text.withValues(alpha: p.isLight ? .05 : .08);
+
+  static Color iconPressed(TermulPalette p) =>
+      p.text.withValues(alpha: p.isLight ? .10 : .14);
+
+  static TermulButtonColors _filled(TermulPalette p, Color fill) {
+    // Under the pointer a dark theme's button lights up and a light one's
+    // deepens; held down, both sink.
+    Color shade(double by) {
+      final hsl = HSLColor.fromColor(fill);
+      return hsl.withLightness((hsl.lightness + by).clamp(0, 1)).toColor();
+    }
+
+    final ink = p.isLight ? p.panel : p.bg;
+    return (
+      fill: fill,
+      hover: shade(p.isLight ? -.07 : .06),
+      pressed: shade(p.isLight ? -.14 : -.07),
+      ink: ink,
+      hoverInk: ink,
+      border: Colors.transparent,
+    );
+  }
+}
+
+/// The design's raised cards ("Spaces · Components", Dialogs, toasts &
+/// feedback): the dialog, the phone's sheet, the toast and the tooltip. Their
+/// shapes and spacing are the design's, their colours the theme's own.
+abstract final class TermulCards {
+  static const shadow = [
+    BoxShadow(offset: Offset(0, 12), blurRadius: 32, color: Color(0x29000000)),
+  ];
+
+  static const dialogRadius = BorderRadius.all(Radius.circular(12));
+  static const dialogWidth = 440.0;
+  static const dialogPadding = EdgeInsets.fromLTRB(24, 22, 24, 24);
+  static const dialogInset = EdgeInsets.all(24);
+
+  /// Under a title, above a dialog's buttons and a sheet's, and between two
+  /// buttons.
+  static const titleGap = 9.0;
+  static const actionsGap = 44.0;
+  static const sheetActionsGap = 24.0;
+  static const buttonGap = 10.0;
+
+  static const sheetRadius = BorderRadius.vertical(top: Radius.circular(24));
+  static const sheetPadding = EdgeInsets.fromLTRB(20, 13, 20, 20);
+
+  static const toastRadius = BorderRadius.all(Radius.circular(8));
+  static const phoneToastRadius = BorderRadius.all(Radius.circular(16));
+
+  /// A toast is this wide, and wider only for words that need it; a phone's
+  /// keeps [phoneToastInset] clear at each side and takes the rest.
+  static const toastWidth = 380.0;
+  static const phoneToastInset = 16.0;
+
+  static const tooltipWait = Duration(milliseconds: 500);
+  static const tooltipPadding = EdgeInsets.symmetric(
+    horizontal: 10,
+    vertical: 6,
+  );
+
+  /// A touch screen narrower than a tablet, either way up.
+  static bool phone(BuildContext context) =>
+      !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+
+  /// What dims the page under a dialog or a sheet.
+  static Color scrim(TermulPalette p) => p.isLight
+      ? p.text.withValues(alpha: .4)
+      : Colors.black.withValues(alpha: .64);
+
+  static TextStyle title(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.35,
+    color: p.text,
+  );
+
+  static TextStyle body(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 14,
+    height: 1.5,
+    color: p.muted,
+  );
+
+  static BoxDecoration tooltip(TermulPalette p) => BoxDecoration(
+    color: p.text,
+    borderRadius: const BorderRadius.all(Radius.circular(6)),
+  );
+
+  static TextStyle tooltipText(TermulPalette p) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+    height: 1.25,
+    color: p.bg,
+  );
+}
+
+/// The design's fields, controls and menus ("Spaces · Components"): their
+/// shapes and type are the design's, their colours the theme's own.
+abstract final class TermulInputs {
+  static const radius = BorderRadius.all(Radius.circular(8));
+  static const phoneRadius = BorderRadius.all(Radius.circular(10));
+  static const height = 36.0;
+  static const phoneHeight = 44.0;
+
+  /// What a control that is off is seen through.
+  static const disabled = .4;
+
+  /// A shade up from the hairline: a box under the pointer, a checkbox's
+  /// edge, and the track of a switch or slider that is off.
+  static Color strong(TermulPalette p) => Color.alphaBlend(
+    p.text.withValues(alpha: .07),
+    Color.alphaBlend(p.border, p.panel),
+  );
+
+  /// The wash behind a menu row under the pointer or the keyboard.
+  static Color lit(TermulPalette p, {bool danger = false}) => danger
+      ? p.red.withValues(alpha: .14)
+      : p.accent.withValues(alpha: p.isLight ? .12 : .16);
+
+  static Color ring(TermulPalette p) => p.accent.withValues(alpha: .4);
+
+  static TextStyle label(TermulPalette p) =>
+      _words(12, p.muted, weight: FontWeight.w600);
+
+  static TextStyle text(TermulPalette p) => _words(14, p.text);
+
+  static TextStyle note(TermulPalette p, [Color? color]) =>
+      _words(12, color ?? p.dim);
+
+  static TextStyle _words(
+    double size,
+    Color color, {
+    FontWeight weight = FontWeight.w400,
+  }) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    fontSize: size,
+    fontWeight: weight,
+    height: 1.4,
+    color: color,
+  );
+
+  /// A text field's edge in each of its states, the focused one in its ring.
+  static InputBorder field(TermulPalette p, BorderRadius radius) =>
+      WidgetStateInputBorder.resolveWith((states) {
+        final focused = states.contains(WidgetState.focused);
+        final side = BorderSide(
+          color: states.contains(WidgetState.error)
+              ? p.red
+              : focused
+              ? p.accent
+              : states.contains(WidgetState.hovered)
+              ? strong(p)
+              : p.border,
+        );
+        return focused
+            ? _RingedBorder(
+                borderRadius: radius,
+                borderSide: side,
+                ring: ring(p),
+              )
+            : OutlineInputBorder(borderRadius: radius, borderSide: side);
+      });
+}
+
+/// A diff's colours ("Spaces · Flow S6 · Git"), grown from the theme's own
+/// palette as the rest are.
+abstract final class TermulDiff {
+  /// The wash under an added line, its number and its code alike.
+  static Color added(TermulPalette p) =>
+      p.green.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// The wash under a removed line.
+  static Color removed(TermulPalette p) =>
+      p.red.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// A split row's empty side, a faded wash of what the other side did.
+  static Color filler(TermulPalette p, {required bool old}) =>
+      (old ? removed(p) : added(p)).withValues(
+        alpha: (p.isLight ? .12 : .21) * .35,
+      );
+
+  /// A hunk's `@@` header: quiet words, with no band behind them.
+  static Color hunk(TermulPalette p) => p.dim;
+
+  /// A changed line's tint is rounded on a wide screen; a phone's runs from
+  /// edge to edge.
+  static const radius = BorderRadius.all(Radius.circular(6));
+
+  /// Behind a match of Find, and behind the one gone to: a highlighter's
+  /// amber and orange in every theme.
+  static final match = Colors.amber.withValues(alpha: .35);
+  static final current = Colors.orange.withValues(alpha: .8);
+}
+
+/// An outline with the design's focus ring, 2 wide, 1 clear of it.
+class _RingedBorder extends OutlineInputBorder {
+  const _RingedBorder({
+    super.borderRadius,
+    super.borderSide,
+    required this.ring,
+  });
+
+  final Color ring;
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0,
+    double gapPercentage = 0,
+    TextDirection? textDirection,
+  }) {
+    super.paint(
+      canvas,
+      rect,
+      gapStart: gapStart,
+      gapExtent: gapExtent,
+      gapPercentage: gapPercentage,
+      textDirection: textDirection,
+    );
+    canvas.drawRRect(
+      borderRadius.toRRect(rect).inflate(2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = ring,
+    );
+  }
+}
+
+/// [builder], told whether the pointer is over it.
+class TuiHover extends StatefulWidget {
+  const TuiHover({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, bool hovered) builder;
+
+  @override
+  State<TuiHover> createState() => _TuiHoverState();
+}
+
+class _TuiHoverState extends State<TuiHover> {
+  var _hovered = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: widget.builder(context, _hovered),
+  );
+}
+
+/// A raised card: the theme's panel in a hairline, over the design's shadow.
+class TuiRaised extends StatelessWidget {
+  const TuiRaised({super.key, required this.radius, required this.child});
+
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: TermulCards.shadow,
+      ),
+      child: Material(
+        color: p.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: p.border),
+        ),
+        child: child,
+      ),
+    );
+  }
 }
 
 class TermulTheme {
@@ -37,11 +408,11 @@ class TermulTheme {
       double tracking = 0.2,
       Color? color,
     }) => TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       fontSize: size,
       fontWeight: weight,
       height: height,
-      letterSpacing: tracking,
+      letterSpacing: TermulFonts.tracking(tracking),
       color: color ?? palette.text,
     );
 
@@ -76,7 +447,7 @@ class TermulTheme {
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: palette.bg,
-      fontFamily: TermulFonts.mono,
+      fontFamily: TermulFonts.ui,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: palette.accent,
@@ -100,26 +471,14 @@ class TermulTheme {
         radius: Radius.zero,
       ),
       tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 450),
+        waitDuration: TermulCards.tooltipWait,
         showDuration: const Duration(seconds: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: TermulCards.tooltipPadding,
         margin: const EdgeInsets.symmetric(horizontal: 8),
         verticalOffset: 12,
         triggerMode: TooltipTriggerMode.longPress,
-        decoration: BoxDecoration(
-          color: palette.isLight ? palette.deep : palette.surface,
-          border: Border.all(
-            color: palette.isLight ? palette.deep : palette.border,
-          ),
-        ),
-        textStyle: TextStyle(
-          fontFamily: TermulFonts.mono,
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          letterSpacing: 0.2,
-          height: 1.25,
-          color: palette.isLight ? palette.panel : palette.text,
-        ),
+        decoration: TermulCards.tooltip(palette),
+        textStyle: TermulCards.tooltipText(palette),
       ),
       extensions: [TermulThemeData(palette: palette)],
     );

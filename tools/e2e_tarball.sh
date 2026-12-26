@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The built Linux release tarball, started in a clean container under Xvfb
-# (#138): Jeansh starts and stays up on ubuntu:22.04, and no GLIBC error comes
+# (#138): Wren starts and stays up on ubuntu:22.04, and no GLIBC error comes
 # out of it, which is what the 22.04 build is for; and on ubuntu:20.04, whose
 # glibc is older, the same tarball is refused with one, so the check can tell
 # a bundle that needs more glibc than the target has.
@@ -15,13 +15,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tar -xzf "$tarball" -C "$work"
 bundle=$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)
-echo "bundle: $(basename "$bundle"), binary: $(ls "$bundle" | grep -ix 'jeansh' | head -1)"
+echo "bundle: $(basename "$bundle"), binary: $(ls "$bundle" | grep -ixE 'wren|jeansh' | tr '\n' ' ')"
 
 # The container has what a desktop has and a bare one does not: the GTK and
 # libsecret the app links, and Mesa software GL and EGL, which Flutter draws
 # with (a first run died on: Couldn't open libEGL.so.1).
 # start IMAGE: runs the bundle for 15 s under Xvfb in IMAGE, prints its stderr
-# and an `exit=` line: 124 is the timeout ending a Jeansh that stayed up.
+# and an `exit=` line: 124 is the timeout ending a Wren that stayed up.
 start() {
   docker run --rm -v "$bundle:/app:ro" "$1" bash -c '
     set -e
@@ -32,6 +32,7 @@ start() {
       libglx-mesa0 >/dev/null 2>&1
     cd /app
     set +e
+    # By its old name, as an updater from before 2.0 starts it.
     timeout 15 xvfb-run -a ./jeansh 2>/tmp/err
     echo "exit=$?"
     cat /tmp/err
@@ -45,9 +46,9 @@ out=$(start ubuntu:22.04 2>&1) || true
 echo "$out" | tail -n 25
 if echo "$out" | grep -q '^exit=124$' &&
   ! echo "$out" | grep -qiE 'GLIBC|error while loading shared libraries'; then
-  echo "✅ ubuntu:22.04: Jeansh stayed up for 15 s, no GLIBC or loader error"
+  echo "✅ ubuntu:22.04: Wren stayed up for 15 s, no GLIBC or loader error"
 else
-  echo "❌ ubuntu:22.04: Jeansh did not start cleanly"
+  echo "❌ ubuntu:22.04: Wren did not start cleanly"
   fail=1
 fi
 

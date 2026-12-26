@@ -136,7 +136,7 @@ class _DbLinkGateState extends State<DbLinkGate> {
                   TuiButton(
                     label: 'Reconnect',
                     logName: 'Reconnect database',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _connect,
                   ),
               ],
@@ -210,6 +210,28 @@ class _Head extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final text = Theme.of(context).textTheme;
+    final phone = ShellScope.phone(context);
+    final title = Text(
+      name,
+      style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
+    );
+    final place = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (unsaved) ...[
+          Container(
+            key: const ValueKey('unsaved-dot'),
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Flexible(
+          child: Text(where, style: text.bodySmall!.copyWith(color: p.dim)),
+        ),
+      ],
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: p.border)),
@@ -218,49 +240,25 @@ class _Head extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 58),
         child: Padding(
           // A phone has no width to spare on margins.
-          padding: ShellScope.phone(context)
+          padding: phone
               ? const EdgeInsets.fromLTRB(12, 4, 8, 4)
               : const EdgeInsets.fromLTRB(24, 8, 16, 8),
           child: Row(
             children: [
               Expanded(
-                child: Wrap(
-                  spacing: 24,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      name,
-                      style: text.bodyLarge!.copyWith(
-                        fontWeight: FontWeight.w700,
+                // A phone has the place under the name, as its board draws.
+                child: phone
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [title, place, ...after],
+                      )
+                    : Wrap(
+                        spacing: 24,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [title, place, ...after],
                       ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (unsaved) ...[
-                          Container(
-                            key: const ValueKey('unsaved-dot'),
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: p.accent,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Flexible(
-                          child: Text(
-                            where,
-                            style: text.bodySmall!.copyWith(color: p.dim),
-                          ),
-                        ),
-                      ],
-                    ),
-                    ...after,
-                  ],
-                ),
               ),
               ...end,
             ],
@@ -384,69 +382,80 @@ class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
   Future<bool> mayDrop() async => await _rows.currentState?.mayDrop() ?? true;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _Head(
-        name: _view.table,
-        where: '${widget.tab.db.kind.name} · ${widget.tab.hostName}',
-        after: [
-          Text(
-            rowsLabel(_total),
-            key: const ValueKey('table-total'),
-            style: Theme.of(context).textTheme.bodySmall!
-                .copyWith(color: TermulThemeData.of(context).palette.muted),
-          ),
-          IconButton(
-            tooltip: 'Refresh',
-            // Compact would take its height off a finger's.
-            visualDensity: ShellScope.phone(context)
-                ? VisualDensity.standard
-                : VisualDensity.compact,
-            constraints: ShellScope.phone(context) ? _finger : null,
-            iconSize: 16,
-            icon: const Icon(Icons.refresh),
-            onPressed: () => unawaited(_rows.currentState?.reload()),
-          ),
-        ],
-      ),
-      Expanded(
-        child: DbLinkGate(
-          links: widget.links,
-          db: widget.tab.db,
-          open: widget.open,
-          builder: (context, session) {
-            if (!identical(session, _session)) {
-              _session = session;
-              _tellReadOnly();
-            }
-            if (!_opened) {
-              _opened = true;
-              WidgetsBinding.instance.addPostFrameCallback(
-                (_) => unawaited(
-                  _rows.currentState?.openTable(_view.schema, _view.table),
-                ),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                DbEnvBar(gate: _gate),
-                Expanded(
-                  child: SqlWorkspace(
-                    key: _rows,
-                    engine: session.sql!,
-                    gate: _gate,
-                    onTotal: (total) => setState(() => _total = total),
+  Widget build(BuildContext context) {
+    final phone = ShellScope.phone(context);
+    final total = rowsLabel(_total);
+    final refresh = IconButton(
+      tooltip: 'Refresh',
+      // Compact would take its height off a finger's.
+      visualDensity: phone ? VisualDensity.standard : VisualDensity.compact,
+      constraints: phone ? _finger : null,
+      iconSize: 16,
+      icon: const Icon(Icons.refresh),
+      onPressed: () => unawaited(_rows.currentState?.reload()),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Head(
+          name: _view.table,
+          where: phone
+              ? [widget.tab.hostName, if (total.isNotEmpty) total].join(' · ')
+              : '${widget.tab.db.kind.name} · ${widget.tab.hostName}',
+          after: phone
+              ? const []
+              : [
+                  Text(
+                    total,
+                    key: const ValueKey('table-total'),
+                    style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                      color: TermulThemeData.of(context).palette.muted,
+                    ),
                   ),
-                ),
-              ],
-            );
-          },
+                  refresh,
+                ],
+          end: [if (phone) refresh],
         ),
-      ),
-    ],
-  );
+        Expanded(
+          child: DbLinkGate(
+            links: widget.links,
+            db: widget.tab.db,
+            open: widget.open,
+            builder: (context, session) {
+              if (!identical(session, _session)) {
+                _session = session;
+                _tellReadOnly();
+              }
+              if (!_opened) {
+                _opened = true;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => unawaited(
+                    _rows.currentState?.openTable(_view.schema, _view.table),
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DbEnvBar(gate: _gate),
+                  Expanded(
+                    child: SqlWorkspace(
+                      key: _rows,
+                      engine: session.sql!,
+                      gate: _gate,
+                      hostName: widget.tab.hostName,
+                      phoneGrid: true,
+                      onTotal: (total) => setState(() => _total = total),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// The SQL editor in a tab, on a saved query or a new one.
@@ -552,7 +561,9 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
   /// Keeps the box's text: over the saved query it is, or as a new one under
   /// a name asked for.
   Future<void> _save() async {
-    final text = _editor.currentState?.text.trim() ?? '';
+    // With no connection there is no box yet, and the tab holds the text.
+    final text =
+        (_editor.currentState?.text ?? widget.tab.draft ?? _saved ?? '').trim();
     if (text.isEmpty) {
       showToast(context, 'Nothing to keep', type: TuiToastType.warning);
       return;
@@ -584,10 +595,44 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
     _mark(_editor.currentState?.text ?? text, renamed: true);
   }
 
+  // History and Favorites are kept on this device, so both open with no
+  // connection too, where there is no box yet to open them.
+
+  Future<void> _showHistory() async {
+    final editor = _editor.currentState;
+    if (editor != null) return editor.history();
+    _keepForLater(
+      await showQueryHistory(
+        context,
+        history: PrefsQueryHistory(),
+        connectionId: widget.tab.db.id,
+        favorites: _favorites,
+      ),
+    );
+  }
+
+  Future<void> _showFavorites() async {
+    final editor = _editor.currentState;
+    if (editor != null) return editor.showFavorites();
+    _keepForLater(
+      await showFavoriteQueries(context, _favorites, widget.tab.db.id),
+    );
+  }
+
+  /// Keeps a query picked with no connection, for the box to start with.
+  void _keepForLater(String? sql) {
+    if (sql == null || !mounted) return;
+    // Connected while the list was open.
+    final editor = _editor.currentState;
+    if (editor != null) return editor.load(sql);
+    _mark(sql);
+    showToast(context, 'Not connected: the query waits in the box');
+  }
+
   @override
   Future<bool> mayDrop() async {
     if (!widget.tab.dirty || !mounted) return true;
-    const title = 'unsaved';
+    const title = 'Unsaved';
     const message = 'Discard the changes to this query?';
     const detail = 'They were never saved.';
     final go = ShellScope.phone(context)
@@ -628,15 +673,12 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
         'Run all',
         () => unawaited(_editor.currentState?.run(all: true)),
       ),
-      menuAction('History', () => unawaited(_editor.currentState?.history())),
+      menuAction('History', () => unawaited(_showHistory())),
       menuAction(
         'Save to favorites',
         () => unawaited(_editor.currentState?.saveFavorite()),
       ),
-      menuAction(
-        'Favorites',
-        () => unawaited(_editor.currentState?.showFavorites()),
-      ),
+      menuAction('Favorites', () => unawaited(_showFavorites())),
       menuAction(
         'Export result…',
         () => unawaited(_editor.currentState?.export()),
@@ -665,7 +707,7 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                   TuiButton(
                     label: 'Save',
                     logName: 'Save query',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: _save,
                   ),
                   touch: phone,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_name.dart';
 import '../../db/ai/db_identity.dart';
 import '../../models/host_profile.dart';
 import '../tui.dart';
@@ -140,7 +141,7 @@ class _DbAddConnectionState extends State<DbAddConnection> {
       ],
       Text(
         'The permission is saved on ${widget.host} (your server), not on a '
-        'Jeansh server.',
+        '$appName server.',
         style: muted,
       ),
     ];
@@ -234,7 +235,7 @@ class _DbAddConnectionState extends State<DbAddConnection> {
                   TuiButton(
                     label: 'Cancel',
                     logName: 'Cancel',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   const SizedBox(width: 8),

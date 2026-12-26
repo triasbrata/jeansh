@@ -13,6 +13,7 @@ class ShellScope extends InheritedWidget {
     this.showGit,
     this.toModes,
     this.showFolder,
+    this.openPalette,
     required super.child,
   });
 
@@ -26,6 +27,12 @@ class ShellScope extends InheritedWidget {
   static bool underHeader(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ??
       false;
+
+  /// Opens the ⌘P palette; null where there is no sidebar to open it from.
+  final VoidCallback? openPalette;
+
+  static VoidCallback? paletteOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.openPalette;
 
   /// Shows the sidebar's Git mode, where the sidebar is on [hostId] with a
   /// project; false leaves the caller to show Git itself.

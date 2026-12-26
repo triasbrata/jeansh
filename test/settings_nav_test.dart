@@ -39,6 +39,17 @@ Future<void> _open(
   await tester.pump();
 }
 
+/// Every setting the Theme section marks.
+const _themeAnchors = {
+  'theme.mode',
+  'theme.space_colour',
+  'theme.colours',
+  'theme.uiFont',
+  'theme.ui_size',
+  'theme.text_size',
+  'theme.reduce_transparency',
+};
+
 /// The count a search put on the section row [title].
 Finder _count(String title) =>
     find.bySemanticsLabel(RegExp('^$title, \\d+ match(es)?\$'));
@@ -77,7 +88,7 @@ void main() {
     ) async {
       await _open(tester);
       // The first section to begin with.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), _themeAnchors);
 
       await tester.tap(_row('Security'));
       await tester.pump();
@@ -130,7 +141,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.home);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), _themeAnchors);
       // A key the list does not know is left alone.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
     });
@@ -144,7 +155,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       // Moved, not picked.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), _themeAnchors);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(_anchors(tester).contains('terminal.font'), isTrue);
@@ -278,17 +289,14 @@ void main() {
       );
       final terminal = found.where((e) => e.sectionId == 'terminal').length;
       expect(
-        find.descendant(
-          of: find.byType(TuiSideList),
-          matching: find.text('$terminal'),
-        ),
+        find.bySemanticsLabel(RegExp('^Terminal, $terminal match(es)?\$')),
         findsOneWidget,
       );
       // A section with nothing found is drawn faint.
       expect(_dimmed(tester, 'Git'), isTrue);
       expect(_dimmed(tester, 'Terminal'), isFalse);
       // The section on screen stays.
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), _themeAnchors);
 
       await tester.tap(_row('Terminal'));
       await tester.pump();
@@ -451,7 +459,7 @@ void main() {
     ) async {
       settingsSection.value = 'local';
       await _open(tester);
-      expect(_anchors(tester), {'theme.mode', 'theme.colours'});
+      expect(_anchors(tester), _themeAnchors);
     });
 
     testWidgets('narrow, the list stays the first page', (tester) async {

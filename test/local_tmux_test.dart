@@ -856,7 +856,7 @@ void main() {
       await _settle(tester);
 
       expect(
-        find.text('A shell on this machine needs a desktop build of Jeansh.'),
+        find.text('A shell on this machine needs a desktop build of Wren.'),
         findsWidgets,
       );
       await tester.pump(const Duration(seconds: 10));

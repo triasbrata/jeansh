@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sentry_flutter/sentry_flutter.dart' show SentryId;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_name.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/bug_feedback.dart';
 import '../telemetry/scrub.dart';
@@ -91,7 +92,7 @@ class _BugReportDialogState extends State<_BugReportDialog> {
     if (!mounted) return;
     setState(() {
       _facts =
-          'Jeansh ${facts['version']}+${facts['build']} on '
+          '$appName ${facts['version']}+${facts['build']} on '
           '${facts['platform']}, ${facts['os']}';
     });
   }
@@ -120,7 +121,7 @@ class _BugReportDialogState extends State<_BugReportDialog> {
     if (!withEventId && about != null && about.isNotEmpty) {
       body.writeln();
       body.writeln();
-      body.writeln('What Jeansh caught:');
+      body.writeln('What $appName caught:');
       body.writeln();
       body.writeln('```');
       body.writeln(scrub(about));
@@ -134,7 +135,7 @@ class _BugReportDialogState extends State<_BugReportDialog> {
 
   String get _title {
     final line = scrub(_what.text.trim()).split('\n').first.trim();
-    if (line.isEmpty) return 'Bug report from Jeansh';
+    if (line.isEmpty) return 'Bug report from $appName';
     return line.length > 80 ? '${line.substring(0, 77)}…' : line;
   }
 
@@ -348,12 +349,12 @@ class _BugReportDialogState extends State<_BugReportDialog> {
       actions: [
         TuiButton(
           label: 'Cancel', logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _sending ? null : () => Navigator.of(context).pop(),
         ),
         TuiButton(
           label: 'Under my name', logName: 'Under my name',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: ready ? _openGitHub : null,
         ),
         if (_feedback.available)

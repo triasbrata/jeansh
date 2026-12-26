@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/terminal_prefs.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -11,7 +14,9 @@ import 'package:sshbox/src/system_fonts.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/settings_index.dart' show settingsIndex;
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/settings_rows.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
+import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -145,11 +150,16 @@ void main() {
           find.byType(TuiSelect<TerminalScheme>),
         )
         .value;
-    expect(picked().name, 'Jeansh');
+    expect(picked().name, 'Spaces');
 
+    await tester.ensureVisible(find.bySemanticsLabel('Light'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Light'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.bySemanticsLabel('Dracula'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Dracula'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     final dracula = terminalSchemes.firstWhere((s) => s.name == 'Dracula');
     expect(appTheme.value, (mode: ThemeMode.light, scheme: dracula));
     expect(picked(), dracula);
@@ -159,24 +169,157 @@ void main() {
     expect(appTheme.value, (mode: ThemeMode.light, scheme: dracula));
   });
 
+  testWidgets('Theme has the design cards, a colour for the space, a text '
+      'size of its own for chat and editor, and solid panels', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await contentTextSize.load();
+    await reduceTransparency.load();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await contentTextSize.load();
+      await reduceTransparency.load();
+      await terminalSettings.load();
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await profileStore.load();
+    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+
+    // By the card's whole label: the colour theme of the same name says
+    // 'Spaces' too.
+    expect(
+      find.bySemanticsLabel('Spaces, Arc-like spaces, floating card'),
+      findsOneWidget,
+    );
+    expect(find.text('Coming later'), findsNWidgets(2));
+    // The font and size of terminals are Terminal's alone.
+    expect(find.text('Terminal text size'), findsNothing);
+
+    // The space colour is the profile's.
+    for (final colour in profileColourOrder) {
+      expect(find.bySemanticsLabel(colour.label), findsOneWidget);
+    }
+    await tester.tap(find.bySemanticsLabel(ProfileColour.teal.label));
+    await tester.pump();
+    expect(profileStore.active.colour, ProfileColour.teal);
+
+    // Chat and editor's size starts at the terminal's and then has its own.
+    final slider = find.bySemanticsLabel('Set the chat and editor text size');
+    expect(contentTextSize.value, isNull);
+    await tester.drag(slider, const Offset(2000, 0));
+    await tester.pumpAndSettle();
+    expect(contentTextSize.value, maxFontSize);
+    expect(terminalSettings.value.fontSize, 13);
+
+    await tester.tap(find.byType(TuiSwitch));
+    await tester.pumpAndSettle();
+    expect(reduceTransparency.value, isTrue);
+    contentTextSize.value = null;
+    reduceTransparency.value = false;
+    await contentTextSize.load();
+    await reduceTransparency.load();
+    expect(contentTextSize.value, maxFontSize);
+    expect(reduceTransparency.value, isTrue);
+
+    // Terminal font is a way to where it is set.
+    await tester.tap(find.bySemanticsLabel('Settings › Terminal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Terminal text size'), findsOneWidget);
+  });
+
+  testWidgets('Terminal picks the cursor and the scrollback, and both are '
+      'read back at the next start', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await terminalSettings.load();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await terminalSettings.load();
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
+    TerminalView preview() =>
+        tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(preview().cursorType, TerminalCursorType.block);
+
+    Future<void> pick(String box, String option) async {
+      final select = find.byWidgetPredicate(
+        (w) => w is SelectBox && w.label == box,
+      );
+      await tester.ensureVisible(select);
+      await tester.pumpAndSettle();
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    await pick('Cursor style', 'Bar');
+    expect(preview().cursorType, TerminalCursorType.verticalBar);
+    await pick('Scrollback lines', '50,000');
+    expect(terminalScrollback.value, 50000);
+
+    terminalCursor.value = TerminalCursorType.block;
+    terminalScrollback.value = TerminalScrollbackSetting.standard;
+    await terminalSettings.load();
+    expect(terminalCursor.value, TerminalCursorType.verticalBar);
+    expect(terminalScrollback.value, 50000);
+  });
+
+  testWidgets('font ligatures are off to begin with, and saved once on', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await terminalSettings.load();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await terminalSettings.load();
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
+    TerminalView preview() =>
+        tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(preview().ligatures, isFalse);
+
+    final toggle = find.byWidgetPredicate(
+      (w) => w is TuiSwitch && w.semanticLabel == 'Font ligatures',
+    );
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(preview().ligatures, isTrue);
+
+    terminalLigatures.value = false;
+    await terminalSettings.load();
+    expect(terminalLigatures.value, isTrue);
+  });
+
   testWidgets('programs may copy to the clipboard: Ask to begin with, and '
       'the choice is saved', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await clipboardWrite.load();
     await tester.binding.setSurfaceSize(const Size(800, 2000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
 
     expect(
       find.byWidgetPredicate(
-        (w) => w is TuiSectionLabel &&
+        (w) =>
+            w is TuiSectionLabel &&
             w.title == 'Programs may copy to the clipboard',
       ),
       findsOneWidget,
     );
-    TuiSelect<ClipboardWrite> select() => tester.widget(
-      find.byType(TuiSelect<ClipboardWrite>),
-    );
+    TuiSelect<ClipboardWrite> select() =>
+        tester.widget(find.byType(TuiSelect<ClipboardWrite>));
     expect(select().value, ClipboardWrite.ask);
 
     await tester.tap(find.bySemanticsLabel('Never'));
@@ -217,7 +360,9 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(800, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+    );
 
     for (final font in terminalFonts) {
       final row = find.ancestor(
@@ -231,8 +376,12 @@ void main() {
       );
       expect(sample.style?.fontFamily, font.family);
     }
-    expect(find.bySemanticsLabel('Content text size'), findsOneWidget);
-    expect(find.bySemanticsLabel('Set the UI text size'), findsOneWidget);
+    expect(
+      tester.widget<TuiSlider>(find.byType(TuiSlider)).semanticLabel,
+      'Terminal text size',
+    );
+    // The app's own text sizes are Theme's.
+    expect(find.bySemanticsLabel('Set the UI text size'), findsNothing);
     // The preview is a terminal of its own, in the chosen style.
     expect(
       tester.widget<TerminalView>(find.byType(TerminalView)).textStyle,
@@ -247,9 +396,8 @@ void main() {
       terminalStyleOf('JetBrains Mono', 13),
     );
 
-    // termul's slider, dragged to its end, is the largest. The content
-    // size's, after the UI's.
-    final slider = find.byType(TuiSlider).last;
+    // termul's slider, dragged to its end, is the largest.
+    final slider = find.byType(TuiSlider);
     await tester.ensureVisible(slider);
     await tester.drag(slider, const Offset(2000, 0));
     await tester.pump();
@@ -262,7 +410,10 @@ void main() {
     // And it is what the next start reads.
     terminalSettings.value = TerminalSettings.defaultStyle;
     await terminalSettings.load();
-    expect(terminalSettings.value, terminalStyleOf('JetBrains Mono', maxFontSize));
+    expect(
+      terminalSettings.value,
+      terminalStyleOf('JetBrains Mono', maxFontSize),
+    );
   });
 
   test('a font no longer bundled gives way to the default', () async {
@@ -327,7 +478,9 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+      );
       await tester.pump();
 
       expect(
@@ -387,7 +540,9 @@ void main() {
       systemFonts = () async => null;
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+      );
       await tester.pump();
 
       await tester.tap(
@@ -465,7 +620,9 @@ void main() {
         'the device', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'terminal')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'terminal')),
+      );
       await tester.pump();
       expect(
         find.text('Installed on this computer…', findRichText: true),
@@ -495,7 +652,12 @@ void main() {
       await notifyKeys.forConnect('host-1');
       await notifyKeys.forConnect('host-2');
       await tester.pumpWidget(
-        MaterialApp(home: SettingsPage(notifyKeys: notifyKeys, initialSection: 'notifications')),
+        MaterialApp(
+          home: SettingsPage(
+            notifyKeys: notifyKeys,
+            initialSection: 'notifications',
+          ),
+        ),
       );
       // A host's own key is copied from its page, not from here.
       expect(find.text('Copy notification key'), findsNothing);
@@ -700,7 +862,9 @@ void main() {
       tester,
     ) async {
       await _wide(tester);
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+      );
       final row = find.bySemanticsLabel('Key bar');
       await tester.scrollUntilVisible(
         row,
@@ -1075,7 +1239,9 @@ void main() {
       expect(find.widgetWithText(TuiFilterChip, 'Alt'), findsNothing);
       expect(
         tester
-            .widget<TuiFilterChip>(find.widgetWithText(TuiFilterChip, '⌥ Option'))
+            .widget<TuiFilterChip>(
+              find.widgetWithText(TuiFilterChip, '⌥ Option'),
+            )
             .selected,
         isTrue,
       );
@@ -1143,7 +1309,9 @@ void main() {
       expect(find.text('Change custom key'), findsOneWidget);
       expect(
         tester
-            .widget<TuiFilterChip>(find.widgetWithText(TuiFilterChip, '⌘ Command'))
+            .widget<TuiFilterChip>(
+              find.widgetWithText(TuiFilterChip, '⌘ Command'),
+            )
             .selected,
         isTrue,
       );
@@ -1181,7 +1349,7 @@ void main() {
       expect(keyBarSettings.customKeys, isEmpty);
       expect(find.text('Deleted LS'), findsOneWidget);
 
-      await tester.tap(find.text('UNDO'));
+      await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(keyBarSettings.value, [ls, ...KeyBarSettings.defaults]);
     });
@@ -1248,7 +1416,9 @@ void main() {
     testWidgets('on a Mac offers ⌘ and Ctrl, ⌘ first; the pick is saved and '
         'the next start reads it back', (tester) async {
       await _wide(tester);
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+      );
       await tester.scrollUntilVisible(
         find.bySemanticsLabel('Open links with'),
         300,
@@ -1281,7 +1451,9 @@ void main() {
       'on Linux and Windows offers Ctrl and Alt, Ctrl first',
       (tester) async {
         await _wide(tester);
-        await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+        await tester.pumpWidget(
+          const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+        );
         await tester.scrollUntilVisible(
           find.bySemanticsLabel('Open links with'),
           300,
@@ -1306,7 +1478,9 @@ void main() {
     testWidgets('on a phone is not offered: Ctrl is the only key', (
       tester,
     ) async {
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+      );
       expect(find.text('Open links with'), findsNothing);
       expect(linkModifier.chosen, LinkModifier.control);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));

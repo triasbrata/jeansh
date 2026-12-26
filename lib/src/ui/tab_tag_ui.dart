@@ -72,7 +72,7 @@ Future<({String name, String color})?> showTagDialog(
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
             TuiButton(label: confirm, logName: 'Tag confirm', onPressed: done),
@@ -118,7 +118,7 @@ Future<String?> showRenameTabDialog(
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(
@@ -153,7 +153,7 @@ Future<String?> showPickTagDialog(
       TuiButton(
         label: 'Cancel',
         logName: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.pop(context),
       ),
     ],

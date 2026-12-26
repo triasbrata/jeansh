@@ -18,7 +18,7 @@
 #   tool/test_apple_signing.sh
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
+work=$(cd "$(mktemp -d)" && pwd -P) # a Mac's temporary folder is behind a link
 trap 'rm -rf "$work"' EXIT
 
 failures=0
@@ -59,7 +59,7 @@ stub flutter '
 case "$*" in
   --version*) echo "Flutter 9.9.9" ;;
   "build macos"*)
-    app=build/macos/Build/Products/Release/Jeansh.app/Contents
+    app=build/macos/Build/Products/Release/Wren.app/Contents
     mkdir -p "$app/MacOS" "$app/Frameworks/FlutterMacOS.framework" "$app/Frameworks/App.framework" ;;
 esac'
 stub codesign '[ "${1:-}" != -dv ] || echo "Signature=adhoc" >&2'
@@ -120,9 +120,9 @@ flutter --version
 xcodebuild -version
 flutter pub get
 flutter build macos --release --build-name 1.2.3 --build-number 45 --dart-define JEANSH_VERSION=1.2.3+45
-ditto -c -k --keepParent build/macos/Build/Products/Release/Jeansh.app <t>/repo/dist/1.2.3+45/Jeansh-1.2.3+45-macos.zip
-hdiutil create -quiet -volname Jeansh -srcfolder <work>/dmg -ov -format UDZO <t>/repo/dist/1.2.3+45/Jeansh-1.2.3+45-macos.dmg
-codesign -dv build/macos/Build/Products/Release/Jeansh.app
+ditto -c -k --keepParent build/macos/Build/Products/Release/Wren.app <t>/repo/dist/1.2.3+45/Wren-1.2.3+45-macos.zip
+hdiutil create -quiet -volname Wren -srcfolder <work>/dmg -ov -format UDZO <t>/repo/dist/1.2.3+45/Wren-1.2.3+45-macos.dmg
+codesign -dv build/macos/Build/Products/Release/Wren.app
 shasum -a 256 -- *
 EOF
 }
@@ -153,7 +153,9 @@ else
   [ -n "$before" ] && git -C "$root" show "$before~1:tools/build_apple.sh" >"$work/old.sh" 2>/dev/null
 fi
 if [ -s "$work/old.sh" ]; then
-  run "$work/old.sh"
+  # It named the app Jeansh; the calls are the same under the name since 2.0.
+  sed 's/^APP_NAME=Jeansh$/APP_NAME=Wren/' "$work/old.sh" >"$work/old-named.sh"
+  run "$work/old-named.sh"
   check_off "the script before Developer ID"
 else
   printf 'skip: the script before Developer ID is not in this checkout\n'
@@ -257,8 +259,8 @@ else
 fi
 kc='<work>/signing/jeansh-signing.keychain-db'
 id=2222222222222222222222222222222222222222
-app=build/macos/Build/Products/Release/Jeansh.app
-dmg='<t>/repo/dist/1.2.3+45/Jeansh-1.2.3+45-macos.dmg'
+app=build/macos/Build/Products/Release/Wren.app
+dmg='<t>/repo/dist/1.2.3+45/Wren-1.2.3+45-macos.dmg'
 # What the flag-on build must have run, each a whole line of the log, a tab,
 # and what it is.
 on_expected() {
@@ -297,10 +299,10 @@ done < <(on_expected)
 [ "$(on_misses)" = 0 ] || cat "$work/log"
 # Stapled before it is packaged: the zip and the disk image carry the ticket.
 staple=$(grep -n 'stapler staple build/' "$work/log" | head -1 | cut -d: -f1)
-zip=$(grep -n 'ditto -c -k --keepParent build/macos/Build/Products/Release/Jeansh.app <t>/repo/dist' "$work/log" | cut -d: -f1)
+zip=$(grep -n 'ditto -c -k --keepParent build/macos/Build/Products/Release/Wren.app <t>/repo/dist' "$work/log" | cut -d: -f1)
 [ -n "$staple" ] && [ -n "$zip" ] && [ "$staple" -lt "$zip" ] &&
   pass "on: stapled before packaged" || fail "on: packaged before stapling"
-[ -f "$work/repo/build/macos/Build/Products/Release/Jeansh.app/Contents/embedded.provisionprofile" ] &&
+[ -f "$work/repo/build/macos/Build/Products/Release/Wren.app/Contents/embedded.provisionprofile" ] &&
   pass "on: the profile embedded" || fail "on: no embedded profile"
 # The entitlements the app was signed with: Release.entitlements and the group.
 run_entitlements() {
@@ -326,10 +328,10 @@ done
 run "$script" MACOS_DEVELOPER_ID=true "${secrets[@]}" FAKE_NOTARY=Invalid
 if [ "$status" = 0 ]; then
   fail "a rejected notarization: the build succeeded"
-elif ! grep -q 'notarization of Jeansh.app ended Invalid' "$work/out" || ! grep -q 'the notary log' "$work/out"; then
+elif ! grep -q 'notarization of Wren.app ended Invalid' "$work/out" || ! grep -q 'the notary log' "$work/out"; then
   fail "a rejected notarization: not said with its log"
   cat "$work/out"
-elif grep -q 'ditto -c -k --keepParent build/macos/Build/Products/Release/Jeansh.app <t>/repo/dist' "$work/log"; then
+elif grep -q 'ditto -c -k --keepParent build/macos/Build/Products/Release/Wren.app <t>/repo/dist' "$work/log"; then
   fail "a rejected notarization: packaged anyway"
 elif ! grep -qF "security delete-keychain $kc" "$work/log"; then
   fail "a rejected notarization: the keychain left"

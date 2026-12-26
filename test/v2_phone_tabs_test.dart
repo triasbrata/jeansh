@@ -20,6 +20,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
@@ -30,6 +31,7 @@ import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
+import 'package:sshbox/src/ui/termul/tui_sheet.dart';
 
 import 'fake_file_browser.dart';
 
@@ -332,6 +334,41 @@ void main() {
     expect(_bar, findsOneWidget);
   });
 
+  testWidgets('the tabs go down the right side from 600 to 719 wide, as the '
+      'note in Settings says', (tester) async {
+    tabPosition.value = TabPosition.right;
+    addTearDown(() => tabPosition.value = TabPosition.top);
+    final rig = await _open(tester, size: const Size(600, 800));
+    await rig.shell(mine);
+    await _settle(tester);
+    for (final width in const [600.0, 719.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await _settle(tester);
+      expect(_bar, findsNothing, reason: '$width');
+      final strip = tester.getRect(find.byType(TabStrip));
+      expect(
+        (strip.right, strip.width < width / 2),
+        (width, true),
+        reason: '$width',
+      );
+    }
+    tester.view.physicalSize = const Size(599, 800);
+    await _settle(tester);
+    expect(_bar, findsOneWidget);
+
+    tester.view.physicalSize = const Size(650, 800);
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'tabs')),
+    );
+    await _settle(tester);
+    for (final said in const [
+      'In a narrower window, Left and Right list the tabs down the side',
+      'under 600 wide they stay on top, or in a phone’s bar',
+    ]) {
+      expect(find.textContaining(said), findsOneWidget, reason: said);
+    }
+  });
+
   testWidgets('Open tabs filters, switches, closes a tab and makes a new one', (
     tester,
   ) async {
@@ -438,7 +475,7 @@ void main() {
 
     await _hold(tester, _inBar('db box'));
     await _tap(tester, find.text('Add to tag…'));
-    expect(find.text('ADD TO TAG'), findsOneWidget);
+    expect(find.text('Add to tag'), findsOneWidget);
     expect(find.text('Remove from tag'), findsNothing);
     await _tap(tester, find.text('New tag…'));
     await tester.enterText(find.byType(TextField), 'api');
@@ -637,7 +674,7 @@ void main() {
     final waiting = rig.sessions.open(mine, transport: (_, _) => _Shell());
     rig.sessions.openFile(waiting.id, '/srv/notes.txt');
     await _settle(tester);
-    expect(find.text('CONNECT'), findsOneWidget);
+    expect(find.text('Connect'), findsOneWidget);
     // Over the mode screen back is not the tab's.
     await _tap(tester, _named('Back to modes'));
     await _back(tester);
@@ -860,7 +897,14 @@ void main() {
     await rig.shell(other);
     await _settle(tester);
     await _hold(tester, _inBar('db box'));
-    expect(find.text('DB BOX'), findsOneWidget, reason: 'named by its tab');
+    expect(
+      find.descendant(
+        of: find.byType(TuiSheet),
+        matching: find.text('db box'),
+      ),
+      findsOneWidget,
+      reason: 'named by its tab',
+    );
     double top(String label) => tester.getTopLeft(find.text(label)).dy;
     expect(top('Rename tab…'), lessThan(top('Duplicate session')));
     expect(top('Duplicate session'), lessThan(top('Add to tag…')));
@@ -1028,6 +1072,49 @@ void main() {
     await press(300);
     expect(asked, ['drag'], reason: 'over a mode screen');
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'on Windows and Linux too the header is the title bar, and the strip under '
+    'it keeps no room for the window’s buttons',
+    (tester) async {
+      final asked = <String>[];
+      const window = MethodChannel('sshbox/window');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(window, (call) async {
+        asked.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+      // The band the window's buttons sit in, over the header.
+      tester.view.padding = const FakeViewPadding(top: windowButtonsHeight);
+      final rig = await _open(tester);
+      double newTabEnd() => tester.getRect(find.byTooltip('New tab')).right;
+      const buttons = 400 - WindowButtons.width;
+
+      expect(newTabEnd(), greaterThan(buttons), reason: 'under the header');
+      for (final method in const ['drag', 'maximize']) {
+        asked.clear();
+        await tester.tapAt(
+          const Offset(120, 20),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(asked, [method], reason: 'twice at one place is a double-click');
+      }
+
+      await rig.shell(mine);
+      await _settle(tester);
+      expect(
+        newTabEnd(),
+        lessThanOrEqualTo(buttons),
+        reason: 'the strip is the top again, the buttons over its end',
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
 
   testWidgets('a narrow desktop window keeps its strip', (tester) async {
     final rig = await _open(tester);

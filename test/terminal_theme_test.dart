@@ -14,10 +14,9 @@ double _contrast(Color a, Color b) {
 }
 
 void main() {
-  test('Jeansh keeps the terminal surface, text and cursor it had before '
+  test('Wren keeps the terminal surface, text and cursor it had before '
       'there were themes', () {
-    final clode = terminalSchemes.first;
-    expect(AppTheme.defaults.scheme, same(clode));
+    final clode = terminalSchemes.firstWhere((s) => s.id == 'clode');
     expect(clode.accent, const Color(0xFF4CC38A));
 
     for (final brightness in Brightness.values) {
@@ -194,7 +193,7 @@ void main() {
 
   test('the same theme and brightness give back the same terminal theme', () {
     // A new one would have xterm2 re-shape every glyph on every rebuild.
-    final nord = terminalSchemes[2];
+    final nord = terminalSchemes.firstWhere((s) => s.id == 'nord');
     expect(nord.terminal(Brightness.dark), same(nord.dark));
     expect(nord.terminal(Brightness.light), same(nord.light));
   });
@@ -214,7 +213,7 @@ void main() {
       expect(appTheme.value.scheme, same(dracula));
     });
 
-    test('is Jeansh when none is saved, or one no longer offered', () async {
+    test('is Wren when none is saved, or one no longer offered', () async {
       // An earlier version's palette is not read.
       SharedPreferences.setMockInitialValues({'sshbox.theme.seed': 0xFF4A8FE7});
       appTheme.value = (mode: ThemeMode.dark, scheme: terminalSchemes.last);

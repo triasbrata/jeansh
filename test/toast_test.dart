@@ -145,26 +145,26 @@ void main() {
     });
   }
 
-  testWidgets("what a toast is about shows only as termul's glyph mark, in "
-      'the same ink as its words', (tester) async {
+  testWidgets('what a toast is about shows only as its icon, and no word '
+      'says it', (tester) async {
     await pumpApp(tester);
-    final ink = TermulThemeData.of(context).palette.text;
+    final p = TermulThemeData.of(context).palette;
 
-    for (final (type, glyph, message) in [
-      (TuiToastType.info, 'i', 'Port 3000 closed'),
-      (TuiToastType.success, '+', 'Saved a.txt'),
-      (TuiToastType.warning, '!', 'claude is running'),
-      (TuiToastType.error, 'x', 'Not found: /x'),
+    for (final (type, icon, ink, message) in [
+      (TuiToastType.info, Icons.info_outline, p.blue, 'Port 3000 closed'),
+      (TuiToastType.success, Icons.check_circle_outline, p.green, 'Saved a'),
+      (TuiToastType.warning, Icons.warning_amber_rounded, p.yellow, 'busy'),
+      (TuiToastType.error, Icons.error_outline, p.red, 'Not found: /x'),
     ]) {
       showToast(context, message, type: type);
       await slideIn(tester);
 
       final drawn = find.descendant(
         of: card(message),
-        matching: find.text(glyph),
+        matching: find.byIcon(icon),
       );
       expect(drawn, findsOneWidget, reason: '$type');
-      expect(tester.widget<Text>(drawn).style?.color, ink, reason: '$type');
+      expect(tester.widget<Icon>(drawn).color, ink, reason: '$type');
       // Nothing but the message is said in words: no "Info", no "Error".
       expect(
         find.descendant(
@@ -180,7 +180,7 @@ void main() {
     }
   });
 
-  testWidgets('an error has no red in it', (tester) async {
+  testWidgets('an error has no red in it but its icon', (tester) async {
     await pumpApp(tester);
     const message = 'Upload failed: gone';
     showToast(
@@ -196,8 +196,7 @@ void main() {
     );
     final colors = [
       for (final material in all<Material>()) material.color,
-      for (final icon in all<Icon>()) icon.color,
-      for (final text in all<RichText>()) text.text.style?.color,
+      for (final text in all<Text>()) text.style?.color,
       for (final box in all<ColoredBox>()) box.color,
     ].nonNulls.toList();
 
@@ -208,8 +207,8 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets("a toast is termul's four fifths of the window wide, where a "
-      'long one wraps', (tester) async {
+  testWidgets("a toast is the design's 380 wide, and up to four fifths of the "
+      'window where a long one wraps', (tester) async {
     await pumpApp(tester);
     const short = 'Saved';
     final long = 'Upload failed:${' the host closed the connection' * 8}';
@@ -226,7 +225,7 @@ void main() {
         )
         .width;
     expect(width(long), moreOrLessEquals(most, epsilon: .5));
-    expect(width(short), moreOrLessEquals(most, epsilon: .5));
+    expect(width(short), moreOrLessEquals(380, epsilon: .5));
     // Wrapped rather than cut: lines of it, and all of them there.
     expect(
       tester.getSize(find.text(long)).height,
@@ -237,7 +236,7 @@ void main() {
       isFalse,
     );
     await tester.pumpAndSettle();
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a touch beside a toast, or between two, goes through to what '
       'is under them; one on a toast does not', (tester) async {
@@ -426,7 +425,7 @@ void main() {
     );
     await slideIn(tester);
 
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     // termul fires it once the toast has gone, a frame on.
     await tester.pump();
     expect(retried, isTrue);

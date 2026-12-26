@@ -145,7 +145,7 @@ Future<void> dbLaunchWith(
   await dbTap(tester, dbHas(open), 'the card $open');
   // The first connection of a run asks to trust the host key.
   await dbUntil(tester, () async {
-    final trust = dbHas('Trust', exact: true);
+    final trust = dbHas('Trust & connect', exact: true);
     if (dbOn(trust)) {
       // The dialog slides in: tapped mid-way it is below the window.
       await tester.pump(const Duration(milliseconds: 600));
@@ -165,10 +165,11 @@ DbConnection dbConn(
   String name = '',
   DbSafety safety = const DbSafety(),
   String address = 'localhost',
+  String hostId = dbHostId,
 }) => DbConnection(
   id: id,
   kind: kind,
-  hostId: dbHostId,
+  hostId: hostId,
   name: name.isEmpty ? id : name,
   address: address,
   port: port,

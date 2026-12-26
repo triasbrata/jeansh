@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/settings_rows.dart';
 import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -17,6 +18,18 @@ Future<void> _open(WidgetTester tester) async {
   );
   await tester.pump();
 }
+
+/// What the box named [label] shows.
+String _box(WidgetTester tester, String label) => tester
+    .widget<SelectBox>(
+      find.byWidgetPredicate((w) => w is SelectBox && w.label == label),
+    )
+    .value;
+
+/// The permission mode's segment that is picked.
+String _picked(WidgetTester tester) => tester
+    .widget<SegmentedChoice<String>>(find.byType(SegmentedChoice<String>))
+    .value;
 
 void main() {
   setUp(() async {
@@ -44,19 +57,19 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('DEFAULT MODEL'), findsOneWidget);
-    expect(find.text('DEFAULT PERMISSION MODE'), findsOneWidget);
-    expect(find.text('SONNET'), findsOneWidget);
-    expect(find.text('PLAN'), findsOneWidget);
+    expect(find.text('Default model'), findsOneWidget);
+    expect(find.text('Default permission mode'), findsOneWidget);
+    expect(_box(tester, 'Default model'), 'Sonnet');
+    expect(_picked(tester), 'plan');
   });
 
   testWidgets('a pick is applied at once and kept for the next start', (
     tester,
   ) async {
     await _open(tester);
-    await tester.tap(find.text('DEFAULT').first);
+    await tester.tap(find.text('Default'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('HAIKU').last);
+    await tester.tap(find.text('Haiku').last);
     await tester.pumpAndSettle();
     expect(agentDefaults.value.model, 'haiku');
     final back = AgentDefaults();
@@ -69,14 +82,14 @@ void main() {
     SharedPreferences.setMockInitialValues({'sshbox.agent.defaultIdle': '30m'});
     await agentDefaults.load();
     await _open(tester);
-    expect(find.text('SLEEP WHEN IDLE FOR'), findsOneWidget);
-    expect(find.text('30 MIN'), findsOneWidget);
-    await tester.tap(find.text('30 MIN'));
+    expect(find.text('Sleep when idle for'), findsOneWidget);
+    expect(_box(tester, 'Sleep when idle for'), '30 min');
+    await tester.tap(find.text('30 min'));
     await tester.pumpAndSettle();
-    for (final l in ['5 MIN', '15 MIN', '60 MIN', 'NEVER']) {
+    for (final l in ['5 min', '15 min', '60 min', 'Never']) {
       expect(find.text(l), findsWidgets, reason: l);
     }
-    await tester.tap(find.text('NEVER').last);
+    await tester.tap(find.text('Never').last);
     await tester.pumpAndSettle();
     expect(agentDefaults.idle.value, 'never');
     final back = AgentDefaults();
@@ -92,17 +105,13 @@ void main() {
     tester,
   ) async {
     await _open(tester);
-    await tester.tap(find.text('MANUAL').first);
+    await tester.tap(find.text('Bypass'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('BYPASS').last);
-    await tester.pumpAndSettle();
-    expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('cancel'));
+    expect(find.text('Turn on Bypass?'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Cancel'));
     await tester.pumpAndSettle();
     expect(agentDefaults.value.permission, 'default');
-    await tester.tap(find.text('MANUAL').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('BYPASS').last);
+    await tester.tap(find.text('Bypass'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Turn on Bypass'));
     await tester.pumpAndSettle();

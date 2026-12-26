@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart';
@@ -788,7 +789,7 @@ void main() {
     );
 
     ScrollPosition list(WidgetTester tester) => tester
-        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .widget<CustomScrollView>(find.byType(AnchoredScrollView))
         .controller!
         .position;
 
@@ -912,7 +913,7 @@ void main() {
       wire.tail(500);
       await frames(tester, 20);
       expect(index.asked.take(2), ['open', 'jump u100']);
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       final row = find.ancestor(
         of: msg(100),
         matching: find.byWidgetPredicate(

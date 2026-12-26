@@ -45,6 +45,11 @@ const _cd =
 /// ripgrep where the host has it, grep otherwise, both over the same files,
 /// sorted the same way. At most [limit] lines are sent, then how many there
 /// were.
+///
+/// The end of its stdin ends the search: closing a channel with no pty hangs
+/// up nothing, and `sort` writes nothing until the walk is over, so a search
+/// stopped or left would otherwise run to its end on the host. Whoever runs
+/// this keeps stdin open for as long as the answer is wanted.
 String projectSearchCommand(
   String folder,
   String query, {
@@ -57,10 +62,14 @@ String projectSearchCommand(
   ].join(' ');
   return _sh(
     '$_path$_cd'
+    // fd 3 is that stdin: a background job's own fd 0 is /dev/null.
+    'exec 3<&0; { '
     'if command -v rg >/dev/null 2>&1; then '
     'rg --no-config -F -i -n -H --no-heading --color never --hidden '
-    '--no-ignore --no-messages $globs -e "\$2" . 2>/dev/null; '
-    'else grep -rniIF $excludes -e "\$2" . 2>/dev/null; fi '
+    '--no-ignore --no-messages $globs -e "\$2" . 2>/dev/null & '
+    'else grep -rniIF $excludes -e "\$2" . 2>/dev/null & fi; '
+    r's=$!; ( cat <&3; kill $s ) >/dev/null 2>&1 & w=$!; '
+    r'wait $s; kill $w 2>/dev/null; } '
     '| LC_ALL=C sort -t: -k1,1 -k2,2n '
     // The word goes to awk in the environment: -v would read its backslashes.
     '| Q="\$2" LC_ALL=C awk -v max=$limit \''

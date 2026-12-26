@@ -345,7 +345,7 @@ class TuiBrandBadge extends StatelessWidget {
                           brand.mark,
                           textScaler: TextScaler.noScaling,
                           style: TextStyle(
-                            fontFamily: TermulFonts.mono,
+                            fontFamily: TermulFonts.ui,
                             fontSize: brand.mark.length > 2
                                 ? size * 0.28
                                 : size * 0.38,
@@ -381,7 +381,7 @@ class TuiBrandBadge extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontFamily: TermulFonts.mono,
+                    fontFamily: TermulFonts.ui,
                     fontSize: 9,
                     height: 1.2,
                     color: p.dim,

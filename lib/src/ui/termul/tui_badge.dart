@@ -109,7 +109,7 @@ class TuiCountBadge extends StatelessWidget {
         child: Text(
           text,
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
+            fontFamily: TermulFonts.ui,
             fontSize: 10,
             fontWeight: FontWeight.w500,
             color: p.isLight ? p.panel : p.bg,

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_name.dart';
 import '../files/file_browser.dart' show formatBytes;
 import 'install.dart';
 
@@ -129,7 +130,7 @@ class Updater {
   /// Why this copy cannot put an update in its own place, or null if it can.
   /// Where it cannot, the download is handed over in the Downloads instead.
   String? get installRefusal => install == null
-      ? 'This copy of Jeansh is not laid out the way a release unpacks, so '
+      ? 'This copy of $appName is not laid out the way a release unpacks, so '
             'it cannot replace itself.'
       : install!.refusal;
 
@@ -316,7 +317,7 @@ class Updater {
   static Future<Stream<List<int>>> _get(Uri url) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
-      ..userAgent = 'Jeansh';
+      ..userAgent = appName;
     try {
       final response = await (await client.getUrl(url)).close();
       if (response.statusCode != 200) {
@@ -586,6 +587,10 @@ void cancelDownload() {
   if (cancel != null && !cancel.isCompleted) cancel.complete();
 }
 
+/// Asked before [restartToUpdate] quits this copy: false keeps it running. The
+/// app sets it, to ask about what quitting would lose.
+Future<bool> Function()? mayRestart;
+
 /// Restart to update, from the dialog or Settings: see [Updater.restartInto].
 /// Throws what stopped it, with the file handed over in the Downloads instead
 /// and this copy as it was.
@@ -595,6 +600,7 @@ Future<void> restartToUpdate() async {
   if (ready == null || file == null || ready.phase != DownloadPhase.ready) {
     return;
   }
+  if (!(await mayRestart?.call() ?? true)) return;
   updateDownload.value = UpdateDownload._(
     ready.update,
     DownloadPhase.installing,

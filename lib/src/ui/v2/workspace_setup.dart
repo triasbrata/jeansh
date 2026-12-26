@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../agent/agent_install.dart';
 import '../../agent/workspace.dart' show folderName;
+import '../../app_name.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart' show isDesktop;
@@ -456,7 +457,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
 
   TuiButton _cancelButton({String label = 'Cancel'}) => TuiButton(
     label: label,
-    variant: TuiButtonVariant.ghost,
+    variant: TuiButtonVariant.secondary,
     logName: 'Setup cancel',
     centered: widget.sheet,
     onPressed: _cancelling ? null : _close,
@@ -528,7 +529,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Agent mode runs Claude Code agents on this machine. Jeansh needs '
+            'Agent mode runs Claude Code agents on this machine. $appName needs '
             'to install jeansh-agent once, then create your first workspace '
             'and project.',
             style: text.bodyMedium!.copyWith(color: p.text),

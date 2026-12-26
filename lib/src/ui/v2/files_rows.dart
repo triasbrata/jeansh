@@ -224,7 +224,7 @@ class FilesJobRow extends StatelessWidget {
                     child: TuiButton(
                       label: 'Retry',
                       logName: 'Retry transfer',
-                      variant: TuiButtonVariant.ghost,
+                      variant: TuiButtonVariant.secondary,
                       onPressed: onRetry,
                     ),
                   ),

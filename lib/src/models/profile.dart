@@ -6,7 +6,18 @@
 const defaultProfileId = 'personal';
 
 /// The colours a profile's dot can be. What each looks like is the UI's.
-enum ProfileColour { blue, green, orange, pink, purple }
+enum ProfileColour {
+  blue,
+  green,
+  orange,
+  pink,
+  purple,
+  teal,
+  amber,
+  magenta,
+  slate,
+  cyan,
+}
 
 class Profile {
   const Profile({

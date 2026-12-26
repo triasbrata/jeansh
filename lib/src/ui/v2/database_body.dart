@@ -12,6 +12,7 @@ import '../../db/history/favorite_queries.dart';
 import '../../db/safety/safety_settings.dart' show DbEnvironment;
 import '../../db/sql_engine.dart' show SqlRelation, SqlRelationKind;
 import '../../models/host_profile.dart';
+import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
@@ -25,9 +26,9 @@ import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 import 'sidebar_row.dart';
 
-/// The sidebar's Database mode: the profile's connections, those of the host
-/// Home picks first, each opening into its tables, collections or keys, and
-/// the saved queries under them. On a phone it is the body of a whole screen:
+/// The sidebar's Database mode: the profile's connections, those with no host
+/// first under This computer, then those of the host Home picks, each opening
+/// into its tables, collections or keys, and the saved queries under them. On a phone it is the body of a whole screen:
 /// rows and buttons sized for a finger, a sheet for each menu and question.
 /// The shell brings a tab opened from here over it.
 class DatabaseModeBody extends SidebarModeBody {
@@ -38,7 +39,6 @@ class DatabaseModeBody extends SidebarModeBody {
     required this.secrets,
     required this.open,
     required this.noHosts,
-    required this.onAddHost,
     FavoriteQueries? favorites,
   }) : favorites = favorites ?? PrefsFavoriteQueries();
 
@@ -52,7 +52,6 @@ class DatabaseModeBody extends SidebarModeBody {
 
   /// Whether the profile showing has no host saved.
   final bool Function() noHosts;
-  final VoidCallback onAddHost;
   final FavoriteQueries favorites;
 
   late final _model = _Model(this);
@@ -72,21 +71,12 @@ class DatabaseModeBody extends SidebarModeBody {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 8),
-            if (noHosts())
-              SidebarEmpty(
-                title: 'No connections',
-                detail: 'Add a host, then a database on it.',
-                action: 'Add host',
-                onPressed: onAddHost,
-                touch: touch,
-              ),
             // A connection needs no workspace: a wide window whose host has
             // none shows the connections alone.
             if (host != null &&
                 (touch || !store.known || store.workspace != null))
               HostHeader(store: store, touch: touch),
-            if (!noHosts() && model.databases != null)
-              Expanded(child: _list(context, model)),
+            if (model.databases != null) Expanded(child: _list(context, model)),
           ],
         );
       },
@@ -112,7 +102,9 @@ class DatabaseModeBody extends SidebarModeBody {
           touch: model.touch,
         )
       else ...[
-        for (final db in model.shown) ...model.connection(context, db),
+        ...model.thisMachineGroup(context),
+        for (final db in model.shown)
+          if (!db.direct) ...model.connection(context, db),
         if (model.sql.isNotEmpty) ...[
           SidebarSection('Saved queries', touch: model.touch),
           for (final (db, query) in model.queries)
@@ -223,14 +215,45 @@ class _Model extends ChangeNotifier {
     _tell();
   }
 
-  /// Those of the host Home picks, then the rest, each as saved.
+  /// Those with no host, then those of the host Home picks, then the rest,
+  /// each as saved.
   List<DbConnection> get shown {
     final mine = body.store.host?.id;
     return [
       for (final db in databases!)
-        if (db.hostId == mine) db,
+        if (db.direct) db,
       for (final db in databases!)
-        if (db.hostId != mine) db,
+        if (!db.direct && db.hostId == mine) db,
+      for (final db in databases!)
+        if (!db.direct && db.hostId != mine) db,
+    ];
+  }
+
+  /// The connections with no host under one row of their own, open until
+  /// closed; nothing where there are none.
+  List<Widget> thisMachineGroup(BuildContext context) {
+    final direct = [
+      for (final db in shown)
+        if (db.direct) db,
+    ];
+    if (direct.isEmpty) return const [];
+    const node = 'this-machine';
+    return [
+      _node(
+        node,
+        thisMachineTitle,
+        0,
+        byDefault: true,
+        bold: true,
+        icon: isDesktop ? Icons.desktop_windows_outlined : Icons.smartphone,
+      ),
+      if (_isOpen(node, true))
+        for (final db in direct)
+          for (final row in connection(context, db))
+            Padding(
+              padding: const EdgeInsets.only(left: SidebarRow.indent),
+              child: row,
+            ),
     ];
   }
 
@@ -240,8 +263,7 @@ class _Model extends ChangeNotifier {
   ];
 
   String _hostName(DbConnection db) =>
-      _hosts.where((h) => h.id == db.hostId).firstOrNull?.displayName ??
-      'a deleted host';
+      db.hostName(_hosts.where((h) => h.id == db.hostId).firstOrNull);
 
   static String _title(DbConnection db) => db.name.trim().isEmpty
       ? db.kind.name
@@ -320,14 +342,22 @@ class _Model extends ChangeNotifier {
     final host = _hostName(db);
     final signIn = link.signIn;
     final failed = link.state == DbLinkState.failed;
-    final status = switch (link.state) {
-      DbLinkState.on => host,
+    final state = switch (link.state) {
+      DbLinkState.on => null,
       DbLinkState.connecting =>
-        '$host · ${signIn == null ? 'Connecting…' : 'Sign in to go on'}',
+        signIn == null ? 'Connecting…' : 'Sign in to go on',
       DbLinkState.failed =>
-        '$host · ${_refused('${link.error}') ? 'Auth failed' : 'Connection failed'}',
-      DbLinkState.off => '$host · Not connected',
+        _refused('${link.error}') ? 'Auth failed' : 'Connection failed',
+      // Under This computer an address alone says so.
+      DbLinkState.off => db.direct ? null : 'Not connected',
     };
+    // Under This computer a row says where it dials instead.
+    final where = !db.direct
+        ? host
+        : db.kind == DbKind.sqlite
+        ? db.database
+        : '${db.address}:${db.port}';
+    final status = [where, ?state].join(' · ');
     return [
       Builder(
         builder: (row) {
@@ -372,7 +402,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Open sign-in',
             logName: 'Open sign-in',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => openUrl(context, signIn),
           ),
         ),
@@ -381,7 +411,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Retry',
             logName: 'Retry database',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               _open.add(db.id);
               unawaited(_connect(context, db));
@@ -393,7 +423,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Reconnect',
             logName: 'Reconnect database',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () {
               _open.add(db.id);
               unawaited(_connect(context, db));
@@ -427,7 +457,7 @@ class _Model extends ChangeNotifier {
           TuiButton(
             label: 'Retry',
             logName: 'Retry list',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => unawaited(_readTree(db, tree.session!)),
           ),
         ),
@@ -472,8 +502,10 @@ class _Model extends ChangeNotifier {
     int depth, {
     required bool byDefault,
     IconData? icon,
+    bool bold = false,
   }) => SidebarRow(
     label: label,
+    bold: bold,
     depth: depth,
     touch: touch,
     chevron: _isOpen(node, byDefault)
@@ -601,7 +633,10 @@ class _Model extends ChangeNotifier {
   /// The database's own browser tab, asked to show [name].
   void _browse(DbConnection db, String group, String name) {
     final host = _hosts.where((h) => h.id == db.hostId).firstOrNull;
-    _sessions.openDb(db, db.displayName(host)).show.value = (
+    _sessions
+        .openDb(db, db.displayName(host), hostName: db.hostName(host))
+        .show
+        .value = (
       group: group,
       name: name,
     );
@@ -700,7 +735,7 @@ class _Model extends ChangeNotifier {
     DbConnection db,
     FavoriteQuery query,
   ) async {
-    const title = 'remove query';
+    const title = 'Remove query';
     const message = 'Remove this saved query?';
     const detail = 'It is kept on this device only, so there is no way back.';
     final go = touch
@@ -838,7 +873,8 @@ class _Model extends ChangeNotifier {
         leading: const Icon(Icons.edit_outlined, size: 14),
         logName: 'Edit database',
       ),
-      const TuiMenuDivider(),
+      // The phone's sheet is drawn without one.
+      if (!touch) const TuiMenuDivider(),
       TuiMenuItem(
         value: () => unawaited(_remove(context, db)),
         label: 'Remove…',
@@ -852,6 +888,7 @@ class _Model extends ChangeNotifier {
   void _browseAll(DbConnection db) => _sessions.openDb(
     db,
     db.displayName(_hosts.where((h) => h.id == db.hostId).firstOrNull),
+    hostName: _hostName(db),
   );
 
   Future<List<HostProfile>> _profileHosts() =>
@@ -886,7 +923,11 @@ class _Model extends ChangeNotifier {
     // What it connects to may have changed, or the editor's Delete removed
     // it: the connection and the open tabs follow what is saved now.
     final now = (await loadDatabases()).where((d) => d.id == db.id).firstOrNull;
-    _sessions.databaseChanged(db.id, now);
+    _sessions.databaseChanged(
+      db.id,
+      now,
+      hostName: now == null ? null : _hostName(now),
+    );
   }
 
   Future<void> _remove(BuildContext context, DbConnection db) async {

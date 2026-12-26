@@ -3,8 +3,9 @@
 # main as it stands. `version` reads the release's number from the tag,
 # "Jeansh X.Y.Z, build N", and every build writes it into its own copy of
 # pubspec.yaml. Mobile goes straight to its store: `android` runs
-# tool/release.sh --publish, which releases on Play's closed testing track (by
-# hand it is a --dry-run unless told otherwise). Desktop goes to R2: `desktop`
+# tool/release.sh --publish --track internal, which releases on Play's internal
+# testing track, not closed testing, until further notice (by hand it is a
+# --dry-run unless told otherwise). Desktop goes to R2: `desktop`
 # builds Linux, Windows and macOS and keeps them in a private bucket, and
 # nowhere else. `feed` then publishes latest.json, the metadata a desktop
 # build reads to find its update, on the tag's GitHub release — the one thing
@@ -42,7 +43,7 @@ concurrency: release
 
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     outputs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
@@ -76,7 +77,7 @@ jobs:
 
   android:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     environment: release
     steps:
@@ -153,7 +154,7 @@ jobs:
           # Crash reporting's DSN, baked in by tool/release.sh. Unset leaves
           # crash reporting off, and Settings says so.
           JEANSH_SENTRY_DSN: ${{ secrets.JEANSH_SENTRY_DSN }}
-        run: tool/release.sh --publish $DRY_RUN
+        run: tool/release.sh --publish --track internal $DRY_RUN
 
 
       - name: Save Gradle's downloads
@@ -251,7 +252,7 @@ jobs:
               [ -z "${JEANSH_SENTRY_DSN:-}" ] ||
                 defines+=(--dart-define "JEANSH_SENTRY_DSN=$JEANSH_SENTRY_DSN")
               flutter build windows --release "${defines[@]}"
-              name="Jeansh-$LABEL"
+              name="Wren-$LABEL"
               cp -r build/windows/x64/runner/Release "$RUNNER_TEMP/$name"
               mkdir -p "dist/$LABEL"
               (cd "$RUNNER_TEMP" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/dist/$LABEL/$name-windows-x64.zip" "$name")
@@ -301,7 +302,7 @@ jobs:
     needs: [version, desktop]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 10
     environment: release
     permissions:
@@ -378,8 +379,8 @@ jobs:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jeansh $NAME" \
-              --notes "Jeansh $NAME. The builds are served from Jeansh's own host; this release carries only latest.json, which the app reads to find them." \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Wren $NAME" \
+              --notes "Wren $NAME. The builds are served from Wren's own host; this release carries only latest.json, which the app reads to find them." \
               --latest
           gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -391,7 +392,7 @@ jobs:
     needs: [version, feed]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 15
     permissions:
       contents: write
@@ -427,7 +428,7 @@ jobs:
     needs: [version, android, desktop, feed]
     # A tag's release, not a dry run and not main as it stands.
     if: inputs.tag != '' && !inputs.dry_run
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 15
     environment: release
     permissions:

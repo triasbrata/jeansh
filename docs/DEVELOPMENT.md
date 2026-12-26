@@ -1,9 +1,12 @@
-# Jeansh — developer guide
+# Wren — developer guide
 
-How Jeansh is built, how its pieces fit, and how a release goes out. The
+How Wren is built, how its pieces fit, and how a release goes out. The
 product overview is the [README](../README.md).
 
-Jeansh was called sshbox: the Dart and Kotlin package names, the `sshbox://`
+Wren was called Jeansh until 2.0, and sshbox before that. The app says its
+name from one place, `lib/src/app_name.dart`; what it keeps (the data folders,
+prefs keys, host paths, the `jeansh` command, `jeansh-agent`, the repository)
+still says Jeansh, and the Dart and Kotlin package names, the `sshbox://`
 deep-link scheme and some URLs in the code keep that name. The repository
 was renamed from `triasbrata/sshbox` to `triasbrata/jeansh` on 2026-12-15,
 and GitHub redirects the old address.
@@ -312,10 +315,10 @@ packages in `dist/<version>+<build>/` with a `SHA256SUMS`:
 
 | Target | Package | Notes |
 | --- | --- | --- |
-| `macos` | `Jeansh-…-macos.zip`, `Jeansh-…-macos.dmg` | Signed ad hoc ("Sign to Run Locally"): it runs on the Mac that built it; another Mac's Gatekeeper refuses it until the quarantine flag is cleared (`xattr -dr com.apple.quarantine Jeansh.app`) |
-| `ios-sim` | `Jeansh-…-ios-simulator.zip` | Always a debug build. `xcrun simctl install booted Runner.app` |
-| `ios` | `Jeansh-…-ios-unsigned.ipa` | Without `--team`: unsigned, to sign later or sideload |
-| `ios --team ID` | `Jeansh-…-ios.ipa`, `…-ios-dSYMs.zip` | Archived and exported with automatic signing; `--export-method` picks `debugging` (default), `release-testing`, `app-store-connect` or `enterprise` |
+| `macos` | `Wren-…-macos.zip`, `Wren-…-macos.dmg` | Signed ad hoc ("Sign to Run Locally"): it runs on the Mac that built it; another Mac's Gatekeeper refuses it until the quarantine flag is cleared (`xattr -dr com.apple.quarantine Wren.app`) |
+| `ios-sim` | `Wren-…-ios-simulator.zip` | Always a debug build. `xcrun simctl install booted Runner.app` |
+| `ios` | `Wren-…-ios-unsigned.ipa` | Without `--team`: unsigned, to sign later or sideload |
+| `ios --team ID` | `Wren-…-ios.ipa`, `…-ios-dSYMs.zip` | Archived and exported with automatic signing; `--export-method` picks `debugging` (default), `release-testing`, `app-store-connect` or `enterprise` |
 
 A signed build needs Xcode signed in to the team's Apple account (Xcode →
 Settings → Accounts) so it can fetch a provisioning profile, or an App Store
@@ -723,10 +726,10 @@ Two things already in place are what make that declaration safe:
 The declared minimum is 320x280dp: the tab strip (44dp) and key bar (48dp)
 leave roughly eleven terminal rows between them.
 
-**One window, not two.** Dragging out a second Jeansh window gives it a second
+**One window, not two.** Dragging out a second Wren window gives it a second
 Flutter engine, and therefore its own `SessionManager` — the two windows would
 not share sessions. Sharing them means moving sessions out of the isolate, so
-Jeansh is meant to be one window beside another app, not beside itself.
+Wren is meant to be one window beside another app, not beside itself.
 
 ## tmux
 
@@ -859,7 +862,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$secret" |
 
 Only `POST /v1/send` is answered, with the connection's secret as its bearer
 token. The body is a form, as there, or JSON: `body` is required and cut at
-1000 characters, and `title` is "Jeansh" when left out, cut at 100. It
+1000 characters, and `title` is "Wren" when left out, cut at 100. It
 answers 200 `{"ok":true}`; 401 for a wrong secret; 400, 404, 405, or 413
 past 16 KB otherwise; and hangs up on a request that has not arrived in five
 seconds. A host that will not forward — `AllowTcpForwarding no`, say — still
@@ -885,7 +888,7 @@ the key's public half and sends the push for the host the key belongs to.
 With openssl and curl:
 
 ```sh
-# A push through the relay, signed with this host's key, which Jeansh writes to
+# A push through the relay, signed with this host's key, which Wren writes to
 # ~/.config/jeansh/notify-key. Title and
 relay_notify() {
   key=$(cat ~/.config/jeansh/notify-key) || return 1
@@ -915,7 +918,7 @@ The relay repo's [notify.sh](https://github.com/triasbrata/jeansh-notify/blob/ma
 does the same, after trying the direct way, and installs as `sshbox-notify`.
 
 **One key per host.** The key is `<key id>:<private key>`, the
-private key PKCS#8 DER in standard base64. Jeansh writes it to
+private key PKCS#8 DER in standard base64. Wren writes it to
 `~/.config/jeansh/notify-key` on the host (0600, in a 0700 folder) at every
 connect, before the shell starts, and does not put it in the environment.
 Older versions sent it as `LC_SSHBOX_KEY`; a script that still reads that
@@ -952,7 +955,7 @@ notify() {
 make build; notify Build "build selesai"
 ```
 
-Jeansh passes these with every shell it opens, plain or tmux:
+Wren passes these with every shell it opens, plain or tmux:
 
 | Variable | Holds |
 | --- | --- |
@@ -962,7 +965,7 @@ Jeansh passes these with every shell it opens, plain or tmux:
 The first only when the host listens for us, and the last always. The host's
 relay key and each connection's secret are files, not variables: see **One
 key per host** above, and `~/.config/jeansh/notify-secret` for the direct way.
-An older Jeansh sent the secret as `LC_SSHBOX_NOTIFY_SECRET`; a `jeansh`
+An older Wren sent the secret as `LC_SSHBOX_NOTIFY_SECRET`; a `jeansh`
 command installed then still reads it if it is set, and a script of your own
 that used it should read the file instead.
 
@@ -991,7 +994,7 @@ key that gets out of one host cannot speak for another. Deleting the host
 revokes it; if one gets out, reset them.
 
 **Keeping the key on the host it was made for.** It is a file on that host
-and in no variable, so an `ssh` started from a Jeansh shell has nothing of it
+and in no variable, so an `ssh` started from a Wren shell has nothing of it
 to send on. The same goes for the secret the `jeansh <file>` command signs
 with, in `~/.config/jeansh/open-secret`, replaced on every connect. What is
 left in the environment, the direct URL and its secret, is of use on the host
@@ -1003,7 +1006,7 @@ Host *
     SendEnv -LC_SSHBOX_*
 ```
 
-or, per call, `ssh -o 'SendEnv -LC_SSHBOX_*' other-host`. Jeansh edits
+or, per call, `ssh -o 'SendEnv -LC_SSHBOX_*' other-host`. Wren edits
 neither this file nor a profile for you.
 
 **The direct way's ceiling.** The port is on the host's loopback, so on a
@@ -1016,7 +1019,7 @@ never goes to the direct URL — whoever held the port would hold the key.
 ## Links in the terminal
 
 A program can print a link as a label with its address hidden, an OSC 8
-hyperlink, and Jeansh keeps the address. **Ctrl+tap** opens it — CTRL on the
+hyperlink, and Wren keeps the address. **Ctrl+tap** opens it — CTRL on the
 key bar, or held on a keyboard — as it opens a URL or a path written out; a
 `file:` link opens that file on the host. Nothing opens one without Ctrl, and
 **long-pressing the label** offers **Copy link address**, which shows where it
@@ -1031,13 +1034,13 @@ it so:
 
 - **tmux mode** sets it for every pane a tab starts, through
   `update-environment` as above; a shell already running keeps what it had,
-  so open a new pane or reconnect. A pane in a Jeansh session then writes
+  so open a new pane or reconnect. A pane in a Wren session then writes
   links for any terminal attached to it, and one attached through tmux older
   than 3.4 shows the label alone.
 - **The local shell** on a desktop has it.
 - **A plain SSH shell** cannot be sent it: sshd takes only the names
-  `AcceptEnv` lists, and one it refuses would cost Jeansh every variable in
-  the table above. Jeansh sends `LC_SSHBOX_HYPERLINKS=1` instead, for the
+  `AcceptEnv` lists, and one it refuses would cost Wren every variable in
+  the table above. Wren sends `LC_SSHBOX_HYPERLINKS=1` instead, for the
   host's shell profile (`~/.profile`, `~/.bashrc` or `~/.zshrc`) to act on:
 
 ```sh
@@ -1062,7 +1065,7 @@ from Android's picker and end up on a command line.
 
 ### Sharing into a session
 
-Any app's share sheet lists Jeansh. The file lands in `/tmp` on the session you
+Any app's share sheet lists Wren. The file lands in `/tmp` on the session you
 were last in, and its path is typed at the prompt — the same path the paperclip
 takes, so there is one upload routine and not two.
 
@@ -1188,6 +1191,9 @@ why search is stated as a separate capability rather than folded into
 users see, and the build number, N, which is Android's `versionCode` and
 iOS's `CFBundleVersion`.
 
+CI releases Android to Play's **internal testing** track
+(`--track internal`), not closed testing, until further notice.
+
 CI numbers every release, and nothing on this machine does: each push to
 `main` that changes the app gets the next patch and build number as a
 `vX.Y.Z` tag, and each build writes that number into its own copy of
@@ -1254,7 +1260,7 @@ safe to paste anywhere.
 | --- | --- |
 | `--publish` | upload and release. Without it nothing is ever uploaded, and no plain `flutter build` can publish by accident |
 | `--dry-run` | open the edit, upload the bundle, set the track — then drop the edit instead of committing, so no tester sees anything |
-| `--track <id>` | the track to release on. The default, `alpha`, is what Play calls Closed testing. A custom closed track's id is the last part of its address in the Play Console; `production` is refused, and rolls out from the Console by hand |
+| `--track <id>` | the track to release on. CI passes `internal`, Play's internal testing; the default, `alpha`, is what Play calls Closed testing. A custom closed track's id is the last part of its address in the Play Console; `production` is refused, and rolls out from the Console by hand |
 | `--draft` | leave the release a draft rather than rolling it out. Play takes nothing else until the app has been published once |
 
 The service account's JSON key is read from `$PLAY_SERVICE_ACCOUNT_JSON`, or
@@ -1266,7 +1272,7 @@ lands there anyway. To make one:
    **Google Play Android Developer API**, create a service account, and create
    a **JSON key** for it.
 2. **Play Console → Users and permissions:** invite the service account's
-   email address, and give it, for Jeansh, **Release apps to testing tracks**.
+   email address, and give it, for Wren, **Release apps to testing tracks**.
    Permissions take a few minutes to reach the API.
 3. Save the JSON at the path above, `chmod 600` it.
 
@@ -1467,7 +1473,7 @@ private vulnerability reporting are on.
 
 Android updates through Play and iOS through the App Store. A desktop build
 looks after itself: `lib/src/update/updater.dart` reads a feed, and Settings →
-Updates → **Check for updates** asks it at any time. Jeansh also looks once a
+Updates → **Check for updates** asks it at any time. Wren also looks once a
 day when it starts, and says nothing unless there is something newer.
 
 The feed and the download are deliberately apart:
@@ -1480,7 +1486,7 @@ The feed and the download are deliberately apart:
   build at compile time. So the feed never decides which host a build
   downloads from, and a path that could leave that host (an absolute URL, a
   root path, a `..`, a backslash) is refused unread, as is a build the feed
-  says is far bigger than any Jeansh build could be.
+  says is far bigger than any Wren build could be.
 
 Two `--dart-define`s carry it, which `tools/build_desktop.sh` and
 `tools/build_apple.sh` pass on:
@@ -1511,7 +1517,7 @@ feed and no host would be worse than none.
 
 Serving `desktop/` puts the paid builds where anyone holding a path can fetch
 them. That is what an updater with no sign-in means, and the licence already
-allows anyone to build Jeansh themselves for free; if the official builds
+allows anyone to build Wren themselves for free; if the official builds
 should stay behind something, the Worker in front of the bucket is where that
 belongs, not the feed.
 

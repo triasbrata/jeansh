@@ -17,6 +17,7 @@ import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
 import '../chat/picture_draft.dart';
+import 'attach_gate.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,6 +35,7 @@ import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
 import 'agent/restore_card.dart';
+import 'agent/quote_reply.dart';
 import 'chat_ask_card.dart';
 import 'composer_chips.dart';
 export 'composer_chips.dart' show ContextGauge;
@@ -94,6 +96,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// box, and an `[Image #N]` each in its text.
   final _draft = PictureDraft();
 
+  /// The pastes and attachments a send waits for, and why those that failed
+  /// under a waiting send did: a card each until removed.
+  late final _gate = AttachGate(() {
+    if (mounted) setState(() {});
+  });
+  final _failedAttach = <String>[];
+
   /// Where each picture added is copied, under a name of its own: the
   /// clipboard's and the keyboard's copies are emptied at the next paste,
   /// and two pictures of one name would be one file on the host. Gone with
@@ -109,7 +118,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _canSend = false;
 
   bool get _sendable =>
-      _canSend && (_input.text.trim().isNotEmpty || !_draft.isEmpty);
+      _canSend &&
+      (_input.text.trim().isNotEmpty || !_draft.isEmpty || _gate.busy);
 
   /// True while a menu over the box — a list of slash commands — is open:
   /// the box then leaves its keys to the menu, which sits above it in the
@@ -538,7 +548,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Adds [file] to the message being written, at the caret: a picture
   /// Claude can read, no bigger than a paste into the terminal may be.
   /// Anything else is refused, saying why.
-  Future<void> _addPicture(({String path, String name}) file) async {
+  Future<void> _addPicture(({String path, String name}) file) =>
+      _gate.hold(() => _takePicture(file));
+
+  Future<void> _takePicture(({String path, String name}) file) async {
     final why = _readOnlyWhy;
     if (why != null) {
       return _refuse('Not added: this session is read-only from here — $why');
@@ -589,10 +602,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       onPressed: () {
         editable.hideToolbar();
         unawaited(
-          _pastePicture().then((took) {
-            if (!took) {
+          _gate.hold(() async {
+            if (!await _pastePicture()) {
               logPaste('chat', 'text');
-              editable.pasteText(SelectionChangedCause.toolbar);
+              await editable.pasteText(SelectionChangedCause.toolbar);
             }
           }),
         );
@@ -617,6 +630,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// stays the 5 s such refusals get, as the slash command refusal does.
   void _refuse(String why) {
     if (mounted) {
+      if (_gate.fail()) setState(() => _failedAttach.add(why));
       showToast(
         context,
         why,
@@ -629,7 +643,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// A paste into the box: a picture on the clipboard becomes a card, and
   /// anything else is pasted as text, as it always was. True when the
   /// clipboard held a picture, taken or not.
-  Future<bool> _pastePicture() async {
+  Future<bool> _pastePicture() => _gate.hold(_takeClipboardPicture);
+
+  Future<bool> _takeClipboardPicture() async {
     try {
       final image = await clipboardImage();
       if (image == null) return false;
@@ -646,7 +662,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   /// A picture Gboard's clipboard strip put in.
-  Future<void> _inserted(KeyboardInsertedContent content) async {
+  Future<void> _inserted(KeyboardInsertedContent content) =>
+      _gate.hold(() => _takeInserted(content));
+
+  Future<void> _takeInserted(KeyboardInsertedContent content) async {
     try {
       final image = await insertedImage(content);
       if (image == null) {
@@ -678,7 +697,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// SSH or a WSL distro. A folder only has a path on this machine. The box
   /// is a message, not a shell line, so no escaping; a path with a space is
   /// wrapped in double quotes so where it ends is plain.
-  Future<void> _dropped(DropDoneDetails details) async {
+  Future<void> _dropped(DropDoneDetails details) =>
+      _gate.hold(() => _takeDropped(details));
+
+  Future<void> _takeDropped(DropDoneDetails details) async {
     setState(() => _dropping = false);
     for (final item in details.files) {
       final path = item.path;
@@ -748,7 +770,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// What another app shared while this chat showed: a picture becomes a
   /// card, another file its path and a text itself, at the caret. Never
   /// sent: Send is the user's.
-  Future<void> _drainShared() async {
+  Future<void> _drainShared() => _gate.hold(_takeShared);
+
+  Future<void> _takeShared() async {
     if (!widget.session.hasPendingChatShares) return;
     for (final share in widget.session.takePendingChatShares()) {
       switch (share) {
@@ -1463,11 +1487,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  /// From this width the sessions stay in view beside the conversation, as a
-  /// sidebar; below it they slide in over it, as the files drawer does beside
-  /// a terminal. Material's expanded breakpoint: a tablet held either way,
-  /// and not a phone.
-  static const _wideFrom = 840.0;
+  /// From this page width the sessions stay in view beside the conversation, as
+  /// a sidebar; below it they slide in over it, as the files drawer does beside
+  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
+  /// with the sidebar collapsed, leaves the page a little more than this.
+  static const _wideFrom = 760.0;
 
   /// Whether the sidebar is showing on a wide screen. It starts showing —
   /// that is where the sessions were asked to be — and the button beside the
@@ -1495,6 +1519,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Picks [agent] up in this chat, where it was left, and, on a narrow
   /// screen, gets the drawer out of the way of what it brought.
   Future<void> _pick(ClaudeAgent agent) async {
+    _gate.cancel();
     _scaffoldKey.currentState?.closeDrawer();
     _sawWorking.remove(_placeOf(agent.sessionId));
     setState(() => _unseen.remove(_placeOf(agent.sessionId)));
@@ -1525,12 +1550,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Leaves what this chat shows for a new one, which the next message
   /// starts on the host. What it showed carries on there, and stays listed.
   Future<void> _newChat() async {
+    _gate.cancel();
     _scaffoldKey.currentState?.closeDrawer();
     await _chat.newChat();
     if (mounted) setState(() {});
   }
 
   void _send() {
+    // What is still being pasted or attached goes in this message too.
+    if (_gate.busy) {
+      unawaited(
+        _gate.sendAfter(() {
+          if (mounted) _send();
+        }),
+      );
+      return;
+    }
+    if (_failedAttach.isNotEmpty) {
+      showToast(
+        context,
+        'Not sent: remove the attachment that failed first.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
     // Numbered as Claude will number them, now that it is going.
     final text = _draft.sync(_input.value, _chat.nextPicture).text;
     if (text.trim().isEmpty && _draft.isEmpty) return;
@@ -1802,7 +1846,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // still open, as Claude Code's own view keeps it.
         if (chat.openTasks.isNotEmpty) _Checklist(chat: chat),
         const Divider(height: 1),
-        if (!_draft.isEmpty) _pictureCards(),
+        if (!_draft.isEmpty || _failedAttach.isNotEmpty) _pictureCards(),
         if (chat.composing && chat.watching == null && _atHome)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
@@ -1982,6 +2026,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               );
             }),
           ),
+        for (final (i, why) in _failedAttach.indexed)
+          _FailedCard(
+            why: why,
+            onRemove: () => setState(() => _failedAttach.removeAt(i)),
+          ),
       ],
     ),
   );
@@ -2077,7 +2126,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 Semantics(
                   container: true,
                   child: Actions(
-                    actions: {PasteTextIntent: _PictureOrText(_pastePicture)},
+                    actions: {
+                      PasteTextIntent: _PictureOrText(
+                        _pastePicture,
+                        _gate.hold,
+                      ),
+                    },
                     child: TextField(
                       contextMenuBuilder: _contextMenu,
                       contentInsertionConfiguration:
@@ -2254,8 +2308,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(width: 4),
+                    if (_gate.waiting) ...[
+                      const TuiText(
+                        'attaching…',
+                        size: 11,
+                        tone: TuiTextTone.dim,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     IconButton.filled(
-                      tooltip: 'Send',
+                      tooltip: _gate.waiting ? 'Attaching…' : 'Send',
                       // The app's iconButtonTheme gives every IconButton an accent
                       // foreground, which beats the filled variant's own onPrimary:
                       // an accent arrow on an accent fill. Black or white, whichever
@@ -2268,8 +2330,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             ? Colors.black
                             : Colors.white,
                       ),
-                      onPressed: _sendable ? _send : null,
-                      icon: const Icon(Icons.send),
+                      // Lit while it waits, and a second press adds nothing.
+                      onPressed: _sendable || _gate.waiting ? _send : null,
+                      icon: _gate.waiting
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Center(child: TuiSpinner(size: 14)),
+                            )
+                          : const Icon(Icons.send),
                     ),
                   ],
                 ),
@@ -2285,18 +2354,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 /// Paste in the box: [take] first, which takes a picture from the clipboard,
 /// and the field's own text paste only when there was none.
 class _PictureOrText extends Action<PasteTextIntent> {
-  _PictureOrText(this.take);
+  _PictureOrText(this.take, this.hold);
 
   final Future<bool> Function() take;
+
+  /// A send waits for a paste, a text one too.
+  final Future<void> Function(Future<void> Function() work) hold;
 
   @override
   Object? invoke(PasteTextIntent intent) {
     final text = callingAction;
     unawaited(
-      take().then((took) {
-        if (!took) {
+      hold(() async {
+        if (!await take()) {
           logPaste('chat', 'text');
-          text?.invoke(intent);
+          final pasted = text?.invoke(intent);
+          if (pasted is Future) await pasted;
         }
       }),
     );
@@ -2454,6 +2527,59 @@ class _PictureCard extends StatelessWidget {
   }
 }
 
+/// An attachment a waiting send could not take, saying why, until removed.
+class _FailedCard extends StatelessWidget {
+  const _FailedCard({required this.why, required this.onRemove});
+
+  final String why;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TermulThemeData.of(context).palette;
+    return Container(
+      width: 180,
+      margin: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.only(left: 6),
+      decoration: BoxDecoration(
+        color: palette.panel,
+        border: Border.all(color: palette.deep),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: TuiText('Not attached', size: 12, tone: TuiTextTone.red),
+              ),
+              IconButton(
+                tooltip: 'Remove the failed attachment',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                onPressed: onRemove,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 6, bottom: 4),
+              child: TuiText(
+                why,
+                size: 11,
+                tone: TuiTextTone.red,
+                maxLines: 5,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// What the tab says before anything has been asked.
 class _Empty extends StatelessWidget {
   const _Empty({required this.session, this.onPickSession});
@@ -2495,7 +2621,7 @@ class _Empty extends StatelessWidget {
                   label: 'Sessions on this host',
                   logName: 'Sessions on this host',
                   prefix: '▸',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: show,
                 ),
               ),
@@ -2581,6 +2707,7 @@ Widget drawAgentEntry(
   Widget? header,
   Widget? Function(ChatToolRun run)? ended,
   Widget Function(ChatDbRequest request)? database,
+  void Function(String selected, double near)? onQuote,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2589,7 +2716,11 @@ Widget drawAgentEntry(
     onRetry: () {},
     onRemove: () {},
   ),
-  ChatSaid(:final text) => _Answer(text: text, onTapLink: onTapLink),
+  ChatSaid(:final text) => _Answer(
+    text: text,
+    onTapLink: onTapLink,
+    onQuote: onQuote,
+  ),
   final ChatToolRun run => _ToolRow(
     run: run,
     action: run.denied ? refused?.call(run) : ended?.call(run),
@@ -2970,13 +3101,13 @@ class _Bubble extends StatelessWidget {
                 TuiButton(
                   label: 'Choose another folder',
                   logName: 'Choose another folder',
-                  variant: TuiButtonVariant.ghost,
+                  variant: TuiButtonVariant.secondary,
                   onPressed: onChooseFolder,
                 ),
               TuiButton(
                 label: 'Remove',
                 logName: 'Remove',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: onRemove,
               ),
             ],
@@ -3028,19 +3159,27 @@ final chatMarkdownBuilders = <String, MarkdownElementBuilder>{
 
 /// What Claude said, as Markdown: it writes lists, headings and code.
 class _Answer extends StatelessWidget {
-  const _Answer({required this.text, required this.onTapLink});
+  const _Answer({required this.text, required this.onTapLink, this.onQuote});
 
   final String text;
   final MarkdownTapLinkCallback onTapLink;
+
+  /// Set where a selection in the answer can be quoted: see [QuoteTarget].
+  final void Function(String selected, double near)? onQuote;
 
   // termul's answer, holding the Markdown renderer the preview uses. It is
   // already a SelectionArea: a second one inside it takes the press, and so
   // the focus, and the outer one, with nothing selected in it, then took the
   // copy chord and copied nothing.
   @override
-  Widget build(BuildContext context) => TuiChatAnswer(
-    child: _ChatMarkdown(text: text, onTapLink: onTapLink),
-  );
+  Widget build(BuildContext context) {
+    final markdown = _ChatMarkdown(text: text, onTapLink: onTapLink);
+    return TuiChatAnswer(
+      child: onQuote == null
+          ? markdown
+          : QuoteTarget(onQuote: onQuote!, child: markdown),
+    );
+  }
 }
 
 /// The one Markdown setup a chat draws with, what was asked and what was
@@ -3975,7 +4114,7 @@ class _Notice extends StatelessWidget {
           if (notice.retry != null)
             TuiButton(
               label: 'Retry',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => unawaited(notice.retry!()),
             ),
         ],
@@ -4001,7 +4140,7 @@ class _JumpToLatest extends StatelessWidget {
     child: TuiButton(
       label: arrived > 0 ? 'Latest · $arrived new' : 'Latest',
       prefix: '↓',
-      variant: TuiButtonVariant.ghost,
+      variant: TuiButtonVariant.secondary,
       onPressed: onPressed,
     ),
   );
@@ -4435,7 +4574,7 @@ class _FolderPickerState extends State<FolderPicker> {
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.pop(context),
         ),
         TuiButton(
@@ -4974,7 +5113,7 @@ class _SessionList extends StatelessWidget {
                   'refreshed. Tap to try again.',
               logName: 'Refresh stale sessions',
               prefix: '⚠',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: connected ? onRefresh : null,
             ),
           ),

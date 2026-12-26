@@ -3,30 +3,39 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh:
-// The label's accessibility text is the label as written, not the
-// upper-cased one drawn, so a finder or a screen reader reads the word;
-// and the button is a node of its own, so that word is not run together
-// with the text beside it; a label wider than the room it is given, as at
-// a large UI text size, wraps rather than overflows. A button can carry a
-// widget before its label (leading), for the spinner of one that is running;
-// `centered` puts the label in the middle of a button given a width to fill;
-// `icon` draws a square button with that icon, its label still what is read.
+// Drawn as the v2 design draws it (TermulButtons in termul_theme.dart): a
+// rounded rectangle in one of three sizes, 44 high on a phone, the label as
+// written; primary, secondary (outlined), ghost (bare), danger and link
+// (bare, in the accent). The label is the button's accessibility text, so a
+// finder or a screen reader reads the word, and the button is a node of its
+// own, so that word is not run together with the text beside it; a label
+// wider than the room it is given, as at a large UI text size, wraps rather
+// than overflows. A button can carry a widget before its label (leading), for
+// the spinner of one that is running; `centered` puts the label in the middle
+// of a button given a width to fill; `icon` draws a square button with that
+// icon, its label still what is read.
 
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, ghost, danger }
+enum TuiButtonVariant { primary, secondary, ghost, danger, link }
 
-/// Tappable chrome control — paper primary on light themes.
+/// The design's sizes for a desktop or a tablet; a phone draws every button
+/// at its own.
+enum TuiButtonSize { small, medium, large }
+
+/// Tappable chrome control — the accent's fill on the primary one.
 class TuiButton extends StatefulWidget {
   const TuiButton({
     super.key,
     required this.label,
     this.onPressed,
     this.variant = TuiButtonVariant.primary,
+    this.size = TuiButtonSize.medium,
     this.prefix,
     this.leading,
     this.logName,
@@ -42,6 +51,7 @@ class TuiButton extends StatefulWidget {
   final String? logName;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
+  final TuiButtonSize size;
   final String? prefix;
 
   /// Jeansh: the label in the middle of a button wider than it.
@@ -73,41 +83,34 @@ class _TuiButtonState extends State<TuiButton> {
           }
         : null;
 
-    // Light primary: paper fill + ink label + indigo mark square.
-    // Dark themes keep filled accent primary.
-    final lightPrimary =
-        p.isLight &&
-        widget.icon == null &&
-        widget.variant == TuiButtonVariant.primary;
+    final colors = switch (widget.variant) {
+      TuiButtonVariant.primary => TermulButtons.primary(p),
+      TuiButtonVariant.secondary => TermulButtons.secondary(p),
+      TuiButtonVariant.ghost => TermulButtons.ghost(p),
+      TuiButtonVariant.danger => TermulButtons.danger(p),
+      TuiButtonVariant.link => TermulButtons.link(p),
+    };
+    final held = enabled && _pressed;
+    final hovered = enabled && _hover;
+    final bg = held ? colors.pressed : (hovered ? colors.hover : colors.fill);
+    final fg = held || hovered ? colors.hoverInk : colors.ink;
 
-    late final Color fg;
-    late final Color bg;
-    late final Color border;
-
-    switch (widget.variant) {
-      case TuiButtonVariant.primary:
-        if (lightPrimary) {
-          fg = enabled ? p.text : p.dim;
-          bg = enabled ? (_hover ? p.bg : p.panel) : p.bg;
-          border = Colors.transparent;
-        } else {
-          fg = p.bg;
-          bg = enabled
-              ? (_pressed
-                    ? p.accent.withValues(alpha: 0.85)
-                    : (_hover ? p.accent.withValues(alpha: 0.92) : p.accent))
-              : p.dim;
-          border = bg;
-        }
-      case TuiButtonVariant.ghost:
-        fg = enabled ? (p.isLight ? p.accent : p.text) : p.dim;
-        bg = _hover && enabled ? p.selection : Colors.transparent;
-        border = p.border;
-      case TuiButtonVariant.danger:
-        fg = p.isLight ? p.panel : p.bg;
-        bg = enabled ? p.deep : p.dim;
-        border = bg;
-    }
+    // A touch screen narrower than a tablet, either way up.
+    final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+    final size = phone
+        ? TermulButtons.phone
+        : switch (widget.size) {
+            TuiButtonSize.small => TermulButtons.small,
+            TuiButtonSize.medium => TermulButtons.medium,
+            TuiButtonSize.large => TermulButtons.large,
+          };
+    final style = TextStyle(
+      fontFamily: TermulFonts.ui,
+      color: fg,
+      fontSize: size.font,
+      fontWeight: TermulButtons.weight,
+      height: 1.2,
+    );
 
     return Semantics(
       container: true,
@@ -124,90 +127,61 @@ class _TuiButtonState extends State<TuiButton> {
           onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTap: onPressed,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 80),
-            decoration: BoxDecoration(
-              color: bg,
-              border: Border.all(color: border),
-              borderRadius: widget.icon == null
-                  ? null
-                  : BorderRadius.circular(8),
-            ),
-            child: widget.icon != null
-                ? SizedBox.square(
-                    dimension: 32,
-                    child: Icon(widget.icon, size: 18, color: fg),
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: widget.centered
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.start,
-                    children: [
-                      Flexible(
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            left: lightPrimary ? 12 : 12,
-                            right: lightPrimary ? 8 : 12,
-                            top: 6,
-                            bottom: 6,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (widget.leading != null) ...[
-                                widget.leading!,
-                                const SizedBox(width: 6),
-                              ],
-                              if (widget.prefix != null && !lightPrimary) ...[
-                                Text(
-                                  widget.prefix!,
-                                  style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
-                                    color: fg,
-                                    fontSize: 11,
-                                    height: 1.2,
-                                    letterSpacing: 0.4,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                              ],
-                              Flexible(
-                                child: Text(
-                                  widget.label.toUpperCase(),
-                                  style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
-                                    color: fg,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    height: 1.2,
-                                    letterSpacing: 0.4,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+          child: Opacity(
+            opacity: enabled ? 1 : TermulButtons.disabled,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 80),
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: colors.border),
+                borderRadius: TermulButtons.radius,
+              ),
+              child: widget.icon != null
+                  ? SizedBox.square(
+                      dimension: TermulButtons.square,
+                      child: Icon(
+                        widget.icon,
+                        size: TermulButtons.icon,
+                        color: fg,
                       ),
-                      if (lightPrimary)
-                        Container(
-                          width: 28,
-                          height: 28,
-                          color: enabled ? p.accent : p.dim,
-                          alignment: Alignment.center,
-                          child: Text(
-                            widget.prefix ?? '/',
-                            style: TextStyle(
-                              fontFamily: TermulFonts.display,
-                              color: p.panel,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w400,
-                              height: 1,
+                    )
+                  : ConstrainedBox(
+                      // The border is one of the design's pixels.
+                      constraints: BoxConstraints(minHeight: size.height - 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: widget.centered
+                            ? MainAxisAlignment.center
+                            : MainAxisAlignment.start,
+                        children: [
+                          Flexible(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: size.padding - 1,
+                                vertical: 4,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (widget.leading != null) ...[
+                                    widget.leading!,
+                                    const SizedBox(width: TermulButtons.gap),
+                                  ],
+                                  if (widget.prefix != null) ...[
+                                    Text(widget.prefix!, style: style),
+                                    const SizedBox(width: TermulButtons.gap),
+                                  ],
+                                  Flexible(
+                                    child: Text(widget.label, style: style),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
+                        ],
+                      ),
+                    ),
+            ),
           ),
         ),
       ),

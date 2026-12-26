@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:re_highlight/re_highlight.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -128,11 +129,6 @@ class _LineItem extends _Item {
 class _GitDiffPageState extends State<GitDiffPage> {
   final _scroll = ScrollController();
 
-  /// On a phone, unified: how far along the long lines the page is, and, while
-  /// it goes sideways at all, what its rows are drawn with, to measure them.
-  final _across = ScrollController();
-  ({_Look look, TextStyle style, TextScaler scaler})? _sideways;
-
   String? _raw;
   ParsedDiff? _parsed;
   List<_FileView> _views = const [];
@@ -176,7 +172,6 @@ class _GitDiffPageState extends State<GitDiffPage> {
   @override
   void dispose() {
     _scroll.dispose();
-    _across.dispose();
     _query.dispose();
     _queryFocus.dispose();
     super.dispose();
@@ -579,15 +574,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
       if (!mounted || _target != index) return;
       final built = _targetKey.currentContext;
       if (built != null) {
-        // Up and down only: a row is as wide as the longest line.
-        unawaited(
-          _scroll.position.ensureVisible(
-            built.findRenderObject()!,
-            alignment: 0.3,
-            duration: const Duration(milliseconds: 150),
-          ),
-        );
-        _revealAcross();
+        _show(built.findRenderObject()! as RenderBox);
         return;
       }
       if (tries >= 12 || !_scroll.hasClients || _alive.isEmpty) return;
@@ -605,6 +592,51 @@ class _GitDiffPageState extends State<GitDiffPage> {
       );
       _reveal(index, tries + 1);
     });
+  }
+
+  /// Brings a built row on screen. A wrapped line can be taller than the
+  /// page, and then it is the match itself that has to come into view.
+  void _show(RenderBox row) {
+    const time = Duration(milliseconds: 150);
+    final position = _scroll.position;
+    final match = _current;
+    final text = match == null || row.size.height <= position.viewportDimension
+        ? null
+        : _paragraphOf(row, match.line.text);
+    if (match == null || text == null) {
+      unawaited(position.ensureVisible(row, alignment: 0.3, duration: time));
+      return;
+    }
+    final box = text
+        .getBoxesForSelection(
+          TextSelection(
+            baseOffset: match.start,
+            extentOffset: match.start + _query.text.length,
+          ),
+        )
+        .first
+        .toRect();
+    final to = RenderAbstractViewport.of(text)
+        .getOffsetToReveal(text, 0.3, rect: box)
+        .offset;
+    unawaited(
+      position.animateTo(
+        to.clamp(position.minScrollExtent, position.maxScrollExtent),
+        duration: time,
+        curve: Curves.ease,
+      ),
+    );
+  }
+
+  /// The paragraph under [root] that draws the line [code].
+  static RenderParagraph? _paragraphOf(RenderObject root, String code) {
+    if (root is RenderParagraph &&
+        root.text.toPlainText(includePlaceholders: false) == code) {
+      return root;
+    }
+    RenderParagraph? found;
+    root.visitChildren((child) => found ??= _paragraphOf(child, code));
+    return found;
   }
 
   // --------------------------------------------------------------- build
@@ -626,104 +658,76 @@ class _GitDiffPageState extends State<GitDiffPage> {
     );
   }
 
-  /// How wide [text] is drawn as a line of code.
-  double _measure(String text) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: _sideways!.style),
-      textDirection: TextDirection.ltr,
-      textScaler: _sideways!.scaler,
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width;
-  }
-
-  /// Takes a match off the side of the page into view, a third of the way in.
-  void _revealAcross() {
-    final look = _sideways?.look;
-    final match = _current;
-    if (look == null || match == null || !_across.hasClients) return;
-    final at =
-        look.gutter * 2 +
-        look.sign +
-        _measure(match.line.text.substring(0, match.start));
-    final position = _across.position;
-    if (at >= position.pixels &&
-        at < position.pixels + 0.8 * position.viewportDimension) {
-      return;
-    }
-    unawaited(
-      _across.animateTo(
-        (at - 0.3 * position.viewportDimension).clamp(
-          0,
-          position.maxScrollExtent,
-        ),
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
+  /// The design's header: the name with what the diff is of beside it, and on
+  /// a phone a larger name with what it adds and takes away under it.
+  Widget _title(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final phone = ShellScope.phone(context);
+    final files = _parsed?.files ?? const <DiffFile>[];
+    final name = Text(
+      widget.diff.title,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontFamily: TermulFonts.ui,
+        fontSize: phone ? 17 : 13,
+        fontWeight: phone ? FontWeight.w700 : FontWeight.w600,
+        height: 1.2,
+        color: p.text,
       ),
     );
-  }
-
-  /// How wide the rows are so that the longest line is not wrapped: the two
-  /// number columns, the sign, the line, and room for the mark of a missing
-  /// newline after it.
-  double _widest() {
-    final look = _sideways!.look;
-    var longest = '';
-    for (final item in _items) {
-      if (item is _LineItem && item.line.text.length > longest.length) {
-        longest = item.line.text;
-      }
-    }
-    return look.gutter * 2 +
-        look.sign +
-        _measure(longest) +
-        (look.code.fontSize ?? 13) +
-        14;
-  }
-
-  /// [child] held to the page while the lines under it go sideways.
-  Widget _pinned(Widget child, double width) => Align(
-    alignment: Alignment.centerLeft,
-    child: ListenableBuilder(
-      listenable: _across,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(_across.hasClients ? _across.offset : 0, 0),
-        child: child,
-      ),
-      child: SizedBox(width: width, child: child),
-    ),
-  );
-
-  /// The second line of the title: what the diff is of, and on a phone what it
-  /// adds and takes away ahead of that.
-  Widget _subtitle(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodySmall;
-    final files = _parsed?.files ?? const <DiffFile>[];
-    if (!ShellScope.phone(context) || files.isEmpty) {
-      return Text(
-        widget.diff.subtitle,
-        overflow: TextOverflow.ellipsis,
-        style: style,
+    final about = TextStyle(
+      fontFamily: TermulFonts.ui,
+      fontSize: 12,
+      fontWeight: FontWeight.w400,
+      height: 1.25,
+      color: p.dim,
+    );
+    if (!phone) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Flexible(flex: 2, child: name),
+          const SizedBox(width: 12),
+          Flexible(
+            flex: 3,
+            child: Text(
+              widget.diff.subtitle,
+              overflow: TextOverflow.ellipsis,
+              style: about,
+            ),
+          ),
+        ],
       );
     }
-    final p = TermulThemeData.of(context).palette;
-    return Text.rich(
-      TextSpan(
-        children: [
+    TextStyle count(Color color) =>
+        TextStyle(fontFamily: TermulFonts.mono, color: color);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        name,
+        Text.rich(
           TextSpan(
-            text: '+${files.fold(0, (sum, file) => sum + file.added)}',
-            style: TextStyle(color: p.green),
+            children: [
+              if (files.isNotEmpty) ...[
+                TextSpan(
+                  text: '+${files.fold(0, (sum, file) => sum + file.added)}',
+                  style: count(p.green),
+                ),
+                TextSpan(
+                  text: ' −${files.fold(0, (sum, file) => sum + file.removed)}',
+                  style: count(p.red),
+                ),
+                const TextSpan(text: '  '),
+              ],
+              TextSpan(text: widget.diff.subtitle),
+            ],
           ),
-          TextSpan(
-            text: ' −${files.fold(0, (sum, file) => sum + file.removed)}',
-            style: TextStyle(color: p.red),
-          ),
-          TextSpan(text: '  ${widget.diff.subtitle}'),
-        ],
-      ),
-      overflow: TextOverflow.ellipsis,
-      style: style,
+          overflow: TextOverflow.ellipsis,
+          style: about,
+        ),
+      ],
     );
   }
 
@@ -741,14 +745,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
             icon: const Icon(Icons.close),
             onPressed: widget.onClose,
           ),
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(widget.diff.title, overflow: TextOverflow.ellipsis),
-              _subtitle(context),
-            ],
-          ),
+          title: _title(context),
           bottom: _loading && _parsed != null
               ? const PreferredSize(
                   preferredSize: Size.fromHeight(3),
@@ -850,56 +847,26 @@ class _GitDiffPageState extends State<GitDiffPage> {
             color: theme.colorScheme.onSurface,
           ),
           digits: _digits(parsed),
+          phone: ShellScope.phone(context),
         );
-        final phone = !split && ShellScope.phone(context);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_finding) _findBar(theme),
             Expanded(
               child: SelectionArea(
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final sideways = phone;
-                    _sideways = !phone
-                        ? null
-                        : (
-                            look: look,
-                            // As a Text there would have it, the style it
-                            // inherits included.
-                            style: DefaultTextStyle.of(context).style
-                                .merge(look.code),
-                            scaler: MediaQuery.textScalerOf(context),
-                          );
-                    final list = ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: _items.length,
-                      itemBuilder: (context, i) {
-                        final item = _items[i];
-                        final row = _row(context, item, look, split: split);
-                        return _Tracked(
-                          index: i,
-                          alive: _alive,
-                          child: KeyedSubtree(
-                            key: i == _target ? _targetKey : null,
-                            child: sideways && item is! _LineItem
-                                ? _pinned(row, box.maxWidth)
-                                : row,
-                          ),
-                        );
-                      },
-                    );
-                    if (!sideways) return list;
-                    return SingleChildScrollView(
-                      controller: _across,
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: math.max(box.maxWidth, _widest()),
-                        child: list,
-                      ),
-                    );
-                  },
+                child: ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: _items.length,
+                  itemBuilder: (context, i) => _Tracked(
+                    index: i,
+                    alive: _alive,
+                    child: KeyedSubtree(
+                      key: i == _target ? _targetKey : null,
+                      child: _row(context, _items[i], look, split: split),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1026,55 +993,57 @@ class _GitDiffPageState extends State<GitDiffPage> {
         ],
       ),
     ),
-    _LineItem(:final line) => IntrinsicHeight(
+    _LineItem(:final line) => _tinted(look, look.codeFor(line.kind), [
+      _number(line.oldNo, look),
+      _number(line.newNo, look),
+      Expanded(child: _code(line, look)),
+    ]),
+  };
+
+  /// One line's wash, under its numbers, its sign and its code alike.
+  Widget _tinted(_Look look, Color? color, List<Widget> cells) => Container(
+    margin: look.rowMargin,
+    padding: look.rowPadding,
+    decoration: BoxDecoration(color: color, borderRadius: look.rowRadius),
+    child: IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _number(line, line.oldNo, look),
-          _number(line, line.newNo, look),
-          Expanded(child: _code(line, look)),
-        ],
+        children: cells,
       ),
     ),
-  };
+  );
 
   /// One side of a split row: the number, the sign and the code, or the
   /// filler that keeps what follows level with the other side.
   Widget _side(DiffLine? line, _Look look, {required bool old}) {
     if (line == null) {
-      return ColoredBox(
+      return Container(
         key: const ValueKey('diff-filler'),
-        color: look.filler(old: old),
+        margin: look.rowMargin,
+        decoration: BoxDecoration(
+          color: TermulDiff.filler(look.p, old: old),
+          borderRadius: look.rowRadius,
+        ),
       );
     }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _number(line, old ? line.oldNo : line.newNo, look),
-        Expanded(child: _code(line, look)),
-      ],
-    );
+    return _tinted(look, look.codeFor(line.kind), [
+      _number(old ? line.oldNo : line.newNo, look),
+      Expanded(child: _code(line, look)),
+    ]);
   }
 
-  Widget _number(DiffLine line, int? number, _Look look) => Container(
+  Widget _number(int? number, _Look look) => Container(
     width: look.gutter,
-    color: look.gutterFor(line.kind),
     padding: const EdgeInsets.symmetric(horizontal: 8),
     alignment: Alignment.topRight,
     child: SelectionContainer.disabled(
-      child: Text(
-        number == null ? '' : '$number',
-        style: line.kind == DiffLineKind.context
-            ? look.number
-            : look.number.copyWith(color: look.code.color),
-      ),
+      child: Text(number == null ? '' : '$number', style: look.number),
     ),
   );
 
   Widget _code(DiffLine line, _Look look) {
     final pieces = _pieces[line] ?? [(line.text, null)];
-    return Container(
-      color: look.codeFor(line.kind),
+    return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1089,7 +1058,11 @@ class _GitDiffPageState extends State<GitDiffPage> {
                   DiffLineKind.context => '',
                 },
                 textAlign: TextAlign.center,
-                style: look.code,
+                style: look.code.copyWith(
+                  color: line.kind == DiffLineKind.added
+                      ? look.p.green
+                      : look.p.red,
+                ),
               ),
             ),
           ),
@@ -1147,7 +1120,9 @@ class _GitDiffPageState extends State<GitDiffPage> {
         if (hit != null) {
           until = math.min(text.length, hit + length - at);
           paint = (style ?? const TextStyle()).copyWith(
-            backgroundColor: hit == current ? look.current : look.match,
+            backgroundColor: hit == current
+                ? TermulDiff.current
+                : TermulDiff.match,
           );
         } else {
           final next = starts.where((start) => start > here).firstOrNull;
@@ -1221,9 +1196,8 @@ class _GitDiffPageState extends State<GitDiffPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: split ? look.gutter : look.gutter * 2,
-            color: look.arrows,
+          SizedBox(
+            width: look.lead + (split ? look.gutter : look.gutter * 2),
             child: view.reading
                 ? const Center(
                     child: SizedBox.square(dimension: 14, child: TuiSpinner()),
@@ -1235,7 +1209,6 @@ class _GitDiffPageState extends State<GitDiffPage> {
           ),
           Expanded(
             child: Container(
-              color: look.hunk,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               alignment: Alignment.centerLeft,
               constraints: const BoxConstraints(minHeight: 32),
@@ -1243,8 +1216,8 @@ class _GitDiffPageState extends State<GitDiffPage> {
                 last ? '' : file.hunks[g].header,
                 style: TextStyle(
                   fontFamily: TermulFonts.mono,
-                  fontSize: 11,
-                  color: look.p.cyan,
+                  fontSize: 12,
+                  color: TermulDiff.hunk(look.p),
                 ),
               ),
             ),
@@ -1263,21 +1236,19 @@ class _GitDiffPageState extends State<GitDiffPage> {
         : file.path;
     void wholeFile() => _expand(f, 0, all: true);
     final p = look.p;
-    TextStyle mono(double size, Color color, [FontWeight? weight]) => TextStyle(
-      fontFamily: TermulFonts.mono,
-      fontSize: size,
-      color: color,
-      fontWeight: weight,
-    );
-    // termul's file header: the fold, the change bar, the counts, the path,
-    // and the file's own actions on the right.
+    TextStyle mono(double size, Color color) =>
+        TextStyle(fontFamily: TermulFonts.mono, fontSize: size, color: color);
+    // The design's header: the path and its counts over a hairline, with the
+    // fold before them and the file's own actions on the right.
     return Padding(
       padding: EdgeInsets.only(top: f == 0 ? 0 : 12),
       child: Material(
-        color: p.surface,
-        shape: Border.all(color: p.border),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+        type: MaterialType.transparency,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: p.border)),
+          ),
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(
             children: [
               TuiTooltip(
@@ -1299,22 +1270,34 @@ class _GitDiffPageState extends State<GitDiffPage> {
                   ),
                 ),
               ),
-              TuiChangeBar(added: file.added, removed: file.removed),
-              const SizedBox(width: 8),
-              SelectionContainer.disabled(
-                child: Text('+${file.added}', style: mono(11, p.green)),
-              ),
               const SizedBox(width: 4),
-              SelectionContainer.disabled(
-                child: Text('−${file.removed}', style: mono(11, p.red)),
-              ),
-              const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mono(12, p.text, FontWeight.w500),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SelectionContainer.disabled(
+                      child: Text('+${file.added}', style: mono(12, p.green)),
+                    ),
+                    const SizedBox(width: 8),
+                    SelectionContainer.disabled(
+                      child: Text('−${file.removed}', style: mono(12, p.red)),
+                    ),
+                    const SizedBox(width: 8),
+                    TuiChangeBar(added: file.added, removed: file.removed),
+                  ],
                 ),
               ),
               if (expandable)
@@ -1378,16 +1361,14 @@ class _Look {
     required this.p,
     required this.sign,
     required this.divider,
-    required this.hunk,
-    required this.arrows,
-    required this.match,
-    required this.current,
+    required this.phone,
   });
 
   factory _Look.of(
     BuildContext context,
     TextStyle code, {
     required int digits,
+    required bool phone,
   }) {
     final p = TermulThemeData.of(context).palette;
     final painter = TextPainter(
@@ -1405,10 +1386,7 @@ class _Look {
       gutter: width + 16,
       sign: char * 2,
       divider: p.border,
-      hunk: p.selection,
-      arrows: p.selection,
-      match: Colors.amber.withValues(alpha: 0.35),
-      current: Colors.orange.withValues(alpha: 0.8),
+      phone: phone,
     );
   }
 
@@ -1418,26 +1396,26 @@ class _Look {
   final double sign;
   final TermulPalette p;
   final Color divider;
-  final Color hunk;
-  final Color arrows;
-  final Color match;
-  final Color current;
+  final bool phone;
 
-  /// termul's tint for a line of [kind], under its number and its code
-  /// alike, as termul's diff rows are washed.
+  /// The design's rows: 26 apart and rounded on a desktop, the tint 4 in from
+  /// the edges; 28 apart and edge to edge on a phone. [lead] is what comes
+  /// before the first number.
+  EdgeInsets get rowMargin => phone
+      ? EdgeInsets.zero
+      : const EdgeInsets.symmetric(horizontal: 4, vertical: 1);
+  EdgeInsets get rowPadding => phone
+      ? const EdgeInsets.fromLTRB(4, 4.5, 0, 4.5)
+      : const EdgeInsets.fromLTRB(12, 2.5, 0, 2.5);
+  BorderRadius get rowRadius => phone ? BorderRadius.zero : TermulDiff.radius;
+  double get lead => rowMargin.left + rowPadding.left;
+
+  /// The wash of a line of [kind], under its number and its code alike.
   Color? codeFor(DiffLineKind kind) => switch (kind) {
-    DiffLineKind.added => p.green.withValues(alpha: p.isLight ? 0.12 : 0.2),
-    DiffLineKind.removed => p.red.withValues(alpha: p.isLight ? 0.12 : 0.22),
+    DiffLineKind.added => TermulDiff.added(p),
+    DiffLineKind.removed => TermulDiff.removed(p),
     DiffLineKind.context => null,
   };
-
-  Color? gutterFor(DiffLineKind kind) => codeFor(kind);
-
-  /// Where one side has no line, termul's tint for what the other side did,
-  /// faded.
-  Color filler({required bool old}) =>
-      codeFor(old ? DiffLineKind.removed : DiffLineKind.added)!
-          .withValues(alpha: (p.isLight ? 0.12 : 0.21) * 0.35);
 }
 
 class _Failure extends StatelessWidget {

@@ -592,7 +592,7 @@ void main() {
       File('${dir.path}/.config/jeansh/open-secret').deleteSync();
       final result = run(['a b\'s.txt']);
       expect(result.exitCode, 1);
-      expect(result.stderr, contains('not running in a Jeansh terminal'));
+      expect(result.stderr, contains('not running in a Wren terminal'));
       expect(tty.readAsStringSync(), isEmpty);
       expect(run([]).exitCode, 2);
     });
@@ -602,7 +602,7 @@ void main() {
       File('${dir.path}/.config/jeansh/open-secret').deleteSync();
       final result = run(['a b\'s.txt'], envSecret: 'sek-ret');
       expect(result.exitCode, 1);
-      expect(result.stderr, contains('not running in a Jeansh terminal'));
+      expect(result.stderr, contains('not running in a Wren terminal'));
       expect(tty.readAsStringSync(), isEmpty);
       // And with the file there, the file's secret is the one written.
       writeOpenSecret(dir.path, 'from-file');
@@ -1080,7 +1080,7 @@ esac
       });
 
       test('sends nothing when only the environment has a key: what an ssh '
-          'from a Jeansh shell would have carried', () {
+          'from a Wren shell would have carried', () {
         final result = notify(['Build', 'done'], env: {'LC_SSHBOX_KEY': key});
         expect(result.exitCode, 1);
         expect(result.stderr, contains('no push key on this host'));

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart';
 import '../../agent/agent_install.dart';
+import '../../agent/agent_search.dart' show AgentSearchOpen;
 import '../../agent/agent_wake_hooks.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/agent_workspaces.dart';
@@ -35,9 +36,14 @@ class HomeLink {
     this.tmux = true,
     this.browser,
     this.commands,
+    this.open,
   });
 
   final AgentRun run;
+
+  /// A channel on the host, which the launcher's search reads; null where
+  /// there is none, and then there is no launcher.
+  final AgentSearchOpen? open;
 
   /// A command whose output is read line by line; null where there is none.
   final Stream<String> Function(String command)? commands;
@@ -78,7 +84,6 @@ HomeConnect homeConnect(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) {
@@ -98,7 +103,6 @@ HomeConnectUi homeConnectUi(
   SecretStore secrets, {
   TransportMaker? transport,
   TransportMaker? Function(HostProfile host)? transportFor,
-  @visibleForTesting
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
 }) => _connector(
@@ -179,6 +183,7 @@ _connector(
     tmux: !session.agentOnWindows,
     browser: session.canBrowseFiles ? session.fileBrowser : null,
     commands: session.commands,
+    open: session.openChannel,
   );
 };
 
@@ -198,6 +203,9 @@ enum HomeAgentStatus {
 
   final String label;
 }
+
+/// What an agent's tab shows of its agent: see [HomeStore.agentOn].
+typedef HomeAgent = ({String? name, HomeAgentStatus? status, bool lost});
 
 /// What is kept of one host between runs: what was picked on it, and its
 /// workspaces as last read, shown dimmed while it is not connected.
@@ -434,12 +442,63 @@ class HomeStore extends ChangeNotifier {
     ];
   }
 
+  /// What the picker lists: this computer first, set up or not, then the
+  /// profile's hosts, and what else is showing.
+  List<HostProfile> get machines {
+    final mine = _extra[localHostId] ?? machine?.call(localHostId);
+    final shown = host;
+    return [
+      ?mine,
+      for (final h in _all)
+        if (h.id != localHostId) h,
+      if (shown != null &&
+          shown.id != localHostId &&
+          !_all.any((h) => h.id == shown.id))
+        shown,
+    ];
+  }
+
+  /// [hostId]'s workspaces, as last read: nothing is asked of it.
+  List<Workspace> workspacesOf(String hostId) =>
+      _memos[hostId]?.cache ?? const [];
+
+  bool connectingTo(String hostId) => _connecting.contains(hostId);
+
+  /// Why [hostId]'s last reading failed; null when it did not.
+  String? errorOf(String hostId) => _live[hostId]?.model.error;
+
+  /// The picker's choice: the sidebar moves to [hostId] and [workspaceId],
+  /// and connects as [pickHost] does.
+  Future<void> pickPlace(
+    BuildContext context,
+    String hostId,
+    String workspaceId,
+  ) {
+    _memos.putIfAbsent(hostId, _Memo.new).workspace = workspaceId;
+    return pickHost(context, hostId);
+  }
+
+  /// The sidebar is where the tab showing is: on its machine, and on its
+  /// workspace where the tab says which. Nothing is connected.
+  void follow(String hostId, [String? workspaceId]) {
+    if (!machines.any((h) => h.id == hostId)) return;
+    final memo = workspaceId == null
+        ? null
+        : _memos.putIfAbsent(hostId, _Memo.new);
+    if (_picked[_profile] == hostId && memo?.workspace == workspaceId) return;
+    if (host?.id != hostId) _followed = hostId;
+    _picked[_profile] = hostId;
+    memo?.workspace = workspaceId;
+    _changed();
+  }
+
   /// The profile's saved hosts, for the setup card's other machines.
   List<HostProfile> get hosts => List.unmodifiable(_hosts);
 
   /// A shell was opened on [id]: this computer's brings its sidebar up, and
   /// while that shows, another host's takes its place. Nothing is connected.
   void opened(String id) {
+    if (id == _followed) _followed = null;
     if (!isLocalHostId(id) && !onMachine) return;
     if (_picked[_profile] == id) return;
     _picked[_profile] = id;
@@ -447,8 +506,13 @@ class HomeStore extends ChangeNotifier {
   }
 
   /// Whether a mode may connect the host showing without being asked. This
-  /// computer is connected only for its workspaces, once it has been.
-  bool get connectsUnasked => !onMachine || known;
+  /// computer is connected only for its workspaces, once it has been, and so
+  /// is a host the sidebar only followed a tab to: connecting a new one can
+  /// ask to install jeansh-agent, which changing tabs must not.
+  bool get connectsUnasked => known || (!onMachine && host?.id != _followed);
+
+  /// The host a tab brought the sidebar to, until it is picked.
+  String? _followed;
 
   _Memo get _memo => _memos.putIfAbsent(host?.id ?? '', _Memo.new);
   _Live? get _here => _live[host?.id];
@@ -539,6 +603,7 @@ class HomeStore extends ChangeNotifier {
 
   /// Shows [hostId], on the project at [place], without connecting.
   void showPlace(String hostId, [({String workspace, String project})? place]) {
+    _followed = null;
     _picked[_profile] = hostId;
     if (place != null) {
       final memo = _memos[hostId]!;
@@ -578,9 +643,75 @@ class HomeStore extends ChangeNotifier {
     });
   }
 
+  /// Whether [tab]'s helper on the host is older than the one installed.
+  bool needsReload(AgentTab tab) {
+    final ws = workspace?.id;
+    return ws != null &&
+        (_here?.model.infoOf(ws, tab.id)?.needsReload ?? false);
+  }
+
+  /// Whether [project]'s folder is not on the host: false until it is read.
+  bool missing(AgentProject project) =>
+      _folderOk['${_here?.host.id}\n${project.path}'] == false;
+
+  /// What was found of each project's folder, by host and path.
+  final _folderOk = <String, bool>{};
+  final _probing = <String>{};
+
+  /// Looks once for each project's folder, as the agent window does. A host
+  /// that cannot be asked is not warned about.
+  void _probeFolders(_Live live) {
+    final browser = live.link.browser;
+    if (browser == null) return;
+    for (final w in live.model.workspaces) {
+      for (final p in w.projects) {
+        final key = '${live.host.id}\n${p.path}';
+        if (_folderOk.containsKey(key) || !_probing.add(key)) continue;
+        unawaited(() async {
+          try {
+            var at = p.path;
+            if (at == '~' || at.startsWith('~/')) {
+              at = (await browser.resolveHome()) + at.substring(1);
+            }
+            final kind = await browser.stat(at);
+            _folderOk[key] = kind == RemoteEntryKind.directory;
+            _tell();
+          } catch (_) {
+          } finally {
+            _probing.remove(key);
+          }
+        }());
+      }
+    }
+  }
+
   HomeAgentStatus statusOf(AgentTab tab) {
     final ws = workspace?.id;
-    final info = ws == null ? null : _here?.model.infoOf(ws, tab.id);
+    return _statusOf(ws == null ? null : _here?.model.infoOf(ws, tab.id));
+  }
+
+  /// What an agent's tab shows of the agent [tabId] in [workspaceId] of
+  /// [hostId], by what was last read of it: nothing is asked of the host for
+  /// it. [name] is null where the agent is not among what was read, [status]
+  /// where the host was not connected in this run or its connection is gone,
+  /// which [lost] says.
+  HomeAgent agentOn(String hostId, String workspaceId, String tabId) {
+    final live = _live[hostId];
+    final up = live?.link.isConnected() ?? false;
+    return (
+      name: _memos[hostId]?.cache
+          ?.where((w) => w.id == workspaceId)
+          .firstOrNull
+          ?.allTabs
+          .where((t) => t.id == tabId)
+          .firstOrNull
+          ?.name,
+      status: up ? _statusOf(live!.model.infoOf(workspaceId, tabId)) : null,
+      lost: live != null && !up,
+    );
+  }
+
+  static HomeAgentStatus _statusOf(AgentInfo? info) {
     if (info == null) return HomeAgentStatus.notStarted;
     return switch (info.state) {
       'sleeping' => HomeAgentStatus.sleeping,
@@ -660,8 +791,16 @@ class HomeStore extends ChangeNotifier {
 
   // ---- the host -------------------------------------------------------------
 
+  /// Picks another host, connecting nothing.
+  void reveal(String id) {
+    _followed = null;
+    _picked[_profile] = id;
+    _changed();
+  }
+
   /// Picks another host and connects it.
   Future<void> pickHost(BuildContext context, String id) async {
+    _followed = null;
     _picked[_profile] = id;
     _changed();
     if (connectsUnasked) await ensureConnected(context);
@@ -679,6 +818,10 @@ class HomeStore extends ChangeNotifier {
 
   /// Whether [hostId] was read, as it was last time, and had no workspace.
   bool knownEmpty(String hostId) => _memos[hostId]?.cache?.isEmpty ?? false;
+
+  /// Whether [hostId] was read, as it was last time, and had a workspace.
+  bool hadWorkspaces(String hostId) =>
+      _memos[hostId]?.cache?.isNotEmpty ?? false;
 
   /// Whether the connected [hostId] has a workspace.
   bool hasWorkspaces(String hostId) =>
@@ -743,6 +886,7 @@ class HomeStore extends ChangeNotifier {
         ..cache = model.workspaces
         ..prefs = model.prefs;
       unawaited(_save());
+      _probeFolders(live);
     }
     _tell();
   }
@@ -760,6 +904,27 @@ class HomeStore extends ChangeNotifier {
     } finally {
       _polling = false;
     }
+  }
+
+  /// The window brought the agent [tabId] of [workspaceId] in (an import) and
+  /// shows it: [hostId] is read at once, as a [refresh] already under way may
+  /// have read it before that was written, and the agent's project is opened,
+  /// so that the sidebar lists it.
+  Future<void> showImported(
+    String hostId,
+    String workspaceId,
+    String tabId,
+  ) async {
+    final live = _live[hostId];
+    if (live == null || !live.link.isConnected()) return;
+    await live.model.load();
+    final project = live.model.workspaces
+        .where((w) => w.id == workspaceId)
+        .firstOrNull
+        ?.projectOfTab(tabId);
+    if (_disposed || project == null) return;
+    _memos.putIfAbsent(hostId, _Memo.new).open[workspaceId] = project.id;
+    _changed();
   }
 
   // ---- changing what is on the host -----------------------------------------

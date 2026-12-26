@@ -450,7 +450,7 @@ class MainActivity : FlutterFragmentActivity() {
                         result.error(
                             "unreadable",
                             "${uri.authority ?: "That app"} would not hand over the picture on " +
-                                "the clipboard. Try copying it again, or share it into Jeansh.",
+                                "the clipboard. Try copying it again, or share it into Wren.",
                             null,
                         )
                     }

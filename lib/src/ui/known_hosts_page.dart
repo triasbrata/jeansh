@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
@@ -55,7 +56,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
   Future<void> _forget(KnownHost pin) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'known host',
+      title: 'Known host',
       message: 'Forget this key?',
       detail:
           'The next connection to ${_address(pin)} asks you to trust it '
@@ -90,7 +91,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
     await showDialog<void>(
       context: context,
       builder: (context) => TuiDialog(
-        title: 'imported',
+        title: 'Imported',
         actions: [
           TuiButton(label: 'Done', onPressed: () => Navigator.pop(context)),
         ],
@@ -149,7 +150,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
                 const SizedBox(height: 8),
                 Text(
                   'When you trust a server\'s fingerprint on first connect, '
-                  'it\'s kept here. Jeansh warns you if that key ever changes.',
+                  'it\'s kept here. $appName warns you if that key ever changes.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
@@ -254,18 +255,18 @@ class _ImportDialogState extends State<_ImportDialog> {
   @override
   Widget build(BuildContext context) {
     return TuiDialog(
-      title: 'import known_hosts',
+      title: 'Import known_hosts',
       actions: [
         TuiButton(
           label: 'Cancel',
           logName: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(
           label: 'Choose file',
           logName: 'Choose file',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _choose,
         ),
         TuiButton(

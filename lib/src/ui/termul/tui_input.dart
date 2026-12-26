@@ -5,6 +5,7 @@
 // Changed for Jeansh:
 // An empty prompt takes no room, a widget can stand in its place, and a
 // field can start taller than one line.
+// Drawn as the v2 design's search box (TermulInputs).
 
 import 'package:flutter/material.dart';
 
@@ -65,6 +66,7 @@ class _TuiInputState extends State<TuiInput> {
   late final FocusNode _focus;
   bool _ownedController = false;
   bool _ownedFocus = false;
+  bool _hovered = false;
 
   @override
   void initState() {
@@ -91,7 +93,13 @@ class _TuiInputState extends State<TuiInput> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: _box(context),
+  );
+
+  Widget _box(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final focused = _focus.hasFocus;
 
@@ -101,12 +109,29 @@ class _TuiInputState extends State<TuiInput> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
         padding: widget.framed
-            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+            ? EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: TermulCards.phone(context) ? 12 : 8,
+              )
             : const EdgeInsets.fromLTRB(14, 12, 14, 10),
         decoration: widget.framed
             ? BoxDecoration(
-                color: p.sidebar,
-                border: Border.all(color: focused ? p.accent : p.border),
+                color: p.panel,
+                borderRadius: TermulInputs.radius,
+                border: Border.all(
+                  color: focused
+                      ? p.accent
+                      : _hovered
+                      ? TermulInputs.strong(p)
+                      : p.border,
+                ),
+                // The second shadow leaves 1 clear between box and ring.
+                boxShadow: focused
+                    ? [
+                        BoxShadow(color: TermulInputs.ring(p), spreadRadius: 3),
+                        BoxShadow(color: p.bg, spreadRadius: 1),
+                      ]
+                    : null,
               )
             : null,
         child: Row(
@@ -137,14 +162,9 @@ class _TuiInputState extends State<TuiInput> {
                 showCursor: true,
                 enableInteractiveSelection: true,
                 cursorColor: p.accent,
-                cursorWidth: 8,
-                cursorHeight: 14,
-                style: TextStyle(
-                  color: p.text,
-                  fontSize: 13,
-                  fontFamily: TermulFonts.mono,
-                  height: 1.3,
-                ),
+                cursorWidth: 1.5,
+                cursorHeight: 18,
+                style: TermulInputs.text(p).copyWith(height: 1.3),
                 // The frame is this widget's own box above: the app theme's
                 // enabled/focused borders would draw a second box inside it.
                 decoration: InputDecoration(
@@ -157,7 +177,7 @@ class _TuiInputState extends State<TuiInput> {
                   errorBorder: InputBorder.none,
                   focusedErrorBorder: InputBorder.none,
                   hintText: widget.hint,
-                  hintStyle: TextStyle(color: p.dim, fontSize: 13),
+                  hintStyle: TextStyle(color: p.dim, fontSize: 14),
                   contentPadding: EdgeInsets.zero,
                 ),
                 onTap: () {

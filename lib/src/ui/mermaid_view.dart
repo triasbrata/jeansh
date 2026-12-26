@@ -138,7 +138,7 @@ class _MermaidBlockState extends State<MermaidBlock> {
                   TuiButton(
                     label: 'Open in Mermaid',
                     logName: 'Open in Mermaid',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () =>
                         unawaited(showMermaidWebDialog(context, widget.source)),
                   ),
@@ -353,7 +353,7 @@ Future<void> _dialog(
       TuiButton(
         label: 'Close',
         logName: 'Close',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.pop(dialog),
       ),
       TuiButton(

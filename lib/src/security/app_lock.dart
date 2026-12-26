@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_name.dart';
 import '../data/secret_store.dart';
 import '../telemetry/app_log.dart';
 import 'pin_hasher.dart';
@@ -333,7 +334,7 @@ class AppLock extends ChangeNotifier {
   /// The biometric prompt, on the lock screen. A success opens the app.
   Future<BiometricResult> unlockWithBiometrics() async {
     if (!_enabled || !_biometricsOn) return BiometricResult.unavailable;
-    final result = await biometrics.authenticate('Unlock Jeansh');
+    final result = await biometrics.authenticate('Unlock $appName');
     if (result == BiometricResult.success) await _opened();
     return result;
   }

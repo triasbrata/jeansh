@@ -83,7 +83,7 @@ void main() {
       'Denied by the user',
       '[]',
       '{"name": "x"}',
-      'Jeansh refused: orders is read-only',
+      'Wren refused: orders is read-only',
     ]) {
       expect(DbAiResult.parse(text), isNull, reason: text);
     }

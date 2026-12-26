@@ -282,7 +282,7 @@ void main() {
       expect(find.text('Not mine'), findsNothing);
     });
 
-    testWidgets('a history row can be kept with its bookmark', (tester) async {
+    testWidgets('a history row can be kept with its star', (tester) async {
       final store = InMemoryFavoriteQueries();
       final h = InMemoryQueryHistory();
       await _open(
@@ -296,7 +296,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_btn('History'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.bookmark_border));
+      await tester.tap(find.byIcon(Icons.star_border));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('favorite-name')),
@@ -306,6 +306,15 @@ void main() {
       await tester.tap(_btn('Save').last);
       await tester.pumpAndSettle();
       expect((await store.list('db')).single.sql, 'SELECT 7');
+
+      // The star fills, and a press on it keeps nothing again and does not
+      // pick the row under it.
+      expect(find.byIcon(Icons.star_border), findsNothing);
+      await tester.tap(find.byIcon(Icons.star));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('favorite-name')), findsNothing);
+      expect(find.byKey(const ValueKey('history-search')), findsOneWidget);
+      expect((await store.list('db')).length, 1);
     });
 
     testWidgets('neither the name nor the query reaches the app log', (
@@ -445,7 +454,7 @@ void main() {
       // Run asks; Cancel refuses; the user goes on typing.
       await tester.tap(_btn('Run'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TuiButton, 'CANCEL'));
+      await tester.tap(find.widgetWithText(TuiButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(e.runs, isEmpty);
       tester.testTextInput.enterText('UPDATE t SET a = 2 WHERE id = 2');
@@ -454,7 +463,7 @@ void main() {
       // Run asks; Send allows; and again the box takes the typing.
       await tester.tap(_btn('Run'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TuiButton, 'SEND'));
+      await tester.tap(find.widgetWithText(TuiButton, 'Send'));
       await tester.pumpAndSettle();
       expect(e.runs, ['UPDATE t SET a = 2 WHERE id = 2']);
       tester.testTextInput.enterText('SELECT 9');
@@ -771,7 +780,7 @@ void main() {
     await key.currentState!.rerun();
     expect(engine.runs, isEmpty);
 
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(find.text('ERROR: syntax error at or near "FORM"'), findsOneWidget);
     // The word the server named is found, and its line marked and quoted.
@@ -781,7 +790,7 @@ void main() {
     // A refusal that names no place marks none, and says it is one.
     await tester.enterText(find.byKey(const ValueKey('sql-box')), 'NOPE');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(find.text('ERROR: permission denied'), findsOneWidget);
     expect(find.byKey(const ValueKey('sql-error-line')), findsNothing);
@@ -789,7 +798,7 @@ void main() {
 
     await tester.enterText(find.byKey(const ValueKey('sql-box')), 'UPDATE t');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('RUN'));
+    await tester.tap(find.text('Run'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('sql-note'))).data,

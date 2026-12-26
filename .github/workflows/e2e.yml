@@ -80,7 +80,7 @@ jobs:
   # unit is in exactly one shard. A hand run naming one `block` is one shard.
   android-plan:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'android' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 10
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -135,7 +135,7 @@ jobs:
   # Flutter, no Java and no Gradle of its own.
   android-build:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'android' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -217,7 +217,7 @@ jobs:
 
   android:
     needs: [android-plan, android-build]
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     # A shard is about 24 minutes of flows (e2e/android_durations.tsv) and a
     # few of setup. 90 leaves room for a slow runner and for flows that fail
     # by timing out, which take far longer than they pass.
@@ -429,7 +429,7 @@ jobs:
   # builds its own AAB rather than the shards' APK.
   android-api30:
     if: ${{ inputs.only == 'android-api30' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -494,7 +494,7 @@ jobs:
   run:
     needs: [android-plan, android-build, android]
     if: ${{ always() && (!inputs.only || inputs.only == 'all' || inputs.only == 'android') }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 5
     outputs:
       coverage: ${{ steps.coverage.outputs.pct }}
@@ -529,23 +529,23 @@ jobs:
   # releases the moment it landed. It reports until it has been green a while,
   # as every new check here does, and joins the gate only by choice.
   #
-  # Two shards at once, each a runner of its own and each half of the tests
-  # (JEANSH_E2E_SHARD, integration_test/desktop_smoke_test.dart), three shards
-  # since 2026-12-15: shard 0 of two ran 30 of its 32 minutes and timed out the
-  # release gate twice in a week (v1.0.150, run 49531820532): the whole
-  # file took 31 min 50 s of its 32 minute step in one run (run
-  # 45952998535, 93 tests), so each shard is about a quarter of an hour. The
-  # profile measure, the keychain and the no-portal download run in shard 0.
+  # Five shards at once, each a runner of its own (JEANSH_E2E_SHARD), balanced
+  # by the seconds each test took (e2e/desktop_durations.tsv, shard_plan.dart):
+  # split by place in the file, shard 0 of three ran 40 minutes against 26 for
+  # the others (run 51914163246, 140 tests). About 90 minutes of tests and
+  # extras in all, so each shard is about 20 minutes, setup and build apart.
+  # The window phases, the profile measure, the keychain and the no-portal
+  # download run in shard 0, which gets that much less of the tests.
   desktop:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
     # The release's Linux build runs on 22.04 (release.yml), so this does too.
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -610,15 +610,17 @@ jobs:
       # runner's loopback, as an older version, so there is something newer
       # to offer. The feed override is read by debug builds alone, never a
       # release.
+      # A slow runner has taken a quarter longer than the usual one over the
+      # same tests (run 51908701399), so the limit leaves room.
       - name: Drive the desktop build
-        timeout-minutes: 32
+        timeout-minutes: 50
         env:
           # The several-windows phases are the job desktop-mw.
           E2E_NO_MW: "1"
           E2E_SHOTS: ${{ runner.temp }}/shots
-          JEANSH_E2E_SHARD: ${{ matrix.shard }}/3
+          JEANSH_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # A hand run's plain_name narrows the smoke tests to those whose name
-          # contains it (flutter test --plain-name), in both shards; empty
+          # contains it (flutter test --plain-name), in every shard; empty
           # (always, for a release) runs them all.
           PLAIN_NAME: ${{ inputs.plain_name }}
         run: |
@@ -798,7 +800,7 @@ jobs:
   # own, against this runner's sshd.
   android-link:
     if: ${{ inputs.only == 'android-link' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -871,7 +873,7 @@ jobs:
   # read off the window, idle locking. A job of its own.
   android-lock:
     if: ${{ inputs.only == 'android-lock' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -1046,7 +1048,7 @@ jobs:
   # xdotool under a window manager, tmux asked what it holds. Report-only.
   desktop-panes:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1084,7 +1086,7 @@ jobs:
   # manager. Report-only.
   desktop-strip:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1119,7 +1121,7 @@ jobs:
 
   desktop-close:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'linux-desktop' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1191,14 +1193,14 @@ jobs:
 
       - name: Start it in clean containers
         timeout-minutes: 10
-        run: tools/e2e_tarball.sh "$(ls dist/*/Jeansh-*-linux-*.tar.gz | head -1)"
+        run: tools/e2e_tarball.sh "$(ls dist/*/Wren-*-linux-*.tar.gz | head -1)"
 
   # Linux, Resume session… on the Local shell's row (#393): a private tmux
   # server, real X clicks under a window manager, tmux asked what it holds, and
   # the app started again for h5. Report-only.
   desktop-resume:
     if: ${{ inputs.only == 'linux-resume' || inputs.only == 'linux-desktop' || !inputs.only || inputs.only == 'all' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1236,7 +1238,7 @@ jobs:
   # shell, mouse and key events through the binding. Report-only.
   desktop-paths:
     if: ${{ inputs.only == 'linux-paths' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1271,7 +1273,7 @@ jobs:
   # Report-only; dispatch only=linux-menu (windows-menu is the same on Windows).
   desktop-menu:
     if: ${{ inputs.only == 'linux-menu' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1309,7 +1311,7 @@ jobs:
   # only=linux-composer.
   desktop-composer:
     if: ${{ inputs.only == 'linux-composer' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -1371,7 +1373,7 @@ jobs:
   # handed over, saved, and moved to a new window. Report-only.
   desktop-movewin:
     if: ${{ inputs.only == 'linux-movewin' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2111,7 +2113,7 @@ jobs:
   # E2E_STRIP_PHASES names the phases; empty is g1 to g4. Report-only.
   desktop-strip-tags:
     if: ${{ inputs.only == 'linux-strip' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2150,7 +2152,7 @@ jobs:
   # desktop and a Mac, the one test 'tab names:'. Report-only.
   desktop-names:
     if: ${{ inputs.only == 'linux-names' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2211,7 +2213,7 @@ jobs:
   # Report-only.
   desktop-wrap:
     if: ${{ inputs.only == 'linux-wrap' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2250,7 +2252,7 @@ jobs:
   # only=linux-db.
   desktop-db:
     if: ${{ inputs.only == 'linux-db' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -2392,7 +2394,7 @@ jobs:
   # Local shell in tmux against the run's own tmux server. Report-only.
   desktop-detach:
     if: ${{ inputs.only == 'linux-detach' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2452,7 +2454,7 @@ jobs:
   # Report-only.
   desktop-settings-nav:
     if: ${{ inputs.only == 'linux-settings-nav' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2534,7 +2536,7 @@ jobs:
   # the tests 'duplicate run:'. Report-only.
   desktop-dup:
     if: ${{ inputs.only == 'linux-dup' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2599,7 +2601,7 @@ jobs:
   # the host read from /proc, claude without --resume. Report-only.
   desktop-dupssh:
     if: ${{ inputs.only == 'linux-dupssh' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2646,7 +2648,7 @@ jobs:
   # stopped. Report-only.
   desktop-splitssh:
     if: ${{ inputs.only == 'linux-splitssh' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2693,7 +2695,7 @@ jobs:
   # Report-only.
   desktop-agent:
     if: ${{ inputs.only == 'linux-agent' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2752,7 +2754,7 @@ jobs:
   # time cut to 3 s through the sshd's SetEnv. Report-only.
   desktop-ade:
     if: ${{ inputs.only == 'linux-ade' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 50
     continue-on-error: true
     steps:
@@ -2790,9 +2792,6 @@ jobs:
           (cd agent && CGO_ENABLED=0 go build -trimpath -o /tmp/agent-e2e/claude ./internal/fakeclaude)
           chmod -R a+rX /tmp/agent-e2e
           sudo install -m 755 /tmp/agent-e2e/claude /usr/local/bin/claude
-          # The missing-claude test moves it away and back as the e2e user.
-          echo 'e2e ALL=(root) NOPASSWD: /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off, /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude' | sudo tee /etc/sudoers.d/e2e-claude >/dev/null
-          sudo chmod 440 /etc/sudoers.d/e2e-claude
           {
             echo "AGENT_BIN_NEW=/tmp/agent-e2e/jeansh-agent-1.2.3"
             echo "ADE_FAKE_CLAUDE=/usr/local/bin/claude"
@@ -2808,11 +2807,7 @@ jobs:
           chmod a+x /home/runner /home/runner/.config 2>/dev/null || true
           printf 'SetEnv JEANSH_AGENT_IDLE=3s FAKE_CLAUDE_STATE=/home/e2e/fakestate FAKE_CLAUDE_ARGS=/home/e2e/fakestate/args.txt FAKE_CLAUDE_AGENTS=/home/e2e/fakestate/agents.json FAKE_CLAUDE_VERSION_FILE=/home/e2e/fakestate/version JEANSH_AGENT_VERSION_CHECK=1s JEANSH_AGENT_CLAUDE_SETTLE=1s JEANSH_AGENT_RESTORE_WAIT=8s\n' |
             sudo tee /etc/ssh/sshd_config.d/01-e2e-agent.conf >/dev/null
-          sudo systemctl restart ssh
-          for _ in $(seq 20); do
-            (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && break
-            sleep 1
-          done
+          tools/e2e_sshd_service.sh restart
           sudo sshd -T | grep -i '^setenv' || { echo "::error::sshd has no SetEnv"; exit 1; }
 
       - uses: ./.github/actions/flutter
@@ -2935,7 +2930,7 @@ jobs:
   # there, not to the broadcast address). No packet leaves the runner.
   desktop-wol:
     if: ${{ inputs.only == 'linux-wol' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 40
     continue-on-error: true
     steps:
@@ -2977,7 +2972,7 @@ jobs:
   # listener on the runner. Not a real broadcast: the emulator is behind NAT.
   android-wol:
     if: ${{ inputs.only == 'android-wol' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 50
     continue-on-error: true
     steps:

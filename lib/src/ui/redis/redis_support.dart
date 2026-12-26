@@ -53,7 +53,7 @@ Future<void> previewRedis(BuildContext context, List<List<String>> commands) =>
         actions: [
           TuiButton(
             label: 'Close',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.pop(ctx),
           ),
         ],
@@ -164,13 +164,13 @@ class _AskDialogState extends State<_AskDialog> {
     actions: [
       TuiButton(
         label: 'Cancel',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         onPressed: () => Navigator.pop(context),
       ),
       TuiButton(
         label: widget.confirm,
         variant: widget.offerNow
-            ? TuiButtonVariant.ghost
+            ? TuiButtonVariant.secondary
             : TuiButtonVariant.primary,
         onPressed: () => _done(false),
       ),

@@ -15,6 +15,7 @@ import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/terminal_prefs.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/mermaid_canvas.dart';
@@ -301,6 +302,50 @@ void main() {
     expect(session.terminal.viewWidth, lessThan(columns));
   });
 
+  testWidgets('a cursor picked in Settings redraws the open terminal at once', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(() => terminalCursor.value = TerminalCursorType.block);
+    final session = LiveSession(
+      host: const HostProfile(
+        id: 'host-1',
+        label: 'box',
+        host: '10.0.2.2',
+        username: 'me',
+      ),
+      transport: (_, _) => _Shell(),
+    );
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalPage(
+          session: session,
+          secrets: _NoSecrets(),
+          onOpenFile: (_, {line}) {},
+          onOpenWeb: (_) {},
+          onOpenChat: () {},
+          onOpenGit: () {},
+          onOpenDiff: (_) {},
+          onSaveFileRoot: (_) async {},
+        ),
+      ),
+    );
+    await tester.pump();
+    TerminalView view() => tester.widget(find.byType(TerminalView));
+    expect(view().cursorType, TerminalCursorType.block);
+
+    await terminalCursor.choose(TerminalCursorType.underline);
+    await tester.pump();
+
+    expect(view().cursorType, TerminalCursorType.underline);
+    expect(view().ligatures, isFalse);
+    addTearDown(() => terminalLigatures.value = false);
+    await terminalLigatures.choose(true);
+    await tester.pump();
+    expect(view().ligatures, isTrue);
+  });
+
   testWidgets('a key taken off in Settings leaves the open terminal\'s bar at '
       'once, and a key of your own types into the shell', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -505,7 +550,7 @@ void main() {
             return null;
           },
         );
-        await tester.tap(find.text('COPY'));
+        await tester.tap(find.text('Copy'));
         await tester.pump();
         expect(copied, Uri.parse(url).toString());
         await tester.pumpAndSettle();
@@ -1514,7 +1559,7 @@ void main() {
         );
         expect(find.byType(MermaidCanvas), findsOneWidget);
         expect(find.byType(MermaidView), findsNothing);
-        await tester.tap(find.text('COPY SOURCE'));
+        await tester.tap(find.text('Copy source'));
         await tester.pumpAndSettle();
         expect(copied, [
           {'text': 'graph TD\n  A --> B\n'},
@@ -1758,7 +1803,7 @@ void main() {
       tester,
     ) async {
       await pumpPage(tester);
-      await tester.tap(find.text('OPEN'));
+      await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
       expect(openedWeb, [Uri.parse('http://a.tail1.ts.net:3001')]);
@@ -1847,7 +1892,7 @@ void main() {
       final toast = _toast(said, TuiToastType.info);
       expect(toast, findsOneWidget);
       expect(
-        find.descendant(of: toast, matching: find.text('OPEN')),
+        find.descendant(of: toast, matching: find.text('Open')),
         findsOneWidget,
       );
       // Up where the tabs are, not down by the shell's key bar.
@@ -2421,7 +2466,7 @@ void main() {
         message:
             'com.android.chrome.FileProvider would not hand over the '
             'picture on the clipboard. Try copying it again, or share it into '
-            'Jeansh.',
+            'Wren.',
       );
 
       await pressCtrlV(tester);
@@ -2430,7 +2475,7 @@ void main() {
       expect(
         _toast(
           'com.android.chrome.FileProvider would not hand over the picture on '
-          'the clipboard. Try copying it again, or share it into Jeansh.',
+          'the clipboard. Try copying it again, or share it into Wren.',
           TuiToastType.warning,
         ),
         findsOneWidget,

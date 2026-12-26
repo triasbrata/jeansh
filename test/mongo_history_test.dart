@@ -191,7 +191,7 @@ void main() {
       await t.tap(find.byKey(ValueKey('history-star-$id')));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).last, 'Done ones');
-      await t.tap(find.widgetWithText(TuiButton, 'SAVE'));
+      await t.tap(find.widgetWithText(TuiButton, 'Save'));
       await t.pumpAndSettle();
       // It lands on the Favorites tab, under its name.
       expect(find.byKey(const ValueKey('history-favorites')), findsOneWidget);
@@ -205,7 +205,7 @@ void main() {
       await t.tap(find.byKey(ValueKey('favorite-rename-${fav.id}')));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).last, 'Finished');
-      await t.tap(find.widgetWithText(TuiButton, 'RENAME').last);
+      await t.tap(find.widgetWithText(TuiButton, 'Rename').last);
       await t.pumpAndSettle();
       expect(find.text('Finished'), findsOneWidget);
       expect(find.text('Done ones'), findsNothing);

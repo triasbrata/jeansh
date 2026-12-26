@@ -136,12 +136,12 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.4
   local_auth_platform_interface: ^1.1.0
 
-# The launcher icon, Android (legacy and adaptive) and iOS, from the tile in
-# assets/branding/app_icon.png: a 500 px squircle centred in a 512 px image,
-# with a 6 px transparent margin. iOS and macOS already carry the Wren
-# monogram (dark, "Midnight Prussian Slate"), drawn outside this repo:
-# assets/branding/app_icon_ios.png and app_icon_macos.png are its exports.
-# After changing the tile or these values, run
+# The launcher icons are the Wren monogram (dark, "Midnight Prussian Slate"),
+# drawn outside this repo; assets/branding/ holds its exports. app_icon.png is
+# the rounded tile, 500 px in 512 with a 6 px transparent margin: Android's
+# launcher icon before Android 8, Windows' and Linux'. Android 8 and later
+# draw two layers, the slate and the bird apart. iOS and macOS have their own
+# exports below. After changing a picture or these values, run
 #   dart run flutter_launcher_icons
 # and commit what it writes under android/app/src/main/res and
 # ios/Runner/Assets.xcassets/AppIcon.appiconset. Undo its change to
@@ -151,17 +151,12 @@ flutter_launcher_icons:
   android: true
   ios: true
   image_path: assets/branding/app_icon.png
-  adaptive_icon_foreground: assets/branding/app_icon.png
-  # The violet-blue denim just inside the tile's edge (its average all round).
-  adaptive_icon_background: "#373964"
-  # 14% a side draws the image at 77.8 of the 108 dp layer, so the tile's
-  # straight edges fall 2 dp past the 72 dp a launcher shows, and its rounded
-  # corners stay outside a circle mask and outside a rounded-square mask whose
-  # corner radius is 16% of the side or more. The whole pocket still fits
-  # inside a circle mask, 2 dp clear of its edge. At 15% the tile's corners
-  # show under a rounded square below a 20% radius, and at 16% its transparent
-  # margin shows under every mask.
-  adaptive_icon_foreground_inset: 14
+  adaptive_icon_foreground: assets/branding/app_icon_android_foreground.png
+  adaptive_icon_background: assets/branding/app_icon_android_background.png
+  # The two layers are 108 dp and a launcher shows the middle 72 of them: the
+  # bird's picture is the tile's, so 17% a side draws it at the tile's size
+  # there, well inside every mask.
+  adaptive_icon_foreground_inset: 17
   # iOS wants a full-bleed square with no alpha (the App Store rejects alpha on
   # the 1024 icon) and draws its own continuous corners over it, so the Wren
   # export is a full-bleed RGB square. remove_alpha_ios is only a guard.
@@ -266,6 +261,17 @@ flutter:
   # which names them by these families). Static Regular and Bold only; each
   # folder holds its SIL OFL 1.1 license.
   fonts:
+    # The app's own words, as the v2 design draws them; code and the terminal
+    # keep their monospace. Inter 4.1, SIL OFL 1.1 (its OFL.txt is beside it).
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+        - asset: assets/fonts/inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
     - family: Cascadia Mono
       fonts:
         - asset: assets/fonts/cascadia-mono/CascadiaMono-Regular.ttf

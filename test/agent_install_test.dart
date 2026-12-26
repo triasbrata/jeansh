@@ -807,7 +807,7 @@ void main() {
       final result = ensure(ctx, remote);
       await settle(tester);
       expect(
-        find.textContaining('INSTALL JEANSH-AGENT ON BOX', findRichText: true),
+        find.textContaining('Install jeansh-agent on box', findRichText: true),
         findsOneWidget,
       );
       expect(
@@ -829,7 +829,7 @@ void main() {
       // Nothing was fetched or run on the host before the answer.
       expect(remote.modes, isEmpty);
       expect(fetched, isEmpty);
-      await tester.tap(find.text('INSTALL', findRichText: true));
+      await tester.tap(find.text('Install', findRichText: true));
       await tester.pumpAndSettle();
       final done = await result;
       expect(done.status, AgentStatus.installed, reason: '${done.message}');
@@ -847,7 +847,7 @@ void main() {
       final remote = FakeRemote();
       final first = ensure(ctx, remote);
       await settle(tester);
-      await tester.tap(find.text('NOT NOW', findRichText: true));
+      await tester.tap(find.text('Not now', findRichText: true));
       await tester.pumpAndSettle();
       expect((await first).status, AgentStatus.declined);
       expect(remote.modes, isEmpty);
@@ -855,7 +855,7 @@ void main() {
       expect(consent.accepted(key), isFalse);
       final second = await ensure(ctx, remote);
       await tester.pumpAndSettle();
-      expect(find.text('NOT NOW', findRichText: true), findsNothing);
+      expect(find.text('Not now', findRichText: true), findsNothing);
       expect(second.status, AgentStatus.declined);
       expect(remote.modes, isEmpty);
       // A new run starts with no memory of it.
@@ -872,8 +872,8 @@ void main() {
       final remote = FakeRemote();
       final result = ensure(ctx, remote);
       await settle(tester);
-      expect(find.text('NOT NOW', findRichText: true), findsOneWidget);
-      await tester.tap(find.text('NOT NOW', findRichText: true));
+      expect(find.text('Not now', findRichText: true), findsOneWidget);
+      await tester.tap(find.text('Not now', findRichText: true));
       await tester.pumpAndSettle();
       expect((await result).status, AgentStatus.declined);
       expect(remote.modes, isEmpty);
@@ -885,7 +885,7 @@ void main() {
       final remote = FakeRemote();
       final done = await ensure(ctx, remote);
       await tester.pump();
-      expect(find.text('INSTALL', findRichText: true), findsNothing);
+      expect(find.text('Install', findRichText: true), findsNothing);
       expect(done.status, AgentStatus.installed);
       expect(remote.modes, ['fetch']);
     });
@@ -897,7 +897,7 @@ void main() {
       final remote = FakeRemote(installed: '1.2.0');
       final done = await ensure(ctx, remote);
       await tester.pump();
-      expect(find.text('INSTALL', findRichText: true), findsNothing);
+      expect(find.text('Install', findRichText: true), findsNothing);
       expect(done.status, AgentStatus.installed);
       expect(done.updated, isTrue);
       expect(done.version, '1.2.3');
@@ -933,7 +933,7 @@ void main() {
       await tester.pump();
       expect(done.status, AgentStatus.failed);
       expect(done.message, 'jeansh-agent is not supported on SunOS sun4v.');
-      expect(find.text('INSTALL', findRichText: true), findsNothing);
+      expect(find.text('Install', findRichText: true), findsNothing);
       expect(remote.modes, isEmpty);
       expect(fetched, isEmpty);
     });
@@ -996,13 +996,13 @@ void main() {
       await settle(tester);
       expect(
         find.textContaining(
-          'INSTALL JEANSH-AGENT ON THIS MACHINE',
+          'Install jeansh-agent on this machine',
           findRichText: true,
         ),
         findsOneWidget,
       );
       expect(
-        find.textContaining('even when Jeansh is closed', findRichText: true),
+        find.textContaining('even when Wren is closed', findRichText: true),
         findsOneWidget,
       );
       expect(
@@ -1015,7 +1015,7 @@ void main() {
         findsNothing,
       );
       expect(remote.modes, isEmpty);
-      await tester.tap(find.text('INSTALL', findRichText: true));
+      await tester.tap(find.text('Install', findRichText: true));
       await tester.pumpAndSettle();
       final done = await result;
       expect(done.status, AgentStatus.installed, reason: '${done.message}');
@@ -1023,7 +1023,7 @@ void main() {
       // The yes is remembered: asked no more.
       final again = await run();
       expect(again.status, AgentStatus.installed);
-      expect(find.text('INSTALL', findRichText: true), findsNothing);
+      expect(find.text('Install', findRichText: true), findsNothing);
     });
   });
 
@@ -1166,7 +1166,7 @@ void main() {
         find.text('jeansh-agent: installed, version 1.2.3', findRichText: true),
         findsOneWidget,
       );
-      await tester.tap(find.text('REMOVE FROM SERVER', findRichText: true));
+      await tester.tap(find.text('Remove from server', findRichText: true));
       await tester.pump();
       expect(
         find.textContaining('Connect to the host first', findRichText: true),

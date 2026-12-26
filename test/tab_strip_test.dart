@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/ui/connect_sheet.dart';
+import 'package:sshbox/src/ui/tab_groups.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 
 /// A connect that fails at once, without leaving this isolate.
@@ -104,6 +107,119 @@ Rect _pill(WidgetTester tester, String label) => tester.getRect(
 );
 
 void main() {
+  testWidgets("a split's parts in a side list wear no machine tag, having no "
+      'room for one', (tester) async {
+    final one = _shell(tester, 'host-1', 'box');
+    final two = _shell(tester, 'host-2', 'other');
+    // Not a shell: one here is named for its host, and needs no tag.
+    final sessions = SessionManager();
+    addTearDown(sessions.closeAll);
+    final three = sessions.openDb(
+      const DbConnection(
+        id: 'db',
+        kind: DbKind.redis,
+        hostId: 'host-3',
+        port: 6379,
+      ),
+      'cache',
+      hostName: 'third',
+    );
+    final groups = TabGroups();
+    addTearDown(groups.dispose);
+    groups.join('terminal:${two.session.id}:', 'terminal:${one.session.id}:');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: TabStrip(
+                tabs: [one, two],
+                databases: [three],
+                groups: groups,
+                side: TabPosition.left,
+                activeIndex: 1,
+                onSelect: (_, {kind = TabKind.terminal, path, web}) {},
+                onClose: (_) {},
+                onReconnect: (_) {},
+                onDuplicate: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Only the tab outside the split.
+    expect(find.byKey(machineTagKey), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(machineTagKey),
+        matching: find.text('third'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a machine tag counts agents and databases, and says a name, '
+      'an address or local', (tester) async {
+    final sessions = SessionManager();
+    addTearDown(sessions.closeAll);
+    DbTab db(String id, String hostId, String hostName) => sessions.openDb(
+      DbConnection(id: id, kind: DbKind.redis, hostId: hostId, port: 6379),
+      id,
+      hostName: hostName,
+    );
+    final here = db('here', '', 'This computer');
+    final unnamed = db('unnamed', 'far', 'me@10.0.2.2');
+    final agent = sessions.openAgent(
+      const HostProfile(
+        id: 'wsl:Ubuntu',
+        label: 'Ubuntu',
+        host: 'localhost',
+        username: 'me',
+      ),
+      workspaceId: 'shop',
+      agentTabId: 'one',
+      title: 'agent one',
+    );
+
+    Future<void> pump({
+      List<DbTab> databases = const [],
+      List<OpenAgentTab> agents = const [],
+    }) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              TabStrip(
+                tabs: const [],
+                databases: databases,
+                agents: agents,
+                activeIndex: 0,
+                onSelect: (_, {kind = TabKind.terminal, path, web}) {},
+                onClose: (_) {},
+                onReconnect: (_) {},
+                onDuplicate: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Finder tag(String text) => find.descendant(
+      of: find.byKey(machineTagKey),
+      matching: find.text(text),
+    );
+
+    await pump(databases: [here]);
+    expect(find.byKey(machineTagKey), findsNothing);
+    await pump(databases: [here, unnamed], agents: [agent]);
+    expect(tag('local'), findsOneWidget);
+    expect(tag('10.0.2.2'), findsOneWidget);
+    expect(tag('Ubuntu'), findsOneWidget);
+  });
+
   // The default 800dp test surface is a wide strip, where "+" would follow
   // the last tab — so these also show which layout wins for each count.
 
@@ -152,9 +268,10 @@ void main() {
   testWidgets('two tabs keep their width and "+" follows the last one', (
     tester,
   ) async {
+    // One machine, so neither wears a tag to widen it.
     await _pump(tester, [
       _shell(tester, 'host-1', 'box'),
-      _shell(tester, 'host-2', 'other'),
+      _shell(tester, 'host-1', 'other'),
     ]);
 
     final strip = tester.getRect(find.byType(TabStrip));
@@ -417,7 +534,7 @@ void main() {
 
       double top(String text) => tester.getTopLeft(find.text(text)).dy;
       final order = [
-        "Jeansh's own",
+        "Wren's own",
         'sshbox-open',
         'sshbox-away',
         'Started on the host',

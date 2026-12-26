@@ -80,7 +80,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('OPEN'));
+    await tester.tap(find.text('Open'));
     expect(opened, isTrue);
   });
 
@@ -98,7 +98,7 @@ void main() {
     );
 
     expect(find.textContaining('permission denied'), findsOneWidget);
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     expect(retried, isTrue);
   });
 }

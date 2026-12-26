@@ -10924,7 +10924,7 @@ void main() {
       ];
       expect(dialogKeys(ask, unmeasured), isNull);
       final why = await chat.answerAtTerminal(ask, unmeasured);
-      expect(why, startsWith('Not answered: Jeansh cannot type this answer'));
+      expect(why, startsWith('Not answered: Wren cannot type this answer'));
       expect(why, contains('claude attach ${_live.id}'));
       expect(ask.failure, why);
       expect(ask.sending, isFalse);

@@ -21,6 +21,7 @@ import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
 import '../../platform.dart';
 import '../ctrl_click.dart' show LinkCandidate;
+import '../../terminal_prefs.dart';
 import '../settings_page.dart' show terminalSettings;
 import '../terminal_page.dart' show openUrl;
 import '../terminal_pane_host.dart';
@@ -167,7 +168,7 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
 
   Terminal get _pasteTarget =>
       (_control ? _tmux?.focused?.terminal : null) ??
-      (_terminal ??= ClipboardTerminal(maxLines: 5000));
+      (_terminal ??= ClipboardTerminal(maxLines: terminalScrollback.value));
 
   Terminal? _terminal;
   CommandChannel? _channel;
@@ -293,7 +294,8 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
         channel: await widget.openCommand!(
           TmuxSession.agentCommand(widget.name, widget.folder),
         ),
-        newTerminal: () => ClipboardTerminal(maxLines: 5000),
+        newTerminal: () =>
+            ClipboardTerminal(maxLines: terminalScrollback.value),
         transform: (data) => _typingFor ? data : _panes.outgoing(data),
         onChanged: () {
           if (mounted) setState(() {});
@@ -368,7 +370,7 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
 
   /// The terminal of the pty path, made once, whose size the pty follows.
   Terminal _plainTerminal() =>
-      _terminal ??= ClipboardTerminal(maxLines: 5000)
+      _terminal ??= ClipboardTerminal(maxLines: terminalScrollback.value)
         ..onResize = (cols, rows, _, _) {
           if (cols <= 2 || rows <= 1) return;
           // The pty opens at the size the view first had.
@@ -577,8 +579,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   // No task or job id holds a colon.
   static const _schedulesTab = ':schedules';
 
-  bool get _onSchedules =>
-      _proc == _schedulesTab && widget.schedules != null;
+  bool get _onSchedules => _proc == _schedulesTab && widget.schedules != null;
 
   AgentProcess? get _process =>
       widget.processes?.list.where((p) => p.id == _proc).firstOrNull;
@@ -697,7 +698,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     if (busy) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'close terminal',
+        title: 'Close terminal',
         message: 'Close ${tab.label}?',
         detail: 'Something is running in it. Closing ends it.',
         confirmLabel: 'Close',
@@ -729,7 +730,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           const SizedBox(height: 8),
           TuiButton(
             label: 'New terminal',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent new terminal',
             onPressed: () => unawaited(_add()),
           ),
@@ -777,61 +778,64 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   Offstage(
                     offstage: over,
                     child: _terminals.error != null && _terminals.tabs.isEmpty
-                  ? Center(
-                      child: TuiText(_terminals.error!, tone: TuiTextTone.red),
-                    )
-                  : shown.isEmpty
-                  ? _emptyDock()
-                  // Not an IndexedStack: it keys its own wrappers by place, so
-                  // a view moving up the list (a lower number visited later, or
-                  // one closed) would be made again and its pty reopened.
-                  : Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        for (final t in shown)
-                          Offstage(
-                            key: ValueKey('term-${t.session}'),
-                            offstage: t.n != current?.n,
-                            child: ExcludeFocus(
-                              excluding: t.n != front,
-                              child: AgentTerminalView(
-                                key: _views.putIfAbsent(
-                                  t.session,
-                                  GlobalKey<AgentTerminalViewState>.new,
-                                ),
-                                onClose: () => unawaited(_close(t)),
-                                name: t.session,
-                                folder: widget.project.path,
-                                open: widget.open,
-                                openCommand: widget.openCommand,
-                                typeInto: t.n == current?.n
-                                    ? agentTerminalInput
-                                    : null,
-                                accepts: (i) =>
-                                    i.wsId == widget.workspace.id &&
-                                    i.projectId == widget.project.id,
-                                shell: t.shell,
-                                shown:
-                                    widget.active &&
-                                    !folded &&
-                                    t.n == front,
-                                hostId: widget.hostId,
-                                hostName: widget.hostName,
-                                upload: widget.upload,
-                                openWeb: widget.openWeb,
-                                openPath: widget.openLink == null
-                                    ? null
-                                    : (link, {longer = const []}) =>
-                                          widget.openLink!(
-                                            widget.project,
-                                            link,
-                                            longer: longer,
-                                          ),
-                              ),
+                        ? Center(
+                            child: TuiText(
+                              _terminals.error!,
+                              tone: TuiTextTone.red,
                             ),
+                          )
+                        : shown.isEmpty
+                        ? _emptyDock()
+                        // Not an IndexedStack: it keys its own wrappers by place, so
+                        // a view moving up the list (a lower number visited later, or
+                        // one closed) would be made again and its pty reopened.
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              for (final t in shown)
+                                Offstage(
+                                  key: ValueKey('term-${t.session}'),
+                                  offstage: t.n != current?.n,
+                                  child: ExcludeFocus(
+                                    excluding: t.n != front,
+                                    child: AgentTerminalView(
+                                      key: _views.putIfAbsent(
+                                        t.session,
+                                        GlobalKey<AgentTerminalViewState>.new,
+                                      ),
+                                      onClose: () => unawaited(_close(t)),
+                                      name: t.session,
+                                      folder: widget.project.path,
+                                      open: widget.open,
+                                      openCommand: widget.openCommand,
+                                      typeInto: t.n == current?.n
+                                          ? agentTerminalInput
+                                          : null,
+                                      accepts: (i) =>
+                                          i.wsId == widget.workspace.id &&
+                                          i.projectId == widget.project.id,
+                                      shell: t.shell,
+                                      shown:
+                                          widget.active &&
+                                          !folded &&
+                                          t.n == front,
+                                      hostId: widget.hostId,
+                                      hostName: widget.hostName,
+                                      upload: widget.upload,
+                                      openWeb: widget.openWeb,
+                                      openPath: widget.openLink == null
+                                          ? null
+                                          : (link, {longer = const []}) =>
+                                                widget.openLink!(
+                                                  widget.project,
+                                                  link,
+                                                  longer: longer,
+                                                ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                      ],
-                    ),
                   ),
                   if (process != null)
                     ProcessOutput(
@@ -902,8 +906,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       scrollDirection: Axis.horizontal,
                       shrinkWrap: true,
                       children: [
-                        for (final t in _terminals.tabs)
-                          _tab(p, t, over: over),
+                        for (final t in _terminals.tabs) _tab(p, t, over: over),
                         if (widget.windows)
                           PopupMenuButton<String>(
                             key: const ValueKey('terminal-add'),
@@ -965,15 +968,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             TuiButton(
               key: const ValueKey('process-stop'),
               label: 'Stop process',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               logName: 'Agent stop process',
               onPressed: process.stopping
                   ? null
                   : () => widget.processes!.onStop(process),
             ),
-          if (!over &&
-              !widget.windows &&
-              _terminals.tabs.isNotEmpty) ...[
+          if (!over && !widget.windows && _terminals.tabs.isNotEmpty) ...[
             IconButton(
               key: const ValueKey('terminal-split-right'),
               tooltip: 'Split the terminal side by side',

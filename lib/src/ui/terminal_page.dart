@@ -18,6 +18,7 @@ import 'ctrl_click.dart';
 import 'file_browser_page.dart';
 import 'file_download.dart';
 import 'git_page.dart';
+import 'right_click.dart';
 import 'settings_page.dart';
 import 'terminal_link.dart';
 import 'terminal_pane_host.dart';
@@ -28,6 +29,7 @@ import 'toast.dart';
 import 'tui.dart';
 import 'v2/shell_scope.dart';
 import 'v2/sidebar_mode.dart';
+import 'v2/terminal_bars.dart';
 
 /// Shows a [LiveSession]. Deliberately owns nothing that must survive
 /// navigation — the terminal, its scrollback and the SSH connection all belong
@@ -589,42 +591,134 @@ class _TerminalPageState extends State<TerminalPage> {
     }
   }
 
+  /// What this page can do with its session, each null where it cannot: the
+  /// key bar's buttons, or the header menu's entries.
+  ({
+    VoidCallback? chat,
+    VoidCallback? git,
+    VoidCallback? files,
+    VoidCallback? upload,
+  })
+  _sessionActions() => (
+    chat: (_session.isConnected && _session.canChat && !_checkingClaude)
+        ? _openChat
+        : null,
+    git: (_session.isConnected && _session.canGit)
+        ? () => unawaited(_onFolder(SidebarMode.git, _openGit))
+        : null,
+    files: (_session.isConnected && _session.canBrowseFiles)
+        ? () => unawaited(
+            _onFolder(SidebarMode.files, () => unawaited(_openFiles())),
+          )
+        : null,
+    upload:
+        (_session.isConnected &&
+            _session.canUploadFiles &&
+            _panes.sending == null)
+        ? _panes.attachFile
+        : null,
+  );
+
+  /// The header's ⋮: the session's own actions, then the tab's menu.
+  void _showHeaderMenu(Offset at) {
+    final actions = _sessionActions();
+    final tab = TabMenu.of(context)?.entries() ?? const [];
+    TuiMenuItem<VoidCallback> entry(String label, VoidCallback? run) =>
+        TuiMenuItem(
+          label: label,
+          logName: label,
+          value: run ?? () {},
+          enabled: run != null,
+        );
+    unawaited(
+      showActionsAt(context, at, [
+        entry('Chat with Claude', actions.chat),
+        entry('Git', actions.git),
+        entry('Browse files', actions.files),
+        entry('Upload a file to /tmp', actions.upload),
+        if (tab.isNotEmpty) ...[const TuiMenuDivider(), ...tab],
+      ]),
+    );
+  }
+
+  /// The header's splits, as the tab's own menu does them; null where there
+  /// is no menu to ask or nothing up to split.
+  void Function(bool stacked)? _headerSplit() {
+    final actions = TabMenu.of(context)?.actions;
+    if (actions == null || !_session.isConnected) return null;
+    return (stacked) {
+      final tab = actions();
+      (stacked ? tab?.splitStacked : tab?.splitSideBySide)?.call();
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final phone = !isDesktop && ShellScope.phone(context);
     final typing = KeyboardUp.of(context);
+    // Beside the sidebar the tab has S17's header and status bar, and a
+    // desktop's buttons are under the header's ⋮ rather than in a bar.
+    final beside = ShellScope.besideSidebar(context);
+    final actions = _sessionActions();
     final chatButton = IconButton(
       tooltip: 'Chat with Claude',
-      onPressed: (_session.isConnected && _session.canChat && !_checkingClaude)
-          ? _openChat
-          : null,
+      onPressed: actions.chat,
       icon: const Icon(Icons.forum_outlined),
     );
     final gitButton = IconButton(
       tooltip: 'Git',
-      onPressed: (_session.isConnected && _session.canGit)
-          ? () => unawaited(_onFolder(SidebarMode.git, _openGit))
-          : null,
+      onPressed: actions.git,
       icon: const Icon(Icons.account_tree_outlined),
     );
     final filesButton = IconButton(
       tooltip: 'Browse files',
-      onPressed: (_session.isConnected && _session.canBrowseFiles)
-          ? () => unawaited(
-              _onFolder(SidebarMode.files, () => unawaited(_openFiles())),
-            )
-          : null,
+      onPressed: actions.files,
       icon: const Icon(Icons.folder_outlined),
     );
     final uploadButton = IconButton(
       tooltip: 'Upload a file to /tmp',
-      onPressed:
-          (_session.isConnected &&
-              _session.canUploadFiles &&
-              _panes.sending == null)
-          ? _panes.attachFile
-          : null,
+      onPressed: actions.upload,
       icon: const Icon(Icons.attach_file),
+    );
+    // The font and size come from Settings, and a change there redraws
+    // every terminal here at once, tmux's panes re-measured with them.
+    final terminals = _panes.dropTarget(
+      enabled: _session.isConnected,
+      ValueListenableBuilder(
+        valueListenable: terminalSettings,
+        builder: (context, style, _) => _buildBody(style),
+      ),
+    );
+    final keyBar = _panes.keyBarWidget(
+      showKeys: _session.isConnected && !isDesktop,
+
+      leading: [
+        // A phone's order, as its design has them.
+        if (phone) ...[
+          filesButton,
+          uploadButton,
+          gitButton,
+          chatButton,
+        ] else ...[
+          chatButton,
+          gitButton,
+          filesButton,
+          uploadButton,
+        ],
+        // The only way back to the soft keyboard once a hardware key has
+        // shut it: a tap on the terminal cannot reopen it without making
+        // the next key arrive twice. Always here, so a tablet out of its
+        // keyboard case is never left without one — but a desktop has
+        // no soft keyboard for it to bring back.
+        // Nor on a phone while the soft keyboard is up: there is nothing to
+        // bring back, and the bar's second row puts it away.
+        if (!isDesktop && !typing)
+          IconButton(
+            tooltip: 'Show the keyboard',
+            onPressed: _panes.showKeyboard,
+            icon: const Icon(Icons.keyboard_outlined),
+          ),
+      ],
     );
     return Scaffold(
       key: _scaffoldKey,
@@ -632,56 +726,59 @@ class _TerminalPageState extends State<TerminalPage> {
       // Never by edge swipe: the terminal owns horizontal gestures, and having
       // the file list slide over the shell mid-command would be maddening.
       endDrawerEnableOpenDragGesture: false,
-      // No app bar: the tab strip above already names the session, and the
-      // page's two buttons ride in the key bar, where the thumb already is.
-      // The font and size come from Settings, and a change there redraws
-      // every terminal here at once, tmux's panes re-measured with them.
-      body: _panes.dropTarget(
-        enabled: _session.isConnected,
-        ValueListenableBuilder(
-          valueListenable: terminalSettings,
-          builder: (context, style, _) => _buildBody(style),
+      // No app bar: the tab strip above already names the session. The
+      // header and status bar keep their places in the column whether or not
+      // they are drawn, so a window resized keeps its terminals.
+      body: ShellNow(
+        session: _session,
+        active: beside,
+        builder: (context, now) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (beside)
+              TerminalHeader(
+                session: _session,
+                now: now,
+                onSplit: _headerSplit(),
+                onMenu: _showHeaderMenu,
+              )
+            else
+              const SizedBox.shrink(),
+            Expanded(child: terminals),
+            if (beside)
+              ValueListenableBuilder(
+                valueListenable: terminalSettings,
+                builder: (context, style, _) => TerminalStatusBar(
+                  session: _session,
+                  now: now,
+                  terminal:
+                      _session.tmux?.focused?.terminal ?? _session.terminal,
+                  style: style,
+                ),
+              )
+            else
+              const SizedBox.shrink(),
+          ],
         ),
       ),
       // In the Scaffold's own slot rather than the body so it rides above the
       // soft keyboard and the button below floats clear of it. Its keys are
       // the ones Settings arranged, redrawn the moment they change there.
       //
-      // A desktop keeps the bar but not the keys: ESC, CTRL and the arrows
-      // stand in for what a soft keyboard lacks, and there the keyboard has
-      // them all — but the bar is also where this page's own buttons live,
-      // the files drawer, upload, git and Claude, and taking the whole bar
-      // away left no way to reach any of them.
-      bottomNavigationBar: _panes.keyBarWidget(
-        showKeys: _session.isConnected && !isDesktop,
-        leading: [
-          // A phone's order, as its design has them.
-          if (phone) ...[
-            filesButton,
-            uploadButton,
-            gitButton,
-            chatButton,
-          ] else ...[
-            chatButton,
-            gitButton,
-            filesButton,
-            uploadButton,
-          ],
-          // The only way back to the soft keyboard once a hardware key has
-          // shut it: a tap on the terminal cannot reopen it without making
-          // the next key arrive twice. Always here, so a tablet out of its
-          // keyboard case is never left without one — but a desktop has
-          // no soft keyboard for it to bring back.
-          // Nor on a phone while the soft keyboard is up: there is nothing to
-          // bring back, and the bar's second row puts it away.
-          if (!isDesktop && !typing)
-            IconButton(
-              tooltip: 'Show the keyboard',
-              onPressed: _panes.showKeyboard,
-              icon: const Icon(Icons.keyboard_outlined),
-            ),
-        ],
-      ),
+      // A desktop beside the sidebar has no bar: its keyboard has the keys,
+      // and the header's ⋮ the buttons. Narrower, with no header, it keeps
+      // the bar for the buttons alone.
+      bottomNavigationBar: beside && isDesktop
+          ? null
+          : phone
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TerminalConnectionLine(session: _session),
+                keyBar,
+              ],
+            )
+          : keyBar,
     );
   }
 
@@ -990,7 +1087,22 @@ class ConnectionError extends StatelessWidget {
     this.onClose,
     this.retryLabel,
     this.onWake,
+    this.onEdit,
+    this.onSave,
+    this.closeLabel,
+    this.note,
   });
+
+  /// Offered for a host just added: back to its editor, and keeping it
+  /// without a connect.
+  final VoidCallback? onEdit;
+  final VoidCallback? onSave;
+
+  /// What Close says, when closing does more than close.
+  final String? closeLabel;
+
+  /// A line under the buttons saying what closing does.
+  final String? note;
 
   final String message;
   final VoidCallback onRetry;
@@ -1030,10 +1142,24 @@ class ConnectionError extends StatelessWidget {
               children: [
                 if (onClose != null)
                   TuiButton(
-                    label: 'Close',
-                    logName: 'Close',
-                    variant: TuiButtonVariant.ghost,
+                    label: closeLabel ?? 'Close',
+                    logName: closeLabel ?? 'Close',
+                    variant: TuiButtonVariant.secondary,
                     onPressed: onClose,
+                  ),
+                if (onSave != null)
+                  TuiButton(
+                    label: 'Save without connecting',
+                    logName: 'Save without connecting',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: onSave,
+                  ),
+                if (onEdit != null)
+                  TuiButton(
+                    label: 'Edit host',
+                    logName: 'Edit host',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: onEdit,
                   ),
                 if (onWake != null)
                   TuiButton(
@@ -1049,6 +1175,16 @@ class ConnectionError extends StatelessWidget {
                 ),
               ],
             ),
+            if (note != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                note!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ),
       ),

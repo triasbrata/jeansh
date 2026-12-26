@@ -27,19 +27,22 @@ const (
 	dbRescanEvery = 300 * time.Millisecond
 )
 
+// appName is what the app is called, as lib/src/app_name.dart has it.
+const appName = "Wren"
+
 // dbError is a sentence for Claude: the tool's error, not a failure of ours.
 type dbError string
 
 func (e dbError) Error() string { return string(e) }
 
 const (
-	errNotConnected = dbError("Jeansh is not connected")
+	errNotConnected = dbError(appName + " is not connected")
 	errDenied       = dbError("Denied by the user")
 	errNotAllowed   = dbError("The user did not allow it")
 	errNotHere      = dbError("Not available: this database's settings aren't on any connected device")
-	errNever        = dbError("Jeansh refused: that database is set to Never for AI access")
+	errNever        = dbError(appName + " refused: that database is set to Never for AI access")
 	errStopped      = dbError("Cancelled by the user")
-	errSilent       = dbError("Jeansh did not answer")
+	errSilent       = dbError(appName + " did not answer")
 )
 
 func envWait(name string, def time.Duration) time.Duration {
@@ -613,7 +616,7 @@ func (c *dbCall) run(connection, op, statement, table string) (string, error) {
 		}
 	}
 	if checked.Refused != "" {
-		return "", dbError("Jeansh refused: " + checked.Refused)
+		return "", dbError(appName + " refused: " + checked.Refused)
 	}
 	// Anything not said to be a read is a write, and a write always asks.
 	write := checked.Class != "read"
@@ -785,7 +788,7 @@ func capResult(raw json.RawMessage) (string, error) {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.UseNumber() // a 64-bit key must not lose its last digits
 	if err := dec.Decode(&m); err != nil || m == nil {
-		return "", dbError("Jeansh sent no result")
+		return "", dbError(appName + " sent no result")
 	}
 	cut := false
 	for _, k := range []string{"rows", "docs"} {

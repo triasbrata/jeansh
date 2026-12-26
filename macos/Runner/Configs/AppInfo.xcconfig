@@ -5,7 +5,11 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = Jeansh
+PRODUCT_NAME = Wren
+
+// The program inside Wren.app keeps the name it had: an updater from before
+// 2.0 only puts in place a build that holds Contents/MacOS/Jeansh.
+EXECUTABLE_NAME = Jeansh
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = dev.triasbrata.sshbox

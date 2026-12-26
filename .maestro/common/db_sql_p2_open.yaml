@@ -11,8 +11,7 @@ env:
 - extendedWaitUntil:
     visible: '(?s).*${HOST_LABEL}.*\n.*'
     timeout: 15000
-- tapOn: "Add"
-- tapOn: "Database"
+- tapOn: "Add database"
 - extendedWaitUntil:
     visible: "New database"
     timeout: 10000
@@ -20,7 +19,12 @@ env:
     element: "SQLite.*"
     timeout: 20000
 - tapOn: "SQLite.*"
-# The only host is already the one picked.
+# Host starts empty: the file is on the runner's host, so pick it.
+- scrollUntilVisible:
+    element: "(?s)Select….*"
+    timeout: 20000
+- tapOn: "(?s)Select….*"
+- tapOn: "(?s)${HOST_LABEL}.*"
 - scrollUntilVisible:
     element: "File on the host"
     timeout: 20000
@@ -37,7 +41,7 @@ env:
     timeout: 15000
 - tapOn: "SQLite.*"
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "people"

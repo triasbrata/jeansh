@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="store/graphics/feature-graphic-1024x500.png" alt="Jeansh" width="720">
+  <img src="store/graphics/feature-graphic-1024x500.png" alt="Wren" width="720">
 </p>
 
-<h1 align="center">Jeansh</h1>
+<h1 align="center">Wren</h1>
 
 <p align="center">
   <b>A light, native workspace for building software with AI.</b><br>
@@ -23,7 +23,7 @@
 
 ---
 
-## Why Jeansh
+## Why Wren
 
 The way we build software has changed. More and more of the code is written by
 AI agents like Claude Code: you describe what you want, the agent works on a
@@ -37,7 +37,7 @@ away for a moment and the agent sits waiting on a permission prompt, or
 finishes without you knowing. Checking its changes, a log or a database means
 opening yet another app.
 
-So Jeansh is built around the agent. It is a light native app for macOS,
+So Wren is built around the agent. It is a light native app for macOS,
 Windows, Linux and Android. Your agents and workspaces live on your own host
 and follow you from device to device. You can answer a prompt from your phone,
 get a ping when a turn ends, and review what changed. The terminal, files, Git
@@ -62,7 +62,7 @@ the whole loop.
   has used. Messages queue and retry, so none are lost on a bad connection.
 - **Review what changed.** Files the agent edited, the Git diff and a terminal
   per project sit beside the conversation.
-- **Know when it is done.** Every shell Jeansh opens can send a push
+- **Know when it is done.** Every shell Wren opens can send a push
   notification to your phone. Tap it to land back on that host.
 
 ### ⚡ Native, light, and the same everywhere

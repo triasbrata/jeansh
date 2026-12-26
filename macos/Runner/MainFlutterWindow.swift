@@ -205,7 +205,7 @@ enum WindowPlace {
 /// strip is drawn into it, as Chrome and VS Code draw theirs: one row, the
 /// window's buttons at the left of the tabs. The buttons stay AppKit's, and
 /// the title stays set, so Mission Control and the Window menu still read
-/// Jeansh; it is only not drawn.
+/// Wren; it is only not drawn.
 ///
 /// Nothing in the Flutter view moves the window by itself — FlutterView is
 /// opaque, and a mouse-down on an opaque view never moves its window — so the
@@ -542,7 +542,7 @@ final class Windows {
     window.isRestorable = false
     // Never a tab of another window: a tab group holds its windows.
     window.tabbingMode = .disallowed
-    window.title = "Jeansh"
+    window.title = "Wren"
     window.contentViewController = controller
     window.minSize = NSSize(width: 300, height: 200)
     // Taking a view controller as its content makes the window the view's

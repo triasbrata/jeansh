@@ -73,6 +73,7 @@ import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -105,7 +106,9 @@ import 'package:sshbox/src/agent/agent_install.dart'
     show AgentInstall, AgentStatus, agentConsent, agentTrustKey;
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip, TabsShell;
 import 'package:sshbox/src/ui/agent/agent_panel.dart' show AgentRightPanel;
-import 'package:sshbox/src/ui/agent/agent_shell.dart' show AgentWorkspaceView;
+import 'package:sshbox/src/app.dart' show debugAgentWindows;
+import 'package:sshbox/src/ui/agent/agent_shell.dart'
+    show AgentChrome, AgentWorkspaceView;
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
@@ -147,6 +150,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
+import 'package:sshbox/src/ui/termul/tui_field.dart' show TuiField;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor, CodeLineSelection;
@@ -157,6 +161,7 @@ import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
+import 'shard_plan.dart';
 import 'shell_finders.dart';
 
 import '../test/fake_dictation.dart';
@@ -213,7 +218,7 @@ final _answer = find.textContaining(
 /// A Local shell's chat opened, a message sent, and the stand-in's answer in.
 Future<void> _chatAnswered(WidgetTester tester) async {
   await _localShell(tester);
-  await tester.tap(find.byTooltip('Chat with Claude'));
+  await tapShellAction(tester, 'Chat with Claude');
   await _until(
     tester,
     () => _composer.evaluate().isNotEmpty,
@@ -318,7 +323,7 @@ Future<void> _untilTimed(
 
 /// A Local shell opened from its card, holding focus, ready to be typed into.
 ///
-/// A plain login shell unless [tmux]: tmux between a program and Jeansh
+/// A plain login shell unless [tmux]: tmux between a program and Wren
 /// answers or drops some sequences itself, which would make the other tests
 /// ones of tmux. Saved, not only set, so a later launch reads the same — held
 /// in memory alone, the next launch read tmux on again. The run's data folder
@@ -332,6 +337,8 @@ Future<TerminalView> _localShell(
   // its tabs, goes first, so one failure does not become the next test's.
   await _closeTabs(tester);
   // The card, not a tab of the same name brought back from a run before.
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   // Ready once a terminal holds focus and its shell has drawn a prompt: typed
   // before that, a command can reach a terminal with no shell behind it yet.
@@ -480,8 +487,64 @@ Finder _kind(String a, String b) => find.byWidgetPredicate((w) {
 
 /// Home's own card or row for [title], not a tab of the same name: a Card on
 /// main, a HomeRow in the redesign.
+/// The text box of the host editor's field labelled [label].
+Finder _hostField(String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+  matching: find.byType(EditableText),
+);
+
+/// Home's Add host, with [address] in the Host field, [label] as the name
+/// and [password] on the Sign-in tab. Leaves the editor open for the caller
+/// to finish.
+Future<void> _addHostEditor(
+  WidgetTester tester, {
+  required String label,
+  required String address,
+  String password = '',
+}) async {
+  await _until(
+    tester,
+    () => _addHost().evaluate().isNotEmpty,
+    'Home\'s Add host',
+  );
+  await tester.ensureVisible(_addHost());
+  await _until(
+    tester,
+    () => _addHost().hitTestable().evaluate().isNotEmpty,
+    'Home\'s Add host, with no dialog over it',
+  );
+  await tester.tap(_addHost());
+  await tester.pump(const Duration(milliseconds: 600));
+  await _until(
+    tester,
+    () => _hostField('Host').evaluate().isNotEmpty,
+    'the host editor\'s fields',
+  );
+  // Let the dialog finish opening.
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.enterText(_hostField('Host'), address);
+  await tester.enterText(_hostField('Name'), label);
+  if (password.isNotEmpty) {
+    await tester.tap(_label('Sign-in'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.enterText(_hostField('Password'), password);
+  }
+}
+
+/// The field at the top of v2's sidebar, naming [machine] and [workspace].
+Finder _place(String machine, String? workspace) => find.byWidgetPredicate(
+  (w) => w is PlaceField && w.machine == machine && w.workspace == workspace,
+  description: 'the field at $machine, $workspace',
+);
+
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
+
+/// Hosts' own Add host: the sidebar has one too while there is no host.
+Finder _addHost() => find.descendant(
+  of: _kind('HostsPage', 'HostsPage'),
+  matching: _label('Add host'),
+);
 
 /// Text on screen containing [part], whatever its case, in a Text or a RichText.
 Finder _textHas(String part) => find.byWidgetPredicate((w) {
@@ -493,12 +556,14 @@ Finder _textHas(String part) => find.byWidgetPredicate((w) {
   return text != null && text.toLowerCase().contains(part.toLowerCase());
 });
 
-/// A TuiSwitch tapped at its toggle: the right end of its first row. The
-/// middle of the widget is its hint, which takes no tap.
+/// A TuiSwitch tapped at its toggle, wherever its hint's length puts it in
+/// the row.
 Future<void> _tapSwitch(WidgetTester tester, Finder switchFinder) async {
   await tester.ensureVisible(switchFinder);
   await tester.pump(const Duration(milliseconds: 800));
-  await tester.tapAt(tester.getTopRight(switchFinder) + const Offset(-30, 22));
+  await tester.tap(
+    find.descendant(of: switchFinder, matching: find.byType(GestureDetector)),
+  );
   await tester.pump(const Duration(milliseconds: 600));
 }
 
@@ -716,14 +781,14 @@ Future<String> _xdo(List<String> args) async {
   return '${result.stdout}'.trim();
 }
 
-/// Jeansh's window on the display.
+/// Wren's window on the display.
 ///
 /// Looked for again, for up to 5 s, when a search finds nothing or fails:
 /// xdotool walks every window on the display, and one that goes while it
 /// walks makes the search exit 1 with the app's own window mapped all along.
 /// The rail test met it after the sidebar folded (tag run 38503185765).
 Future<String> _window() async {
-  const args = ['search', '--onlyvisible', '--name', r'^Jeansh$'];
+  const args = ['search', '--onlyvisible', '--name', r'^Wren$'];
   late ProcessResult last;
   for (var tries = 0; tries < 20; tries++) {
     if (tries > 0) {
@@ -758,7 +823,7 @@ Future<void> _escape(WidgetTester tester) async {
 }
 
 /// A GTK window offering files for a drag, as a file manager does, put
-/// below Jeansh's window, which fills the top 720 rows of the 1280x900
+/// below Wren's window, which fills the top 720 rows of the 1280x900
 /// display tools/e2e_desktop.sh gives the run.
 const _dragSource = r'''
 import sys
@@ -781,7 +846,7 @@ Gtk.main()
 ''';
 
 /// Drags [path], and [more] with it, from [_dragSource] onto the middle of
-/// Jeansh's window — the terminal of the tab showing — with the X pointer,
+/// Wren's window — the terminal of the tab showing — with the X pointer,
 /// as a hand would.
 Future<void> _drag(
   WidgetTester tester,
@@ -828,7 +893,7 @@ Future<void> _drag(
     await Future<void>.delayed(const Duration(milliseconds: 500));
     await xdo(['mousemove', '100', '810']);
     await xdo(['mousedown', '1']);
-    // [onto] is a point of Jeansh's view, as the widgets know it; the X pointer
+    // [onto] is a point of Wren's view, as the widgets know it; the X pointer
     // is moved to where that is on the display.
     var target = (640, 400);
     if (onto != null) {
@@ -862,7 +927,7 @@ Future<void> _drag(
 /// A Mac file manager's drag, in one Swift process: a small window offering
 /// the files (an NSDraggingSource, as Finder is), and, a moment after it is
 /// up, CoreGraphics events — pointer to the window, button down, a drag in
-/// steps onto the point in Jeansh's window it was given, button up.
+/// steps onto the point in Wren's window it was given, button up.
 const _macDragSource = r"""
 import AppKit
 import CoreGraphics
@@ -915,7 +980,7 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
   guard let target = list.first(where: {
     ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
   }), let bounds = CGRect(dictionaryRepresentation: target[kCGWindowBounds as String] as! CFDictionary)
-  else { print("no Jeansh window"); exit(1) }
+  else { print("no Wren window"); exit(1) }
   let to = CGPoint(x: bounds.minX + viewX, y: bounds.maxY - viewHeight + viewY)
   post(.mouseMoved, from)
   usleep(300_000)
@@ -1010,6 +1075,8 @@ Future<TerminalView> _sshTab(
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard(label));
+  await tester.pump();
   await tester.tap(_homeCard(label));
   TerminalView? view() => find
       .byType(TerminalView)
@@ -1022,8 +1089,8 @@ Future<TerminalView> _sshTab(
   await _until(
     tester,
     () {
-      if (_label('Trust').evaluate().isNotEmpty) {
-        tester.tap(_label('Trust'));
+      if (_label('Trust & connect').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust & connect'));
         return false;
       }
       final shown = view();
@@ -1083,12 +1150,14 @@ Future<void> _twoFaConnect(WidgetTester tester) async {
   addTearDown(() => hosts.delete(id));
   await _launch(tester);
   await _closeTabs(tester);
+  await tester.ensureVisible(_homeCard('e2e 2fa'));
+  await tester.pump();
   await tester.tap(_homeCard('e2e 2fa'));
   await _until(
     tester,
     () {
-      if (_label('Trust').evaluate().isNotEmpty) {
-        tester.tap(_label('Trust'));
+      if (_label('Trust & connect').evaluate().isNotEmpty) {
+        tester.tap(_label('Trust & connect'));
         return false;
       }
       return find.byType(AuthPromptForm).evaluate().isNotEmpty;
@@ -1138,12 +1207,7 @@ Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
   // The key bar's own Git button: v2's sidebar has one of that name too, in
   // its mode bar. A Local shell has no host in the sidebar, so the key bar's
   // opens the Git panel as a tab, as it did.
-  await tester.tap(
-    find.descendant(
-      of: find.byType(TerminalKeyBar),
-      matching: find.byTooltip('Git'),
-    ),
-  );
+  await tapShellAction(tester, 'Git');
   await _pickRepo(tester, repo);
 }
 
@@ -1196,7 +1260,7 @@ void _test(
   String? skip,
   bool semantics = true,
 }) {
-  final mine = _inShard(_declared++);
+  final mine = _inShard(name, _declared++);
   if (skip != null) {
     debugPrint('Skipped on ${Platform.operatingSystem}: $name: $skip');
   }
@@ -1223,18 +1287,25 @@ void _test(
 /// How many tests have been declared, for the shard each belongs to.
 var _declared = 0;
 
-/// JEANSH_E2E_SHARD=i/n runs the tests whose place in this file is i modulo n,
-/// the others skipped, so one runner's share of the file fits its step: the
-/// whole file took 31 min 50 s of a 32 minute step on Linux, 93 tests of which
-/// 11 minutes were waits for a screen and the rest taps, pumps and checks,
-/// each test starting from a cold app of its own and none leaning on another.
-/// Unset, every test runs.
-bool _inShard(int index) {
+/// JEANSH_E2E_SHARD=i/n runs this shard's tests and skips the others, so one
+/// runner's share of the file fits its step: the whole file takes about an
+/// hour and a half on Linux, each test starting from a cold app of its own and
+/// none leaning on another. The shares are balanced by measured time
+/// (shard_plan.dart, e2e/desktop_durations.tsv). Unset, every test runs.
+bool _inShard(String name, int declared) {
   final shard = Platform.environment['JEANSH_E2E_SHARD'];
   if (shard == null || shard.isEmpty) return true;
   final parts = shard.split('/').map(int.parse).toList();
-  return index % parts[1] == parts[0];
+  // Read from the project root, where flutter test runs the app; a table that
+  // cannot be read fails the run.
+  _plan ??= planShards(
+    readDurations(File('e2e/desktop_durations.tsv').readAsStringSync()),
+    parts[1],
+  );
+  return shardOf(_plan!, name, declared, parts[1]) == parts[0];
 }
+
+Map<String, int>? _plan;
 
 /// Where a test's time went, by step, printed after it as `time:`: a Linux
 /// run of the whole file had passed its 32 minutes, and the log said only
@@ -1264,7 +1335,7 @@ final _pictureSkip = Platform.isWindows
 
 /// Check for updates… as a person picks it: on Linux and Windows from Help,
 /// the ⋯ the app draws beside the window's buttons, the title bar and its
-/// menu bar being gone; on macOS from the Jeansh menu, through System
+/// menu bar being gone; on macOS from the Wren menu, through System
 /// Events, the menu being outside Flutter.
 Future<void> _menuCheckForUpdates(WidgetTester tester) async {
   if (!Platform.isMacOS) {
@@ -1283,7 +1354,7 @@ Future<void> _menuCheckForUpdates(WidgetTester tester) async {
     '-e',
     'end tell',
   ]);
-  expect(done.exitCode, 0, reason: 'the Jeansh menu: ${done.stderr}');
+  expect(done.exitCode, 0, reason: 'the Wren menu: ${done.stderr}');
 }
 
 /// [body] with the real pointer reaching the app, given back however it
@@ -1460,7 +1531,7 @@ Future<Rect> _windowRect() async {
   );
 }
 
-/// openbox has taken the display and framed Jeansh's window, which the test's
+/// openbox has taken the display and framed Wren's window, which the test's
 /// clicks are measured from: a window manager started two seconds earlier was
 /// not always done, and a click worked out from where the window was before
 /// its frame went on landed beside the Maximize button (run 46149960895). It
@@ -1784,8 +1855,8 @@ public static class W {
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
-$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Jeansh')
-if ($h -eq [IntPtr]::Zero) { throw 'no Jeansh window' }
+$h = [W]::FindWindow('FLUTTER_RUNNER_WIN32_WINDOW', 'Wren')
+if ($h -eq [IntPtr]::Zero) { throw 'no Wren window' }
 if ($steps) {
   [W]::SetForegroundWindow($h) | Out-Null
   foreach ($step in $steps.Split(';')) {
@@ -1939,7 +2010,7 @@ bool _claudeInstalled() {
 /// version, `--bg` starting a session whose transcript holds one answer,
 /// `agents --json` listing it, and a `-p` that answers each message after.
 const _standInClaude = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code.
+# Wren e2e stand-in for Claude Code.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 sid=0e2e0000-0000-4000-8000-00000000c0de
 t="$d/projects/jeansh-e2e/$sid.jsonl"
@@ -1990,7 +2061,7 @@ esac
 /// sets what the next reply reports in files beside it (context tokens, the
 /// five-hour utilisation, whether that limit is rejected).
 const _composerStandIn = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code, composer.
+# Wren e2e stand-in for Claude Code, composer.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$1" in
   --version) echo "2.1.300 (Claude Code)" ;;
@@ -2093,7 +2164,7 @@ for line in sys.stdin:
 /// the process lives. With ~/.e2e-bg-finished the session is listed as ended,
 /// and `--resume` takes it. Every call goes to ~/.e2e-bg-calls.
 const _bgStandIn = r'''#!/bin/sh
-# Jeansh e2e stand-in for Claude Code, background sessions.
+# Wren e2e stand-in for Claude Code, background sessions.
 d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 sid=0e2eb9a1-0000-4000-8000-0000000b9a10
 t="$d/projects/jeansh-e2e/$sid.jsonl"
@@ -2472,7 +2543,7 @@ Future<void> _assertSiteConfined(
 /// folder, which it lists.
 Future<void> _drawerAtSite(WidgetTester tester, Directory dir) async {
   await _localShell(tester);
-  await tester.tap(find.byTooltip('Browse files'));
+  await tapShellAction(tester, 'Browse files');
   final folder = find.text(dir.path.split('/').last);
   await _until(
     tester,
@@ -2646,7 +2717,7 @@ Future<List<String>> _tmuxNames() async {
   return '${listed.stdout}'.split('\n').where((n) => n.isNotEmpty).toList();
 }
 
-/// The sessions Jeansh made, by name.
+/// The sessions Wren made, by name.
 Future<List<String>> _sshboxNames() async => [
   for (final name in await _tmuxNames())
     if (name.startsWith('sshbox-')) name,
@@ -3015,11 +3086,11 @@ void main() {
     await _shot(tester, 'desktop-terminal-default');
     await _closeTabs(tester);
 
-    await _settings(tester, 'terminal');
+    await _settings(tester, 'theme');
     await _shot(tester, 'desktop-settings-default');
-    // The Terminal section's own scroll: Home's tab strip under it is a list
+    // The Theme section's own scroll: Home's tab strip under it is a list
     // too.
-    final page = _settingsScroll('terminal');
+    final page = _settingsScroll('theme');
     await tester.scrollUntilVisible(
       _label('UI text size'),
       300,
@@ -3040,7 +3111,7 @@ void main() {
 
     // Settings to its end at that size.
     await tester.scrollUntilVisible(
-      _label('Programs may copy to the clipboard'),
+      _label('Reduce transparency'),
       300,
       scrollable: page,
     );
@@ -3070,8 +3141,8 @@ void main() {
 
     // If a plugin threw on the way up — secure storage with no Secret Service,
     // notifications, app_links — this is where it shows, as nothing drawn.
-    expect(_label('Jeansh'), findsWidgets);
-    expect(find.text('Terminal buddy in your pocket'), findsOneWidget);
+    expect(_kind('HostsPage', 'HostsPage'), findsOneWidget);
+    expect(_addHost(), findsOneWidget);
   });
 
   _test('a desktop offers a shell on the machine itself', (tester) async {
@@ -3129,12 +3200,12 @@ void main() {
     // baked in says which version it is instead, so accept either and fail on
     // silence.
     expect(
-      find.textContaining(RegExp('takes no updates|This is Jeansh')),
+      find.textContaining(RegExp('takes no updates|This is Wren')),
       findsOneWidget,
     );
   });
 
-  // UAT issue #13. OSC 52 lets a program copy to the clipboard, which Jeansh
+  // UAT issue #13. OSC 52 lets a program copy to the clipboard, which Wren
   // allows, and also ask for it back, `ESC ] 52 ; c ; ? BEL`, which it must
   // never answer: the answer goes to the host, password and all. xterm2's own
   // view answers it for a focused terminal, and every build before b11f5bc
@@ -3856,7 +3927,7 @@ touch '${done.path}'
         '✅ terminal: graph TD selected, Show as diagram drew it natively',
       );
       await _grab(tester, 'desktop-mermaid-terminal-flowchart');
-      await tester.tap(find.text('CLOSE'));
+      await tester.tap(find.text('Close'));
       await _until(
         tester,
         () => find.byType(MermaidBlock).evaluate().isEmpty,
@@ -3888,7 +3959,7 @@ touch '${done.path}'
           '✅ terminal: a pie shows its source and Open in Mermaid, no canvas',
         );
         await _grab(tester, 'desktop-mermaid-terminal-pie');
-        await tester.tap(find.text('CLOSE'));
+        await tester.tap(find.text('Close'));
         await tester.pump(const Duration(milliseconds: 600));
       }
       await _closeTabs(tester);
@@ -4681,6 +4752,11 @@ touch '${done.path}'
   // "sshbox/windows supported" with false and the app does what a phone does:
   // the Agent window is a page over Home, which a WidgetTester can drive. The
   // last test is the one that asks for a real second window.
+  //
+  // A desktop opens an agent as a tab in the card (#869), which has no rail or
+  // header: the tests started with `card: true` drive that (#870), with the
+  // finders of shell_finders.dart. The rest are still the window's, so they
+  // ask for it (debugAgentWindows).
   final adeSkip = !Platform.isLinux
       ? "the job's own sshd is the Linux job's"
       : (Platform.environment['SSH_USER'] ?? '').isEmpty ||
@@ -4768,8 +4844,9 @@ touch '${done.path}'
     await agentConsent.forget(key);
   }
 
-  /// The app started with one window, on a wide screen, at Home.
-  Future<void> adeLaunch(WidgetTester tester) async {
+  /// The app started with one window, on a wide screen, at Home. Agents open
+  /// in an Agent window, or with [card] as a tab in the card.
+  Future<void> adeLaunch(WidgetTester tester, {bool card = false}) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -4783,16 +4860,18 @@ touch '${done.path}'
         null,
       ),
     );
+    debugAgentWindows = !card;
+    addTearDown(() => debugAgentWindows = false);
     await _launch(tester);
     await _closeTabs(tester);
   }
 
   /// The app quit and opened again over the same data: the whole tree goes
   /// first, since a second runApp of the same app keeps the first one's state.
-  Future<void> adeRestart(WidgetTester tester) async {
+  Future<void> adeRestart(WidgetTester tester, {bool card = false}) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 500));
-    await adeLaunch(tester);
+    await adeLaunch(tester, card: card);
   }
 
   Finder adeConsent() => _label('Install jeansh-agent on $adeLabel?');
@@ -4807,12 +4886,14 @@ touch '${done.path}'
   /// The host's card tapped, the host key trusted, up to the consent question
   /// or, where it was given before, the workspaces.
   Future<void> adeTapCard(WidgetTester tester, String label) async {
+    await tester.ensureVisible(_homeCard(label));
+    await tester.pump();
     await tester.tap(_homeCard(label));
     await _until(
       tester,
       () {
-        if (_label('Trust').evaluate().isNotEmpty) {
-          tester.tap(_label('Trust'));
+        if (_label('Trust & connect').evaluate().isNotEmpty) {
+          tester.tap(_label('Trust & connect'));
           return false;
         }
         return adeConsent().evaluate().isNotEmpty ||
@@ -4876,12 +4957,9 @@ touch '${done.path}'
   Future<void> adeSend(WidgetTester tester, String text) async {
     // The box that sits in the row of the Send button: with a peek open a
     // second Message box may be in the tree.
-    final box = find.byWidgetPredicate(
-      (w) => w is TuiInput && w.hint.startsWith('Message'),
-    );
     await _until(
       tester,
-      () => box.evaluate().isNotEmpty,
+      () => agentComposer.evaluate().isNotEmpty,
       "the agent's message box",
       timeout: const Duration(seconds: 40),
     );
@@ -4952,31 +5030,6 @@ touch '${done.path}'
         {...t, 'project': p['id'], 'path': p['path']},
   ];
 
-  /// A host with the agent installed, a workspace "alpha" on a folder, and
-  /// "hello" answered: what most tests begin from.
-  Future<HostProfile> adeStart(
-    WidgetTester tester, {
-    String message = 'hello',
-    String? answer,
-    String? prep,
-  }) async {
-    final files = agentFiles();
-    final server = await files.server;
-    addTearDown(() => server.close(force: true));
-    await adeReset();
-    addTearDown(adeReset);
-    if (prep != null) await adeSh(prep);
-    final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
-    await adeForgetConsent(host);
-    await adeLaunch(tester);
-    await adeTapCard(tester, adeLabel);
-    await adeInstall(tester);
-    await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
-    await adeSend(tester, message);
-    await adeAnswer(tester, answer ?? 'echo: $message');
-    return host;
-  }
-
   /// A Claude Code transcript for an agent's session, as claude writes one:
   /// the fake claude writes none, and the search reads these.
   Future<void> adeTranscript(
@@ -5012,11 +5065,9 @@ touch '${done.path}'
       "printf 'one\\ntwo\\nthree\\n' > base.txt && git add base.txt && "
       'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init';
 
-  Finder adePanel() => find.byKey(const ValueKey('agent-panel'));
-
   /// Text inside the right panel only: the conversation repeats what is sent.
   Finder inPanel(String text) => find.descendant(
-    of: adePanel(),
+    of: agentPanel,
     matching: find.textContaining(text, findRichText: true),
   );
 
@@ -5059,7 +5110,9 @@ touch '${done.path}'
   /// ⌘T or the +: the launcher, [text] typed, "New agent" and then Enter in
   /// the composer it opens: a new agent with [text] as its first message.
   Future<void> adeNewAgent(WidgetTester tester, [String text = 'ping']) async {
-    await tester.tap(find.byKey(const ValueKey('agent-new')));
+    // The window's own +, else the sidebar's beside the card.
+    final window = find.byKey(const ValueKey('agent-new'));
+    await tester.tap(window.evaluate().isNotEmpty ? window : sidebarNewAgent);
     await adeWait(
       tester,
       find.byKey(const ValueKey('launcher-field')),
@@ -5072,10 +5125,139 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  /// An agent's chip by what its semantics say: "<name>, <state>".
-  Finder adeChip(String endsWith) => find.byWidgetPredicate(
-    (w) => w is Semantics && (w.properties.label ?? '').endsWith(endsWith),
+  // The sidebar's setup card (S13), up to the install question.
+  Finder cardIn(Finder f) =>
+      find.descendant(of: find.byType(Dialog), matching: f);
+
+  Finder cardField(String label) => cardIn(
+    find.descendant(
+      of: find.ancestor(
+        of: _label(label),
+        matching: _kind('TuiField', 'TuiField'),
+      ),
+      matching: find.byType(TextField),
+    ),
   );
+
+  /// Set up tapped, the host key trusted, up to the install question.
+  Future<void> cardAsk(WidgetTester tester) async {
+    await tester.tap(cardIn(_label('Set up')).last);
+    await _until(
+      tester,
+      () {
+        if (_label('Trust & connect').evaluate().isNotEmpty) {
+          tester.tap(_label('Trust & connect'));
+          return false;
+        }
+        return cardIn(_label('Install jeansh-agent on $adeLabel?'))
+            .evaluate()
+            .isNotEmpty;
+      },
+      'the question before the install',
+      timeout: const Duration(seconds: 70),
+    );
+  }
+
+  /// The host's card tapped and its setup card gone through: the agent
+  /// installed, the workspace "alpha" made with its project, and the card
+  /// open with no agent in it yet.
+  Future<void> adeSetUp(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard(adeLabel));
+    await tester.pump();
+    await tester.tap(_homeCard(adeLabel));
+    await adeWait(
+      tester,
+      cardIn(_label('Set up $adeLabel for Agent mode')),
+      'the setup card',
+    );
+    await cardAsk(tester);
+    await tester.tap(cardIn(_label('Install')).last);
+    await adeWait(
+      tester,
+      cardIn(_label('Name your workspace')),
+      'the name step',
+      seconds: 90,
+    );
+    await tester.enterText(cardField('Workspace name'), 'alpha');
+    await tester.pump();
+    await tester.tap(cardIn(_label('Continue')).last);
+    // The home folder is listed first, and would write over what is typed.
+    await _until(
+      tester,
+      () => cardIn(_kind('_FolderRow', '_FolderRow')).evaluate().length > 1,
+      'the home folder listed from the host',
+    );
+    // Tapped first: this field has the name step's state, which Continue
+    // left unfocused, and on a real binding enterText does not open the
+    // keyboard again for a field it last typed into, so the folder would be
+    // dropped and the project made in the home folder.
+    await tester.tap(cardField('Folder on the host'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(
+      cardField('Folder on the host'),
+      '$adeHome/work/alpha',
+    );
+    await tester.enterText(cardField('Project name'), 'alpha');
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextField>(cardField('Folder on the host'))
+          .controller!
+          .text,
+      '$adeHome/work/alpha',
+    );
+    await tester.tap(cardIn(_label('Create project')).last);
+    await adeWait(
+      tester,
+      find.byWidgetPredicate(
+        (w) => w is TuiButton && w.logName == 'Agent new agent',
+      ),
+      "the card of the new workspace",
+      seconds: 70,
+    );
+  }
+
+  /// The app started for a saved host whose agent opens in the card.
+  Future<void> adeCardLaunch(WidgetTester tester) async {
+    await agentConsent.record(adeHostId, null);
+    // The setup card adds the wake hooks, and says so here.
+    final prefs = await SharedPreferences.getInstance();
+    addTearDown(() => prefs.remove(AgentWakeHooks.key(adeHostId)));
+    await adeLaunch(tester, card: true);
+  }
+
+  /// A host with the agent installed, a workspace "alpha" on a folder, and
+  /// "hello" answered: what most tests begin from. With [card] through the
+  /// setup card and a tab in the card, else through the Agent window.
+  Future<HostProfile> adeStart(
+    WidgetTester tester, {
+    String message = 'hello',
+    String? answer,
+    String? prep,
+    bool card = false,
+  }) async {
+    final files = agentFiles();
+    final server = await files.server;
+    addTearDown(() => server.close(force: true));
+    await adeReset();
+    addTearDown(adeReset);
+    if (prep != null) await adeSh(prep);
+    final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+    await adeForgetConsent(host);
+    if (card) {
+      await adeCardLaunch(tester);
+      await adeSetUp(tester);
+      await adeNewAgent(tester, message);
+    } else {
+      await adeLaunch(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeInstall(tester);
+      await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
+      await adeSend(tester, message);
+    }
+    await adeAnswer(tester, answer ?? 'echo: $message');
+    return host;
+  }
 
   _test(
     'agent mode: Not now installs nothing and says so, and a host with the '
@@ -5113,12 +5295,14 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 1));
       // The switch off: a tab, no Agent mode page, no second window.
       final views = ui.PlatformDispatcher.instance.views.length;
+      await tester.ensureVisible(_homeCard('e2e plain'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e plain'));
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find.byType(TerminalView).evaluate().isNotEmpty;
@@ -5195,7 +5379,7 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       // Three prompts, each answered at many screens' length.
-      await adeStart(tester, message: 'LONG 30', answer: 'msg 29');
+      await adeStart(tester, card: true, message: 'LONG 30', answer: 'msg 29');
       await adeSend(tester, 'LONG 31');
       await adeAnswer(tester, 'msg 30');
       await adeSend(tester, 'LONG 32');
@@ -5291,6 +5475,7 @@ touch '${done.path}'
           (await adeSh('sqlite3 $file "select count(*) from orders"')).trim();
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeHome/e2e-ai && rm -f $file && sqlite3 $file '
             '"create table orders(id integer primary key, email text); '
@@ -5408,6 +5593,7 @@ touch '${done.path}'
   Future<void> adeShopStart(WidgetTester tester) async {
     await adeStart(
       tester,
+      card: true,
       prep:
           'mkdir -p $adeHome/e2e-ai && rm -f $adeShop && sqlite3 $adeShop '
           '"create table orders(id integer primary key, email text); '
@@ -5444,6 +5630,15 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 500));
   }
 
+  /// [item] of the workspace's menu, a right-click on the sidebar's field.
+  Future<void> adeWorkspaceMenu(WidgetTester tester, String item) async {
+    final field = _place(adeLabel, 'alpha');
+    await adeWait(tester, field, 'the field at the workspace');
+    await tester.tap(field, buttons: kSecondaryButton);
+    await tester.pump(const Duration(milliseconds: 500));
+    await adeTap(tester, _label(item), 'the menu item $item');
+  }
+
   /// The result of the query that named its column [column].
   Finder adeResult(String column) => find.descendant(
     of: find.byType(DbResultPanel),
@@ -5459,11 +5654,11 @@ touch '${done.path}'
       final picker = find.byKey(const ValueKey('db-picker'));
       final choice = adeKeyed('db-choice-');
       final granted = adeKeyed('db-grant-');
+      // The workspace's menu is a right-click on the sidebar's field.
       Future<void> openList() async {
-        await tester.tap(
-          adeKeyed('workspace-').first,
-          buttons: kSecondaryMouseButton,
-        );
+        final field = _place(adeLabel, 'alpha');
+        await adeWait(tester, field, 'the field at the workspace');
+        await tester.tap(field, buttons: kSecondaryButton);
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
         await adeWait(tester, find.text('Database access · alpha'), 'the list');
@@ -5577,7 +5772,7 @@ touch '${done.path}'
     'closes the other with "Answered on", and the host got one answer',
     skip: adeSkip,
     (tester) async {
-      final host = await adeStart(tester);
+      final host = await adeStart(tester, card: true);
       await adeSend(tester, 'ASK');
       final card = adeKeyed('permission-');
       await _until(
@@ -5600,6 +5795,7 @@ touch '${done.path}'
               host: host,
               sessions: shell.sessions,
               secrets: KeystoreSecretStore(),
+              chrome: AgentChrome.card,
               onClose: () => Navigator.of(page).maybePop(),
             ),
           ),
@@ -5608,8 +5804,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find
@@ -5669,7 +5865,7 @@ touch '${done.path}'
     'Enter is a new line, a paste keeps its lines, and Ctrl+Enter sends them',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'QUESTION');
       final field = find.descendant(
         of: find.byType(ChatAskCard),
@@ -5730,7 +5926,7 @@ touch '${done.path}'
     'agent), the call runs, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const cmd = 'make e2e-allow';
       Future<String> log() =>
           adeSh('cat $adeState/rules.log 2>/dev/null; true');
@@ -5794,7 +5990,7 @@ touch '${done.path}'
     'out what was called off and starts the rest again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'BG 3600 build');
       await adeAnswer(tester, 'started build');
       await adeSend(tester, 'CRON tick');
@@ -5858,7 +6054,7 @@ touch '${done.path}'
     'the project, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const cmd = 'make e2e-always';
       await adeSend(tester, 'RUN $cmd');
       await _until(
@@ -5897,17 +6093,16 @@ touch '${done.path}'
     'conversation are the same, read from the host',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
+      // The title from the first prompt is written after the answer: quitting
+      // before it lands would leave the agent unnamed.
+      await adeWait(tester, sidebarAgent('Hello'), 'the title');
       // Quit and open again: a new app over the same data.
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
-        tester,
-        () => adeKeyed('workspace-').evaluate().isNotEmpty,
-        'the workspace again',
-      );
-      expect(find.byKey(const ValueKey('new-workspace')), findsOneWidget);
+      await adeWait(tester, _place(adeLabel, 'alpha'), 'the workspace again');
+      await adeWait(tester, sidebarProject('alpha'), 'the project again');
+      await adeWait(tester, sidebarAgent('Hello'), 'the agent again');
       await adeAnswer(tester, 'echo: hello');
     },
   );
@@ -5916,50 +6111,42 @@ touch '${done.path}'
   // so a fresh start of the app (device B) reads it back; Reset to automatic
   // name gives the title from the first prompt.
   _test(
-    'agent mode: an agent renamed by a double-click keeps its name on the '
+    'agent mode: an agent renamed from the sidebar keeps its name on the '
     'host and after the app is started again, and Reset to automatic name '
     'brings the title from its first prompt back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      Finder chipNamed(String name) => find.byWidgetPredicate(
-        (w) =>
-            w is Semantics &&
-            (w.properties.label ?? '').contains('$name, ') &&
-            w.properties.button == true,
+      await adeStart(tester, card: true);
+      Future<void> named(String name, String what) async {
+        await adeWait(tester, sidebarAgent(name), '$what in the sidebar');
+        await adeWait(tester, agentTab(name), '$what on the tab');
+      }
+
+      // The sidebar's Rename…: a double-click on the card's tab names the tab
+      // alone, on this device. The title from the first prompt comes first.
+      await named('Hello', 'the title');
+      await tester.tap(sidebarAgent('Hello'), buttons: kSecondaryButton);
+      await tester.pump(const Duration(milliseconds: 500));
+      await adeTap(tester, _label('Rename…'), 'Rename… in the menu');
+      final field = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TextField),
       );
-      final tab = adeTabs().first;
-      // Two clicks in a row: the name becomes a field, Enter saves it.
-      await tester.tap(tab);
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(tab);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('agent-rename-field')),
-        'the name to open for editing',
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('agent-rename-field')),
-        'Renamed on A',
-      );
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await adeWait(tester, chipNamed('Renamed on A'), 'the new name');
+      await adeWait(tester, field, 'the name to open for editing');
+      await tester.enterText(field, 'Renamed on A');
+      await adeTap(tester, _label('Save'), 'Save');
+      await named('Renamed on A', 'the new name');
       expect(
         await adeSh('cat $adeHome/.local/share/jeansh/workspaces/*.json'),
         contains('"Renamed on A"'),
       );
       // Another start of the app reads it from the host.
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
-        tester,
-        () => adeKeyed('workspace-').evaluate().isNotEmpty,
-        'the workspace again',
-      );
-      await adeWait(tester, chipNamed('Renamed on A'), 'the name, read back');
+      await named('Renamed on A', 'the name, read back');
+      await adeAnswer(tester, 'echo: hello');
       // Reset to automatic: the first prompt, "hello", titles it again.
-      await tester.longPress(adeTabs().first);
+      await tester.longPress(sidebarAgent('Renamed on A'));
       await adeWait(
         tester,
         _label('Reset to automatic name'),
@@ -5967,7 +6154,7 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(_label('Reset to automatic name'));
-      await adeWait(tester, chipNamed('Hello'), 'the automatic title');
+      await named('Hello', 'the automatic title');
       expect(
         await adeSh('cat $adeHome/.local/share/jeansh/workspaces/*.json'),
         isNot(contains('Renamed on A')),
@@ -5989,25 +6176,22 @@ touch '${done.path}'
       addTearDown(() => AgentWakeHooks.declineByDefault = true);
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(AgentWakeHooks.key(adeHostId));
-      await adeReset();
-      addTearDown(adeReset);
+      // The sidebar's setup card adds the hooks with the install. The card
+      // asks where the agent is there already and the hooks are not, as for
+      // a host another device set up: so they are taken out again here.
+      await adeStart(tester, card: true);
       await adeSh(
-        'mkdir -p $adeHome/.claude && '
+        'rm -f $settings.jeansh-bak && '
         'printf \'{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command",'
         '"command":"say done"}]}]}}\' > $settings',
       );
-      final files = agentFiles();
-      final server = await files.server;
-      addTearDown(() => server.close(force: true));
-      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
-      await adeForgetConsent(host);
-      await adeLaunch(tester);
+      await prefs.remove(AgentWakeHooks.key(adeHostId));
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
       final ask = find.textContaining('Add a hook to ~/.claude/settings.json');
       await adeWait(tester, ask, 'the question about the wake hooks');
       expect(await settingsNow(), isNot(contains('hook presend')));
-      await tester.tap(_label('INSTALL'));
+      await tester.tap(_label('Install'));
       await _until(
         tester,
         () async => (await settingsNow()).contains('hook presend'),
@@ -6024,19 +6208,15 @@ touch '${done.path}'
         reason: 'the old file is kept',
       );
       // Started again: not asked a second time.
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('agent-wake-hooks')),
-        'the workspaces again',
-      );
+      await adeAnswer(tester, 'echo: hello');
+      await tester.pump(const Duration(seconds: 1));
       expect(ask, findsNothing);
-      // The top bar takes only ours out.
-      await tester.tap(find.byKey(const ValueKey('agent-wake-hooks')));
-      await adeWait(tester, _label('REMOVE'), 'the question to remove them');
-      await tester.tap(_label('REMOVE'));
+      // The workspace's menu takes only ours out.
+      await adeWorkspaceMenu(tester, 'Wake sleeping agents…');
+      await adeWait(tester, _label('Remove'), 'the question to remove them');
+      await tester.tap(_label('Remove'));
       await _until(
         tester,
         () async => !(await settingsNow()).contains('hook presend'),
@@ -6053,7 +6233,7 @@ touch '${done.path}'
     'and then the answer',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await _until(
         tester,
         () => adeStatus('Sleeping. A message wakes it.').evaluate().isNotEmpty,
@@ -6088,7 +6268,7 @@ touch '${done.path}'
     'is one per project, and outlives the window',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       await _until(
         tester,
@@ -6120,11 +6300,8 @@ touch '${done.path}'
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
       await adeNewAgent(tester);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
+      await adeWait(tester, agentTab('Ping'), 'the second agent');
+      expect(agentTab('Hello'), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
       expect(
         RegExp(
@@ -6146,18 +6323,14 @@ touch '${done.path}'
       );
       final first = (tester.widget(dock).key as ValueKey).value;
       // An agent of another project has a terminal of its own.
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
-        tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project',
-      );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeNewAgent(tester);
+      await adeWait(tester, sidebarProject('beta'), 'the second project');
+      await tester.tap(sidebarProject('beta'));
+      // In the card the project picked gets its first agent by itself.
+      await adeWait(tester, agentTab('Agent 1'), 'the other project\'s agent');
       await _until(
         tester,
         () =>
@@ -6174,22 +6347,22 @@ touch '${done.path}'
         '2',
         reason: 'the other project has its own tmux session',
       );
-      // The window closes the way any window does (there is no ✕ on the bar);
-      // here, as a page over Home, by its route.
-      for (var i = 0; i < 4 && adeWorkspaceView().evaluate().isNotEmpty; i++) {
-        final page = find.byType(AgentWindowPage);
-        final nav = page.evaluate().isNotEmpty
-            ? Navigator.of(tester.element(page.first))
-            : tester.state<NavigatorState>(find.byType(Navigator).first);
-        debugPrint('ade close: pop $i, can pop ${nav.canPop()}');
-        await nav.maybePop();
+      // The card goes with its host's last agent tab, each closed on the strip,
+      // the one on show last.
+      for (final name in ['Hello', 'Ping', 'Agent 1']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TabStrip),
+            matching: find.byTooltip('Close $name'),
+          ),
+        );
         await tester.pump(const Duration(seconds: 1));
       }
       expect(adeWorkspaceView(), findsNothing);
       expect(
         await adeSh('$tmux ls'),
         matches(RegExp(r'^ade_', multiLine: true)),
-        reason: 'the tmux session outlives the window',
+        reason: 'the tmux session outlives the card',
       );
       expect(
         await adeSh('pgrep -u e2e -x jeansh-agent | wc -l'),
@@ -6206,7 +6379,7 @@ touch '${done.path}'
     'back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       Future<int> rows() async {
         final out = await adeSh(
@@ -6249,7 +6422,7 @@ touch '${done.path}'
     'second session',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       const tmux = 'env -u TMUX_TMPDIR tmux';
       final fold = find.byKey(const ValueKey('terminal-fold'));
       expect(
@@ -6297,10 +6470,11 @@ touch '${done.path}'
     },
   );
 
-  // Ctrl+T (⌘T on a Mac) opens New agent in the window, and the + sits right
-  // of the last tab, as a browser's does.
+  // Ctrl+T (⌘T on a Mac) opens New agent in the window and in the main
+  // window, and the window's + sits right of the last tab, as a browser's does.
   _test(
-    'agent mode: Ctrl+T opens New agent and the + sits right of the last tab',
+    'agent mode: Ctrl+T opens New agent in the window and the main window, and '
+    'the + sits right of the last tab',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -6313,20 +6487,55 @@ touch '${done.path}'
         reason: 'right of the last tab',
       );
       expect(tester.widget<IconButton>(plus).tooltip, contains('Ctrl+T'));
-      expect(find.byKey(const ValueKey('launcher-field')), findsNothing);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('launcher-field')),
-        'the launcher',
-      );
+      final field = find.byKey(const ValueKey('launcher-field'));
+      expect(field, findsNothing);
+      Future<void> launcher() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await adeWait(tester, field, 'the launcher');
+      }
+
+      await launcher();
       // Nothing typed: Go, and no new-agent row.
       expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
       expect(find.textContaining('New agent'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
+
+      // The main window, at Hosts: over it, and Escape leaves it as it was.
+      await adeRestart(tester);
+      debugAgentWindows = false;
+      await tester.tap(_homeCard(adeLabel));
+      await _until(
+        tester,
+        () => adeWorkspaceView().evaluate().isNotEmpty,
+        "the agent's card",
+        timeout: const Duration(seconds: 70),
+      );
+      await adeAnswer(tester, 'echo: hello');
+      final sessions = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions;
+      sessions.select(null);
+      await tester.pump(const Duration(milliseconds: 600));
+      await launcher();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(field, findsNothing);
+      expect(sessions.activeAgent, isNull);
+      expect(sessions.agentTabs, hasLength(1));
+
+      // A message typed there starts an agent, in a tab of the card.
+      await launcher();
+      await tester.enterText(field, 'from hosts');
+      await tester.pump();
+      await adeWrite(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await adeAnswer(tester, 'echo: from hosts');
+      expect(sessions.activeAgent, isNotNull);
+      expect(sessions.agentTabs, hasLength(2));
+      expect(adeAgents(await adeWsFile()), hasLength(2));
     },
   );
 
@@ -6449,7 +6658,8 @@ touch '${done.path}'
     'a sleeping one asleep, and finds nothing in tool output',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, message: 'hello wombat');
+      await adeStart(tester, card: true, message: 'hello wombat');
+      const first = 'Hello wombat';
       final ws = await adeWsFile();
       final main = adeAgents(ws).single;
       await adeTranscript('${main['session']}', [
@@ -6472,22 +6682,15 @@ touch '${done.path}'
 
       // A second agent that is stopped by its own exit.
       await adeNewAgent(tester, 'EXIT3 giraffe');
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
+      await adeWait(tester, sidebarAgent('EXIT3 giraffe'), 'the second agent');
       try {
-        await _until(
+        await adeWait(
           tester,
-          () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+          sidebarAgentIn('EXIT3 giraffe', 'Stopped'),
           'EXIT3 giraffe to show as stopped',
-          timeout: const Duration(seconds: 40),
+          seconds: 40,
         );
       } catch (_) {
-        debugPrint(
-          'ADE chips: ${[for (final w in find.byWidgetPredicate((w) => w is Semantics && (w.properties.label ?? '').contains(', ')).evaluate().map((e) => e.widget as Semantics)) w.properties.label]}',
-        );
         debugPrint(
           'ADE list: ${await adeSh('$adeHome/.local/share/jeansh/jeansh-agent list')}',
         );
@@ -6498,29 +6701,36 @@ touch '${done.path}'
       await adeTranscript('${zed['session']}', [
         (role: 'user', uuid: 'z-1', content: 'EXIT3 giraffe'),
       ]);
-      // Zed is on show; main goes to sleep behind it.
-      await _until(
+      // Zed is on show; the first agent goes to sleep behind it.
+      await adeWait(
         tester,
-        () => adeChip('main, sleeping').evaluate().isNotEmpty,
-        'main to sleep',
-        timeout: const Duration(seconds: 30),
+        sidebarAgentIn(first, 'Sleeping'),
+        'the first agent to sleep',
+        seconds: 40,
       );
+      // After a restart the card opens the agent last on show, and starts it:
+      // that is made the first one, so that the stopped one stays stopped.
+      await openSidebarAgent(tester, first);
 
       // Opened again, the agents are dormant: a stopped one then offers Start.
       // (Ctrl+P with the stopped agent on show is its own test below.)
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
+      await adeWait(tester, sidebarAgent(first), 'both agents again');
+      await adeWait(
         tester,
-        () => adeTabs().evaluate().length == 2,
-        'both agents again',
-      );
-      await _until(
-        tester,
-        () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+        sidebarAgentIn('EXIT3 giraffe', 'Stopped'),
         'EXIT3 giraffe stopped on the host',
-        timeout: const Duration(seconds: 30),
+      );
+      // The sidebar reads the host on its own: the card's view may not have
+      // yet, and its Ctrl+P then has no recent agents to list.
+      await adeWait(
+        tester,
+        find.descendant(
+          of: adeWorkspaceView(),
+          matching: _textHas('hello wombat'),
+        ),
+        'the first agent on show again',
       );
 
       Future<void> palette() async {
@@ -6582,17 +6792,21 @@ touch '${done.path}'
         findsWidgets,
       );
       await pick();
-      await _until(
+      await adeWait(
         tester,
-        () => _textHas('hello wombat').evaluate().isNotEmpty,
+        // In the conversation: the sidebar and the tab say the words too.
+        find.descendant(
+          of: adeWorkspaceView(),
+          matching: _textHas('hello wombat'),
+        ),
         'the message found, on show',
-        timeout: const Duration(seconds: 30),
       );
-      // Opened asleep, it stays asleep.
+      // Opened asleep, it stays asleep. The sidebar reads every five seconds.
       await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 3));
       expect(
-        adeChip('main, sleeping'),
-        findsWidgets,
+        sidebarAgentIn(first, 'Sleeping'),
+        findsOneWidget,
         reason: 'a sleeping agent opened from a search is not woken',
       );
 
@@ -6614,11 +6828,12 @@ touch '${done.path}'
         'Start EXIT3 giraffe for the stopped agent',
       );
       await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
       expect(_label('Start EXIT3 giraffe'), findsOneWidget);
       expect(adeStatus('Starting EXIT3 giraffe'), findsNothing);
       expect(
-        adeChip('EXIT3 giraffe, stopped'),
-        findsWidgets,
+        sidebarAgentIn('EXIT3 giraffe', 'Stopped'),
+        findsOneWidget,
         reason: 'nothing started it',
       );
     },
@@ -6629,18 +6844,14 @@ touch '${done.path}'
     'focus has stopped',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeNewAgent(tester, 'EXIT3 giraffe');
-      await _until(
+      await adeWait(tester, agentTab('EXIT3 giraffe'), 'the second agent');
+      await adeWait(
         tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
-      await _until(
-        tester,
-        () => adeChip('EXIT3 giraffe, stopped').evaluate().isNotEmpty,
+        sidebarAgentIn('EXIT3 giraffe', 'Stopped'),
         'EXIT3 giraffe to show as stopped',
-        timeout: const Duration(seconds: 40),
+        seconds: 40,
       );
       // Nothing in the page holds the focus now, as after a click on blank
       // space: it falls to the route's own scope.
@@ -6686,8 +6897,8 @@ touch '${done.path}'
     'the closest one, and takes ~/ from the host\'s home',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      await tester.tap(adeKeyed('new-project-'));
+      await adeStart(tester, card: true);
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'gamma', '/home/nowhere/gone');
       await tester.tap(_label('Choose folder…'));
@@ -6712,11 +6923,12 @@ touch '${done.path}'
         'the picker to close on a folder that exists',
       );
       await tester.tap(_label('Add project'));
-      await _until(
+      await adeWait(
         tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the project in the rail',
+        sidebarProject('gamma'),
+        'the project in the sidebar',
       );
+      expect(sidebarProjects, findsNWidgets(2));
       final projects = await adeSh(
         'cat $adeHome/.local/share/jeansh/workspaces/*.json',
       );
@@ -6813,7 +7025,7 @@ touch '${done.path}'
     (tester) async {
       addTearDown(() => copyOnSelect.value = true);
       copyOnSelect.value = true;
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(
         tester,
         'compare these limiters\n\n| File | Change |\n|---|---|\n'
@@ -6958,12 +7170,9 @@ touch '${done.path}'
     'agent mode: / in the agent box lists the commands of its session',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
+      await adeStart(tester, card: true);
       await tester.enterText(
-        find.descendant(of: box, matching: find.byType(EditableText)),
+        find.descendant(of: agentComposer, matching: find.byType(EditableText)),
         '/',
       );
       await adeWait(tester, find.text('/deploy-check'), 'the slash menu');
@@ -6986,7 +7195,7 @@ touch '${done.path}'
     'host, and opens large',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // Noise, which no PNG makes small: well over what an echo carries.
       final random = Random(7);
       final pixels = Uint8List.fromList(
@@ -7013,10 +7222,7 @@ touch '${done.path}'
       expect(file.lengthSync(), greaterThan(256 * 1024));
       await _putPicture(file.path);
 
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      await tester.tap(box);
+      await tester.tap(agentComposer);
       await tester.pump(const Duration(milliseconds: 300));
       await adeKeys(tester, LogicalKeyboardKey.keyV);
       await adeWait(
@@ -7074,28 +7280,36 @@ touch '${done.path}'
       addTearDown(() => server.close(force: true));
       await adeReset();
       addTearDown(adeReset);
+      const claude = '/usr/local/bin/claude';
+      const off = '$claude.off';
+      // Moved by the test's own user, which has sudo: the host's user needs no
+      // rule of its own (a Namespace runner's sudoers reads no sudoers.d).
+      Future<void> move(String from, String to) async {
+        final r = await Process.run('sudo', ['-n', '/bin/mv', from, to]);
+        expect(r.exitCode, 0, reason: 'mv $from $to: ${r.stderr}');
+      }
+
       // Whatever happens, claude goes back where the other tests find it.
-      addTearDown(
-        () => adeSh(
-          'test -e /usr/local/bin/claude.off && '
-          'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
-        ),
-      );
-      await adeSh(
-        'sudo -n /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off',
-      );
+      addTearDown(() async {
+        if (await File(off).exists()) await move(off, claude);
+      });
+      await move(claude, off);
       expect(
-        await adeSh('test -e /usr/local/bin/claude && echo still || echo gone'),
+        await adeSh('test -e $claude && echo still || echo gone'),
         contains('gone'),
         reason: 'the host has no claude now',
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await adeNewWorkspace(tester, 'alpha', '$adeHome/work/alpha');
-      // The workspace's first agent starts at once, and cannot.
+      await adeCardLaunch(tester);
+      await adeSetUp(tester);
+      // The project picked gets its first agent at once, and it cannot start.
+      await adeWait(
+        tester,
+        sidebarProject('alpha'),
+        'the project in the sidebar',
+      );
+      await tester.tap(sidebarProject('alpha'));
       final card = find.byKey(const ValueKey('install-card'));
       await adeWait(tester, card, 'the install card');
       expect(find.textContaining("isn't installed on"), findsOneWidget);
@@ -7108,12 +7322,7 @@ touch '${done.path}'
       );
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
-      final back = await adeSh(
-        'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude 2>&1; '
-        'ls -l /usr/local/bin/claude 2>&1',
-      );
-      expect(back, contains('/usr/local/bin/claude'), reason: back);
-      expect(back, isNot(contains('No such file')), reason: back);
+      await move(off, claude);
       await tester.tap(_label('Retry'));
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
       try {
@@ -7139,7 +7348,7 @@ touch '${done.path}'
     'Retry restarts it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       Future<String> relayPid() async => (await adeSh(
         '$adeHome/.local/share/jeansh/jeansh-agent list | '
         '''grep -o '"pid": *[0-9]*' | head -1''',
@@ -7182,14 +7391,9 @@ touch '${done.path}'
     'once',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // The launcher gives no name: the app's own, until the prompt is sent.
       await adeNewAgent(tester, 'fix the login bug now please and run tests');
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
       await adeAnswer(
         tester,
         'echo: fix the login bug now please and run tests',
@@ -7198,18 +7402,18 @@ touch '${done.path}'
         final names = adeAgents(await adeWsFile()).map((a) => a['name']);
         return names.contains('Fix the login bug now please');
       }, 'the agent to be titled from its first prompt');
-      // The window reads the file a moment after it is written.
+      // The tab takes the name a moment after the file is written.
       await adeWait(
         tester,
-        find.text('Fix the login bug now please'),
+        agentTab('Fix the login bug now please'),
         'the tab to show the title',
       );
-      // Never again, and the typed name of main is not touched.
+      // Never again, and the first agent's name is not touched.
       await adeSend(tester, 'something else entirely now');
       await adeAnswer(tester, 'echo: something else entirely now');
       await tester.pump(const Duration(seconds: 2));
       final names = adeAgents(await adeWsFile()).map((a) => a['name']).toList();
-      expect(names, containsAll(['main', 'Fix the login bug now please']));
+      expect(names, containsAll(['Hello', 'Fix the login bug now please']));
       expect(names.where((n) => '$n'.startsWith('Something')), isEmpty);
     },
   );
@@ -7222,7 +7426,7 @@ touch '${done.path}'
     'to it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       Future<void> launcher() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
@@ -7254,11 +7458,7 @@ touch '${done.path}'
       expect(find.text('New agent · second thought'), findsOneWidget);
       await adeWrite(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
+      await adeWait(tester, agentTab('Second thought'), 'the second agent');
       await adeAnswer(tester, 'echo: second thought');
       await _until(tester, () async {
         final names = adeAgents(await adeWsFile()).map((a) => a['name']);
@@ -7269,7 +7469,7 @@ touch '${done.path}'
       await launcher();
       await tester.enterText(
         find.byKey(const ValueKey('launcher-field')),
-        'mai',
+        'Hel',
       );
       await _until(
         tester,
@@ -7289,23 +7489,33 @@ touch '${done.path}'
     },
   );
 
-  // The top bar's SSH terminal: the agent page is left and the same host opens
-  // as a plain terminal tab, under its own saved settings.
+  // SSH terminal in the machine's menu, in the picker: the agent is left and
+  // the same host opens as a plain terminal tab, under its own saved settings.
   _test(
-    'agent mode: the SSH terminal button of the agents window opens a terminal '
-    'on the same host',
+    'agent mode: SSH terminal in the machine\'s menu opens a terminal on the '
+    'same host',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      // The agents window has terminals of its own (the dock): what counts is
+      await adeStart(tester, card: true);
+      // The agents' page has terminals of its own (the dock): what counts is
       // that the agents are left and a terminal is there.
       expect(adeWorkspaceView(), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('agent-ssh-terminal')));
+      // The field's picker: the arrows show the ⋯ of the machine's row.
+      await tester.tap(_place(adeLabel, 'alpha'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump(const Duration(milliseconds: 300));
+      await adeTap(
+        tester,
+        find.byTooltip('Actions for $adeLabel'),
+        "the machine's menu",
+      );
+      await adeTap(tester, _label('SSH terminal'), 'SSH terminal');
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return adeWorkspaceView().evaluate().isEmpty &&
@@ -7331,13 +7541,29 @@ touch '${done.path}'
       '"kind":"interactive","startedAt":1700000000000,"state":"done"}'
       ']';
 
-  /// The launcher on the sessions (the rail's button), each of [ids] picked
-  /// in turn: imported into the workspace showing and opened.
+  /// The launcher on the sessions: by the rail's button, else by the
+  /// workspace's menu on the sidebar.
+  Future<void> impSessions(WidgetTester tester) async {
+    final rail = find.byKey(const ValueKey('import-sessions'));
+    if (rail.evaluate().isEmpty) {
+      await adeWorkspaceMenu(tester, 'Import Claude sessions…');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('launcher-field')),
+        'the launcher on the sessions',
+      );
+      return;
+    }
+    await tester.ensureVisible(rail);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(rail);
+  }
+
+  /// Each of [ids] picked in turn from the sessions: imported into the
+  /// workspace showing and opened.
   Future<void> impImport(WidgetTester tester, List<String> ids) async {
     for (final id in ids) {
-      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await impSessions(tester);
       await _until(
         tester,
         () =>
@@ -7350,6 +7576,13 @@ touch '${done.path}'
         () => find.byKey(const ValueKey('launcher-field')).evaluate().isEmpty,
         'the launcher to close',
       );
+      // The next is asked for once this one is in: the launcher does not
+      // open again while an import is still going.
+      await _until(
+        tester,
+        () async => (await adeSh('cat $adeWsDir/alpha.json')).contains(id),
+        'the session in the workspace',
+      );
       await tester.pump(const Duration(milliseconds: 800));
     }
   }
@@ -7360,14 +7593,12 @@ touch '${done.path}'
     'look shows them as already in it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
         "printf '%s' '$impRows' > $adeState/agents.json",
       );
-      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await impSessions(tester);
       await _until(
         tester,
         () => find
@@ -7438,8 +7669,8 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('import-done')));
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Again, from Ctrl+P (the rail's button is below the fold of a long
-      // rail): those three are already in a workspace and cannot be picked.
+      // Again, from Ctrl+P: those three are already in a workspace and cannot
+      // be picked.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -7481,14 +7712,12 @@ touch '${done.path}'
     'projects and three agents, and are no longer offered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc $adeHome/work/imp-media && '
         "printf '%s' '$impRows' > $adeState/agents.json",
       );
-      await tester.ensureVisible(find.byKey(const ValueKey('import-sessions')));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await impSessions(tester);
       await _until(
         tester,
         () => find
@@ -7501,6 +7730,14 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
       await impImport(tester, [impA, impB, impC]);
+      // The last one in is listed, under the project of its folder, and its
+      // tab is the one on show (#980).
+      await adeWait(
+        tester,
+        sidebarAgent('ui'),
+        'the imported agent in the sidebar',
+      );
+      expect(tester.widget<SidebarRow>(sidebarAgent('ui')).selected, isTrue);
       final file = jsonDecode(
         await adeSh('cat $adeWsDir/alpha.json'),
       ) as Map<String, dynamic>;
@@ -7527,7 +7764,7 @@ touch '${done.path}'
       expect(args, contains('--resume'));
 
       // Again: those three are in a workspace now and are not offered.
-      await tester.tap(find.byKey(const ValueKey('import-sessions')));
+      await impSessions(tester);
       await tester.pump(const Duration(milliseconds: 1500));
       expect(find.byKey(const ValueKey('launcher-field')), findsOneWidget);
       for (final id in [impA, impB, impC]) {
@@ -7565,7 +7802,7 @@ touch '${done.path}'
     'it there asks, stops it and goes on here',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh(
         'mkdir -p $adeHome/work/imp-media && '
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
@@ -7640,7 +7877,7 @@ touch '${done.path}'
     'an agent of its own, and the tab keeps the copy\'s id',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh(
         'mkdir -p $adeHome/work/imp-media && '
         "printf '%s' '[$impBgRow]' > $adeState/agents.json",
@@ -7682,7 +7919,7 @@ touch '${done.path}'
     'from the transcript, and a message is answered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh(
         'mkdir -p $adeHome/work/imp-svc && '
         "printf '%s' '[$impDoneRow]' > $adeState/agents.json",
@@ -7721,9 +7958,9 @@ touch '${done.path}'
     'file and is started with --permission-mode acceptEdits after a reopen',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // The new agent's chip, for this agent only.
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
+      await tester.tap(sidebarNewAgent);
       await adeWait(
         tester,
         find.byKey(const ValueKey('launcher-field')),
@@ -7740,11 +7977,7 @@ touch '${done.path}'
       await tester.tap(_label('Accept edits').last);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'the second agent',
-      );
+      await adeWait(tester, agentTab('Ping'), 'the second agent');
       // Named by the app until its first prompt is sent, then from it.
       await _until(
         tester,
@@ -7755,19 +7988,18 @@ touch '${done.path}'
       final made = adeAgents(await adeWsFile())
           .firstWhere((a) => a['name'] == 'Ping');
       expect(made['permission'], 'acceptEdits');
-      // Neither agent has the flag by default: main's file has none.
+      // Neither agent has the flag by default: the first one's file has none.
       final plain = adeAgents(await adeWsFile())
-          .firstWhere((a) => a['name'] == 'main');
+          .firstWhere((a) => a['name'] == 'Hello');
       expect(plain['permission'], isNull);
       // Quit and open again; a message to the sleeping agent starts claude.
-      await adeRestart(tester);
+      // The card opens the agent last on show: the first, so that the new one
+      // is opened only once both sleep.
+      await openSidebarAgent(tester, 'Hello');
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length == 2,
-        'both agents again',
-      );
+      await adeWait(tester, sidebarAgent('Hello'), 'both agents again');
+      await adeWait(tester, sidebarAgent('Ping'), 'both agents again');
       // Asleep, not killed: a claude killed while awake leaves its agent
       // stopped, and a message no longer wakes it (run 51028510260).
       await _until(
@@ -7777,8 +8009,7 @@ touch '${done.path}'
         timeout: const Duration(seconds: 30),
       );
       await adeSh('rm -f $adeState/args.txt');
-      await tester.tap(adeTabs().last);
-      await tester.pump(const Duration(milliseconds: 500));
+      await openSidebarAgent(tester, 'Ping');
       await adeSend(tester, 'wake up');
       await adeAnswer(tester, 'echo: wake up');
       final args = await adeSh('cat $adeState/args.txt');
@@ -7799,7 +8030,7 @@ touch '${done.path}'
     'relay, and Bypass asks first and restarts Claude with --resume',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'remember pineapple');
       await adeAnswer(tester, 'echo: remember pineapple');
       final modeChip = find.byKey(const ValueKey('mode-chip'));
@@ -7875,8 +8106,8 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await adeWait(tester, find.text('TURN ON BYPASS?'), 'the Bypass confirm');
-      await tester.tap(find.text('CANCEL'));
+      await adeWait(tester, find.text('Turn on Bypass?'), 'the Bypass confirm');
+      await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 500));
       expect(mode(), 'Plan');
       expect((await controls()).trim().split('\n').length, before);
@@ -7888,7 +8119,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('choice-bypass')));
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.text('TURN ON BYPASS'));
+      await tester.tap(find.text('Turn on Bypass'));
       await _until(tester, () => mode() == 'Bypass', 'the chip to say Bypass');
       await _until(
         tester,
@@ -7910,7 +8141,7 @@ touch '${done.path}'
     'Stop while a turn runs',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       final folder = find.byKey(const ValueKey('composer-folder'));
       final machine = find.byKey(const ValueKey('composer-machine'));
       final composerBox = find.byKey(const ValueKey('composer-box'));
@@ -7994,7 +8225,7 @@ touch '${done.path}'
     'lists nothing, and the peek shows the change and the whole file',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha|beta|gamma');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -8028,14 +8259,14 @@ touch '${done.path}'
     'output, and Stop process stops it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'BG 600 watcher');
       await adeAnswer(tester, 'started watcher');
       Finder keyed(String start) =>
           find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'$start"));
       final tab = keyed('process-tab-');
       await adeWait(tester, tab, 'the process tab');
-      expect(_textHas('Processes of main'), findsWidgets);
+      expect(_textHas('Processes of Hello'), findsWidgets);
       await tester.tap(tab);
       final output = find.byKey(const ValueKey('process-output'));
       Finder said(String words) =>
@@ -8069,7 +8300,7 @@ touch '${done.path}'
     'cancelled by asking the agent',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'CRON watch');
       await adeAnswer(tester, 'scheduled watch');
       final tab = find.byKey(const ValueKey('schedules-tab'));
@@ -8113,7 +8344,7 @@ touch '${done.path}'
     '× and comes back from the header',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
       await adeWait(
@@ -8126,7 +8357,7 @@ touch '${done.path}'
       expect(inPanel('running'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('panel-close')));
       await tester.pump(const Duration(milliseconds: 600));
-      expect(adePanel(), findsNothing);
+      expect(agentPanel, findsNothing);
       expect(find.byKey(const ValueKey('agent-panel-rail')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('panel-reopen')));
       await adeWait(tester, inPanel('inner says hi'), 'the panel back');
@@ -8139,14 +8370,20 @@ touch '${done.path}'
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
       await adeWait(tester, crumbs, 'the sub-agent tab');
       expect(
-        find.descendant(of: crumbs, matching: find.text('main')),
+        find.descendant(of: crumbs, matching: find.text('Hello')),
         findsOneWidget,
       );
       expect(
         find.descendant(of: crumbs, matching: find.text('general-purpose')),
         findsOneWidget,
       );
-      await tester.tap(find.byKey(const ValueKey('sub-close')));
+      // Closed on the strip, which shows its agent again.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close general-purpose'),
+        ),
+      );
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
       // Stop asks first, and the sub-agent ends stopped.
@@ -8173,7 +8410,7 @@ touch '${done.path}'
     'recents get the file and not the folder',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
         'echo second > notes/two.txt',
@@ -8252,13 +8489,14 @@ touch '${done.path}'
 
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeAlpha/sub/deeper && '
             'echo x > $adeAlpha/sub/inner.txt && '
             "echo '<h1>hello-e2e</h1>' > $adeAlpha/page.html && "
             'touch $adeAlpha/.hidden-e2e',
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8274,7 +8512,7 @@ touch '${done.path}'
             // Awaited, and only what a tap can reach: a tap left running
             // meets the next pump, and one at a button still covered says
             // so in the log on every turn.
-            final trust = _label('Trust').hitTestable();
+            final trust = _label('Trust & connect').hitTestable();
             final create = inBody(_label('Create a workspace')).hitTestable();
             final retry = inBody(_label('Retry')).hitTestable();
             if (trust.evaluate().isNotEmpty) {
@@ -8329,8 +8567,8 @@ touch '${done.path}'
       await choose(row('sub'), 'Set as root');
       await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
       await choose(path, 'Save root to host config', menu: false);
-      await adeWait(tester, find.text('UPDATE'), 'the question before saving');
-      await tester.tap(find.text('UPDATE'));
+      await adeWait(tester, find.text('Update'), 'the question before saving');
+      await tester.tap(find.text('Update'));
       final hosts = HostRepository(KeystoreSecretStore());
       await _until(
         tester,
@@ -8387,7 +8625,7 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
 
       // The toggle is kept when the app is started again.
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
 
@@ -8440,11 +8678,12 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'git init -q $adeAlpha && mkdir -p $adeAlpha/sub && '
             'echo x > $adeAlpha/sub/inner.txt',
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final files = find.byKey(const ValueKey('files-body'));
       final git = find.byKey(const ValueKey('git-body'));
@@ -8459,7 +8698,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           final create = find
               .descendant(of: files, matching: _label('Create a workspace'))
               .hitTestable();
@@ -8481,7 +8720,15 @@ touch '${done.path}'
       await adeWait(tester, find.text('Open in terminal'), 'the folder menu');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Open in terminal'));
-      await adeWait(tester, find.byTooltip('Browse files'), 'the shell in sub');
+      await adeWait(
+        tester,
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message == 'Browse files' || w.message == 'Terminal menu'),
+        ),
+        'the shell in sub',
+      );
 
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(seconds: 1));
@@ -8492,8 +8739,9 @@ touch '${done.path}'
         tester,
         () async {
           if (row(files, 'inner.txt').evaluate().isNotEmpty) return true;
-          final button = find.byTooltip('Browse files').hitTestable();
-          if (button.evaluate().isNotEmpty) await tester.tap(button);
+          if (shellActionThere('Browse files')) {
+            await tapShellAction(tester, 'Browse files');
+          }
           await tester.pump(const Duration(seconds: 2));
           if (row(files, 'inner.txt').evaluate().isEmpty) {
             await tester.binding.handlePopRoute();
@@ -8533,13 +8781,19 @@ touch '${done.path}'
     'wide window and a narrow one',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      // The agent stays installed; what it kept goes.
+      await adeStart(tester, card: true);
+      // Its tab closed and the app quit: the agent stays installed; what it
+      // kept goes, and what the sidebar read of it, so the app knows of no
+      // workspace and has no agent's tab to bring back.
+      await _closeTabs(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
       await adeSh(
         'pkill -x jeansh-agent; pkill -x claude; sleep 0.3; '
         'rm -rf $adeWsDir $adeHome/.local/state/jeansh; true',
       );
-      await adeRestart(tester);
+      await (await SharedPreferences.getInstance()).remove(HomeStore.key);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8557,7 +8811,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
             return false;
@@ -8585,7 +8839,8 @@ touch '${done.path}'
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      expect(header('No workspace · $adeLabel'), findsOneWidget);
+      // Beside the sidebar the field names the host, with no workspace.
+      expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
       expect(
         tester.getTopLeft(title).dx,
@@ -8662,6 +8917,109 @@ touch '${done.path}'
     },
   );
 
+  // #963: from this machine, Ctrl+O and the picker to the host's workspace.
+  // Previewing the host moves nothing; picking the workspace moves the
+  // sidebar to both, and connects.
+  _test(
+    'agent mode: Ctrl+O opens the machine picker, and picking the host\'s '
+    'workspace moves the sidebar there',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, card: true);
+      // The title from the first prompt is written after the answer: quitting
+      // before it lands would leave the agent unnamed.
+      await adeWait(tester, sidebarAgent('Hello'), 'the title');
+      await adeRestart(tester, card: true);
+      final picker = find.byKey(machinePickerKey);
+      Finder line(String label) => find.descendant(
+        of: picker,
+        matching: find.widgetWithText(SidebarRow, label),
+      );
+      final field = find.byType(PlaceField);
+      String machine() => tester.widget<PlaceField>(field).machine;
+
+      // A Local shell brings the sidebar to this machine; closed, since a
+      // focused terminal keeps Ctrl+O as its own.
+      await _localShell(tester);
+      await _until(
+        tester,
+        () => machine() == 'This machine',
+        'the field on this machine',
+      );
+      await _closeTabs(tester);
+      expect(machine(), 'This machine');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await adeWait(tester, picker, 'the picker');
+      await adeWait(tester, line(adeLabel), 'the host in the picker');
+      await tester.tap(line(adeLabel));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(machine(), 'This machine', reason: 'a preview switches nothing');
+
+      // Read before, or asked for now with Connect.
+      final connect = find.descendant(of: picker, matching: _label('Connect'));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust & connect').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          if (line('alpha').evaluate().isNotEmpty) return true;
+          if (connect.hitTestable().evaluate().isNotEmpty) {
+            tester.tap(connect.first);
+          }
+          return false;
+        },
+        'the host\'s workspace in the picker',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.tap(line('alpha'));
+      await _until(
+        tester,
+        () =>
+            picker.evaluate().isEmpty &&
+            _place(adeLabel, 'alpha').evaluate().isNotEmpty,
+        'the sidebar at the host\'s workspace',
+        timeout: const Duration(seconds: 30),
+      );
+      await adeWait(
+        tester,
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: sidebarAgent('Hello'),
+        ),
+        'the workspace\'s agent in the sidebar',
+      );
+    },
+  );
+
+  // The chord from a real keyboard, where no terminal has the focus.
+  _test(
+    'Ctrl+O opens the machine and workspace picker, and Esc closes it',
+    skip: Platform.isLinux ? null : 'the key goes through xdotool',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _launch(tester);
+      await _closeTabs(tester);
+      final picker = find.byKey(machinePickerKey);
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      await _xdo(['key', 'ctrl+o']);
+      await _until(tester, () => picker.evaluate().isNotEmpty, 'the picker');
+      expect(
+        find.descendant(of: picker, matching: find.text('MACHINES')),
+        findsOneWidget,
+      );
+      await _escape(tester);
+      await _until(tester, () => picker.evaluate().isEmpty, 'the picker shut');
+    },
+  );
+
   // With no workspace, the sidebar's Git looks where the open terminal is, as
   // v1 did, on a host that has no jeansh-agent and is not to get one.
   _test(
@@ -8679,12 +9037,14 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
         () {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             tester.tap(trust.first);
             return false;
@@ -8767,12 +9127,14 @@ touch '${done.path}'
       );
       final host = await adeSaveHost(adeHostId, adeLabel, agentMode: false);
       await adeForgetConsent(host);
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
+      await tester.ensureVisible(_homeCard(adeLabel));
+      await tester.pump();
       await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
         () {
-          final trust = _label('Trust').hitTestable();
+          final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             tester.tap(trust.first);
             return false;
@@ -8875,7 +9237,7 @@ touch '${done.path}'
         final done = await Process.run('git', args, workingDirectory: dir.path);
         expect(done.exitCode, 0, reason: '${done.stderr}');
       }
-      await adeLaunch(tester);
+      await adeLaunch(tester, card: true);
       final view = await _localShell(tester);
       _run(view, 'cd ${dir.path}');
 
@@ -8961,8 +9323,8 @@ touch '${done.path}'
     'a dialog',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      await adeRestart(tester);
+      await adeStart(tester, card: true);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9017,6 +9379,13 @@ touch '${done.path}'
       // "password" too.
       final eye = inDialog(find.byTooltip('Show password'));
       expect(eye, findsOneWidget);
+      // Host starts empty; the file is on the job's host.
+      await tester.tap(
+        inDialog(_kind('TuiDropdown<String>', 'TuiDropdown<String>')),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label(adeLabel).last);
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pump(const Duration(milliseconds: 400));
       expect(inDialog(_label('File on the host')), findsOneWidget);
@@ -9110,12 +9479,13 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeHome/e2e-edit && '
             "sqlite3 $adeHome/e2e-edit/one.sqlite 'create table marker_one(a)' && "
             "sqlite3 $adeHome/e2e-edit/two.sqlite 'create table marker_two(a)'",
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('database-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9147,6 +9517,12 @@ touch '${done.path}'
         () => inDialog(_label('Add database')).evaluate().isNotEmpty,
         'the editor as a dialog',
       );
+      await tester.tap(
+        inDialog(_kind('TuiDropdown<String>', 'TuiDropdown<String>')),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label(adeLabel).last);
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.byKey(const ValueKey('engine-sqlite')));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.enterText(field('Name'), 'e2e lite');
@@ -9171,8 +9547,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return inBody(_label('New query')).evaluate().isNotEmpty;
@@ -9186,7 +9562,7 @@ touch '${done.path}'
         () => envBar.evaluate().isNotEmpty,
         'the query tab with its environment bar',
       );
-      expect(inBar('PRODUCTION'), findsNothing);
+      expect(inBar('Production'), findsNothing);
       expect(inBar('WRITABLE'), findsOneWidget);
 
       // Edit: Production, and the second file.
@@ -9223,25 +9599,31 @@ touch '${done.path}'
       // The open tab took it: its bar is Production and read-only now.
       await _until(
         tester,
-        () => inBar('PRODUCTION').evaluate().isNotEmpty,
+        () => inBar('Production').evaluate().isNotEmpty,
         "the open tab's environment bar following the edit",
       );
       expect(inBar('READ-ONLY'), findsOneWidget);
 
-      // Reconnect dials the saved file: marker_two, never marker_one.
+      // Reconnect dials the saved file: marker_two, never marker_one. The
+      // tab's own: the sidebar, which remembers the host and has not dialled
+      // it, has a Reconnect of its own.
+      Finder onTab(String text) => find.descendant(
+        of: _kind('DbLinkGate', 'DbLinkGate'),
+        matching: _label(text),
+      );
       await _until(
         tester,
-        () => _label('Reconnect').evaluate().isNotEmpty,
+        () => onTab('Reconnect').evaluate().isNotEmpty,
         'Reconnect on the tab, its connection let go',
       );
-      await tester.tap(_label('Reconnect').last);
+      await tester.tap(onTab('Reconnect').last);
       await tester.pump(const Duration(milliseconds: 300));
       await _until(
         tester,
         () =>
-            _label('Reconnect').evaluate().isEmpty &&
-            _label('Connecting…').evaluate().isEmpty &&
-            _label('Not connected').evaluate().isEmpty,
+            onTab('Reconnect').evaluate().isEmpty &&
+            onTab('Connecting…').evaluate().isEmpty &&
+            onTab('Not connected').evaluate().isEmpty,
         'the tab connected again',
         timeout: const Duration(seconds: 40),
       );
@@ -9250,9 +9632,16 @@ touch '${done.path}'
         'SELECT name FROM sqlite_master',
       );
       await tester.tap(_label('Run').last);
+      // The query's own answer: the sidebar lists marker_two as soon as it
+      // reads the file again, and a test that ends on that leaves the query
+      // in flight.
+      final answer = find.descendant(
+        of: _kind('TuiDataGrid', 'TuiDataGrid'),
+        matching: find.text('marker_two'),
+      );
       await _until(
         tester,
-        () => find.text('marker_two').evaluate().isNotEmpty,
+        () => answer.evaluate().isNotEmpty,
         'the second file read after Reconnect',
       );
       expect(
@@ -9265,9 +9654,8 @@ touch '${done.path}'
 
   // The v2 sidebar's Git mode on a project of the job's host: the branch
   // switch asks first and refuses in the repository's words, and a change
-  // opens its diff split on a wide page. Behind the agent window, which is
-  // what the helpers above drive: the app is started again to be at Hosts,
-  // with its sidebar.
+  // opens its diff split on a wide page. The app is started again to be at
+  // Hosts, with its sidebar not yet connected.
   _test(
     'agent mode: the sidebar Git switches branch after a question, refuses '
     'with changes, and a change opens its diff split',
@@ -9275,6 +9663,7 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'cd $adeAlpha && git init -q -b main && '
             "printf 'one\\nbefore-e2e\\nthree\\n' > base.txt && "
@@ -9293,7 +9682,7 @@ touch '${done.path}'
       await adeSh(
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
       );
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9304,8 +9693,8 @@ touch '${done.path}'
           // The mode connects the sidebar by itself, which is not up after a
           // start: a host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           expect(
@@ -9565,7 +9954,7 @@ touch '${done.path}'
       expect(view().terminal, same(shell), reason: 'not the tab it opened');
 
       // A window as narrow as a phone: Git is a screen of its own, and a diff
-      // goes sideways rather than wrapping.
+      // wraps its long lines rather than going sideways.
       if (!Platform.isLinux) return;
       await adeSh("cd $adeAlpha && echo '${'x' * 200}' > wide.txt");
       final window = await _window();
@@ -9605,16 +9994,22 @@ touch '${done.path}'
       final long = find.textContaining('x' * 200, findRichText: true);
       await _until(tester, () => long.evaluate().isNotEmpty, 'the new file');
       expect(find.textContaining('+1 −0', findRichText: true), findsOneWidget);
-      expect(tester.getSize(long).height, lessThan(30), reason: 'wrapped');
+      expect(
+        tester.getSize(long).height,
+        greaterThan(30),
+        reason: 'not wrapped',
+      );
       expect(
         tester
-            .widgetList<SingleChildScrollView>(
-              find.byType(SingleChildScrollView),
+            .stateList<ScrollableState>(
+              find.descendant(
+                of: find.byType(GitDiffPage),
+                matching: find.byType(Scrollable),
+              ),
             )
-            .where((v) => v.scrollDirection == Axis.horizontal)
-            .map((v) => v.controller?.position.maxScrollExtent ?? 0),
-        anyElement(greaterThan(500)),
-        reason: 'nothing to scroll sideways to',
+            .map((s) => axisDirectionToAxis(s.axisDirection)),
+        isNot(contains(Axis.horizontal)),
+        reason: 'the diff goes sideways',
       );
     },
   );
@@ -9661,12 +10056,9 @@ touch '${done.path}'
         await prefs.setString(e.key, e.value);
       }
     });
-    await adeLaunch(tester);
+    await adeLaunch(tester, card: true);
     return (requests: files.requests, tamper: files.tamper, hold: files.hold);
   }
-
-  Finder cardIn(Finder f) =>
-      find.descendant(of: find.byType(Dialog), matching: f);
 
   Future<void> cardOpen(WidgetTester tester) async {
     final create = find
@@ -9689,25 +10081,6 @@ touch '${done.path}'
               .evaluate()
               .isNotEmpty,
       'the setup card',
-    );
-  }
-
-  /// Set up tapped, the host key trusted, up to the install question.
-  Future<void> cardAsk(WidgetTester tester) async {
-    await tester.tap(cardIn(_label('Set up')).last);
-    await _until(
-      tester,
-      () {
-        if (_label('Trust').evaluate().isNotEmpty) {
-          tester.tap(_label('Trust'));
-          return false;
-        }
-        return cardIn(_label('Install jeansh-agent on $adeLabel?'))
-            .evaluate()
-            .isNotEmpty;
-      },
-      'the question before the install',
-      timeout: const Duration(seconds: 70),
     );
   }
 
@@ -9781,20 +10154,11 @@ touch '${done.path}'
         reason: 'no workspace yet',
       );
 
-      Finder field(String label) => cardIn(
-        find.descendant(
-          of: find.ancestor(
-            of: _label(label),
-            matching: _kind('TuiField', 'TuiField'),
-          ),
-          matching: find.byType(TextField),
-        ),
-      );
       expect(
-        tester.widget<TextField>(field('Workspace name')).controller!.text,
+        tester.widget<TextField>(cardField('Workspace name')).controller!.text,
         adeLabel,
       );
-      await tester.enterText(field('Workspace name'), 'edot');
+      await tester.enterText(cardField('Workspace name'), 'edot');
       await tester.pump();
       await tester.tap(cardIn(_label('Continue')).last);
       await _until(
@@ -9826,11 +10190,14 @@ touch '${done.path}'
       await tester.tap(cardIn(find.text('alpha')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(
-        tester.widget<TextField>(field('Folder on the host')).controller!.text,
+        tester
+            .widget<TextField>(cardField('Folder on the host'))
+            .controller!
+            .text,
         '$adeHome/work/alpha',
       );
       expect(
-        tester.widget<TextField>(field('Project name')).controller!.text,
+        tester.widget<TextField>(cardField('Project name')).controller!.text,
         'alpha',
       );
       expect(
@@ -9847,8 +10214,8 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('edot · $adeLabel').evaluate().isNotEmpty,
-        'the switcher naming the workspace and the host',
+        () => _place(adeLabel, 'edot').evaluate().isNotEmpty,
+        'the field naming the host and the workspace',
       );
       final home = find.byType(HomeMode);
       expect(
@@ -9965,7 +10332,7 @@ touch '${done.path}'
     'the file’s diff',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh("cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt");
       await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
       await tester.tap(find.byTooltip('Refresh'));
@@ -9988,7 +10355,7 @@ touch '${done.path}'
         seconds: 60,
       );
       expect(_textHas('base.txt · diff'), findsWidgets);
-      expect(adePanel(), findsNothing);
+      expect(agentPanel, findsNothing);
     },
   );
 
@@ -9998,7 +10365,7 @@ touch '${done.path}'
     'section',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt && "
         'echo fresh > fresh.txt',
@@ -10038,26 +10405,19 @@ touch '${done.path}'
       );
       expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
       // A project whose folder is no repository: files only.
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
+      await adeWait(
         tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project in the rail',
+        sidebarProject('beta'),
+        'the second project in the sidebar',
       );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeNewAgent(tester);
-      await _until(
-        tester,
-        () =>
-            adeChip('Ping, sleeping').evaluate().isNotEmpty ||
-            adeChip('Ping, running').evaluate().isNotEmpty ||
-            adeChip('Ping, not started').evaluate().isNotEmpty,
-        'the plain folder\'s agent',
-      );
+      expect(sidebarProject('alpha'), findsOneWidget);
+      await tester.tap(sidebarProject('beta'));
+      // In the card the project picked gets its first agent by itself.
+      await adeWait(tester, agentTab('Agent 1'), 'the plain folder\'s agent');
       await adeWait(
         tester,
         find.byKey(const ValueKey('section-file')),
@@ -10072,7 +10432,7 @@ touch '${done.path}'
     'Reload shows the new content',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt first-body');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -10084,7 +10444,7 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
       await adeWait(
         tester,
-        adeChip('main, sleeping'),
+        adeStatus('Sleeping. A message wakes it.'),
         'the agent to sleep before the next message',
       );
       await tester.pump(const Duration(seconds: 1));
@@ -10109,7 +10469,7 @@ touch '${done.path}'
     'and a URL is not',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh("printf 'l1\\nl2\\nl3\\nl4\\n' > $adeAlpha/linkme.txt");
       await adeSend(tester, 'SAY linkme.txt:3');
       await _until(
@@ -10133,7 +10493,7 @@ touch '${done.path}'
       await adeWait(tester, inPanel('l4'), 'the file read in the peek');
       await adeWait(
         tester,
-        adeChip('main, sleeping'),
+        adeStatus('Sleeping. A message wakes it.'),
         'the agent to sleep before the next message',
       );
       await tester.pump(const Duration(seconds: 1));
@@ -10160,17 +10520,24 @@ touch '${done.path}'
     'the host, and opening the same file again selects that tab',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt original-text');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
       await adeWait(tester, _label('Open full'), 'the peek');
-      final tab = find.byKey(const ValueKey('file-tab-$adeAlpha/notes.txt'));
+      final tab = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.textContaining('notes.txt'),
+      );
       expect(tab, findsNothing);
       await tester.tap(_label('Open full'));
       await adeWait(tester, tab, 'the file tab');
+      // The strip takes the agent's name at the sidebar's next read of the
+      // host, up to five seconds after the card has it.
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
+      expect(agentTab('Hello'), findsOneWidget, reason: 'beside the agent');
       await _until(
         tester,
         () =>
@@ -10197,21 +10564,21 @@ touch '${done.path}'
       }
       expect(onHost, contains('saved-from-the-tab'), reason: 'the host file');
       // The agent's tab again, the peek again, Open full again: one tab.
-      await tester.tap(adeTabs().first);
+      await tester.tap(agentTab('Hello'));
       await tester.pump(const Duration(milliseconds: 600));
       await adeWait(tester, _label('Open full'), 'the peek again');
       await tester.tap(_label('Open full'));
       await tester.pump(const Duration(milliseconds: 600));
+      expect(tab, findsOneWidget, reason: 'a second tab for the same file');
       expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey &&
-              '${(w.key as ValueKey).value}'.startsWith('file-tab-'),
-        ),
-        findsOneWidget,
-        reason: 'a second tab for the same file',
+        tester
+            .widget<TabsShell>(find.byType(TabsShell))
+            .sessions
+            .sessions
+            .expand((s) => s.openFiles),
+        ['$adeAlpha/notes.txt'],
       );
-      expect(find.byType(FileEditorPage), findsOneWidget);
+      expect(find.byType(FileEditorPage), findsOneWidget, reason: 'selected');
     },
   );
 
@@ -10221,7 +10588,7 @@ touch '${done.path}'
     'state and the divider survive a restart',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha');
       await adeAnswer(tester, 'wrote notes.txt');
       await adeWait(
@@ -10231,11 +10598,11 @@ touch '${done.path}'
       );
       // Plain Ctrl+B is not ours.
       await adeKeys(tester, LogicalKeyboardKey.keyB);
-      expect(adePanel(), findsOneWidget, reason: 'Ctrl+B folded the panel');
+      expect(agentPanel, findsOneWidget, reason: 'Ctrl+B folded the panel');
       await adeKeys(tester, LogicalKeyboardKey.keyB, shift: true);
       final rail = find.byKey(const ValueKey('agent-panel-rail'));
       await adeWait(tester, rail, 'the rail');
-      expect(adePanel(), findsNothing);
+      expect(agentPanel, findsNothing);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('rail-file')),
@@ -10253,7 +10620,7 @@ touch '${done.path}'
         reason: 'one changed file as the Git badge',
       );
       await tester.tap(find.byKey(const ValueKey('rail-git')));
-      await adeWait(tester, adePanel(), 'the panel back');
+      await adeWait(tester, agentPanel, 'the panel back');
       expect(
         find.byKey(const ValueKey('git-notes.txt')),
         findsOneWidget,
@@ -10262,10 +10629,10 @@ touch '${done.path}'
       // Expanded: half the window.
       final screen =
           tester.view.physicalSize.width / tester.view.devicePixelRatio;
-      final normal = tester.getSize(adePanel()).width;
+      final normal = tester.getSize(agentPanel).width;
       await tester.tap(find.byKey(const ValueKey('panel-expand')));
       await tester.pump(const Duration(milliseconds: 600));
-      final wide = tester.getSize(adePanel()).width;
+      final wide = tester.getSize(agentPanel).width;
       expect(wide, closeTo(screen * 0.5, 2));
       expect(wide, greaterThan(normal + 50));
       // The divider between the two sections, dragged.
@@ -10281,10 +10648,9 @@ touch '${done.path}'
           .getTopLeft(find.byKey(const ValueKey('section-git')))
           .dy;
       expect(moved, lessThan(gitTop - 40), reason: 'the divider did not move');
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
-      await adeWait(tester, adePanel(), 'the panel after the restart');
+      await adeWait(tester, agentPanel, 'the panel after the restart');
       await adeWait(
         tester,
         find.byKey(const ValueKey('section-git')),
@@ -10292,7 +10658,7 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(seconds: 1));
       expect(
-        tester.getSize(adePanel()).width,
+        tester.getSize(agentPanel).width,
         closeTo(screen * 0.5, 2),
         reason: 'expanded was not kept',
       );
@@ -10314,22 +10680,16 @@ touch '${done.path}'
     (tester) async {
       await adeStart(
         tester,
+        card: true,
         prep:
             'mkdir -p $adeHome/work/alpha/src $adeHome/work/alpha/node_modules/x; '
             'echo a > $adeHome/work/alpha/src/main.dart; '
             'echo b > $adeHome/work/alpha/README.md; '
             'echo c > $adeHome/work/alpha/node_modules/x/skip.js',
       );
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final input = find.descendant(
-        of: box,
-        matching: find.byType(EditableText),
-      );
-      await tester.tap(input);
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.enterText(input, '@ma');
+      await tester.enterText(agentInput, '@ma');
       await adeWait(
         tester,
         find.byKey(const ValueKey('mention-src/main.dart')),
@@ -10342,12 +10702,12 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 300));
       expect(
-        tester.widget<EditableText>(input).controller.text,
+        tester.widget<EditableText>(agentInput).controller.text,
         '@src/main.dart ',
       );
       expect(find.byKey(const ValueKey('mention-list')), findsNothing);
       // A folder is put in without the space, and its files are offered.
-      await tester.enterText(input, '@sr');
+      await tester.enterText(agentInput, '@sr');
       await adeWait(
         tester,
         find.byKey(const ValueKey('mention-src/')),
@@ -10355,7 +10715,7 @@ touch '${done.path}'
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.widget<EditableText>(input).controller.text, '@src/');
+      expect(tester.widget<EditableText>(agentInput).controller.text, '@src/');
       await adeWait(
         tester,
         find.byKey(const ValueKey('mention-src/main.dart')),
@@ -10378,13 +10738,10 @@ touch '${done.path}'
     (tester) async {
       final picture = File('${_scratch().path}/ade-picture.png')
         ..writeAsBytesSync(_onePixelPng);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await _putPicture(picture.path);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
       await tester.tap(
-        find.descendant(of: box, matching: find.byType(EditableText)),
+        find.descendant(of: agentComposer, matching: find.byType(EditableText)),
       );
       await tester.pump(const Duration(milliseconds: 300));
       await _paste(tester);
@@ -10397,7 +10754,10 @@ touch '${done.path}'
       expect(
         tester
             .widget<EditableText>(
-              find.descendant(of: box, matching: find.byType(EditableText)),
+              find.descendant(
+                of: agentComposer,
+                matching: find.byType(EditableText),
+              ),
             )
             .controller
             .text,
@@ -10445,10 +10805,10 @@ touch '${done.path}'
         (path: picture.path, name: 'ade-shot.png'),
       ];
       addTearDown(() => agentPickFilesOverride = null);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSh('printf x > $adeHome/work/alpha/ade-notes.txt');
       final field = find.byKey(const ValueKey('launcher-field'));
-      await tester.tap(find.byKey(const ValueKey('agent-new')));
+      await tester.tap(sidebarNewAgent);
       await adeWait(tester, field, 'the launcher');
       await tester.enterText(field, 'zz-new');
       await tester.pump(const Duration(milliseconds: 300));
@@ -10503,8 +10863,8 @@ touch '${done.path}'
     'agent mode: a narrow window has the phone composer, and its card compacts',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      // A phone's width; beside this window's buttons the header gives way.
+      await adeStart(tester, card: true);
+      // A phone's width, too narrow for the sidebar too.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
       final model = find.byKey(const ValueKey('model-chip'));
@@ -10548,7 +10908,7 @@ touch '${done.path}'
         dictationEnginesOverride = null;
         dictationEngine.value = null;
       });
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       final mic = find.byKey(const ValueKey('mic-button'));
       final stop = find.byKey(const ValueKey('dictation-stop'));
       Finder button(String label) =>
@@ -10597,7 +10957,7 @@ touch '${done.path}'
         (path: notes.path, name: 'ade-notes.txt'),
       ];
       addTearDown(() => agentPickFilesOverride = null);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await adeWait(
         tester,
@@ -10655,12 +11015,12 @@ touch '${done.path}'
         await adeSh('cat $adeHome/work/alpha/.jeansh/uploads/$name'),
         'the notes',
       );
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
       final text = tester
           .widget<EditableText>(
-            find.descendant(of: box, matching: find.byType(EditableText)),
+            find.descendant(
+              of: agentComposer,
+              matching: find.byType(EditableText),
+            ),
           )
           .controller
           .text;
@@ -10677,7 +11037,7 @@ touch '${done.path}'
     'hover says the whole time',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       final ago = RegExp(r'^(just now|\d+ (minute|hour)s? ago)$');
       final times = find.byWidgetPredicate(
         (w) => w is TuiText && ago.hasMatch(w.data),
@@ -10708,7 +11068,7 @@ touch '${done.path}'
     'agent mode: a skipped tool call is a grey note, and no error tag shows',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'SKIPPED please');
       await adeAnswer(tester, 'skipped done');
       expect(find.byKey(const ValueKey('tool-skipped')), findsOneWidget);
@@ -10728,7 +11088,7 @@ touch '${done.path}'
     'shows its source',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'MERMAID please');
       await adeWait(tester, find.byType(MermaidBlock), 'the diagram');
       expect(find.text('that is all'), findsOneWidget);
@@ -10764,7 +11124,7 @@ touch '${done.path}'
     'kept across another agent',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       // With the panel expanded the conversation is narrow: walking back to a
       // place in it takes many steps.
       await tester.tap(find.byKey(const ValueKey('panel-expand')));
@@ -10811,12 +11171,9 @@ touch '${done.path}'
 
       // Away to another agent and back: the same place.
       await adeNewAgent(tester);
-      await _until(
-        tester,
-        () => adeTabs().evaluate().length >= 2,
-        'a second agent',
-      );
-      await tester.tap(adeTabs().first);
+      await adeWait(tester, agentTab('Ping'), 'a second agent');
+      expect(agentTab('Hello'), findsOneWidget);
+      await openSidebarAgent(tester, 'Hello');
       await _until(
         tester,
         () =>
@@ -10850,27 +11207,20 @@ touch '${done.path}'
     'ten, and never scrolls sideways',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final input = find.descendant(
-        of: box,
-        matching: find.byType(EditableText),
-      );
-      await tester.tap(input);
+      await adeStart(tester, card: true);
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 300));
-      final one = tester.getSize(input).height;
-      await tester.enterText(input, 'word ' * 150);
+      final one = tester.getSize(agentInput).height;
+      await tester.enterText(agentInput, 'word ' * 150);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.getSize(input).height, greaterThan(one));
+      expect(tester.getSize(agentInput).height, greaterThan(one));
       Future<double> heightOf(int lines) async {
         await tester.enterText(
-          input,
+          agentInput,
           List.generate(lines, (i) => 'line $i').join('\n'),
         );
         await tester.pump(const Duration(milliseconds: 300));
-        return tester.getSize(input).height;
+        return tester.getSize(agentInput).height;
       }
 
       final three = await heightOf(3);
@@ -10881,7 +11231,12 @@ touch '${done.path}'
       expect(fourteen, ten, reason: 'it stops at ten lines');
       final inner = tester
           .state<ScrollableState>(
-            find.descendant(of: box, matching: find.byType(Scrollable)).first,
+            find
+                .descendant(
+                  of: agentComposer,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
           )
           .position;
       expect(inner.axis, Axis.vertical);
@@ -10894,10 +11249,7 @@ touch '${done.path}'
     'under it and the context ring above',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
+      await adeStart(tester, card: true);
       final chip = find.byKey(const ValueKey('model-chip'));
       final ring = find.byKey(const ValueKey('info-chip'));
       // The view itself: [adeLaunch] holds it at 1400x900, whatever size the X
@@ -10906,15 +11258,15 @@ touch '${done.path}'
       tester.view.physicalSize = const Size(1000, 720);
       await _until(
         tester,
-        () => chip.evaluate().isNotEmpty && box.evaluate().isNotEmpty,
+        () => chip.evaluate().isNotEmpty && agentComposer.evaluate().isNotEmpty,
         'the composer at 1000 px',
       );
       await tester.enterText(
-        find.descendant(of: box, matching: find.byType(EditableText)),
+        agentInput,
         'why does the export of a long video stop halfway through ' * 3,
       );
       await tester.pump(const Duration(milliseconds: 300));
-      final field = tester.getRect(box);
+      final field = tester.getRect(agentComposer);
       debugPrint(
         'composer at 1000 px: view ${tester.view.physicalSize}, '
         'field $field, chip ${tester.getRect(chip)}',
@@ -10930,15 +11282,12 @@ touch '${done.path}'
     'opens as a page',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       tester.view.physicalSize = const Size(650, 720);
       final rail = find.byKey(const ValueKey('agent-panel-rail'));
       await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
       await tester.pump(const Duration(milliseconds: 600));
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final field = tester.getRect(box);
+      final field = tester.getRect(agentComposer);
       debugPrint('shell at 650 px: field $field');
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
       expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
@@ -10948,24 +11297,23 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pageBack();
       await _until(tester, () => page.evaluate().isEmpty, 'the window again');
-      // The top bar's actions, on it or in its menu.
-      final more = find.byKey(const ValueKey('agent-header-more'));
-      debugPrint('shell at 650 px: menu ${more.evaluate().isNotEmpty}');
-      if (more.evaluate().isNotEmpty) {
-        await tester.tap(more);
-        await tester.pump(const Duration(milliseconds: 600));
-        expect(find.text('Wake sleeping agents…'), findsOneWidget);
-        expect(find.text('SSH terminal'), findsOneWidget);
-        await _escape(tester);
-      } else {
-        for (final key in ['agent-wake-hooks', 'agent-ssh-terminal']) {
-          expect(
-            find.byKey(ValueKey(key)).hitTestable(),
-            findsOneWidget,
-            reason: key,
-          );
-        }
-      }
+      // What the window's top bar held is in the menu of the sidebar's
+      // workspace switcher, which a window this narrow keeps on Home.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Hosts'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Home mode'));
+      await adeWait(tester, sidebarSwitcher, 'the narrow window\'s Home');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(sidebarSwitcher);
+      await adeWait(tester, find.text('Wake sleeping agents…'), 'the menu');
+      expect(find.text('Wake sleeping agents…'), findsOneWidget);
+      expect(find.text('SSH terminal'), findsOneWidget);
+      await _escape(tester);
     },
   );
 
@@ -10975,21 +11323,17 @@ touch '${done.path}'
     'agent mode: typing with no field focused goes into the message box',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final input = find.descendant(
-        of: box,
-        matching: find.byType(EditableText),
-      );
-      String text() => tester.widget<EditableText>(input).controller.text;
+      await adeStart(tester, card: true);
+      String text() => tester.widget<EditableText>(agentInput).controller.text;
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
       await tester.pump(const Duration(milliseconds: 300));
       expect(text(), 'h', reason: 'the first character is not lost');
-      expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+      expect(
+        tester.widget<EditableText>(agentInput).focusNode.hasFocus,
+        isTrue,
+      );
       // A shortcut is not typed.
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(const Duration(milliseconds: 300));
@@ -11008,20 +11352,13 @@ touch '${done.path}'
     'draft back',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'ECHO one');
       await adeAnswer(tester, 'echo: ECHO one');
       await adeSend(tester, 'ECHO two');
       await adeAnswer(tester, 'echo: ECHO two');
-      final box = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      final input = find.descendant(
-        of: box,
-        matching: find.byType(EditableText),
-      );
-      String text() => tester.widget<EditableText>(input).controller.text;
-      await tester.tap(input);
+      String text() => tester.widget<EditableText>(agentInput).controller.text;
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 300));
       tester.testTextInput.enterText('draft');
       await tester.pump();
@@ -11053,18 +11390,12 @@ touch '${done.path}'
     'keeps the draft',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeSend(tester, 'ECHO one');
       await adeAnswer(tester, 'echo: ECHO one');
-      final input = find.descendant(
-        of: find.byWidgetPredicate(
-          (w) => w is TuiInput && w.hint.startsWith('Message'),
-        ),
-        matching: find.byType(EditableText),
-      );
       TextEditingController box() =>
-          tester.widget<EditableText>(input).controller;
-      await tester.tap(input);
+          tester.widget<EditableText>(agentInput).controller;
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 300));
       // The wrapped line first: what is above the caret there has no newline.
       final draft = '${'wrapped words ' * 30}\nmiddle\nlast';
@@ -11096,54 +11427,142 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: tapping an Agent mode host opens a second window, and a '
-    'host with the switch off does not',
+    'agent mode: an agent opens as a tab in the card and answers',
     skip: adeSkip,
     (tester) async {
-      final files = agentFiles();
-      final server = await files.server;
-      addTearDown(() => server.close(force: true));
-      await adeReset();
-      addTearDown(adeReset);
-      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
-      await adeForgetConsent(host);
-      // No mock here: the runner answers whether it opens windows.
-      await _launch(tester);
-      await _closeTabs(tester);
-      final before = ui.PlatformDispatcher.instance.views.length;
-      // The new window opens under the X pointer, which reports into it at
-      // once, before the test binding has a render view for it: its live
-      // binding looked that view up with firstWhere and threw "Bad state: No
-      // element" (run 49772678579). Real pointer events go straight to the
-      // gesture binding here, which ignores a view it does not know.
-      final binding = IntegrationTestWidgetsFlutterBinding.instance;
-      binding.shouldPropagateDevicePointerEvents = true;
-      try {
-        await tester.tap(_homeCard(adeLabel));
-        await _until(
-          tester,
-          () => ui.PlatformDispatcher.instance.views.length == before + 1,
-          'a second window for the Agent mode host',
-          timeout: const Duration(seconds: 30),
-        );
-      } finally {
-        // Unset before the test ends: the framework checks it.
-        binding.shouldPropagateDevicePointerEvents = false;
-      }
-      // The window is closed again. Left open it stays on top of the first
-      // one, with no window manager to move it: the real clicks of the
-      // flows after this one went into it, under a view the test binding
-      // does not know, and hit nothing (runs 51000101214, 51006871564).
-      // Window ids start at 1, and an id no window has is ignored.
-      for (var id = 1; id <= 4; id++) {
-        await const MethodChannel('sshbox/windows')
-            .invokeMethod<void>('close', id);
-      }
+      await adeStart(tester, card: true);
+      // Back at Home, with the app as a user has it from here on.
+      await adeRestart(tester, card: true);
+      await tester.tap(_homeCard(adeLabel));
       await _until(
         tester,
-        () => ui.PlatformDispatcher.instance.views.length == before,
-        'the second window to close',
+        () => adeWorkspaceView().evaluate().isNotEmpty,
+        "the agent's card",
+        timeout: const Duration(seconds: 70),
       );
+      expect(
+        tester.widget<AgentWorkspaceView>(adeWorkspaceView()).chrome,
+        AgentChrome.card,
+      );
+      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
+      expect(shell.sessions.activeAgent, isNotNull);
+      expect(find.byType(TabStrip), findsOneWidget);
+      await adeAnswer(tester, 'echo: hello');
+      await adeSend(tester, 'from the card');
+      await adeAnswer(tester, 'echo: from the card');
+      expect(shell.sessions.agentTabs, hasLength(1));
+      expect(
+        adeAgents(await adeWsFile()),
+        hasLength(1),
+        reason: 'the agent it already had, not a second one',
+      );
+    },
+  );
+
+  _test(
+    'agent mode: a sub-agent opens as a tab in the card and follows live',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, card: true);
+      // Back at Home, with the app as a user has it from here on.
+      await adeRestart(tester, card: true);
+      await tester.tap(_homeCard(adeLabel));
+      await adeAnswer(tester, 'echo: hello');
+      // Long enough to be open in its tab while it still runs.
+      await adeSend(tester, 'SUB 20 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await adeWait(tester, inPanel('inner says hi'), 'the sub-agent row');
+      await tester.tap(inPanel('general-purpose'));
+      final open = find.byKey(const ValueKey('sub-open'));
+      await adeWait(tester, open, 'the sub-agent peek');
+      await tester.tap(open);
+      final crumbs = find.byKey(const ValueKey('sub-crumbs'));
+      await adeWait(tester, crumbs, 'the sub-agent tab');
+      final sessions = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions;
+      expect(sessions.agentTabs, hasLength(2));
+      expect(sessions.activeAgent!.isSubAgent, isTrue);
+
+      // The agent's tab is closed: the sub-agent's stays, and still follows.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close ${sessions.agentTabs.first.title}'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(sessions.agentTabs.single.isSubAgent, isTrue);
+      bool stands(String word) => find
+          .byKey(const ValueKey('sub-status'))
+          .evaluate()
+          .any((e) => (e.widget as TuiText).data.startsWith(word));
+      expect(stands('running'), isTrue);
+      await _until(
+        tester,
+        () => stands('done'),
+        'the sub-agent done, followed live',
+        timeout: const Duration(seconds: 40),
+      );
+      expect(crumbs, findsOneWidget);
+    },
+  );
+
+  // #938: a selection in a reply, quoted into the box and sent as it stands.
+  _test(
+    'agent mode: a reply quoted with Quote reaches the agent as > Markdown',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(
+        tester,
+        card: true,
+        message: 'the limiter is in `limiter.go`',
+        answer: 'echo: the limiter is in limiter.go',
+      );
+      // The line saying so would move the conversation under the drag.
+      await _until(
+        tester,
+        () => _textHas('Sleeping.').evaluate().isNotEmpty,
+        'the agent to sleep',
+        timeout: const Duration(seconds: 40),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      final reply = tester.getRect(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is RichText &&
+                  w.text.toPlainText().startsWith('echo: the limiter'),
+            )
+            .last,
+      );
+      final drag = await tester.startGesture(
+        reply.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.moveTo(reply.bottomRight - const Offset(1, 4));
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.up();
+      final quote = find.byKey(const ValueKey('quote-button'));
+      await adeWait(tester, quote, 'Quote above the selection');
+      await tester.tap(quote);
+      await tester.pump(const Duration(milliseconds: 500));
+      const quoted = '> echo: the limiter is in `limiter.go`';
+      final box = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(AgentComposer),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(box.controller!.text, '$quoted\n\n');
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      var received = '';
+      for (var i = 0; i < 100 && !received.contains(quoted); i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+        received = await adeSh('cat $adeState/*.txt 2>/dev/null || true');
+      }
+      expect(received, contains(quoted), reason: 'what claude was given');
     },
   );
 
@@ -11166,6 +11585,22 @@ touch '${done.path}'
       'the terminal to show a prompt',
       timeout: const Duration(seconds: 40),
     );
+    // And to have stopped moving. The dock is still settling when a fast host
+    // has its prompt up at once, and a point read from it then is off the
+    // window: the real clicks and drops of a Namespace runner went nowhere.
+    final finder = find.byType(TerminalView).first;
+    Rect? last;
+    var steady = 0;
+    for (var i = 0; i < 50 && steady < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+      final rect = tester.getRect(finder);
+      if (last != null && rect != last) {
+        debugPrint('ade terminal moved: $last to $rect');
+      }
+      steady = rect == last ? steady + 1 : 0;
+      last = rect;
+    }
+    expect(steady, 3, reason: 'the terminal never stopped moving: $last');
     return view;
   }
 
@@ -11307,7 +11742,7 @@ touch '${done.path}'
     'and a program reading the mouse does not take the menu away',
     skip: adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       var row = await adePrinted(tester, view, 'echo menuwordqx', 'menuwordqx');
@@ -11464,6 +11899,7 @@ touch '${done.path}'
       const url = 'https://example.invalid/e2e-ade-link';
       await adeStart(
         tester,
+        card: true,
         prep:
             "cd $adeHome/work/alpha && echo 'link target' > file.txt && "
             'mkdir -p adir',
@@ -11516,6 +11952,11 @@ touch '${done.path}'
       final fileAt = await printed('./file.txt', './file', 4);
       await clickWith(fileAt, null);
       expect(find.byType(FileEditorPage), findsNothing);
+      final tab = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.textContaining('file.txt'),
+      );
+      expect(tab, findsNothing);
       await clickWith(fileAt, _linkKey);
       await _until(
         tester,
@@ -11523,9 +11964,14 @@ touch '${done.path}'
         'Ctrl+click to open ./file.txt',
       );
       await tester.pump(const Duration(seconds: 1));
+      expect(tab, findsOneWidget);
       expect(
-        find.byKey(const ValueKey('file-tab-$adeHome/work/alpha/file.txt')),
-        findsOneWidget,
+        tester
+            .widget<TabsShell>(find.byType(TabsShell))
+            .sessions
+            .sessions
+            .expand((s) => s.openFiles),
+        ['$adeAlpha/file.txt'],
         reason: 'the file tab of ./file.txt, resolved from the project folder',
       );
     }),
@@ -11544,7 +11990,7 @@ touch '${done.path}'
       final file = File('${dir.path}/e2e-ade-drop.txt')
         ..writeAsStringSync('dropped into the ade terminal\n');
       final folder = Directory('${dir.path}/a folder')..createSync();
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       final over = tester.getCenter(find.byType(TerminalView).first);
@@ -11642,7 +12088,7 @@ touch '${done.path}'
     (tester) async {
       PaneChrome.debugAlwaysExpanded = true;
       addTearDown(() => PaneChrome.debugAlwaysExpanded = false);
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       await adeTerm(tester);
       const tmux = 'env -u TMUX_TMPDIR tmux';
@@ -11723,7 +12169,7 @@ touch '${done.path}'
     'its own',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
       await adePrinted(
@@ -11758,18 +12204,11 @@ touch '${done.path}'
         ? "real X keys, on CI's own display"
         : adeSkip,
     (tester) => adeGuard(tester, () async {
-      await adeStart(tester);
+      await adeStart(tester, card: true);
       await adeFit(tester);
       final view = await adeTerm(tester);
-      final composer = find.byWidgetPredicate(
-        (w) => w is TuiInput && w.hint.startsWith('Message'),
-      );
-      String composerText() => tester
-          .widget<EditableText>(
-            find.descendant(of: composer, matching: find.byType(EditableText)),
-          )
-          .controller
-          .text;
+      String composerText() =>
+          tester.widget<EditableText>(agentInput).controller.text;
 
       // Positive: a click on the terminal, then the keys go to the pty.
       final at = tester.getCenter(find.byType(TerminalView).first);
@@ -11786,9 +12225,7 @@ touch '${done.path}'
 
       // Negative: with the composer focused the typing stays there, through
       // a fold and an unfold and a window that lost focus and came back.
-      await tester.tap(
-        find.descendant(of: composer, matching: find.byType(EditableText)),
-      );
+      await tester.tap(agentInput);
       await tester.pump(const Duration(milliseconds: 400));
       await _xType(tester, 'inone', enter: false);
       expect(composerText(), contains('inone'));
@@ -11865,6 +12302,8 @@ touch '${done.path}'
   /// Home's Local row, its menu's Agent mode, up to the question or the
   /// workspaces.
   Future<void> ladeOpen(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -12259,12 +12698,14 @@ touch '${done.path}'
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
       await adeLaunch(tester);
+      await tester.ensureVisible(_homeCard('e2e lade ssh'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e lade ssh'));
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return adeWorkspaceView().evaluate().isNotEmpty;
@@ -12706,12 +13147,14 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol up'));
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           return find.byType(TerminalView).evaluate().isNotEmpty;
@@ -12734,12 +13177,21 @@ touch '${done.path}'
       expect(saved.wolFound, isNotEmpty);
       expect(saved.wol, isFalse, reason: 'on only when the user turns it on');
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e wol up'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e wol up')),
         buttons: kSecondaryMouseButton,
         kind: PointerDeviceKind.mouse,
       );
       await _pick(tester, 'Edit');
+      await _until(
+        tester,
+        () => _label('Wake-on-LAN').evaluate().isNotEmpty,
+        'the host settings',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Wake-on-LAN'));
       await _until(
         tester,
         () => _textHas('$want · found').evaluate().isNotEmpty,
@@ -12780,6 +13232,8 @@ touch '${done.path}'
         ),
       );
       await _launch(tester);
+      await tester.ensureVisible(_homeCard('e2e wol down'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e wol down'));
       await _until(
         tester,
@@ -13442,34 +13896,36 @@ touch '${done.path}'
           m.entries.where((e) => e.key.startsWith('sshbox.password.'));
 
       Future<void> saveHost(String label, {String password = ''}) async {
-        await tester.tap(_label('Add'));
+        // Nothing listens on port 1: the connect fails, and the host is kept
+        // without it.
+        await _addHostEditor(
+          tester,
+          label: label,
+          address: 'e2e@127.0.0.1:1',
+          password: password,
+        );
+        await tester.tap(_label('Add & connect'));
+        await _until(
+          tester,
+          () => _label('Save without connecting').evaluate().isNotEmpty,
+          'the failed connect to offer saving the host',
+        );
         await tester.pump(const Duration(milliseconds: 600));
-        await _pick(tester, 'Host');
-        final plain = find.byWidgetPredicate(
-          (w) => w is EditableText && !w.obscureText,
-        );
+        await tester.tap(_label('Save without connecting'));
+        // On Hosts, not in the connect sheet, which names the host too: a
+        // page not yet drawn with it still shows the empty state, and the
+        // next Add host would be scrolled to where that state had its own.
         await _until(
           tester,
-          () => plain.evaluate().length >= 4,
-          'the host editor\'s fields',
-        );
-        // Label, Host, Port, Username: the editor's first four.
-        await tester.enterText(plain.at(0), label);
-        await tester.enterText(plain.at(1), '127.0.0.1');
-        await tester.enterText(plain.at(3), 'e2e');
-        if (password.isNotEmpty) {
-          final hidden = find.byWidgetPredicate(
-            (w) => w is EditableText && w.obscureText,
-          );
-          await tester.ensureVisible(hidden.first);
-          await tester.enterText(hidden.first, password);
-        }
-        // The editor's own Save, in its header: the one under the form can
-        // sit beneath the page's end.
-        await tester.tap(_label('Save'));
-        await _until(
-          tester,
-          () => _label(label).evaluate().isNotEmpty,
+          () =>
+              _label('Save without connecting').evaluate().isEmpty &&
+              find
+                  .descendant(
+                    of: _kind('HostsPage', 'HostsPage'),
+                    matching: _label(label),
+                  )
+                  .evaluate()
+                  .isNotEmpty,
           'the saved host to be on Home',
         );
       }
@@ -13566,6 +14022,9 @@ touch '${done.path}'
           () => _label('Sign-in').evaluate().isNotEmpty,
           "the session's editor",
         );
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(_label('Sign-in'));
+        await tester.pump(const Duration(milliseconds: 400));
       }
 
       Future<void> toast(String text) => _until(
@@ -13667,7 +14126,8 @@ touch '${done.path}'
         () => _label('Cancel').evaluate().isNotEmpty,
         'the second offer',
       );
-      await tester.tap(_label('Cancel'));
+      // The offer's, over the editor's own Cancel.
+      await tester.tap(_label('Cancel').last);
       await tester.pump(const Duration(milliseconds: 400));
       expect(panelLine(), line, reason: 'a key was made anew');
 
@@ -13681,6 +14141,8 @@ touch '${done.path}'
       );
       await secrets.write(SecretKeys.password(id), null);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e keygen'));
       TerminalView? shown() => find
           .byType(TerminalView)
@@ -13691,8 +14153,8 @@ touch '${done.path}'
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
           final v = shown();
@@ -13704,6 +14166,8 @@ touch '${done.path}'
 
       // Negative: from Home's own Edit there is no connection to install on.
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e keygen'));
+      await tester.pump();
       await tester.tapAt(
         tester.getCenter(_homeCard('e2e keygen')),
         kind: PointerDeviceKind.mouse,
@@ -13712,9 +14176,12 @@ touch '${done.path}'
       await _pick(tester, 'Edit');
       await _until(
         tester,
-        () => _label('Generate key').evaluate().isNotEmpty,
+        () => _label('Sign-in').evaluate().isNotEmpty,
         "Home's editor",
       );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Sign-in'));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(_label('Set up a key instead'), findsNothing);
       await tester.ensureVisible(_label('Generate key'));
       await tester.tap(_label('Generate key'));
@@ -13945,6 +14412,8 @@ touch '${done.path}'
 
       // Home's Known hosts, Import, pasted, and the dialog that answers.
       Future<String> importText(String text) async {
+        await tester.ensureVisible(find.byTooltip('Known hosts'));
+        await tester.pump();
         await tester.tap(find.byTooltip('Known hosts'));
         await _until(
           tester,
@@ -13998,6 +14467,8 @@ touch '${done.path}'
       // no terminal.
       expect(await importText(line(wrong)), contains('1 key pinned'));
       expect(await pinned(), isNotNull);
+      await tester.ensureVisible(_homeCard('e2e known'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e known'));
       await _until(
         tester,
@@ -14005,7 +14476,7 @@ touch '${done.path}'
         'the host to ask about its changed key',
         timeout: const Duration(seconds: 60),
       );
-      expect(_label('Trust'), findsNothing);
+      expect(_label('Trust & connect'), findsNothing);
       // The sheet scrolls, and its button can lie below a 720 px window when
       // the fingerprints wrap.
       await tester.ensureVisible(_label('Cancel'));
@@ -14023,6 +14494,8 @@ touch '${done.path}'
       // Positive: the sshd's own key pinned by an import, no Trust prompt.
       expect(await importText(line(real)), contains('1 key pinned'));
       Future<void> connectsWithoutAsking() async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tap(_homeCard('e2e known'));
         TerminalView? shown() => find
             .byType(TerminalView)
@@ -14033,7 +14506,11 @@ touch '${done.path}'
         await _until(
           tester,
           () {
-            expect(_label('Trust'), findsNothing, reason: 'it asked to trust');
+            expect(
+              _label('Trust & connect'),
+              findsNothing,
+              reason: 'it asked to trust',
+            );
             expect(_label('Replace key'), findsNothing);
             final v = shown();
             return v != null && _text(v).isNotEmpty;
@@ -14052,6 +14529,8 @@ touch '${done.path}'
 
       // Deleting the host asks about its key: Keep leaves the pin.
       Future<void> deleteHost(String answer) async {
+        await tester.ensureVisible(_homeCard('e2e known'));
+        await tester.pump();
         await tester.tapAt(
           tester.getCenter(_homeCard('e2e known')),
           kind: PointerDeviceKind.mouse,
@@ -14087,22 +14566,25 @@ touch '${done.path}'
 
       await deleteHost('Keep');
       expect(await pinned(), isNotNull, reason: 'Keep forgot the key');
-      // The host again, through the editor (Home reads its list as it opens).
-      await tester.tap(_label('Add'));
-      await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
-      final plain = find.byWidgetPredicate(
-        (w) => w is EditableText && !w.obscureText,
+      // The host again, through the editor. Its key was kept, so adding it
+      // connects without asking.
+      await _addHostEditor(
+        tester,
+        label: 'e2e known',
+        address: '$user@$address',
+        password: password,
       );
+      await tester.tap(_label('Add & connect'));
       await _until(
         tester,
-        () => plain.evaluate().length >= 4,
-        'the host editor',
+        () {
+          expect(_label('Trust & connect'), findsNothing);
+          return find.byType(TerminalView).evaluate().isNotEmpty;
+        },
+        'the added host\'s tab to open',
+        timeout: const Duration(seconds: 60),
       );
-      await tester.enterText(plain.at(0), 'e2e known');
-      await tester.enterText(plain.at(1), address);
-      await tester.enterText(plain.at(3), user);
-      await tester.tap(_label('Save'));
+      await _closeTabs(tester);
       await _until(
         tester,
         () => _homeCard('e2e known').evaluate().isNotEmpty,
@@ -14120,15 +14602,21 @@ touch '${done.path}'
   ) async {
     await _launch(tester);
     int logged(String line) => line.allMatches(appLog.current).length;
-    final adds = logged('tap Add (home)');
+    final adds = logged('tap Add host (home)');
     final cards = logged('tap button (home)');
-    await tester.tap(_label('Add'));
+    await tester.ensureVisible(_addHost());
+    await tester.tap(_addHost());
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 1);
-    // Closed again with a second tap: one more, still the fixed name.
-    await tester.tap(_label('Add'));
+    expect(logged('tap Add host (home)'), adds + 1);
+    // Out of the editor it opened, waited for: a pushed page is offstage for
+    // its first frame, where the finder does not see it.
+    await _until(
+      tester,
+      () => _kind('HostEditPage', 'HostEditPage').evaluate().isNotEmpty,
+      'the host editor to open',
+    );
+    Navigator.of(tester.element(_kind('HostEditPage', 'HostEditPage'))).pop();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(logged('tap Add (home)'), adds + 2);
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
     expect(appLog.current, isNot(contains('tap Local shell')));
@@ -14572,7 +15060,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -14666,7 +15154,7 @@ touch '${done.path}'
         final file = find.text(name);
         if (file.evaluate().isEmpty) {
           await _localShell(tester);
-          await tester.tap(find.byTooltip('Browse files'));
+          await tapShellAction(tester, 'Browse files');
           final folder = find.text(dir.path.split('/').last);
           await _until(
             tester,
@@ -14817,7 +15305,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -15564,7 +16052,7 @@ touch '${done.path}'
   // run's own stand-in, a handler for http that notes the address it is
   // given (CI only: elsewhere the machine's own browser would open).
   _test(
-    'Open in browser tab on Linux opens outside Jeansh, serves the page to '
+    'Open in browser tab on Linux opens outside Wren, serves the page to '
     'its folder alone, and stops serving at Done',
     skip: !Platform.isLinux
         ? 'a Mac has a web tab, and a Windows Local shell has no drawer'
@@ -15603,12 +16091,12 @@ touch '${done.path}'
       final dialog = find.byWidgetPredicate(
         (w) =>
             w is Text &&
-            (w.data ?? '').toLowerCase().contains('opens outside jeansh'),
+            (w.data ?? '').toLowerCase().contains('opens outside wren'),
       );
       await _until(
         tester,
         () => dialog.evaluate().isNotEmpty,
-        'the dialog that says the page opens outside Jeansh',
+        'the dialog that says the page opens outside Wren',
       );
       // The launcher was handed this site's address, and only it.
       final address = RegExp(
@@ -15626,7 +16114,7 @@ touch '${done.path}'
         isTrue,
         reason: 'the launcher got ${given.single}',
       );
-      // Absent: a tab of Jeansh's own.
+      // Absent: a tab of Wren's own.
       expect(find.byType(WebPage), findsNothing, reason: 'a web tab opened');
       await _assertSiteConfined(
         Uri.parse(given.single),
@@ -16638,7 +17126,7 @@ touch '${done.path}'
       // for the test, as a person would drag it, and put back after.
       if (Platform.isMacOS) await _macWidenWindow(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () =>
@@ -16830,7 +17318,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () =>
@@ -16896,13 +17384,13 @@ touch '${done.path}'
       await click(find.byKey(const ValueKey('choice-bypass')));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isNotEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isNotEmpty,
         'the Bypass confirm',
       );
-      await click(find.text('CANCEL'));
+      await click(find.text('Cancel'));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS?').evaluate().isEmpty,
+        () => find.text('Turn on Bypass?').evaluate().isEmpty,
         'the confirm to close',
       );
       expect(mode(), 'Plan');
@@ -16919,10 +17407,10 @@ touch '${done.path}'
       await click(find.byKey(const ValueKey('choice-bypass')));
       await _until(
         tester,
-        () => find.text('TURN ON BYPASS').evaluate().isNotEmpty,
+        () => find.text('Turn on Bypass').evaluate().isNotEmpty,
         'the Bypass confirm again',
       );
-      await click(find.text('TURN ON BYPASS'));
+      await click(find.text('Turn on Bypass'));
       await _until(
         tester,
         () => mode() == 'Bypass',
@@ -17021,7 +17509,7 @@ touch '${done.path}'
         'the details to close',
       );
       // Compact sends /compact to Claude.
-      await click(find.text('COMPACT'));
+      await click(find.text('Compact'));
       await _until(
         tester,
         () => log().contains('/compact'),
@@ -17117,7 +17605,7 @@ touch '${done.path}'
         });
         await _launch(tester);
         await _localShell(tester);
-        await tester.tap(find.byTooltip('Chat with Claude'));
+        await tapShellAction(tester, 'Chat with Claude');
         await _until(
           tester,
           () =>
@@ -17179,7 +17667,7 @@ touch '${done.path}'
           'the root',
         );
         expect(find.byKey(const ValueKey('folder-up')), findsNothing);
-        await tester.tap(find.text('CANCEL'));
+        await tester.tap(find.text('Cancel'));
         await _closeTabs(tester);
       },
     );
@@ -17197,7 +17685,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -17337,14 +17825,18 @@ touch '${done.path}'
         : null,
     (tester) async {
       _standInClaudeFor();
-      addTearDown(() => terminalSettings.choose(size: 13));
-      await terminalSettings.choose(size: 13);
+      addTearDown(() async {
+        contentTextSize.value = null;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('sshbox.ui.contentTextSize');
+      });
+      contentTextSize.value = null;
       await _launch(tester);
 
-      await _settings(tester, 'terminal');
-      final page = _settingsScroll('terminal');
+      await _settings(tester, 'theme');
+      final page = _settingsScroll('theme');
       await tester.scrollUntilVisible(
-        _label('Content text size'),
+        _label('Text size'),
         300,
         scrollable: page,
       );
@@ -17356,7 +17848,7 @@ touch '${done.path}'
       await tester.pumpAndSettle();
       await tester.drag(find.byType(TuiSlider).last, const Offset(3000, 0));
       await tester.pumpAndSettle();
-      expect(terminalSettings.value.fontSize, maxFontSize);
+      expect(contentTextSize.value, maxFontSize);
       await _backHome(tester);
 
       await _chatAnswered(tester);
@@ -17407,7 +17899,7 @@ touch '${done.path}'
       _standInClaudeFor();
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final input = find.byWidgetPredicate(
         (w) => w is TextField && w.decoration?.prefixText == '❯ ',
       );
@@ -17672,6 +18164,8 @@ touch '${done.path}'
   /// A right-click on Home's Local shell row and its Resume session… item,
   /// the list waited for.
   Future<void> openResume(WidgetTester tester) async {
+    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.pump();
     await tester.tapAt(
       tester.getCenter(_homeCard('Local shell')),
       buttons: kSecondaryMouseButton,
@@ -18053,6 +18547,8 @@ touch '${done.path}'
       // The same host again in this run: no second toast.
       await _closeTabs(tester);
       await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(_homeCard('Local shell'));
+      await tester.pump();
       await tester.tap(_homeCard('Local shell'));
       await _until(
         tester,
@@ -18279,7 +18775,7 @@ touch '${done.path}'
   // same way; only a shell elsewhere refuses one, being unable to upload it.
   //
   // The drag is a real X drag-and-drop: a small GTK window offers the file,
-  // and xdotool presses on it, moves onto Jeansh's terminal and lets go.
+  // and xdotool presses on it, moves onto Wren's terminal and lets go.
   _test(
     'a file or folder dropped on a Local shell pastes its escaped path',
     skip: !(Platform.isLinux || Platform.isMacOS)
@@ -18352,7 +18848,7 @@ touch '${done.path}'
       final notes = File('${dir.path}/e2e-notes.txt')..writeAsStringSync('x');
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -18747,10 +19243,10 @@ touch '${done.path}'
     },
   );
 
-  // #433, on a Mac: with the app lock on, clicking another app covers Jeansh
+  // #433, on a Mac: with the app lock on, clicking another app covers Wren
   // with its name alone (key app-lock-cover) and coming back takes it off;
   // with "Hide content" off there is no cover. The other app is Finder,
-  // brought to the front through System Events, and Jeansh brought back the
+  // brought to the front through System Events, and Wren brought back the
   // same way.
   _test(
     'the app lock cover: another app in front covers it, hide off covers '
@@ -18793,7 +19289,7 @@ touch '${done.path}'
       await _until(
         tester,
         () => cover.evaluate().isEmpty,
-        'the cover to go when Jeansh is back in front',
+        'the cover to go when Wren is back in front',
         timeout: const Duration(seconds: 20),
       );
       debugPrint('COVER PASS: back in front, the cover goes');
@@ -19024,27 +19520,17 @@ touch '${done.path}'
       await _launch(tester);
       await _closeTabs(tester);
 
-      // Saves a host through the editor; [record] taps the record switch.
+      // Adds a host through the editor; [record] taps the record switch. The
+      // tab its connect opens is closed again.
       Future<void> saveHost(String label, {required bool record}) async {
-        await tester.tap(_label('Add'));
-        await tester.pump(const Duration(milliseconds: 600));
-        await _pick(tester, 'Host');
-        final plain = find.byWidgetPredicate(
-          (w) => w is EditableText && !w.obscureText,
-        );
-        await _until(
+        await _addHostEditor(
           tester,
-          () => plain.evaluate().length >= 4,
-          'the host editor\'s fields',
+          label: label,
+          address: '$user@127.0.0.1',
+          password: password,
         );
-        await tester.enterText(plain.at(0), label);
-        await tester.enterText(plain.at(1), '127.0.0.1');
-        await tester.enterText(plain.at(3), user);
-        final hidden = find.byWidgetPredicate(
-          (w) => w is EditableText && w.obscureText,
-        );
-        await tester.ensureVisible(hidden.first);
-        await tester.enterText(hidden.first, password);
+        await tester.tap(_label('Session'));
+        await tester.pump(const Duration(milliseconds: 400));
         final recordSwitch = find.byWidgetPredicate(
           (w) => w is TuiSwitch && w.label == 'Keep a record of each pane',
         );
@@ -19079,21 +19565,36 @@ touch '${done.path}'
           await _tapSwitch(tester, recordSwitch);
           expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
         }
-        await tester.tap(_label('Save'));
+        await tester.tap(_label('Add & connect'));
+        await _until(
+          tester,
+          () {
+            if (_label('Trust & connect').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust & connect'));
+              return false;
+            }
+            return find.byType(TerminalView).evaluate().isNotEmpty;
+          },
+          'the new host\'s tab to open',
+          timeout: const Duration(seconds: 60),
+        );
+        await _closeTabs(tester);
         await _until(
           tester,
           () => _label(label).evaluate().isNotEmpty,
-          'the saved host to be on Home',
+          'the added host to be on Home',
         );
       }
 
       Future<void> connectAndRun(String label, String marker) async {
+        await tester.ensureVisible(_homeCard(label));
+        await tester.pump();
         await tester.tap(_homeCard(label));
         await _until(
           tester,
           () {
-            if (_label('Trust').evaluate().isNotEmpty) {
-              tester.tap(_label('Trust'));
+            if (_label('Trust & connect').evaluate().isNotEmpty) {
+              tester.tap(_label('Trust & connect'));
             }
             return find
                 .byType(TerminalView)
@@ -19300,22 +19801,24 @@ touch '${done.path}'
 
       await _launch(tester);
       await _closeTabs(tester);
+      await tester.ensureVisible(_homeCard('e2e sshd'));
+      await tester.pump();
       await tester.tap(_homeCard('e2e sshd'));
       // The first connection of a run asks to trust the host key; one after
       // an earlier test of the shard finds it already trusted.
       await _until(
         tester,
         () {
-          if (_label('Trust').evaluate().isNotEmpty) {
-            tester.tap(_label('Trust'));
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
             return false;
           }
-          return find.byTooltip('Chat with Claude').evaluate().isNotEmpty;
+          return shellActionThere('Chat with Claude');
         },
         'the SSH tab, connected',
         timeout: const Duration(seconds: 60),
       );
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       await _until(
         tester,
         () => _composer.evaluate().isNotEmpty,
@@ -19542,7 +20045,7 @@ touch '${done.path}'
       // after the feed came up, and offer the release by itself: that offer is
       // as good as the one Settings gives, so a moment is given for it and it
       // is taken if it comes.
-      final offer = find.text('Jeansh 9.9.9 is out');
+      final offer = find.text('Wren 9.9.9 is out');
       final end = DateTime.now().add(const Duration(seconds: 3));
       while (offer.evaluate().isEmpty && DateTime.now().isBefore(end)) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -19552,7 +20055,7 @@ touch '${done.path}'
       await _pick(tester, 'Download');
       await _until(
         tester,
-        () => find.text('Downloading Jeansh 9.9.9').evaluate().isNotEmpty,
+        () => find.text('Downloading Wren 9.9.9').evaluate().isNotEmpty,
         'the download to start',
       );
 
@@ -19564,10 +20067,10 @@ touch '${done.path}'
       await tester.pump(const Duration(milliseconds: 600));
       await _until(
         tester,
-        () => find.text('Downloading Jeansh 9.9.9').evaluate().isEmpty,
+        () => find.text('Downloading Wren 9.9.9').evaluate().isEmpty,
         'the dialog to close after a click outside it',
       );
-      final going = find.text('Jeansh 9.9.9 is downloading');
+      final going = find.text('Wren 9.9.9 is downloading');
       if (check.evaluate().isEmpty) await _settings(tester, 'updates');
       await tester.scrollUntilVisible(
         going,
@@ -19583,7 +20086,7 @@ touch '${done.path}'
         'Settings to offer Restart to update once the download is checked',
       );
       expect(
-        find.text('Jeansh 9.9.9 is downloaded and checked.'),
+        find.text('Wren 9.9.9 is downloaded and checked.'),
         findsOneWidget,
       );
       expect(kept.readAsBytesSync(), build);
@@ -19613,7 +20116,7 @@ touch '${done.path}'
   // Settings — and Help checks on demand, answering up to date when it is,
   // which clears the mark.
   //
-  // Help is the Mac's Jeansh menu, outside Flutter and clicked through System
+  // Help is the Mac's Wren menu, outside Flutter and clicked through System
   // Events, and on Linux and Windows the ⋯ beside the window's buttons
   // (#117): see _menuCheckForUpdates.
   _test(
@@ -19659,7 +20162,7 @@ touch '${done.path}'
       await _launch(tester);
       await _until(
         tester,
-        () => find.text('Jeansh 9.9.8 is out').evaluate().isNotEmpty,
+        () => find.text('Wren 9.9.8 is out').evaluate().isNotEmpty,
         'the daily check to offer the newer release',
       );
       await _pick(tester, 'Not now');
@@ -19671,7 +20174,7 @@ touch '${done.path}'
       );
 
       await _settings(tester, 'updates');
-      final available = _label('Jeansh 9.9.8 is available');
+      final available = _label('Wren 9.9.8 is available');
       await tester.scrollUntilVisible(
         available,
         300,
@@ -19685,7 +20188,7 @@ touch '${done.path}'
       await helpCheck();
       await _until(
         tester,
-        () => find.text('Jeansh 9.9.8 is out').evaluate().isNotEmpty,
+        () => find.text('Wren 9.9.8 is out').evaluate().isNotEmpty,
         'Help › Check for updates… to offer the newer release',
       );
       await _pick(tester, 'Not now');
@@ -19697,8 +20200,8 @@ touch '${done.path}'
       await helpCheck();
       await _until(
         tester,
-        () => find.text('Jeansh is up to date').evaluate().isNotEmpty,
-        'Help › Check for updates… to say Jeansh is up to date',
+        () => find.text('Wren is up to date').evaluate().isNotEmpty,
+        'Help › Check for updates… to say Wren is up to date',
       );
       await tester.pump(const Duration(milliseconds: 600));
       expect(
@@ -20239,14 +20742,14 @@ touch '${done.path}'
         findsWidgets,
         reason: 'no toast with the size',
       );
-      await _settings(tester, 'terminal');
+      await _settings(tester, 'theme');
       final slider = find.byWidgetPredicate(
         (w) => w is Semantics && w.properties.label == 'Set the UI text size',
       );
       await tester.scrollUntilVisible(
         slider,
         300,
-        scrollable: _settingsScroll('terminal'),
+        scrollable: _settingsScroll('theme'),
       );
       expect(find.text('120%'), findsOneWidget, reason: 'Settings disagrees');
       await _backHome(tester);
@@ -20265,9 +20768,13 @@ touch '${done.path}'
         await _xdo(['windowfocus', '--sync', await _window()]);
         // The real pointer, which flutter_test drops unless let through.
         await _realPointer(() async {
+          // Ctrl is held a moment before the wheel turns, as a hand does: a
+          // key reaches the app more slowly than a scroll, so a notch sent
+          // with it could arrive first and scroll the list.
           await _xdo([
             'mousemove', '$x', '$y', 'sleep', '0.2', //
-            'keydown', 'Control_L', 'click', '4', 'sleep', '0.2', 'click', '4',
+            'keydown', 'Control_L', 'sleep', '0.2', //
+            'click', '4', 'sleep', '0.2', 'click', '4',
             'sleep', '0.2', 'keyup', 'Control_L',
           ]);
           await tester.pump(const Duration(milliseconds: 400));
@@ -20379,7 +20886,7 @@ touch '${done.path}'
       await _launch(tester);
       await uiTextSize.choose(1);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -20517,7 +21024,7 @@ touch '${done.path}'
 
       // The first of them, pushed out long ago, opened as a person opens one.
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Browse files'));
+      await tapShellAction(tester, 'Browse files');
       final folder = find.text(dir.path.split('/').last);
       await _until(
         tester,
@@ -20552,15 +21059,15 @@ touch '${done.path}'
     },
   );
 
-  // #187: Report a bug, after + in the strip. Its icon alone until a first
-  // click slides "Report a bug" out, which folds back by itself after 4 s or
-  // on a click elsewhere; a click on it then opens the report. CI's builds
-  // carry no Sentry DSN, so the dialog says the log can't go, offers no
-  // private route, and "Under my name" hands the browser a GitHub link that
-  // holds what was written and none of the log. The browser is the link-key
-  // test's stand-in, on CI alone for the same reason.
+  // #187, #859: Report a bug. Beside the sidebar the strip has no bug button,
+  // so the report opens from Settings › Privacy; the button's own fold-out is
+  // the strip phases' (n1, n2) and bug_button_test's. CI's builds carry no
+  // Sentry DSN, so the dialog says the log can't go, offers no private route,
+  // and "Under my name" hands the browser a GitHub link that holds what was
+  // written and none of the log. The browser is the link-key test's stand-in,
+  // on CI alone for the same reason.
   _test(
-    'Report a bug folds out on a click, opens on the next, and links no log',
+    'Report a bug from Settings opens the report, which links no log',
     skip: !Platform.isLinux
         ? 'the stand-in browser is registered through XDG mime handlers, '
               'which only Linux reads'
@@ -20591,52 +21098,24 @@ touch '${done.path}'
       appLog.add(marker);
 
       await _launch(tester);
-      final bug = find.byIcon(Icons.bug_report_outlined);
-      final label = find.text('Report a bug');
-      Future<void> settle() => tester.pump(const Duration(milliseconds: 400));
-
-      // 1. Right after +, folded to its icon.
-      expect(bug, findsOneWidget, reason: 'no bug icon in the strip');
-      final plus = tester.getRect(
-        find
-            .byWidgetPredicate(
-              (w) => w is Semantics && w.properties.label == 'New tab',
-            )
-            .first,
-      );
-      final icon = tester.getRect(bug);
       expect(
-        icon.left >= plus.right - 1 && icon.left - plus.right < 48,
-        isTrue,
-        reason: 'the bug icon at $icon is not right after + at $plus',
+        find.byIcon(Icons.bug_report_outlined),
+        findsNothing,
+        reason: 'a bug button in the strip beside the sidebar',
       );
-      expect(label, findsNothing, reason: 'the label showed before a click');
-
-      // 2. One click: the label, and no dialog.
-      await tester.tap(bug);
-      await settle();
-      expect(label, findsOneWidget, reason: 'a click did not show the label');
-      expect(find.byType(TuiDialog), findsNothing, reason: 'a dialog opened');
-
-      // 3. It folds back by itself, and on a click elsewhere.
-      await _until(
-        tester,
-        () => label.evaluate().isEmpty,
-        'the label to fold back by itself',
-        timeout: const Duration(seconds: 8),
+      Future<void> settle() => tester.pump(const Duration(milliseconds: 400));
+      await _settings(tester, 'privacy');
+      final report = find.descendant(
+        of: find.byType(SettingsPage),
+        matching: _label('Report a bug'),
       );
-      await tester.tap(bug);
+      await tester.scrollUntilVisible(
+        report,
+        300,
+        scrollable: _settingsScroll('privacy'),
+      );
       await settle();
-      expect(label, findsOneWidget);
-      final window = tester.view.physicalSize / tester.view.devicePixelRatio;
-      await tester.tapAt(Offset(window.width / 2, window.height - 8));
-      await settle();
-      expect(label, findsNothing, reason: 'a click elsewhere left it out');
-
-      // 4. Out, then on it: the report, with no log to attach in this build.
-      await tester.tap(bug);
-      await settle();
-      await tester.tap(label);
+      await tester.tap(report);
       await _until(
         tester,
         () => find.byType(TuiDialog).evaluate().isNotEmpty,
@@ -20672,7 +21151,7 @@ touch '${done.path}'
       expect(link.host, 'github.com');
       expect(link.path, '/triasbrata/sshbox/issues/new');
       expect(body, contains('the e2e bug report'));
-      expect(body, contains('Jeansh '), reason: 'no version line');
+      expect(body, contains('Wren '), reason: 'no version line');
       expect(body, isNot(contains(marker)), reason: 'the log is in the link');
       expect(body, isNot(contains('--- this run ---')));
       // No DSN in this build, so no event to name.
@@ -21245,7 +21724,7 @@ touch '${done.path}'
 
   // #261: a tmux tab rebuilds its terminal from a capture when it attaches
   // again, and a capture holds text, not modes: a program that had turned the
-  // mouse on stopped getting the wheel, which scrolled Jeansh's own scrollback
+  // mouse on stopped getting the wheel, which scrolled Wren's own scrollback
   // instead, until it said so again. Real X wheel events, before and after the
   // tab's tmux client is cut and the tab reconnected. 2x2: a program that
   // reads the mouse is sent the wheel both times (positive) and its
@@ -22176,10 +22655,10 @@ touch '${done.path}'
         await _winMouse(const ['restore']);
       } else {
         final shown = await Process.run('xdotool', [
-          'search', '--onlyvisible', '--name', r'^Jeansh$', //
+          'search', '--onlyvisible', '--name', r'^Wren$', //
         ]);
         expect('${shown.stdout}'.trim(), isEmpty, reason: 'still on screen');
-        final hidden = (await _xdo(['search', '--name', r'^Jeansh$']))
+        final hidden = (await _xdo(['search', '--name', r'^Wren$']))
             .split('\n')
             .first;
         await _xdo(['windowmap', '--sync', hidden]);
@@ -22246,7 +22725,7 @@ touch '${done.path}'
 
         await _launch(tester);
         await _localShell(tester);
-        await tester.tap(find.byTooltip('Chat with Claude'));
+        await tapShellAction(tester, 'Chat with Claude');
         await _until(
           tester,
           () => _composer.evaluate().isNotEmpty,
@@ -22421,7 +22900,7 @@ touch '${done.path}'
 
       await _launch(tester);
       await _localShell(tester);
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final row = find.text('E2E pane session');
       await _showSessions(tester, row);
       await _until(
@@ -22930,7 +23409,7 @@ touch '${done.path}'
       final shellChip = find
           .ancestor(of: shell, matching: find.byType(InkWell))
           .first;
-      await tester.tap(find.byTooltip('Chat with Claude'));
+      await tapShellAction(tester, 'Chat with Claude');
       final row = find.text('E2E live session');
       await _showSessions(tester, row);
       await _until(
@@ -23687,17 +24166,25 @@ touch '${done.path}'
 
       // 3. Negative: an obscured field logs nothing, not even Backspace.
       await _closeTabs(tester);
-      await tester.tap(_label('Add'));
+      await tester.ensureVisible(_addHost());
+      await tester.tap(_addHost());
       await tester.pump(const Duration(milliseconds: 600));
-      await _pick(tester, 'Host');
       final obscured = find.byWidgetPredicate(
         (w) => w is EditableText && w.obscureText,
       );
       await _until(
         tester,
+        () => _hostField('Host').evaluate().isNotEmpty,
+        'the host editor',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(_label('Sign-in'));
+      await _until(
+        tester,
         () => obscured.evaluate().isNotEmpty,
         'the host editor with its password field',
       );
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.ensureVisible(obscured.first);
       await tester.tap(obscured.first);
       await tester.pump(const Duration(milliseconds: 300));
@@ -23886,7 +24373,18 @@ touch '${done.path}'
   ) async {
     final k = await _EditorSave.start(tester, 'find.txt');
     await k.edit();
-    await tester.tap(find.byTooltip('Find'));
+    // Beside the sidebar Find is under the file header's ⋮.
+    await tester.tap(k.more);
+    // Waited for, not timed: after a tap the binding draws only a few frames
+    // of its own, so one long pump can leave the menu on its first, at no
+    // size, where a tap falls on the barrier and closes it.
+    final item = find.text('Find').hitTestable();
+    await _until(
+      tester,
+      () => item.evaluate().isNotEmpty,
+      'the ⋮ menu to open with Find',
+    );
+    await tester.tap(item);
     final bar = find.byType(TuiFindBar);
     TuiFindBar findBar() => tester.widget<TuiFindBar>(bar);
     await _until(
@@ -23920,20 +24418,15 @@ touch '${done.path}'
   ) async {
     final k = await _EditorSave.start(tester, 'button.txt');
     await k.edit();
-    final reload = Focus.of(
-      tester.element(
-        find.descendant(
-          of: find.byTooltip('Reload from host'),
-          matching: find.byType(Icon),
-        ),
-      ),
+    final more = Focus.of(
+      tester.element(find.descendant(of: k.more, matching: find.text('⋮'))),
     );
-    reload.requestFocus();
+    more.requestFocus();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(reload.hasPrimaryFocus, isTrue, reason: 'Reload not focused');
+    expect(more.hasPrimaryFocus, isTrue, reason: '⋮ not focused');
     await k.chord(save);
     await k.saved('$save+S on a toolbar button');
-    expect(find.byType(TuiDialog), findsNothing, reason: 'Reload pressed');
+    expect(find.text('Reload from host'), findsNothing, reason: '⋮ pressed');
     await _closeTabs(tester);
   });
 
@@ -23947,7 +24440,7 @@ touch '${done.path}'
     (tester) async {
       final k = await _EditorSave.start(tester, 'notes.md');
       expect(
-        _label('rich text'),
+        _label('Rich text'),
         findsOneWidget,
         reason: 'no Rich text toggle',
       );
@@ -23956,7 +24449,7 @@ touch '${done.path}'
         '$save+S in unedited Rich text',
         text: _EditorSave.original,
       );
-      await tester.tap(_label('source'));
+      await tester.tap(_label('Source'));
       // Source by a click hands the text the focus (_setRich), so typing
       // after it lands there, as after opening a plain file.
       try {
@@ -23971,7 +24464,7 @@ touch '${done.path}'
         rethrow;
       }
       await k.edit();
-      await tester.tap(_label('rich text'));
+      await tester.tap(_label('Rich text'));
       await tester.pump(const Duration(milliseconds: 600));
       expect(
         k.code().focusNode?.hasFocus,
@@ -24023,7 +24516,7 @@ touch '${done.path}'
       final expected = bolded.replaceFirst('- [ ] a task', '- [x] a task');
       final k = await _EditorSave.start(tester, 'rich.md', text: original);
       expect(
-        _label('rich text'),
+        _label('Rich text'),
         findsOneWidget,
         reason: 'no Rich text toggle',
       );
@@ -24445,7 +24938,7 @@ touch '${done.path}'
   // A README-like file of about [kb] KB for Rich text, ending in a section of
   // words found nowhere else.
   String readme(int kb) {
-    final parts = ['# Jeansh e2e speed\n\nA README-like file for Rich text.\n'];
+    final parts = ['# Wren e2e speed\n\nA README-like file for Rich text.\n'];
     var size = parts.first.length;
     for (var i = 0; size < kb * 1024; i++) {
       final s = StringBuffer(
@@ -24484,7 +24977,7 @@ touch '${done.path}'
       expect(rich, findsNothing, reason: '250 KB opened in Rich text');
       // The toast is up for a second from the open; asked again, it says so
       // again and Source stays.
-      await tester.tap(_label('rich text'));
+      await tester.tap(_label('Rich text'));
       await _until(
         tester,
         () => find
@@ -24624,7 +25117,7 @@ pie title E2E pets
 ```mermaid
 flowchart LR
   subgraph Tablet
-    App["Jeansh app"]
+    App["Wren app"]
     Store[("Secret store<br/>sshbox.notify.keys<br/>sshbox.notify.revoke")]
   end
   subgraph Server["SSH server"]
@@ -24657,7 +25150,7 @@ flowchart LR
 sequenceDiagram
   autonumber
   participant FCM as FCM SDK on the tablet
-  participant App as Jeansh app
+  participant App as Wren app
   participant Store as Secret store
   participant Relay as jeansh-notify relay
   participant KV as Workers KV
@@ -24693,9 +25186,7 @@ sequenceDiagram
       );
       expect(
         tester.getSemantics(canvases.at(1)).label,
-        startsWith(
-          'Sequence diagram between FCM SDK on the tablet, Jeansh app',
-        ),
+        startsWith('Sequence diagram between FCM SDK on the tablet, Wren app'),
       );
       semantics.dispose();
       // What a diagram's block draws as text: no diagram's source. (The
@@ -24772,7 +25263,7 @@ sequenceDiagram
             () => find.byType(MermaidView).evaluate().isNotEmpty,
             'Open in Mermaid to open its dialog',
           );
-          expect(find.text('COPY SOURCE'), findsOneWidget);
+          expect(find.text('Copy source'), findsOneWidget);
           expect(
             tester.widget<MermaidView>(find.byType(MermaidView)).source,
             startsWith('pie title E2E pets'),
@@ -24780,7 +25271,7 @@ sequenceDiagram
           debugPrint(
             '✅ rich text: a click on Open in Mermaid opens its dialog',
           );
-          await tester.tap(find.text('CLOSE'));
+          await tester.tap(find.text('Close'));
           await _until(
             tester,
             () => find.byType(MermaidView).evaluate().isEmpty,
@@ -25384,6 +25875,53 @@ sequenceDiagram
     await _backHome(tester);
     await _closeTabs(tester);
   });
+
+  // Last of the file, and it leaves its second window open: the window cannot
+  // make an OpenGL context on a CI runner, and destroying it then crashes the
+  // Linux engine some of the time (#779; runs 51857681984, 51866994158). Left
+  // open it takes the real clicks of any test after it (runs 51000101214,
+  // 51006871564), so none may follow.
+  _test(
+    'agent mode: tapping an Agent mode host opens a second window, and a '
+    'host with the switch off does not',
+    skip: adeSkip,
+    (tester) async {
+      final files = agentFiles();
+      final server = await files.server;
+      addTearDown(() => server.close(force: true));
+      await adeReset();
+      addTearDown(adeReset);
+      final host = await adeSaveHost(adeHostId, adeLabel, agentMode: true);
+      await adeForgetConsent(host);
+      // No mock here: the runner answers whether it opens windows.
+      debugAgentWindows = true;
+      addTearDown(() => debugAgentWindows = false);
+      await _launch(tester);
+      await _closeTabs(tester);
+      final before = ui.PlatformDispatcher.instance.views.length;
+      // The new window opens under the X pointer, which reports into it at
+      // once, before the test binding has a render view for it: its live
+      // binding looked that view up with firstWhere and threw "Bad state: No
+      // element" (run 49772678579). Real pointer events go straight to the
+      // gesture binding here, which ignores a view it does not know.
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      binding.shouldPropagateDevicePointerEvents = true;
+      try {
+        await tester.ensureVisible(_homeCard(adeLabel));
+        await tester.pump();
+        await tester.tap(_homeCard(adeLabel));
+        await _until(
+          tester,
+          () => ui.PlatformDispatcher.instance.views.length == before + 1,
+          'a second window for the Agent mode host',
+          timeout: const Duration(seconds: 30),
+        );
+      } finally {
+        // Unset before the test ends: the framework checks it.
+        binding.shouldPropagateDevicePointerEvents = false;
+      }
+    },
+  );
 }
 
 /// One file in the editor, opened from a Local shell's drawer, with the
@@ -25412,6 +25950,12 @@ class _EditorSave {
   /// The text, kept built behind a Markdown preview, so found offstage too.
   final editor = find.byType(CodeEditor, skipOffstage: false);
   final unsaved = find.text('Unsaved changes');
+
+  /// The file header's ⋮.
+  final more = find.descendant(
+    of: find.byType(FileEditorPage),
+    matching: find.byTooltip('More'),
+  );
   CodeEditor code() => tester.widget<CodeEditor>(editor);
   String text() => code().controller!.text;
 
@@ -25433,7 +25977,7 @@ class _EditorSave {
     final k = _EditorSave._(tester, file, text);
     await _launch(tester);
     await _localShell(tester);
-    await tester.tap(find.byTooltip('Browse files'));
+    await tapShellAction(tester, 'Browse files');
     final folder = find.text(dir.path.split('/').last);
     await _until(
       tester,

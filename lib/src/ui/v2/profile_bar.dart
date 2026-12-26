@@ -11,6 +11,21 @@ import '../termul/tui_popover.dart';
 import '../termul/tui_swatch.dart';
 import '../termul/tui_tooltip.dart';
 
+/// The colours as Settings and the profile menu lay them out: the design's
+/// order, its lavender first.
+const profileColourOrder = [
+  ProfileColour.purple,
+  ProfileColour.blue,
+  ProfileColour.teal,
+  ProfileColour.green,
+  ProfileColour.amber,
+  ProfileColour.orange,
+  ProfileColour.pink,
+  ProfileColour.magenta,
+  ProfileColour.slate,
+  ProfileColour.cyan,
+];
+
 extension ProfileColourLook on ProfileColour {
   /// The same in every theme: it says which profile, not what the app
   /// looks like.
@@ -20,6 +35,11 @@ extension ProfileColourLook on ProfileColour {
     ProfileColour.orange => const Color(0xFFF0954A),
     ProfileColour.pink => const Color(0xFFE86A9A),
     ProfileColour.purple => const Color(0xFF9D8CFF),
+    ProfileColour.teal => const Color(0xFF2BB5A0),
+    ProfileColour.amber => const Color(0xFFE0A526),
+    ProfileColour.magenta => const Color(0xFFC160E0),
+    ProfileColour.slate => const Color(0xFF5C6E8F),
+    ProfileColour.cyan => const Color(0xFF00A3C4),
   };
 
   String get label => '${name[0].toUpperCase()}${name.substring(1)}';
@@ -109,7 +129,7 @@ Future<void> showProfileMenu(
       logName: 'Profile colour',
       leading: icon(Icons.palette_outlined),
       swatches: [
-        for (final colour in ProfileColour.values)
+        for (final colour in profileColourOrder)
           (
             value: colour,
             color: colour.color,
@@ -303,7 +323,7 @@ class _NewProfileState extends State<_NewProfile> {
       actions: [
         TuiButton(
           label: 'Cancel',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
         ),
         TuiButton(label: 'Create', onPressed: _ready ? _create : null),
@@ -327,7 +347,7 @@ class _NewProfileState extends State<_NewProfile> {
           Wrap(
             spacing: 8,
             children: [
-              for (final colour in ProfileColour.values)
+              for (final colour in profileColourOrder)
                 TuiSwatch(
                   color: colour.color,
                   label: colour.label,

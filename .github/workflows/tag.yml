@@ -49,7 +49,7 @@ concurrency: tag
 
 jobs:
   next:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     outputs:
       # vX.Y.Z-rc.N, what is built and tested.
       rc: ${{ steps.next.outputs.rc }}
@@ -144,7 +144,7 @@ jobs:
   rc:
     needs: next
     if: needs.next.outputs.rc != ''
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     permissions:
       contents: write
     steps:
@@ -185,7 +185,7 @@ jobs:
   gate:
     needs: [next, e2e]
     if: ${{ !cancelled() && needs.next.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     permissions:
       actions: read
     outputs:
@@ -208,7 +208,7 @@ jobs:
   promote:
     needs: [next, e2e, gate]
     if: ${{ !cancelled() && needs.next.result == 'success' && needs.gate.outputs.verdict == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     permissions:
       contents: write
       issues: write
@@ -313,7 +313,7 @@ jobs:
     # The gate's failure, not any job's: a report-only job ending badly is not
     # an issue to pick up. No verdict (the run was cancelled) opens none.
     if: ${{ !cancelled() && needs.gate.outputs.verdict == 'failure' }}
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     permissions:
       issues: write
     steps:

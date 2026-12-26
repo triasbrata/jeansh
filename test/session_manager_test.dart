@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_program.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -11,6 +12,7 @@ import 'package:sshbox/src/notifications/notify_key.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/terminal_prefs.dart';
 
 import 'fake_relay.dart';
 
@@ -67,6 +69,7 @@ class _Host
       close: () {},
     );
   }
+
   final reply = Completer<List<String>>();
 
   /// What the last connect was asked to send with the shell, with what its
@@ -209,10 +212,99 @@ void main() {
     expect(host.opened.last, '"C:/L/jeansh/jeansh-agent.exe" ws list');
   });
 
+  group('agent tabs', () {
+    OpenAgentTab open(SessionManager manager, String agent, {String? title}) =>
+        manager.openAgent(
+          _host,
+          workspaceId: 'w',
+          agentTabId: agent,
+          title: title ?? agent,
+        );
+
+    test('an agent opens once per window', () {
+      final manager = SessionManager();
+      final first = open(manager, 'backend');
+      final second = open(manager, 'frontend');
+      expect(manager.activeAgent, second);
+
+      // Again: the same tab, under the name given now.
+      expect(open(manager, 'backend', title: 'api'), same(first));
+      expect(manager.agentTabs, [first, second]);
+      expect(manager.activeAgent, first);
+      expect(first.title, 'api');
+
+      // Another window has a tab of its own for it.
+      final other = SessionManager();
+      expect(open(other, 'backend'), isNot(same(first)));
+      expect(other.agentTabs, hasLength(1));
+      expect(manager.agentTabs, hasLength(2));
+    });
+
+    test('closing an agent tab leaves the agent alone', () async {
+      final manager = SessionManager();
+      final host = _Host();
+      final session = manager.create(_host, transport: (_, _) => host);
+      await session.connect(secrets: _NoSecrets());
+      manager.add(session);
+      addTearDown(manager.closeAll);
+      await pumpEventQueue();
+      final asked = [...host.commands, ...host.opened];
+
+      manager.closeAgent(open(manager, 'backend'));
+      await pumpEventQueue();
+
+      expect(manager.agentTabs, isEmpty);
+      expect(manager.activeAgent, isNull);
+      expect(manager.activeId, session.id, reason: 'back where it was');
+      expect(session.isConnected, isTrue);
+      expect([...host.commands, ...host.opened], asked, reason: 'no stop');
+    });
+
+    test('a deleted host takes its agent tabs with it', () async {
+      final manager = SessionManager();
+      open(manager, 'backend');
+      await manager.closeHost(_host.id);
+      expect(manager.agentTabs, isEmpty);
+      expect(manager.activeAgent, isNull);
+    });
+
+    test('saved tabs hold no conversation text', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manager = SessionManager();
+      await manager.restoreTabs(hosts: [_host], databases: []);
+      // A name the app can make from the first thing that was said.
+      open(manager, 'backend', title: 'fix the login bug');
+      await pumpEventQueue();
+
+      final saved = (await SharedPreferences.getInstance()).getString(
+        SessionManager.defaultSavedKey,
+      );
+      expect(saved, isNot(contains('fix the login bug')));
+
+      // As v1's Agent window, it does not come back after a restart.
+      final restarted = SessionManager();
+      await restarted.restoreTabs(hosts: [_host], databases: []);
+      expect(restarted.agentTabs, isEmpty);
+      expect(restarted.sessions, isEmpty, reason: 'and starts nothing');
+    });
+  });
+
   group('SessionManager resume rule', () {
     late SessionManager manager;
 
     setUp(() => manager = SessionManager());
+
+    test('a session\'s terminal keeps as many lines as Settings says when it '
+        'is opened', () {
+      addTearDown(
+        () => terminalScrollback.value = TerminalScrollbackSetting.standard,
+      );
+      expect(manager.open(_host).terminal.maxLines, 10000);
+      terminalScrollback.value = 1000;
+      manager.dispose();
+      manager = SessionManager();
+      expect(manager.open(_host).terminal.maxLines, 1000);
+    });
 
     test('returns the same session for a host that is already open', () {
       final first = manager.open(_host);
@@ -406,8 +498,7 @@ void main() {
       expect(manager.sessions, [other]);
     });
 
-    test('an edited host reaches every session open on it, and no other',
-        () {
+    test('an edited host reaches every session open on it, and no other', () {
       manager.open(_host);
       manager.open(_host);
       final other = manager.open(_otherHost);
@@ -416,10 +507,10 @@ void main() {
       // any tab on that host should open.
       manager.updateHost(_host.copyWith(fileRoot: '/srv'));
 
-      expect(
-        manager.sessionsFor(_host.id).map((s) => s.host.fileRoot),
-        ['/srv', '/srv'],
-      );
+      expect(manager.sessionsFor(_host.id).map((s) => s.host.fileRoot), [
+        '/srv',
+        '/srv',
+      ]);
       expect(other.host.fileRoot, isEmpty);
     });
 
@@ -479,15 +570,17 @@ void main() {
       expect(session.openFiles, ['/etc/hosts', '/var/log/syslog']);
     });
 
-    test('a file tab is named host · file, by the host list until connected',
-        () {
-      final session = manager.open(_host);
+    test(
+      'a file tab is named host · file, by the host list until connected',
+      () {
+        final session = manager.open(_host);
 
-      expect(
-        session.fileTabTitle('/etc/nginx/nginx.conf'),
-        'box · nginx.conf',
-      );
-    });
+        expect(
+          session.fileTabTitle('/etc/nginx/nginx.conf'),
+          'box · nginx.conf',
+        );
+      },
+    );
 
     test('closing a session takes its file tabs with it', () async {
       final session = manager.open(_host);
@@ -547,8 +640,7 @@ void main() {
       expect(session.webTabs.length, 2);
     });
 
-    test('a web tab is named by its page title, and by its host till then',
-        () {
+    test('a web tab is named by its page title, and by its host till then', () {
       final session = manager.open(_host);
       final page = session.openWeb(Uri.parse('https://vitejs.dev/guide/'));
       expect(page.title, 'vitejs.dev');
@@ -747,14 +839,16 @@ void main() {
     // refused, which would cost every variable here. So the host is told by
     // an LC_ name, which Debian, Ubuntu and macOS let through, for a
     // profile to turn FORCE_HYPERLINK on from.
-    test('that its terminal shows hyperlinks, by a name sshd lets through',
-        () async {
-      final environment = await sent(
-        SessionManager(notifyKeys: await withToken(FakeRelay())),
-      );
-      expect(environment, containsPair('LC_SSHBOX_HYPERLINKS', '1'));
-      expect(environment!.keys, everyElement(startsWith('LC_')));
-    });
+    test(
+      'that its terminal shows hyperlinks, by a name sshd lets through',
+      () async {
+        final environment = await sent(
+          SessionManager(notifyKeys: await withToken(FakeRelay())),
+        );
+        expect(environment, containsPair('LC_SSHBOX_HYPERLINKS', '1'));
+        expect(environment!.keys, everyElement(startsWith('LC_')));
+      },
+    );
 
     group('straight down the connection', () {
       late List<({String hostId, String title, String body})> shown;

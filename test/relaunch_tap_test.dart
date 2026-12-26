@@ -11,12 +11,15 @@ import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
+
+import 'tui_finders.dart';
 
 /// How many times the app log holds [line]: a test compares before and after.
 int _logged(String line) => line.allMatches(appLog.current).length;
@@ -195,8 +198,11 @@ final _connectQuestion = find.byWidgetPredicate(
   (widget) => widget is TuiDialog && widget.title.startsWith('Connect to '),
 );
 
-Finder _dialogButton(String label) => find.byWidgetPredicate(
-  (widget) => widget is TuiButton && widget.label == label,
+Finder _dialogButton(String label) => find.descendant(
+  of: find.byType(TuiDialog),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is TuiButton && widget.label == label,
+  ),
 );
 
 void _savedHost() => SharedPreferences.setMockInitialValues({
@@ -449,6 +455,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
+    await tester.ensureVisible(find.text('Local shell'));
     await tester.tap(find.text('Local shell'));
     await _settle(tester);
     await tester.longPress(_onStrip(find.text('Local shell')));
@@ -515,7 +522,7 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
-    await tester.tap(_dialogButton('cancel'));
+    await tester.tap(_dialogButton('Cancel'));
     await _settle(tester);
     expect(_connectQuestion, findsNothing);
     expect(box.connected, isEmpty);
@@ -581,6 +588,40 @@ void main() {
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     semantics.dispose();
     await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('Add host on Home: the editor adds and connects, on a '
+      'phone', (tester) async {
+    _savedHost();
+    _quietPlatform(tester);
+    await _start(tester, over: _Box());
+
+    await tester.ensureVisible(find.text('Add host'));
+    await _settle(tester);
+    await tester.tap(find.text('Add host'));
+    await _settle(tester);
+    await tester.enterText(findTuiField('Host'), 'me@nas');
+    await tester.tap(find.bySemanticsLabel('Add & connect'));
+    await _settle(tester);
+
+    // Up, so kept, and in its tab.
+    expect(find.text('me@nas'), findsWidgets);
+    final saved = (await SharedPreferences.getInstance()).getString(
+      'sshbox.hosts.v1',
+    );
+    expect(saved, contains('"host":"nas"'));
+  });
+
+  testWidgets('Add host in the sidebar adds and connects too', (tester) async {
+    SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+    _quietPlatform(tester);
+    tester.view.physicalSize = const Size(1280, 800);
+    await _start(tester, over: _Box());
+
+    await tester.tap(find.text('Add host').first);
+    await _settle(tester);
+    expect(find.byType(HostEditPage), findsOneWidget);
+    expect(find.bySemanticsLabel('Add & connect'), findsOneWidget);
   });
 
   testWidgets('in the whole app, the chat button\'s refusal is on screen, and '

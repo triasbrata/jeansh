@@ -17,8 +17,12 @@ env:
     timeout: 15000
 - takeScreenshot: text-size-home-default
 
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
-- tapOn: "Terminal"
+- tapOn: "Theme"
 - scrollUntilVisible:
     element:
       text: "Set the UI text size"
@@ -44,7 +48,7 @@ env:
 # Settings still scrolls to its end and comes back.
 - scrollUntilVisible:
     element:
-      text: "(?i)programs may copy.*"
+      text: "(?s).*Reduce transparency.*"
     direction: DOWN
     timeout: 30000
 # The section page, then the list, then Home.
@@ -58,7 +62,7 @@ env:
 - takeScreenshot: text-size-home-largest
 - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
 - tapOn:
-    text: "Trust"
+    text: "Trust & connect"
     optional: true
 - extendedWaitUntil:
     visible: "ESC"

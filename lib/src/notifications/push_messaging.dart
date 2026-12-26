@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
+import '../app_name.dart';
 import '../platform.dart';
 import 'notification_gateway.dart';
 import 'notify_key.dart';
@@ -102,7 +103,7 @@ class PushMessaging {
       title:
           message.data['title'] as String? ??
           message.notification?.title ??
-          'Jeansh',
+          appName,
       body:
           message.data['body'] as String? ??
           message.notification?.body ??

@@ -102,7 +102,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
-      appName: 'Jeansh',
+      appName: 'Wren',
       packageName: 'cloud.brata.terminal',
       version: '1.0.62',
       buildNumber: '66',

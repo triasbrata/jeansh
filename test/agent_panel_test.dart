@@ -3,13 +3,17 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
+import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
+import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -17,7 +21,9 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
+import 'package:sshbox/src/ui/agent_card.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -267,11 +273,67 @@ class _Harness {
   /// Gives the panel "Open in Git".
   void Function(String workspace, String project, String? file)? onOpenGit;
 
-  Widget app() => MaterialApp(
+  Widget app() =>
+      MaterialApp(theme: jeanshTheme(TermulPalette.paper), home: view());
+
+  /// The window's tabs, what picks the card's agent, and the files it asked
+  /// the window to open.
+  final tabs = SessionManager();
+  final focus = ValueNotifier<AgentFocus?>(null);
+  final opened = <String>[];
+
+  /// The view as the page behind the window's agent tabs, wired as the app
+  /// wires it.
+  Widget card() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
-    home: AgentWorkspaceView(
+    home: ListenableBuilder(
+      listenable: tabs,
+      builder: (context, _) => AgentCard(
+        sessions: tabs,
+        host: _host,
+        focus: focus,
+        builder: (context, active, subs, onShow, onRemoved) => view(
+          chrome: AgentChrome.card,
+          subTabs: subs,
+          onShowAgent: onShow,
+          onAgentRemoved: onRemoved,
+        ),
+      ),
+    ),
+  );
+
+  OpenAgentTab openTab() => tabs.openAgent(
+    _host,
+    workspaceId: 'blur',
+    agentTabId: 'svc-main',
+    title: 'main',
+  );
+
+  Widget view({
+    AgentChrome chrome = AgentChrome.window,
+    AgentSubTabs? subTabs,
+    void Function(String workspaceId, AgentTab tab)? onShowAgent,
+    void Function(String workspaceId, String tabId)? onAgentRemoved,
+  }) {
+    final inCard = chrome == AgentChrome.card;
+    return AgentWorkspaceView(
       session: session,
       onClose: () {},
+      chrome: chrome,
+      focus: inCard ? focus : null,
+      subTabs: subTabs,
+      onShowAgent: onShowAgent,
+      onAgentRemoved: onAgentRemoved,
+      onOpenSubTab: !inCard
+          ? null
+          : (ws, tab, chain, title) => tabs.openAgent(
+              _host,
+              workspaceId: ws,
+              agentTabId: tab,
+              title: title,
+              chain: chain,
+            ),
+      onOpenFile: !inCard ? null : (path, line) => opened.add('$path:$line'),
       onOpenTerminal: onOpenTerminal,
       onOpenGit: onOpenGit,
       workspaces: ws,
@@ -300,8 +362,8 @@ class _Harness {
         reconnectDelay: const Duration(days: 1),
         taskTail: (session, task) async => taskOutput,
       ),
-    ),
-  );
+    );
+  }
 }
 
 void _size(WidgetTester tester, Size size) {
@@ -944,7 +1006,7 @@ void main() {
       await tester.tap(find.text('Wake sleeping agents…'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Add a hook'), findsOneWidget);
-      await tester.tap(find.text('NOT NOW'));
+      await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Search agents and conversations'));
       await tester.pumpAndSettle();
@@ -1443,7 +1505,7 @@ void main() {
         bool asked() => h.wire.written.any((w) => w.contains('stop_task'));
         await tester.tap(_k('sub-stop-a1'));
         await _frames(tester, 8);
-        expect(find.text('STOP THE EXPLORE SUB-AGENT?'), findsOneWidget);
+        expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
         expect(find.text(words), findsOneWidget);
         await tester.tap(find.bySemanticsLabel('Cancel'));
         await _frames(tester, 8);
@@ -1462,6 +1524,322 @@ void main() {
         await _end(tester);
       });
     }
+  });
+
+  group('in the card', () {
+    Future<void> pumpCard(WidgetTester tester, _Harness h) async {
+      _size(tester, const Size(1400, 800));
+      h.openTab();
+      await tester.pumpWidget(h.card());
+      await tester.pumpAndSettle();
+      h.wire
+        ..relay('attached')
+        ..relay('live');
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    Future<void> openSubTab(WidgetTester tester) async {
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      await tester.tap(_k('sub-open'));
+      await _frames(tester);
+    }
+
+    String status(WidgetTester tester) =>
+        tester.widget<TuiText>(_k('sub-status')).data;
+
+    testWidgets('Open as tab adds a sub-agent tab to the card', (tester) async {
+      final h = _Harness();
+      await pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'a2',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Search', 'prompt': 'deeper'},
+            },
+          ],
+        },
+      });
+      await _frames(tester);
+      await openSubTab(tester);
+
+      final sub = h.tabs.agentTabs.last;
+      expect(h.tabs.agentTabs, hasLength(2));
+      expect(h.tabs.activeAgent, sub);
+      expect(sub.title, 'Explore');
+      expect(sub.chain, ['a1']);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      expect(status(tester), startsWith('running · 1 tool'));
+      // The window's strip holds the tab: the view draws none, no panel and
+      // no close of its own, and there is nothing to type into.
+      expect(_k('sub-tab-blur/svc-main/a1'), findsNothing);
+      expect(_k('sub-close'), findsNothing);
+      expect(_k('agent-panel'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyX, character: 'x');
+      await _frames(tester);
+      expect(
+        tester
+            .widget<TextField>(
+              find.byType(TextField, skipOffstage: false).first,
+            )
+            .controller!
+            .text,
+        isEmpty,
+      );
+
+      // A nested one is a tab of its own, with no Stop of its own.
+      await tester.tap(_k('sub-open-a2'));
+      await _frames(tester);
+      expect(h.tabs.activeAgent!.chain, ['a1', 'a2']);
+      expect(h.tabs.agentTabs, hasLength(3));
+      expect(_k('sub-tab-stop'), findsNothing);
+      await tester.tap(_k('sub-crumb-0'));
+      await _frames(tester);
+      expect(h.tabs.activeAgent, sub);
+      expect(h.tabs.agentTabs, hasLength(3));
+
+      // Stop asks first; the tab says how it ended and stays readable.
+      await tester.tap(_k('sub-tab-stop'));
+      await _frames(tester, 8);
+      expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Stop').last);
+      await _frames(tester, 8);
+      expect(h.wire.written.join(), contains('"task_id":"t-a1"'));
+      expect(status(tester), startsWith('stopping…'));
+      expect(_k('sub-tab-stop'), findsNothing);
+      h.wire.taskEnded('a1', 'stopped');
+      await _frames(tester);
+      expect(status(tester), startsWith('stopped'));
+      expect(find.textContaining('Looking'), findsWidgets);
+
+      // The agent's crumb shows its own tab, and the sub-agent's stays.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
+      expect(h.tabs.agentTabs, contains(sub));
+      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(_k('agent-panel'), findsOneWidget);
+      // Picked again, and closed: back to the agent.
+      h.tabs.select(null, agent: sub);
+      await _frames(tester);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      h.tabs.closeAgent(sub);
+      await _frames(tester);
+      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a file opens as a file tab of the host', (tester) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await pumpCard(tester, h);
+      h.wire.edit('t1', 'a.go', 'x', 'y');
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await tester.tap(_k('file-row-/srv/svc/a.go'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.bySemanticsLabel('Open full'));
+      await _frames(tester);
+      expect(h.opened, ['/srv/svc/a.go:null']);
+      expect(find.textContaining('EDITOR'), findsNothing);
+      expect(_k('file-tab-/srv/svc/a.go'), findsNothing);
+
+      // A path in a sub-agent's conversation, with no panel to peek in.
+      await tester.tap(find.byTooltip('Back to the list'));
+      await _frames(tester);
+      await openSubTab(tester);
+      tester
+          .widget<SubAgentTabView>(find.byType(SubAgentTabView))
+          .onTapLink('b.go', '$fileLinkScheme:b.go#L3', '');
+      await _frames(tester);
+      expect(h.opened.last, '/srv/svc/b.go:3');
+      await _end(tester);
+    });
+
+    testWidgets("closing the agent's tab keeps the sub-agent tab", (
+      tester,
+    ) async {
+      final h = _Harness();
+      await pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      final view = tester.state(find.byType(AgentWorkspaceView));
+
+      h.tabs.closeAgent(h.tabs.agentTabs.first);
+      await _frames(tester);
+      expect(h.tabs.agentTabs.single.isSubAgent, isTrue);
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
+      // It still follows.
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Found it'},
+          ],
+        },
+      });
+      await _frames(tester);
+      expect(find.textContaining('Found it'), findsWidgets);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(status(tester), startsWith('done'));
+      // Nothing was asked of the host: no stop.
+      expect(h.wire.written.where((w) => w.contains('stop_task')), isEmpty);
+
+      // Its agent's crumb opens the agent's tab again.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      expect(h.tabs.agentTabs, hasLength(2));
+      expect(h.tabs.activeAgent!.isSubAgent, isFalse);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      await _end(tester);
+    });
+  });
+
+  group('selecting in the read-only views', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final copied = <String>[];
+    setUp(() {
+      copied.clear();
+      copyOnSelect.value = true;
+    });
+
+    /// A sub-agent that has said something, and a background command that has
+    /// written something.
+    Future<void> show(WidgetTester tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final h = _Harness()..taskOutput = 'ready on port 3000\n';
+      await _pump(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
+      h.wire.background('b1', 'bg1', 'npm run dev');
+      await _frames(tester);
+    }
+
+    /// Drags the mouse over [words], shown in [view].
+    Future<void> drag(WidgetTester tester, Finder view, String words) async {
+      final para = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: view,
+          matching: find.textContaining(words, findRichText: true),
+        ),
+      );
+      final from = para.text.toPlainText().indexOf(words);
+      Rect box(int at) => para
+          .getBoxesForSelection(
+            TextSelection(baseOffset: at, extentOffset: at + 1),
+          )
+          .first
+          .toRect()
+          .shift(para.localToGlobal(Offset.zero));
+      final start = box(from).centerLeft + const Offset(1, 0);
+      final end = box(from + words.length - 1).centerRight - const Offset(1, 0);
+      final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.moveTo(Offset.lerp(start, end, 0.5)!);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.moveTo(end);
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.up();
+      await tester.pump();
+      await g.removePointer();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    /// Until the "Copied" toast is gone, so the next one is told apart.
+    Future<void> toastGone(WidgetTester tester) async {
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Copied'), findsNothing);
+    }
+
+    Future<void> end(WidgetTester tester) async {
+      await _end(tester);
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('a selection in a sub-agent view is copied on mouse-up', (
+      tester,
+    ) async {
+      await show(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      // A click selects nothing: nothing is copied and nothing said.
+      await tester.tap(
+        find.descendant(of: _k('sub-view'), matching: _k('sub-prompt')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _frames(tester);
+      expect(copied, isEmpty);
+      expect(find.text('Copied'), findsNothing);
+      await drag(tester, _k('sub-view'), 'at the tests');
+      expect(copied, ['at the tests']);
+      expect(find.text('Copied'), findsOneWidget);
+      // And in a tab of its own.
+      copied.clear();
+      await toastGone(tester);
+      await tester.tap(_k('sub-open'));
+      await _frames(tester);
+      await drag(tester, find.byType(SubAgentTabView), 'Looking at');
+      expect(copied, ['Looking at']);
+      expect(find.text('Copied'), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('a selection in a process\'s output is copied', (tester) async {
+      await show(tester);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      await drag(tester, _k('process-output'), 'on port');
+      expect(copied, ['on port']);
+      expect(find.text('Copied'), findsOneWidget);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('with the setting off nothing is copied', (tester) async {
+      copyOnSelect.value = false;
+      addTearDown(() => copyOnSelect.value = true);
+      await show(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      for (final (view, words) in [
+        ('sub-view', 'at the tests'),
+        ('process-output', 'on port'),
+      ]) {
+        copied.clear();
+        await drag(tester, _k(view), words);
+        expect(copied, isEmpty, reason: view);
+        expect(find.text('Copied'), findsNothing);
+        // The chord still copies what was selected.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+        expect(copied, [words], reason: view);
+      }
+      await end(tester);
+    }, variant: mac);
   });
 
   group('the processes of an agent', () {
@@ -1791,7 +2169,7 @@ void main() {
       await _frames(tester);
       await tester.tap(find.text('Reload agent…'));
       await _frames(tester);
-      expect(find.text('RELOAD MAIN?'), findsOneWidget);
+      expect(find.text('Reload main?'), findsOneWidget);
       for (final line in [
         '• npm run dev',
         '• tail -f api.log',
@@ -1803,7 +2181,7 @@ void main() {
         expect(find.text(line), findsOneWidget, reason: line);
       }
       expect(find.text('• npm test'), findsNothing);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _frames(tester);
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
       await _end(tester);
@@ -1893,7 +2271,7 @@ void main() {
       expect(find.text('BACKGROUND'), findsNothing);
       expect(find.text('SCHEDULES'), findsNothing);
       expect(find.byTooltip('Stage'), findsNothing);
-      expect(find.text('COMMIT'), findsNothing);
+      expect(find.text('Commit'), findsNothing);
 
       await pick(tester, _k('file-row-/srv/svc/b.go'));
       await _frames(tester, 12);
@@ -2002,7 +2380,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_k('git-src/a.go'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('OPEN IN GIT'));
+      await tester.tap(find.text('Open in Git'));
       await tester.pumpAndSettle();
       expect(asked, ['blur svc null', 'blur svc src/a.go']);
       await _end(tester);
@@ -2016,7 +2394,7 @@ void main() {
       expect(_k('git-open'), findsNothing);
       await tester.tap(_k('git-src/a.go'));
       await tester.pumpAndSettle();
-      expect(find.text('OPEN IN GIT'), findsNothing);
+      expect(find.text('Open in Git'), findsNothing);
       await _end(tester);
     });
   });

@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../app_name.dart';
 import '../../chat/claude_chat.dart';
 import '../../data/host_repository.dart';
 import '../../data/known_host_store.dart';
@@ -49,7 +50,9 @@ List<DbCardChoice> dbChoices(AdeDatabases databases) => [
         fp: l.fp ?? dbUnpinnedKey(l.db),
         name: l.name,
         engine: engineName(l.db.kind),
-        via: databases.hosts[l.db.hostId]?.displayName ?? '',
+        via: l.db.direct
+            ? thisMachine
+            : databases.hosts[l.db.hostId]?.displayName ?? '',
         env: l.db.safety.env,
         never: l.never,
       ),
@@ -88,7 +91,7 @@ Future<void> setUpDatabase(
       .where((k) => engineName(k) == grant.engine)
       .firstOrNull;
   if (kind == null) {
-    showToast(context, 'This Jeansh cannot connect to ${grant.engine}.');
+    showToast(context, 'This $appName cannot connect to ${grant.engine}.');
     return;
   }
   final hosts = [

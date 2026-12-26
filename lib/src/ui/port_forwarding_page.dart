@@ -418,13 +418,10 @@ class _ForwardEditorState extends State<_ForwardEditor> {
   /// The host editor, for a host to forward to that is not saved yet. The
   /// one it saves comes back picked.
   Future<void> _addHost() async {
-    final created = await Navigator.of(context).push<HostProfile>(
-      MaterialPageRoute(
-        builder: (_) => HostEditPage(
-          repository: widget.repository,
-          secrets: widget.secrets,
-        ),
-      ),
+    // Saved, not connected to: the forward does that.
+    final created = await showHostEditor(
+      context,
+      HostEditPage(repository: widget.repository, secrets: widget.secrets),
     );
     if (!mounted) return;
     if (created != null) {
@@ -474,7 +471,7 @@ class _ForwardEditorState extends State<_ForwardEditor> {
   Future<void> _delete() async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'delete port forward',
+      title: 'Delete port forward',
       message: 'Delete this port forward?',
       detail: 'If it is on, its ports close now.',
       confirmLabel: 'Delete',
@@ -775,7 +772,7 @@ class _ForwardEditorState extends State<_ForwardEditor> {
                   child: TuiButton(
                     label: 'Add port', logName: 'Add port',
                     prefix: '+',
-                    variant: TuiButtonVariant.ghost,
+                    variant: TuiButtonVariant.secondary,
                     onPressed: () => setState(() => _mappings.add(_Mapping())),
                   ),
                 ),

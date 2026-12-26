@@ -33,7 +33,7 @@ class _Net {
 }
 
 void _mockInfo() => PackageInfo.setMockInitialValues(
-  appName: 'Jeansh',
+  appName: 'Wren',
   packageName: 'cloud.brata.terminal',
   version: '1.0.62',
   buildNumber: '66',
@@ -178,7 +178,7 @@ void main() {
       },
     );
 
-    test("drops a Jeansh exception's message whole, and keeps the type", () {
+    test("drops a Wren exception's message whole, and keeps the type", () {
       // Every one of these is written to be shown to the user, which is
       // exactly why it holds the user's own world.
       for (final type in [

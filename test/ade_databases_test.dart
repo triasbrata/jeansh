@@ -12,6 +12,7 @@ import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
+import 'package:sshbox/src/db/ai/db_ai_policy.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart';
 import 'package:sshbox/src/db/ai/db_identity.dart';
 import 'package:sshbox/src/db/db_session.dart';
@@ -178,6 +179,53 @@ final _openButton = find.textContaining(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('a Never picked for the database\'s host in Settings reaches the '
+      'helper at once', () async {
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await dbAiPolicy.load();
+    });
+    await dbAiPolicy.load();
+    final rig = _Rig();
+    await rig.save([_db('orders')]);
+    await rig.hub.start();
+    await _wait();
+    expect(rig.channel.written.first['connections'], hasLength(1));
+
+    await dbAiPolicy.setHost(_box.id, DbAiAccess.never);
+    await _wait();
+    expect(rig.last['t'], 'connections');
+    expect(rig.last['connections'], isEmpty);
+    expect(rig.last['never'], hasLength(1));
+
+    rig.hub.dispose();
+    await dbAiPolicy.setHost(_box.id, DbAiAccess.ask);
+    await _wait();
+    expect(rig.channel.written, hasLength(2));
+  });
+
+  test(
+    'a connection with no host is offered too, this profile\'s only',
+    () async {
+      final rig = _Rig();
+      // Never connected anywhere, so no host key is pinned.
+      await rig.save([
+        _db('here', host: '', address: 'localhost'),
+        const DbConnection(
+          id: 'theirs',
+          kind: DbKind.postgres,
+          hostId: '',
+          port: 5432,
+          profileId: 'work',
+        ),
+      ]);
+      await rig.hub.start();
+      await _wait();
+      final offered = rig.channel.written.first['connections'] as List;
+      expect([for (final c in offered) c['name']], ['here']);
+    },
+  );
 
   test('it opens the bridge, offers this profile\'s connections and says so '
       'again when they change', () async {
@@ -697,7 +745,7 @@ void main() {
     );
     expect(
       find.text(
-        'The permission is saved on dev-box (your server), not on a Jeansh '
+        'The permission is saved on dev-box (your server), not on a Wren '
         'server.',
       ),
       findsOneWidget,
@@ -749,7 +797,7 @@ void main() {
     await open();
     await allow();
     expect(shownToasts, [
-      'Jeansh could not connect to this database on this device.',
+      'Wren could not connect to this database on this device.',
       'Saved, but it is not the database that was allowed.',
     ]);
     expect(find.bySemanticsLabel('Set up now'), findsOneWidget);
@@ -884,7 +932,7 @@ void main() {
     expect(find.text('A closed agent'), findsOneWidget);
     expect(
       find.text(
-        'This list is saved on dev-box (your server), not on a Jeansh server.',
+        'This list is saved on dev-box (your server), not on a Wren server.',
       ),
       findsOneWidget,
     );

@@ -1,0 +1,150 @@
+# Seconds each test of integration_test/desktop_smoke_test.dart takes on the
+# Linux CI runner, read by integration_test/shard_plan.dart to balance the
+# shards of e2e.yml's `desktop` job: seconds, a tab, the test's name. Each is the
+# faster of runs 51914163246 and 51908701399. A test missing here runs all the
+# same, in the shard its place in the file gives it. @shard0 is what shard 0 runs
+# beside its tests (window phases, frame times, keychain, no-portal download).
+# To refresh, from each shard's job log of a green run:
+#   gh run view --job <id> --log |
+#     sed -nE 's/.*time: ([0-9.]+)s .*[|] (.*)$/\1\t\2/p'
+456	@shard0
+434	one menu is open at a time: the tab, the ⋯ and a tab group menu
+181.5	tab names: Rename tab…, an empty title, Cancel, a double-click, and the pane menu holds the tag entries
+135.9	a path with escaped or quoted spaces opens as one link, and no more
+85.6	known_hosts import pins what it says, never overwrites a pin, and a deleted host offers to forget its key
+81.5	a watched turn shows its progress, and a hidden chat still follows it
+74.6	a split of three is one chip, and a pane keeps one faint icon until the pointer comes
+73.4	a right-click in a terminal opens its menu, even over a program that reads the mouse, and Shift+right-click reaches the program
+70.5	rich text: a 200 KB file opens in Rich text, and a 250 KB one in Source with the toast
+69.2	a key made in Edit session is installed on the host, tested, saved and signs in alone
+67.8	rich text: frame times while typing into a long file (a measure)
+66.8	holding Ctrl+= zooms one step, and Ctrl+wheel over the tab strip zooms without scrolling it
+66	Ctrl with = − 0, Ctrl+wheel and Help zoom the UI text, never a terminal
+64.2	Ctrl+, opens Settings and a second press closes it, wherever in Settings it is pressed; a bare comma and Super+comma open nothing
+61.1	Download saves through the save dialog, Open opens it, a cancel leaves nothing
+58.5	a new tmux host keeps no pane record unless it is switched on
+56.4	settings nav: sections, search and keys
+56.2	rich text: a fence typed open mid-document draws all below it as code, and a word typed there leaves what is below as it was
+53.3	editor wrap: a quote or bracket over lines 2 to 4 wraps them and one undo puts them back
+52.7	rich text: leaving a fence shown as source by a click or Down keeps the line where it was
+52.6	composer: the mode chip, Shift+Tab, Bypass, the context %, a limit dot and a limit reached come from what Claude reports
+52.6	editor wrap: a backward selection wraps, and one undo puts it back
+52.2	rich text: a copy across a far section shaped as blanks copies its words, and a screen reader reads them
+51.2	rich text: typing, a bold across blocks and a ticked task save those bytes alone, and nothing typed writes nothing
+48.9	a file dropped on a Local shell chat goes in as its path
+48.9	a split chip's × closes the whole split
+48.4	scrollback held packed keeps its colours, attributes and wide characters, and the bottom rows never change
+45.3	a folder downloads as a zip and as its tree, a link is never followed and nothing is left behind
+44.1	editor save: ctrl+S in the text saves, super+S writes nothing
+44	a tool input over 32 KB is cut with a note, a small one is whole
+43.4	a file or folder dropped on a Local shell pastes its escaped path
+43.4	rich text: italic off ***x*** leaves **x**
+42.8	tmux close: every way to close honours the setting
+42.5	editor save: ctrl+S on a toolbar button saves
+42.5	tmux close: the reminder names the count once, and only over the limit
+42.3	a real right-click on a chat session is not the tab's
+41.7	a selection holding Mermaid is shown as a diagram, drawn natively
+40.7	rich text: a right-click on a selection shows termul's panel with its keys, and its Bold wraps the selection; with none, no Cut
+39.5	code in a chat reply copies with the mouse and the keyboard
+39.2	the picture cache holds pictures, within 32 MB and 100 images, and one pushed out still draws
+39.1	a mouse selection copies what the line reads, a drawn gap as a space
+38.9	duplicate run: on an SSH host the question shows the exact command, Trust runs it in the same folder, and the next asks nothing
+38.2	a wheel over a tmux pane scrolls a shell's scrollback with no tab closed, the UI text size changed on the way
+38.2	editor wrap: one line still wraps, and a caret wraps nothing
+38	an unsaved edit is a draft in the Secret Service and never in preferences, and a host's deletion removes its drafts
+37.8	tool rows have readable titles and open as a tree
+36.6	editor save: ctrl+S in Markdown Rich text saves, and unedited writes nothing
+36.5	a Local shell runs in tmux where the machine has it
+36.4	a wheel over a tmux pane reaches the program after the tab before it closed, the UI text size changed on the way
+35.7	editor save: ctrl+S in the find bar saves
+35.5	a chat tab groups with its shell from a right-click
+35	Open in browser tab on Linux opens outside Wren, serves the page to its folder alone, and stops serving at Done
+34.8	a file dropped on an SSH host chat is uploaded, a folder refused
+34.8	a new chat whose session is listed finished is continued, and not watched
+34.8	rich text: a flowchart and a sequence diagram draw natively, and a pie shows its source
+34.5	chat's sidebar collapses to a rail of icons, in order, and back
+33.1	a picture dropped on a chat becomes a card, a folder goes in as a path
+32.2	editor save: ctrl+S with nothing edited writes nothing
+32.2	folder picker: on a Local shell it opens in the login folder, hides dot-folders, and the root has no parent row
+31.3	duplicate run: Just open the folder runs nothing, Empty asks nothing and opens no folder
+29.5	a new chat's background session, listed first with no pid, is watched and never resumed
+29.5	duplicate run: Settings lists what is trusted, and Remove makes the next duplicate ask again
+29.3	Ctrl+wheel over an image tab leaves the UI text size unchanged
+29.3	a saved host's password is in the desktop's Secret Service, and a host saved with none adds no entry
+29.2	a wheel over a tmux pane scrolls a shell's scrollback after the tab before it closed, the UI text size changed on the way
+29.2	the chat box takes typing, draws Markdown, and sends on Ctrl+Enter
+28.9	chat draws at the content size Settings sets
+28.8	a diff on a wide page opens split, the old line beside the new
+28.8	duplicate run: a Local shell without tmux asks with the exact command, and Trust runs it in the same folder
+28.4	folder picker: on a Local shell it opens in the newest earlier session folder, hides dot-folders, and the root has no parent row
+28.2	a wheel over a tmux pane reaches the program with no tab closed, the UI text size changed on the way
+27.5	an update is kept only when its hash is the release's
+27.5	tmux close: ✕ keeps the session on Keep it running and ends it by default
+26.7	the Git panel switches branch from its header, and the header follows
+26.4	a picture pasted into a reattached tmux tab reaches a pane that asked for bracketed paste, bracketed
+26.2	the app lock: leaving the app locks it, and no chord acts while it is locked
+24.9	Help checks for updates, and a newer release stays marked until a check finds none
+24.6	the app log holds named keys and pastes, never what was typed
+24.5	a Local shell's chat types into a session's tmux pane, and its answer comes back
+24.3	duplicate run: the question shows the folder and the command, Trust runs it in the same folder, and the next time asks nothing
+24	a Local shell's files drawer shows what is in the home
+22.8	a narrow chat window has no sessions rail
+22.5	tmux close: End session in the Resume list ends only the one picked
+22.3	split reconnect: a dropped SSH tmux tab offers Reconnect and split, and splits through tmux once it is back
+22.2	chat in a Local shell starts a session and shows its answer
+22.1	a Markdown file with thirty Mermaid blocks draws them with no error box
+21.1	a tmux tab keeps mouse tracking across a reconnect: the wheel reaches the program
+21.1	jeansh <file> opens a file tab, and refusals open none
+21	a program's clipboard write asks first, and the answer decides
+21	the UI text size at its largest leaves Home, Settings and a terminal usable, the terminal at its own size
+20.7	duplicate run: on an SSH host, Empty asks nothing and runs nothing
+20.6	a picture pasted into a reattached tmux tab reaches a pane with no bracketed mode, as typed
+20.6	after a double click on a word, a drag still selects more, and a fresh drag elsewhere too
+20.4	the app log names symbol keys and buckets a paste, with no character and no exact length in it
+20.2	duplicate run: on an SSH host a claude started with --resume runs again without it, and says so
+20	a double click held and dragged selects by words, and the next drag selects afresh
+20	what is typed into a tab the moment it opens reaches its shell, in order and once
+19.8	a tap on a tmux pane takes away a mouse mode the program never asked for: the wheel scrolls
+19.8	a wheel over a tmux pane still reaches the program after the pane's menu
+19.4	a resume of the app with a tmux pane finds its mouse modes agree and leaves them
+19.3	the window buttons and the tab strip move, maximize and restore the real window
+18.9	a pasted picture's path is bracketed when the program asks for it
+18.7	a Local shell opens with no SSH, plain and in tmux, and splits from its pane menu
+18.5	a host with no zip tool offers Plain download, and a cancel while compressing leaves no folder and no process
+18.5	what is typed into a tmux tab the moment it opens lands in its pane once
+18.3	Download as zip works where TMPDIR ends in a slash, and a cancel there leaves nothing
+18.3	a path printed with bare spaces opens the file the host has, in a tmux pane
+17.9	a program tracking the mouse gets a drag and a double click whole, and Shift+drag still copies
+17.9	a tmux tab invents no mouse tracking across a reconnect: the wheel scrolls the scrollback
+17.7	a path printed with bare spaces opens the file the host has, in a plain shell
+17.2	a reattached tmux tab still shows its history, in colour, packed
+16.9	the terminal takes a font installed on the machine
+16.8	split reconnect: with sshd stopped the split says it did not reconnect and opens nothing
+16.7	a resume of the app with a tmux pane takes away a mouse mode the program never asked for: the wheel scrolls
+16.6	a resume of the app with a tmux pane puts back the mouse mode the terminal lost: the wheel reaches the program
+16.4	a link opens with the key Settings names, and not the other
+15.4	a tap on a tmux pane puts back the mouse mode the terminal lost: the wheel reaches the program
+15.4	a wheel over a tmux pane still reaches the program after a right release was lost
+15.3	a real right-click on a tab opens its menu
+13.7	a tap on a tmux pane finds its mouse modes agree and leaves them
+13.5	CSI 21 t is not answered, so a window title is never typed back, and CSI 18 t still reports the size
+13.4	a right-click on a Local shell tab duplicates it
+13.3	long packed scrollback re-wraps as it did when the window is made narrower, then wider
+13.2	split reconnect: a connected host with tmux off opens a new session beside, in a group
+12.3	a wheel over a tmux pane scrolls the scrollback of a shell, and says so
+12.1	a multi-line share into a tmux pane is refused at a shell and pasted whole into a program
+11.9	tmux close: Settings saves Closing a tmux tab and the limit
+11.7	Report a bug from Settings opens the report, which links no log
+11	a program in the shell cannot read the clipboard back
+10.8	a wheel over a tmux pane reaches a program that reads the mouse, and says so
+8.9	Settings adds the jeansh command to ~/.local/bin only when on
+8.4	what is typed while a shell fails to start is said lost, and never typed into a later connect
+8.1	a tap on a control is logged by its fixed name, never a host label
+7.2	a picture pasted into a Local shell is copied and its path typed
+6.9	Settings offers updates, and says so honestly when it cannot
+6.5	Ctrl+, closes Settings opened by its button, and the app hears the chord
+4.9	a desktop offers a shell on the machine itself
+3.9	the app boots and draws Home
+3.6	Ctrl+O opens the machine and workspace picker, and Esc closes it
+0.3	an HTML file is served to its own folder, to this machine, and only while it is open
+0	it is a real desktop, not a faked one

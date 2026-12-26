@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
@@ -35,6 +36,8 @@ import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
     show DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/ui/code_languages.dart' show codeColoursFor;
+import 'package:sshbox/src/ui/markdown_input.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart'
     show ListCard, ListCardHints;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
@@ -42,9 +45,12 @@ import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock;
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
+import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart' show DbResultPanel;
+
+import 'fake_drop.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -722,14 +728,14 @@ void main() {
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
       expect(_stops(wire), isEmpty);
-      await tester.tap(find.text('CANCEL'));
+      await tester.tap(find.text('Cancel'));
       await _settle(tester);
       expect(find.text(question), findsNothing);
       expect(_stops(wire), isEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
       expect(find.text(question), findsOneWidget);
-      await tester.tap(find.text('STOP ANYWAY'));
+      await tester.tap(find.text('Stop anyway'));
       await _settle(tester);
       expect(_stops(wire), hasLength(1));
       await _close(tester, chat);
@@ -843,7 +849,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -974,7 +980,6 @@ void main() {
       find.bySemanticsLabel(RegExp('always', caseSensitive: false)),
       findsNothing,
     );
-    expect(find.text('Allow'), findsNothing); // drawn in capitals by termul
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(wire.written, hasLength(1));
@@ -1254,12 +1259,12 @@ void main() {
 
     // Bypass: Cancel sends nothing, Turn on sends the relay's restart.
     await choose('bypass');
-    expect(find.text('TURN ON BYPASS?'), findsOneWidget);
-    await tester.tap(find.text('CANCEL'));
+    expect(find.text('Turn on Bypass?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written, hasLength(1));
     await choose('bypass');
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(wire.written.last, {
       'type': 'jeansh_restart',
@@ -1270,7 +1275,7 @@ void main() {
     await choose('bypass');
     unawaited(wire.out.close());
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tap(find.text('TURN ON BYPASS'));
+    await tester.tap(find.text('Turn on Bypass'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('Not changed: not attached'), findsOneWidget);
     expect(wire.written, hasLength(sent));
@@ -1406,8 +1411,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Project folder: /home/x/svc'), findsOneWidget);
-    await tester.tap(find.text('CHANGE PROJECT FOLDER'));
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Change project folder'));
+    await tester.tap(find.text('Retry'));
     expect((changed, retried), (1, 1));
   });
 
@@ -1449,21 +1454,21 @@ void main() {
     expect(find.byKey(const ValueKey('install-card')), findsOneWidget);
     expect(find.textContaining("isn't installed on"), findsOneWidget);
     expect(find.text('main did not start'), findsNothing);
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
     // The confirm names the installer and the host; nothing typed yet.
     expect(find.textContaining('https://claude.ai/install.sh'), findsWidgets);
     expect(find.textContaining(_host.displayName), findsWidgets);
     expect(typed, isEmpty);
-    await tester.tap(find.text('CANCEL'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(typed, isEmpty, reason: 'never installed without the click');
-    await tester.tap(find.text('INSTALL CLAUDE CODE'));
+    await tester.tap(find.text('Install Claude Code'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('INSTALL'));
+    await tester.tap(find.text('Install'));
     await tester.pumpAndSettle();
     expect(typed, ['curl -fsSL https://claude.ai/install.sh | bash\r']);
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     expect(retried, 1);
   });
 
@@ -1959,7 +1964,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -1968,7 +1973,7 @@ void main() {
 
     // The first message whose top is on show: its text and where it is.
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
@@ -2147,7 +2152,7 @@ void main() {
       }
       final card = chat.entries.whereType<ChatPermissionRequest>().single;
       // Up to the card, then until it is just above the top of the list.
-      final lt = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final lt = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       for (
         var k = 0;
         k < 80 && find.byType(PermissionCard).evaluate().isEmpty;
@@ -2178,6 +2183,223 @@ void main() {
       final after = first(tester);
       expect(after.text, before.text);
       expect(after.dy, closeTo(before.dy, 2));
+      await end(tester, chat);
+    });
+
+    // A question of Claude's at the end of [n] messages: already there when
+    // they are first drawn, or, [live], asked after. The list hangs from the
+    // newest message it was first drawn with, so the card is above where it
+    // hangs from in the one, and below it in the other.
+    Future<(AgentChat, _Wire)> asked(
+      WidgetTester tester,
+      int n, {
+      bool live = true,
+    }) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      const input = {
+        'questions': [
+          {
+            'question': 'Which of these are wanted now?',
+            'header': 'Features',
+            'multiSelect': true,
+            'options': [
+              {'label': 'Notify', 'description': 'tell me when it waits'},
+              {
+                'label': 'Effort',
+                'description': 'a default for new agents',
+                'preview': 'low\nmedium\nhigh',
+              },
+              {'label': 'Hooks', 'description': 'install them per host'},
+              {'label': 'Later', 'description': 'none of them yet'},
+            ],
+          },
+        ],
+      };
+      void ask() {
+        wire.ev({
+          'type': 'assistant',
+          'uuid': 'ask-message',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'ask-1',
+                'name': 'AskUserQuestion',
+                'input': input,
+              },
+            ],
+          },
+        });
+        wire.ev({
+          'type': 'control_request',
+          'request_id': 'q1',
+          'request': {
+            'subtype': 'can_use_tool',
+            'tool_name': 'AskUserQuestion',
+            'input': input,
+            'tool_use_id': 'ask-1',
+          },
+        });
+      }
+
+      fill(wire, 0, n);
+      _turn(wire);
+      if (!live) ask();
+      await settle(tester);
+      if (live) {
+        ask();
+        await settle(tester);
+      }
+      expect(find.byType(ChatAskCard), findsOneWidget);
+      return (chat, wire);
+    }
+
+    final field = find.descendant(
+      of: find.descendant(
+        of: find.byType(ChatAskCard),
+        matching: find.byType(TextField),
+      ),
+      matching: find.byType(EditableText),
+    );
+
+    // [act], then every frame of the next moment: the list stays at its offset
+    // (unless what it holds [moves] it), no pill shows, and the foot of the
+    // card's own field stays put.
+    Future<void> still(
+      WidgetTester tester,
+      Future<void> Function() act, {
+      String? what,
+      bool moves = false,
+    }) async {
+      final offset = list(tester).pixels;
+      final dy = tester.getBottomLeft(field).dy;
+      await act();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        if (!moves) {
+          expect(list(tester).pixels, closeTo(offset, 1), reason: what);
+        }
+        expect(tester.getBottomLeft(field).dy, closeTo(dy, 1), reason: what);
+        expect(find.text('↓ Jump to latest'), findsNothing, reason: what);
+      }
+    }
+
+    for (final (n, live) in [(3, true), (200, true), (200, false)]) {
+      final where = '$n messages, ${live ? 'asked live' : 'already asked'}';
+
+      testWidgets('typing and ticking in a question\'s card ($where) leaves '
+          'the view still', (tester) async {
+        final (chat, _) = await asked(tester, n, live: live);
+        await still(tester, () => tester.tap(field), what: 'focus');
+        var said = '';
+        for (final c in 'keep the ligatures'.split('')) {
+          said += c;
+          await still(
+            tester,
+            () => tester.enterText(field, said),
+            what: 'typed "$said"',
+          );
+        }
+        for (final label in ['Notify', 'Hooks', 'Notify']) {
+          await still(
+            tester,
+            () => tester.tap(find.text(label)),
+            what: 'ticked $label',
+          );
+        }
+        await end(tester, chat);
+      });
+
+      testWidgets('a question\'s card that grows ($where) grows upwards: its '
+          'field stays where it was in every frame', (tester) async {
+        final (chat, _) = await asked(tester, n, live: live);
+        await tester.tap(field);
+        await settle(tester);
+        final height = tester.getSize(field).height;
+        final card = tester.getSize(find.byType(ChatAskCard)).height;
+        var said = 'one';
+        for (var k = 0; k < 4; k++) {
+          said += '\nmore';
+          // A short conversation hangs from the top: nothing to move.
+          if (n > 100) {
+            await still(
+              tester,
+              () => tester.enterText(field, said),
+              what: 'line $k',
+              moves: true,
+            );
+          } else {
+            await tester.enterText(field, said);
+            await settle(tester);
+          }
+        }
+        expect(tester.getSize(field).height, greaterThan(height + 40));
+        // Lines taken out again.
+        if (n > 100) {
+          await still(
+            tester,
+            () => tester.enterText(field, 'one'),
+            what: 'back to one line',
+            moves: true,
+          );
+          expect(tester.getSize(field).height, closeTo(height, 1));
+        }
+        // An option that shows more once ticked.
+        if (n > 100) {
+          await still(
+            tester,
+            () => tester.tap(find.text('Effort')),
+            what: 'ticked, with a preview',
+            moves: true,
+          );
+          expect(
+            tester.getSize(find.byType(ChatAskCard)).height,
+            greaterThan(card + 40),
+          );
+        }
+        expect(find.text('↓ Jump to latest'), findsNothing);
+        await end(tester, chat);
+      });
+    }
+
+    testWidgets('a reader a little way up is not taken to the end by a card '
+        'that grows', (tester) async {
+      final (chat, _) = await asked(tester, 200);
+      list(tester).jumpTo(list(tester).pixels - 150);
+      await settle(tester);
+      final offset = list(tester).pixels;
+      final top = tester.getTopLeft(find.byType(ChatAskCard)).dy;
+      await tester.tap(find.text('Effort'));
+      await settle(tester);
+      expect(list(tester).pixels, closeTo(offset, 1));
+      expect(tester.getTopLeft(find.byType(ChatAskCard)).dy, closeTo(top, 1));
+      expect(find.text('↓ Jump to latest'), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('typing into a field half under the view\'s foot brings the '
+        'caret into view once, and no further', (tester) async {
+      final (chat, _) = await asked(tester, 200);
+      await tester.tap(field);
+      await settle(tester);
+      final view = tester.getBottomLeft(find.byType(AnchoredScrollView)).dy;
+      // Up, until the field is below the foot of the view.
+      list(
+        tester,
+      ).jumpTo(list(tester).pixels - (view - tester.getTopLeft(field).dy) - 10);
+      await settle(tester);
+      expect(tester.getTopLeft(field).dy, greaterThan(view));
+      await tester.enterText(field, 'a');
+      await settle(tester);
+      final after = list(tester).pixels;
+      expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(view));
+      // Only as far as the caret's own margin, not to somewhere else.
+      expect(tester.getBottomLeft(field).dy, greaterThan(view - 40));
+      await tester.enterText(field, 'ab');
+      await settle(tester);
+      expect(list(tester).pixels, closeTo(after, 1));
       await end(tester, chat);
     });
   });
@@ -2217,7 +2439,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(CustomScrollView),
+                of: find.byType(AnchoredScrollView),
                 matching: find.byType(Scrollable),
               )
               .first,
@@ -2225,7 +2447,7 @@ void main() {
         .position;
 
     ({String text, double dy}) first(WidgetTester tester) {
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       ({String text, double dy})? best;
       for (final r in tester.widgetList<RichText>(
         find.textContaining(RegExp(r'^msg \d+'), findRichText: true),
@@ -2595,7 +2817,10 @@ void main() {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
-      expect(button(tester, 'composer-send').variant, TuiButtonVariant.ghost);
+      expect(
+        button(tester, 'composer-send').variant,
+        TuiButtonVariant.secondary,
+      );
       expect(key('composer-stop'), findsNothing);
       await tester.enterText(find.byType(EditableText), 'hello');
       await tester.pump();
@@ -4738,6 +4963,280 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    EditableText box(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText));
+
+    Future<void> pressPaste(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    Future<void> enter(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    testWidgets('Enter while a paste is still being read sends one message, '
+        'with the picture, once it is there', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'slow.png');
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look ');
+      await pressPaste(tester);
+      await enter(tester);
+      await enter(tester);
+      expect(wire.written, isEmpty, reason: 'the picture is not in yet');
+      expect(box(tester).controller.text, 'look ');
+      expect(find.text('Attaching…'), findsOneWidget);
+      // Lit, and another press adds nothing.
+      await tester.tap(find.text('Attaching…'));
+      await tester.pump();
+
+      clipboard.complete((path: shot.path, name: 'slow.png'));
+      await realIo(tester);
+      final content =
+          (wire.written.single['message'] as Map)['content'] as List;
+      expect((content[0] as Map)['type'], 'image');
+      expect((content[1] as Map)['text'], 'look [image1]');
+      expect(box(tester).controller.text, isEmpty);
+      expect(find.text('Attaching…'), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('on a phone the Attaching… button fits the composer', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 700);
+      addTearDown(tester.view.reset);
+      final (chat, _) = await _chat();
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.tap(find.byType(EditableText));
+      await pressPaste(tester);
+      await enter(tester);
+      expect(find.text('Attaching…'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'nothing overflows');
+      clipboard.complete(null);
+      await realIo(tester);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a paste that fails under a waiting send sends nothing: the '
+        'words stay, and a chip says why until removed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      var clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look');
+      await pressPaste(tester);
+      await enter(tester);
+      clipboard.completeError(PlatformException(code: 'x', message: 'gone'));
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      expect(box(tester).controller.text, 'look');
+      expect(
+        find.byKey(const ValueKey('attach-Pasted picture')),
+        findsOneWidget,
+      );
+      expect(find.text('gone'), findsWidgets);
+      expect(
+        tester
+            .widget<TuiButton>(find.byKey(const ValueKey('composer-send')))
+            .label,
+        'Send',
+      );
+
+      // Not without it either, while the chip is there.
+      await enter(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(wire.written, isEmpty);
+      expect(
+        find.textContaining('remove the attachment that failed'),
+        findsOneWidget,
+      );
+      // A chip that failed has nothing to open.
+      await tester.tap(find.byKey(const ValueKey('attach-Pasted picture')));
+
+      // A second failure has a chip of its own.
+      clipboard = Completer();
+      await pressPaste(tester);
+      await enter(tester);
+      clipboard.completeError(PlatformException(code: 'x', message: 'again'));
+      await realIo(tester);
+      expect(
+        find.byKey(const ValueKey('attach-Pasted picture (2)')),
+        findsOneWidget,
+      );
+
+      for (final name in ['Pasted picture', 'Pasted picture (2)']) {
+        await tester.tap(find.byTooltip('Remove $name'));
+        await tester.pump();
+      }
+      await tester.pump(const Duration(seconds: 6));
+      await enter(tester);
+      expect(wire.written, hasLength(1));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Enter while a text paste is still being read sends the pasted '
+        'words with what was typed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': 'pasted words'}
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'see ');
+      await pressPaste(tester);
+      await enter(tester);
+      expect(wire.written, isEmpty);
+      clipboard.complete(null);
+      await realIo(tester);
+      expect(
+        (wire.written.single['message'] as Map)['content'],
+        'see pasted words',
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Enter while a file goes up waits for its @path; one that '
+        'fails holds the message', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final notes = await blob(tester, 'notes.txt', 10);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: notes.path, name: 'notes.txt')],
+        ),
+      );
+      await tester.enterText(find.byType(EditableText), 'read ');
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byType(EditableText));
+      await enter(tester);
+      expect(wire.written, isEmpty);
+      expect(find.text('Attaching…'), findsOneWidget);
+      browser
+        ..failWith = 'Permission denied'
+        ..holdUpload!.complete();
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      expect(box(tester).controller.text, 'read ');
+      expect(find.textContaining('notes.txt was not uploaded'), findsWidgets);
+      expect(find.byKey(const ValueKey('attach-notes.txt')), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove notes.txt'));
+      browser
+        ..failWith = null
+        ..holdUpload = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byType(EditableText));
+      await enter(tester);
+      browser.holdUpload!.complete();
+      await realIo(tester);
+      expect(
+        (wire.written.single['message'] as Map)['content'],
+        matches(r'^read @\.jeansh/uploads/[0-9a-z]+-notes\.txt$'),
+      );
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a dropped file that cannot be read, is no picture it claims '
+        'to be, or has nowhere to go, holds the waiting send', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('bad'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      // A PNG's first bytes and nothing after them, and a plain file.
+      final broken = File('${dir.path}/broken.png')
+        ..writeAsBytesSync([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final clipboard = Completer<({String path, String name})?>();
+      await tester.pumpWidget(
+        _view(chat, clipboardPicture: () => clipboard.future),
+      );
+      await tester.enterText(find.byType(EditableText), 'look');
+      await pressPaste(tester);
+      await enter(tester);
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [
+          broken.path,
+          '${dir.path}/gone.png',
+          notes.path,
+        ], on: find.byType(EditableText)),
+      );
+      clipboard.complete(null);
+      await realIo(tester);
+      expect(wire.written, isEmpty);
+      for (final name in ['broken.png', 'gone.png', 'notes.txt']) {
+        expect(find.byTooltip('Remove $name'), findsOneWidget, reason: name);
+      }
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a file taken out while it goes up is not named after all', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final notes = await blob(tester, 'notes.txt', 10);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      await tester.pumpWidget(
+        _view(
+          chat,
+          files: browser,
+          run: (_) async => '',
+          pickFiles: () async => [(path: notes.path, name: 'notes.txt')],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo(tester);
+      await tester.tap(find.byTooltip('Remove notes.txt'));
+      browser.holdUpload!.complete();
+      await realIo(tester);
+      expect(box(tester).controller.text, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('another file goes up to .jeansh/uploads in the project and is '
         'named in the text by @path; taking it out takes the name out', (
       tester,
@@ -4817,7 +5316,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
       expect(find.textContaining('Upload dump.bin (11.0 MB)'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('cancel'));
+      await tester.tap(find.bySemanticsLabel('Cancel'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(browser.uploaded, isEmpty);
       expect(find.byKey(const ValueKey('attach-dump.bin')), findsNothing);
@@ -5496,7 +5995,7 @@ void main() {
     for (final kind in ['Monitor', 'Cron', 'Loop', 'Shell', 'Sub-agent']) {
       expect(find.text(kind), findsOneWidget);
     }
-    expect(find.text("DON'T RESTART"), findsNWidgets(3));
+    expect(find.text("Don't restart"), findsNWidgets(3));
     expect(find.text("Won't restart"), findsOneWidget);
     expect(find.text("Can't be restarted"), findsOneWidget);
     now = now.add(const Duration(seconds: 4));
@@ -5507,8 +6006,8 @@ void main() {
     expect(find.text('Restarting after reload in 0 s'), findsOneWidget);
 
     final before = wire.written.length;
-    await tester.tap(find.text("DON'T RESTART").at(1));
-    await tester.tap(find.text("DON'T RESTART ANY"));
+    await tester.tap(find.text("Don't restart").at(1));
+    await tester.tap(find.text("Don't restart any"));
     await tester.pump();
     expect(wire.written.skip(before).toList(), [
       {'type': 'jeansh_restore_cancel', 'item': 'r2'},
@@ -5518,7 +6017,7 @@ void main() {
     card('waiting', ['pending', 'pending', 'skipped', 'pending', 'cant']);
     await _settle(tester);
     expect(find.text('Restarts after this turn'), findsOneWidget);
-    expect(find.text("DON'T RESTART ANY"), findsOneWidget);
+    expect(find.text("Don't restart any"), findsOneWidget);
 
     const message =
         '$restoreAskPrefix.\n1. Monitor {}\n2. CronCreate {}\n3. Bash {}';
@@ -5532,8 +6031,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Restarting after reload…'), findsOneWidget);
     expect(find.text('Starting'), findsNWidgets(3));
-    expect(find.text("DON'T RESTART"), findsNothing);
-    expect(find.text("DON'T RESTART ANY"), findsNothing);
+    expect(find.text("Don't restart"), findsNothing);
+    expect(find.text("Don't restart any"), findsNothing);
     expect(find.text('↑ Asked Claude to restart 3 items ›'), findsOneWidget);
     expect(find.textContaining('CronCreate'), findsNothing);
     await tester.tap(find.text('↑ Asked Claude to restart 3 items ›'));
@@ -5562,6 +6061,182 @@ void main() {
     expect(find.text('Nothing restarted'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     chat.dispose();
+  });
+
+  group('quoting a reply', () {
+    const reply =
+        'The limiter lives in `internal/limiter.go`, and **all** calls '
+        'go there.';
+    const quoted =
+        '> The limiter lives in `internal/limiter.go`, and **all** '
+        'calls go there.\n\n';
+    final box = find.byKey(const ValueKey('quote-button'));
+
+    Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      _turn(wire);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': reply},
+          ],
+        },
+      });
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      return (chat, wire);
+    }
+
+    TextEditingController composer(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!;
+
+    Finder said() => find.descendant(
+      of: find.byKey(const ValueKey('conversation')),
+      matching: find.textContaining('The limiter', findRichText: true),
+    );
+
+    /// A mouse drag over the whole of the reply, wrapped as it is.
+    Future<void> select(WidgetTester tester) async {
+      final line = tester.getRect(said());
+      final drag = await tester.startGesture(
+        line.topLeft + const Offset(1, 4),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await drag.moveTo(line.bottomRight - const Offset(1, 4));
+      await tester.pump();
+      await drag.up();
+      await _settle(tester);
+    }
+
+    Future<void> quote(WidgetTester tester) async {
+      // Held a moment, as a hand does: it must still be there when let go.
+      final press = await tester.startGesture(
+        tester.getCenter(box),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await press.up();
+      await _settle(tester);
+    }
+
+    testWidgets('Quote puts the selection in the box as Markdown, the caret on '
+        'the line under a blank one', (tester) async {
+      final (chat, _) = await open(tester);
+      expect(box, findsNothing);
+      await select(tester);
+      // Just above what is selected, its right end short of the line's.
+      final line = tester.getRect(said());
+      expect(
+        tester.getRect(box).bottom,
+        moreOrLessEquals(line.top - 4, epsilon: 4),
+      );
+      expect(tester.getRect(box).right, lessThanOrEqualTo(line.right - 19));
+
+      await quote(tester);
+      final text = composer(tester);
+      expect(text.text, quoted);
+      expect(text.selection, TextSelection.collapsed(offset: quoted.length));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+      // The selection went with the focus, and the control with it.
+      expect(box, findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets('a second Quote goes after what is written, one blank line '
+        'between', (tester) async {
+      final (chat, wire) = await open(tester);
+      await select(tester);
+      await quote(tester);
+      await tester.enterText(find.byType(TextField), '${quoted}Move it.');
+      await _settle(tester);
+      await select(tester);
+      await quote(tester);
+      expect(composer(tester).text, '${quoted}Move it.\n\n$quoted');
+
+      // What is sent is what is in the box.
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await _settle(tester);
+      expect(
+        jsonEncode(wire.written),
+        contains(
+          jsonEncode('${quoted}Move it.\n\n$quoted'.trimRight())
+              .replaceAll('"', ''),
+        ),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the box draws a bar beside quote lines and colours a go '
+        'block', (tester) async {
+      final (chat, _) = await open(tester);
+      final colors = TermulThemeData.of(
+        tester.element(find.byType(AgentTabView)),
+      ).palette;
+      const typed =
+          '> one\n> two\n\nanswer\n\n> three\n\n```go\n'
+          'func main() {}\n> not a quote\n```';
+      await tester.enterText(find.byType(TextField), typed);
+      await _settle(tester);
+
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(QuoteBars),
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.foregroundPainter is QuoteBarsPainter,
+          ),
+        ),
+      );
+      final bars = (paint.foregroundPainter! as QuoteBarsPainter).bars();
+      // One for the two lines together, one for the third; none in the code.
+      expect(bars, hasLength(2));
+      expect(bars.first.width, 3);
+      expect(bars.first.height, greaterThan(bars.last.height * 1.5));
+      final words =
+          tester.getRect(find.byType(EditableText)).left -
+          tester.getRect(find.byType(QuoteBars)).left;
+      expect(bars.first.left, moreOrLessEquals(words - 11));
+      expect(
+        find.byType(QuoteBars),
+        paints
+          ..rrect()
+          ..rrect(color: colors.dim),
+      );
+
+      final field = tester.element(find.byType(EditableText));
+      final span = composer(tester)
+          .buildTextSpan(context: field, withComposing: false);
+      final runs = <String, TextStyle?>{};
+      span.visitChildren((s) {
+        if (s is TextSpan && s.text != null) runs[s.text!] = s.style;
+        return true;
+      });
+      expect(span.toPlainText(), typed);
+      final code = codeColoursFor(Theme.of(field).brightness);
+      expect(runs['func']!.color, code['keyword']!.color);
+      expect(runs['go']!.color, colors.green);
+      expect(runs['one']!.color, colors.dim);
+      expect(runs['one']!.fontStyle, isNot(FontStyle.italic));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a phone has no Quote and a plain box', (tester) async {
+      final (chat, _) = await open(tester);
+      await select(tester);
+      expect(box, findsNothing);
+      expect(composer(tester), isNot(isA<MarkdownEditingController>()));
+      expect(find.byType(QuoteBars), findsNothing);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
 

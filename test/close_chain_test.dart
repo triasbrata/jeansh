@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -11,6 +16,7 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
 import 'package:sshbox/src/ui/db_browser_page.dart' show DbOpener;
 import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
@@ -22,6 +28,7 @@ import 'package:sshbox/src/ui/tui.dart' show TuiSwitch;
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
+import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -35,6 +42,10 @@ class _NoSecrets implements SecretStore {
 }
 
 class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
+  _Shell([this.newBrowser = FakeFileBrowser.new]);
+
+  final FakeFileBrowser Function() newBrowser;
+
   @override
   Future<TerminalSession> connect({
     required HostProfile host,
@@ -65,7 +76,36 @@ class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
   Future<void> dispose() async {}
 
   @override
-  FileBrowser openFileBrowser() => FakeFileBrowser();
+  FileBrowser openFileBrowser() => newBrowser();
+}
+
+/// A host whose tmux answers every control-mode command with an empty reply.
+class _TmuxShell extends _Shell implements ChannelCapable {
+  final commands = <String>[];
+
+  // Its cancel is awaited: the future has to be the test's own.
+  @override
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final output = StreamController<Uint8List>();
+    void say(String line) => output.add(utf8.encode('$line\n'));
+    scheduleMicrotask(() => say(r'%session-changed $1 main'));
+    var number = 0;
+    return (
+      output: output.stream,
+      write: (Uint8List data) {
+        for (final line in utf8.decode(data).trim().split('\n')) {
+          commands.add(line);
+          say('%begin 1 ${++number} 1');
+          say('%end 1 $number 1');
+        }
+      },
+      close: () {},
+    );
+  }
 }
 
 final _linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -99,6 +139,9 @@ void main() {
     WidgetTester tester, {
     int shells = 1,
     DbOpener? openDatabase,
+    TabsShellController? controller,
+    FakeFileBrowser Function() newBrowser = FakeFileBrowser.new,
+    Widget Function(HostProfile host)? agentCard,
   }) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -116,7 +159,7 @@ void main() {
     );
     await repository.upsert(host);
     Future<void> open(String id) => manager
-        .open(host, transport: (_, _) => _Shell())
+        .open(host, transport: (_, _) => _Shell(newBrowser))
         .connect(secrets: _NoSecrets());
     for (var i = 0; i < shells; i++) {
       await open('box');
@@ -130,6 +173,8 @@ void main() {
           onOpenHost: open,
           openDatabase: openDatabase,
           onCloseWindow: () async => windowCloses++,
+          controller: controller,
+          agentCard: agentCard,
         ),
       ),
     );
@@ -142,7 +187,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder button(String label) => find.bySemanticsLabel(label);
+  // The button, not the dialog's title, which may read the same.
+  Finder button(String label) => findTuiButton(label);
 
   testWidgets("the chord on Hosts goes to no other profile's tab, and leaves "
       'their window open', (tester) async {
@@ -258,6 +304,168 @@ void main() {
       expect(manager.sessions, hasLength(2));
     }, variant: _linux);
   });
+
+  group('a file edited and no draft to keep it (#885)', () {
+    setUp(() => DraftStore.shared = DraftStore(InMemorySecretStore()));
+
+    const path = '/home/me/notes.txt';
+    // Past what a draft holds.
+    final big = 'x' * (256 * 1024 + 1);
+    final fileX = find.byTooltip('Close box · notes.txt');
+
+    Future<void> edit(WidgetTester tester, String text) async {
+      manager.openFile(manager.sessions.single.id, path);
+      await tester.pumpAndSettle();
+      tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text =
+          text;
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+    }
+
+    List<String> files() => manager.sessions.single.openFiles;
+
+    testWidgets('its tab ✕ asks, and Keep editing keeps it', (tester) async {
+      await pump(tester);
+      await edit(tester, big);
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(files(), [path]);
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      await tester.tap(button('Discard'));
+      await tester.pumpAndSettle();
+      expect(files(), isEmpty);
+    }, variant: _linux);
+
+    testWidgets('an edit a draft keeps closes without asking', (tester) async {
+      await pump(tester);
+      await edit(tester, 'small edit');
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsNothing);
+      expect(files(), isEmpty);
+      expect((await DraftStore.shared.read('box:$path'))?.text, 'small edit');
+    }, variant: _linux);
+
+    testWidgets('one opened with sudo asks however small', (tester) async {
+      await pump(
+        tester,
+        newBrowser: () => SudoFakeFileBrowser()
+          ..sudoPassword = null
+          ..failReadWith = const FileBrowserException(
+            'Could not open: permission denied.',
+            fault: FileBrowserFault.permissionDenied,
+          ),
+      );
+      manager.openFile(manager.sessions.single.id, path);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open with sudo'));
+      await tester.pumpAndSettle();
+      await edit(tester, 'root edit');
+      await tester.tap(fileX);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+    }, variant: _linux);
+
+    testWidgets('its shell tab ✕, which takes it along, asks too', (
+      tester,
+    ) async {
+      await pump(tester);
+      await edit(tester, big);
+      await tester.tap(find.byTooltip('Close box'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(1));
+      expect(files(), [path]);
+    }, variant: _linux);
+
+    testWidgets('detach asks, its file tabs going with it', (tester) async {
+      await pump(tester, shells: 0);
+      final shell = _TmuxShell();
+      final session = manager.open(
+        const HostProfile(
+          id: 'box',
+          label: 'box',
+          host: '10.0.2.2',
+          username: 'me',
+          useTmux: true,
+        ),
+        transport: (_, _) => shell,
+      );
+      await session.connect(secrets: _NoSecrets());
+      await tester.pumpAndSettle();
+      expect(session.tmux, isNotNull);
+      await edit(tester, big);
+
+      Future<void> detach() async {
+        await tester.longPress(find.text('box').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Detach'));
+        await tester.pumpAndSettle();
+      }
+
+      await detach();
+      expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+      await tester.tap(button('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(files(), [path]);
+      expect(shell.commands, isNot(contains('detach-client')));
+
+      await detach();
+      await tester.tap(button('Discard'));
+      await tester.pumpAndSettle();
+      expect(shell.commands, contains('detach-client'));
+      expect(manager.sessions, isEmpty);
+      // The toast that says it was detached.
+      await tester.pump(const Duration(seconds: 10));
+    }, variant: _linux);
+  });
+
+  testWidgets('closing an agent tab asks', (tester) async {
+    DraftStore.shared = DraftStore(InMemorySecretStore());
+    // The page a host's agent tabs share, with a file edited in it.
+    await pump(
+      tester,
+      agentCard: (host) => FileEditorPage(
+        browser: FakeFileBrowser(),
+        path: '/home/me/notes.txt',
+        draftKey: '${host.id}:/home/me/notes.txt',
+        onClose: () {},
+      ),
+    );
+    final host = manager.sessions.single.host;
+    for (final name in ['one', 'two']) {
+      manager.openAgent(host, workspaceId: 'w', agentTabId: name, title: name);
+      await tester.pumpAndSettle();
+    }
+    tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text =
+        'x' * (256 * 1024 + 1);
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+
+    // The page stays for the other agent: nothing to lose, nothing asked.
+    await step(tester);
+    expect(find.text('Discard changes?'), findsNothing);
+    expect(manager.agentTabs, hasLength(1));
+
+    var pending = manager.closeSmallest!();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+    await tester.tap(button('Keep editing'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(manager.agentTabs, hasLength(1));
+
+    pending = manager.closeSmallest!();
+    await tester.pumpAndSettle();
+    await tester.tap(button('Discard'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(manager.agentTabs, isEmpty);
+  }, variant: _linux);
 
   group('closeChord', () {
     test('Ctrl+Shift+W on Linux and Windows, never Ctrl+W', () {
@@ -552,6 +760,74 @@ void main() {
   });
 
   group('Ask before closing', () {
+    Future<void> show(WidgetTester tester, AppPage page) async {
+      manager.showPage(page, select: true);
+      await tester.pumpAndSettle();
+    }
+
+    /// A long press on a tab's chip, then its menu's [item].
+    Future<void> menu(WidgetTester tester, String chip, String item) async {
+      await tester.longPress(find.text(chip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('on never asks about Settings, which holds nothing to lose, '
+        'while a terminal tab still asks', (tester) async {
+      askBeforeClosing.value = true;
+      final sidebar = TabsShellController();
+      await pump(tester, shells: 2, controller: sidebar);
+      const page = AppPage.settings;
+      Future<void> closed(String by) async {
+        await tester.pumpAndSettle();
+        expect(find.text('Close this tab?'), findsNothing, reason: by);
+        expect(manager.appPages, isEmpty, reason: by);
+        await show(tester, page);
+      }
+
+      await show(tester, page);
+      await tester.tap(find.byTooltip('Close Settings'));
+      await closed('the ✕');
+      await step(tester);
+      await closed('the chord');
+      // What the v2 sidebar's tab list closes through.
+      unawaited(sidebar.close(page.name));
+      await closed('the sidebar');
+      expect(manager.sessions, hasLength(2));
+
+      await tester.tap(find.byTooltip('Close box').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Close this tab?'), findsOneWidget);
+      await tester.tap(button('Keep it'));
+      await tester.pumpAndSettle();
+      expect(manager.sessions, hasLength(2));
+    }, variant: _linux);
+
+    testWidgets('on asks nothing of Settings in a split or a tag of its own', (
+      tester,
+    ) async {
+      askBeforeClosing.value = true;
+      await pump(tester);
+      await show(tester, AppPage.settings);
+      await menu(tester, 'Settings', 'Group with…');
+      await tester.tap(find.text('box').last);
+      await tester.pumpAndSettle();
+
+      // The chord closes the focused pane.
+      await step(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(manager.appPages, isEmpty);
+
+      await show(tester, AppPage.settings);
+      manager.newTag([AppPage.settings.name], 'Own', 'blue');
+      await tester.pumpAndSettle();
+      await menu(tester, 'Own', 'Close all tabs in tag');
+      expect(find.byType(Dialog), findsNothing);
+      expect(manager.appPages, isEmpty);
+      expect(manager.sessions, hasLength(1));
+    }, variant: _linux);
+
     testWidgets('off asks nothing of a tab or a pane at its prompt', (
       tester,
     ) async {
@@ -651,10 +927,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('split close')));
       await tester.pumpAndSettle();
       await tester.tap(
-        find.descendant(
-          of: find.byType(Dialog),
-          matching: button('Close tab'),
-        ),
+        find.descendant(of: find.byType(Dialog), matching: button('Close tab')),
       );
       await tester.pumpAndSettle();
       expect(manager.sessions, isEmpty);
@@ -766,7 +1039,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await tester.binding.setSurfaceSize(const Size(800, 3000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'keyboard')));
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+      );
       expect(askBeforeClosing.value, isFalse);
       await tester.tap(
         find

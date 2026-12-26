@@ -93,10 +93,10 @@ void main() {
   testWidgets('tuiTooltipTheme matches Termul look', (tester) async {
     final theme = tuiTooltipTheme(TermulPalette.paper);
     expect(theme.waitDuration, tuiTooltipWait);
-    expect(theme.textStyle?.fontFamily, TermulFonts.mono);
+    expect(theme.textStyle?.fontFamily, TermulFonts.ui);
     expect(
       (theme.decoration as BoxDecoration?)?.color,
-      TermulPalette.paper.deep,
+      TermulPalette.paper.text,
     );
   });
 }

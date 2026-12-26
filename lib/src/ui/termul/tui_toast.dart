@@ -14,23 +14,35 @@
 // given a controller leaves it alone when it goes.
 //
 // A card's Semantics is its own node too, for the same reason.
+//
+// Drawn as the v2 design draws it (TermulCards): a rounded raised card as
+// wide as the design's unless its words need more, a drawn icon for the
+// type, the action as written, and no countdown bar.
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'termul_palette.dart';
 import 'termul_theme.dart';
 
-/// What a toast is about. Shown as a glyph — never as a colour wash.
+/// What a toast is about. Shown as an icon — never as a colour wash.
 enum TuiToastType { info, success, warning, error }
 
 extension TuiToastTypeX on TuiToastType {
-  /// Mono mark inside the type square.
-  String get glyph => switch (this) {
-    TuiToastType.info => 'i',
-    TuiToastType.success => '+',
-    TuiToastType.warning => '!',
-    TuiToastType.error => 'x',
+  IconData get icon => switch (this) {
+    TuiToastType.info => Icons.info_outline,
+    TuiToastType.success => Icons.check_circle_outline,
+    TuiToastType.warning => Icons.warning_amber_rounded,
+    TuiToastType.error => Icons.error_outline,
+  };
+
+  /// The icon's ink; the card stays the theme's panel.
+  Color ink(TermulPalette p) => switch (this) {
+    TuiToastType.info => p.blue,
+    TuiToastType.success => p.green,
+    TuiToastType.warning => p.yellow,
+    TuiToastType.error => p.red,
   };
 
   String get semanticsLabel => name;
@@ -134,9 +146,19 @@ class _TuiToastHostState extends State<TuiToastHost> {
                 return const SizedBox.shrink();
               }
               final inset = widget.leftInset?.value ?? 0;
-              final maxW =
-                  (MediaQuery.sizeOf(context).width - inset).clamp(0.0, 1e5) *
-                  0.8;
+              final room = (MediaQuery.sizeOf(context).width - inset).clamp(
+                0.0,
+                1e5,
+              );
+              // A phone's toast takes its width; a wider window's grows to
+              // four fifths of it for words that need that.
+              final phone = TermulCards.phone(context);
+              final maxW = phone
+                  ? (room - TermulCards.phoneToastInset * 2).clamp(0.0, 1e5)
+                  : room * 0.8;
+              final minW = phone || maxW < TermulCards.toastWidth
+                  ? maxW
+                  : TermulCards.toastWidth;
               return SafeArea(
                 child: Align(
                   alignment: widget.alignment,
@@ -152,10 +174,19 @@ class _TuiToastHostState extends State<TuiToastHost> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             for (final entry in _controller._entries) ...[
-                              _ToastListItem(
+                              ConstrainedBox(
                                 key: ValueKey(entry.id),
-                                entry: entry,
-                                onDismiss: () => _controller.dismiss(entry.id),
+                                constraints: BoxConstraints(
+                                  minWidth: minW,
+                                  maxWidth: maxW,
+                                ),
+                                child: IntrinsicWidth(
+                                  child: _ToastListItem(
+                                    entry: entry,
+                                    onDismiss: () =>
+                                        _controller.dismiss(entry.id),
+                                  ),
+                                ),
                               ),
                               const SizedBox(height: 8),
                             ],
@@ -268,11 +299,7 @@ class _ToastEntry {
 }
 
 class _ToastListItem extends StatelessWidget {
-  const _ToastListItem({
-    super.key,
-    required this.entry,
-    required this.onDismiss,
-  });
+  const _ToastListItem({required this.entry, required this.onDismiss});
 
   final _ToastEntry entry;
   final VoidCallback onDismiss;
@@ -292,9 +319,9 @@ class _ToastListItem extends StatelessWidget {
 
 /// Visual toast card — public for gallery / tests.
 ///
-/// Type is a glyph square in the same ink as the copy. A thin countdown bar
-/// runs along the bottom. Hover or press pauses the timer; horizontal swipe
-/// or the × closes early. An optional action closes then fires.
+/// Type is an icon before the copy. Hover or press pauses the timer;
+/// horizontal swipe or the × closes early. An optional action closes then
+/// fires.
 class TuiToastCard extends StatefulWidget {
   const TuiToastCard({
     super.key,
@@ -304,7 +331,6 @@ class TuiToastCard extends StatefulWidget {
     this.action,
     this.duration = tuiToastDuration,
     this.onDismiss,
-    this.progress,
   });
 
   final String title;
@@ -313,10 +339,6 @@ class TuiToastCard extends StatefulWidget {
   final TuiToastAction? action;
   final Duration duration;
   final VoidCallback? onDismiss;
-
-  /// When set (0–1 remaining), drives the bar without an internal timer —
-  /// used by tests. Leave null for live countdown.
-  final double? progress;
 
   @override
   State<TuiToastCard> createState() => _TuiToastCardState();
@@ -328,8 +350,6 @@ class _TuiToastCardState extends State<TuiToastCard>
   double _dragDx = 0;
   bool _dismissing = false;
 
-  bool get _externalProgress => widget.progress != null;
-
   /// Only news, with nothing to press: it takes no pointer. A warning or an
   /// error stays one that can be held still, read and closed.
   bool get _passive =>
@@ -339,22 +359,20 @@ class _TuiToastCardState extends State<TuiToastCard>
   @override
   void initState() {
     super.initState();
-    if (!_externalProgress) {
-      // A countdown, not an animation: with the platform's animations off
-      // (Remove animations, or CI's emulator) Flutter plays a normal
-      // controller at a twentieth of its length, and a 5 s toast went in
-      // 250 ms, before anyone could read it.
-      _timer =
-          AnimationController(
-              vsync: this,
-              duration: widget.duration,
-              animationBehavior: AnimationBehavior.preserve,
-            )
-            ..addStatusListener((status) {
-              if (status == AnimationStatus.completed) _close();
-            })
-            ..forward();
-    }
+    // A countdown, not an animation: with the platform's animations off
+    // (Remove animations, or CI's emulator) Flutter plays a normal
+    // controller at a twentieth of its length, and a 5 s toast went in
+    // 250 ms, before anyone could read it.
+    _timer =
+        AnimationController(
+            vsync: this,
+            duration: widget.duration,
+            animationBehavior: AnimationBehavior.preserve,
+          )
+          ..addStatusListener((status) {
+            if (status == AnimationStatus.completed) _close();
+          })
+          ..forward();
   }
 
   @override
@@ -400,92 +418,70 @@ class _TuiToastCardState extends State<TuiToastCard>
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
 
-    Widget card = Material(
-      color: p.panel,
-      elevation: 0,
-      shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 4, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _TypeMark(type: widget.type),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        widget.title,
-                        style: theme.textTheme.bodyMedium!.copyWith(
-                          color: p.text,
-                          fontWeight: FontWeight.w500,
-                          height: 1.35,
-                        ),
+    final phone = TermulCards.phone(context);
+    final size = phone ? 15.0 : 13.0;
+
+    Widget card = TuiRaised(
+      radius: phone ? TermulCards.phoneToastRadius : TermulCards.toastRadius,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            _TypeMark(type: widget.type),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.title,
+                    style: theme.textTheme.bodyMedium!.copyWith(
+                      color: p.text,
+                      fontSize: size,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (widget.body != null && widget.body!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.body!,
+                      style: theme.textTheme.bodySmall!.copyWith(
+                        color: p.muted,
+                        fontSize: size,
+                        height: 1.4,
                       ),
-                      if (widget.body != null && widget.body!.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          widget.body!,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            color: p.muted,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (widget.action != null)
+              _ToastTextButton(
+                label: widget.action!.label,
+                size: size,
+                onPressed: _onAction,
+              ),
+            if (_passive)
+              // As tall as with the ×.
+              const SizedBox(width: 8, height: 36)
+            else
+              _ToastIconButton(
+                tooltip: 'Close',
+                onPressed: _close,
+                child: Text(
+                  '×',
+                  style: TextStyle(
+                    fontFamily: TermulFonts.ui,
+                    fontSize: 14,
+                    height: 1,
+                    color: p.dim,
                   ),
                 ),
-                if (widget.action != null)
-                  _ToastTextButton(
-                    label: widget.action!.label,
-                    onPressed: _onAction,
-                  ),
-                if (_passive)
-                  // As tall as with the ×.
-                  const SizedBox(width: 8, height: 36)
-                else
-                  _ToastIconButton(
-                    tooltip: 'Close',
-                    onPressed: _close,
-                    child: Text(
-                      '×',
-                      style: TextStyle(
-                        fontFamily: TermulFonts.mono,
-                        fontSize: 16,
-                        height: 1,
-                        color: p.dim,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: AnimatedBuilder(
-              animation: Listenable.merge([?_timer]),
-              builder: (context, _) {
-                final left = widget.progress ?? (1.0 - (_timer?.value ?? 0.0));
-                return Align(
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: left.clamp(0.0, 1.0),
-                    child: Container(
-                      height: 2,
-                      color: p.text.withValues(alpha: 0.28),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
+              ),
+          ],
+        ),
       ),
     );
 
@@ -552,33 +548,20 @@ class _TypeMark extends StatelessWidget {
     return Semantics(
       label: type.semanticsLabel,
       excludeSemantics: true,
-      child: Container(
-        width: 22,
-        height: 22,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          border: Border.all(color: p.border),
-          color: p.surface,
-        ),
-        child: Text(
-          type.glyph,
-          style: TextStyle(
-            fontFamily: TermulFonts.mono,
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            height: 1,
-            color: p.text,
-          ),
-        ),
-      ),
+      child: Icon(type.icon, size: 20, color: type.ink(p)),
     );
   }
 }
 
 class _ToastTextButton extends StatelessWidget {
-  const _ToastTextButton({required this.label, required this.onPressed});
+  const _ToastTextButton({
+    required this.label,
+    required this.size,
+    required this.onPressed,
+  });
 
   final String label;
+  final double size;
   final VoidCallback onPressed;
 
   @override
@@ -587,15 +570,15 @@ class _ToastTextButton extends StatelessWidget {
     return InkWell(
       onTap: onPressed,
       hoverColor: p.selection,
+      borderRadius: TermulButtons.radius,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Text(
-          label.toUpperCase(),
+          label,
           style: TextStyle(
-            fontFamily: TermulFonts.mono,
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            letterSpacing: 0.4,
+            fontFamily: TermulFonts.ui,
+            fontSize: size,
+            fontWeight: FontWeight.w600,
             color: p.accent,
             height: 1.2,
           ),

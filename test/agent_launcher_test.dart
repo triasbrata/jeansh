@@ -805,6 +805,96 @@ void main() {
       expect(made.images, hasLength(1));
     });
 
+    /// + and Photo…, leaving the picked file unread: reading it is real work,
+    /// which does not happen until [read].
+    Future<void> pickUnread(WidgetTester tester) async {
+      await tester.tap(_key('launcher-attach'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('attach-photo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Future<void> read(WidgetTester tester) async {
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('Send while a photo is still being read waits for it: one '
+        'first message with both; one that fails holds it', (tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('launcher'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final shot = File('${dir.path}/shot.png');
+      await tester.runAsync(() => shot.writeAsBytes(base64Decode(_png)));
+      var picked = ['gone.png', 'gone.png'];
+      agentPickFilesOverride = () async => [
+        for (final name in picked) (path: '${dir.path}/$name', name: name),
+      ];
+      addTearDown(() => agentPickFilesOverride = null);
+      await compose(tester, text: 'look');
+
+      // A file that cannot be read: nothing is sent, and a card says so.
+      await pickUnread(tester);
+      expect(sendable(tester), isTrue);
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      expect(find.text('Attaching…'), findsOneWidget);
+      expect(closed, isFalse);
+      await read(tester);
+      expect(closed, isFalse);
+      expect(find.text('gone.png'), findsOneWidget);
+      // Two of one name have a card each.
+      expect(find.text('gone.png (2)'), findsOneWidget);
+      expect(find.textContaining('could not be read'), findsWidgets);
+      // A card that failed has nothing to open.
+      await tester.tap(find.text('gone.png'));
+      await tester.pump();
+      expect(_key('picture-viewer'), findsNothing);
+      // Nor does Send go without it.
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      expect(closed, isFalse);
+      expect(
+        find.textContaining('remove the attachment that failed'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove gone.png'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove gone.png (2)'));
+      await tester.pumpAndSettle();
+
+      // Back to the list drops a send still waiting.
+      picked = ['shot.png'];
+      await pickUnread(tester);
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.escape);
+      await read(tester);
+      expect(closed, isFalse);
+      // Written again, to the composer.
+      await type(tester, 'zz');
+      await searched(tester);
+      await type(tester, 'look');
+
+      await pickUnread(tester);
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      expect(closed, isFalse);
+      await read(tester);
+      await tester.pumpAndSettle();
+      final made = got! as LaunchNew;
+      expect(made.text, 'look');
+      expect(made.images, hasLength(2));
+    });
+
     testWidgets("+ Mention a file puts an @ in the box and offers the folder's "
         'files', (tester) async {
       final read = <String>[];

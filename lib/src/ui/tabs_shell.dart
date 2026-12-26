@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_name.dart';
 import '../data/host_repository.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
@@ -34,6 +35,7 @@ import 'db_tab_pages.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
 import 'git_page.dart';
+import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
 import 'hosts_page.dart';
@@ -44,6 +46,7 @@ import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
 import 'tab_tag_ui.dart';
+import 'v2/home_store.dart';
 import 'v2/phone_tabs.dart';
 import 'v2/shell_scope.dart';
 import 'tab_tags.dart';
@@ -90,6 +93,7 @@ class TabsShell extends StatefulWidget {
     required this.sessions,
     required this.onOpenHost,
     this.onOpenHostTerminal,
+    this.onAddHost,
     this.onDuplicate,
     this.onDuplicateTab,
     this.onOpenLocal,
@@ -104,7 +108,21 @@ class TabsShell extends StatefulWidget {
     this.onMove,
     this.reconnect,
     this.controller,
+    this.agents,
+    this.agentCard,
+    this.onAgentWindow,
   });
+
+  /// What an agent tab's chip is drawn from, and what connects its host
+  /// again: the sidebar's store. Null shows no state on one.
+  final HomeStore? agents;
+
+  /// The page behind every agent tab of [host]: one workspace view for all of
+  /// them. Null draws none, as on a phone, which has no agent tabs.
+  final Widget Function(HostProfile host)? agentCard;
+
+  /// "Open in new window" in an agent tab's menu; null leaves it out.
+  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// What the v2 sidebar closes a tab through, so it asks as the strip does.
   final TabsShellController? controller;
@@ -129,6 +147,9 @@ class TabsShell extends StatefulWidget {
 
   /// The SSH terminal of an Agent mode host, Home's second choice for it.
   final Future<void> Function(String hostId)? onOpenHostTerminal;
+
+  /// Home's "Add host": see [HostsPage.onAddHost].
+  final Future<void> Function()? onAddHost;
 
   /// Duplicate session, on a shell tab's long press: another shell on the
   /// host every time, where [onOpenHost] first connects a tab brought back
@@ -213,6 +234,7 @@ class _TabsShellState extends State<TabsShell> {
     // And its keyboard-interactive questions: a password, a one-time code.
     IsolateTransport.onPrompt = (request) => answerAuthPrompt(context, request);
     widget.sessions.closeSmallest = closeSmallest;
+    widget.agents?.addListener(_onAgents);
   }
 
   @override
@@ -221,6 +243,7 @@ class _TabsShellState extends State<TabsShell> {
       widget.sessions.closeSmallest = null;
     }
     if (widget.controller?._state == this) widget.controller?._state = null;
+    widget.agents?.removeListener(_onAgents);
     profileStore.removeListener(_onProfile);
     widget.sessions.removeListener(_onSessionsChanged);
     _groups.removeListener(_onSessionsChanged);
@@ -232,6 +255,30 @@ class _TabsShellState extends State<TabsShell> {
     IsolateTransport.onNotice = null;
     IsolateTransport.onPrompt = null;
     super.dispose();
+  }
+
+  /// A card outlives the tabs it moves between, so it has a key of its own.
+  final _cardKeys = <String, GlobalKey>{};
+
+  HomeAgent _agentOf(OpenAgentTab tab) =>
+      widget.agents?.agentOn(tab.hostId, tab.workspaceId, tab.agentTabId) ??
+      (name: null, status: null, lost: false);
+
+  /// What the agent tabs' chips were last drawn from.
+  List<HomeAgent> _agentsDrawn = const [];
+
+  /// The sidebar read a host again: its agents' tabs take their names, and
+  /// the strip is drawn again only where what it shows of one changed.
+  void _onAgents() {
+    for (final tab in widget.sessions.agentTabs) {
+      final name = _agentOf(tab).name;
+      // A sub-agent's tab is named for the sub-agent.
+      if (name != null && !tab.isSubAgent) {
+        widget.sessions.renameAgent(tab, name);
+      }
+    }
+    final now = widget.sessions.agentTabs.map(_agentOf).toList();
+    if (mounted && !listEquals(now, _agentsDrawn)) setState(() {});
   }
 
   /// A remark from a connection, with no page of its own to make it on.
@@ -265,6 +312,9 @@ class _TabsShellState extends State<TabsShell> {
     }
     for (final tab in widget.sessions.dbTabs) {
       if (_dbIdOf(tab) == id) return tab.db.profileId ?? defaultProfileId;
+    }
+    for (final tab in widget.sessions.agentTabs) {
+      if (_agentIdOf(tab) == id) return tab.host.profile;
     }
     return null;
   }
@@ -397,14 +447,31 @@ class _TabsShellState extends State<TabsShell> {
 
   /// What moving the tab [id] takes along: the shell it hangs off with every
   /// tab of it, and every tab grouped with any of those, so a group moves as
-  /// one. The app's own tabs, Transfers and Settings, stay.
+  /// one. An agent's tab takes its sub-agents' tabs with it, and none of
+  /// those moves on its own. The app's own tabs, Transfers and Settings,
+  /// stay.
   TabMove? _moveOf(String id) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
     final byId = {for (final tab in tabs) _idOf(tab): tab};
     final dbById = {for (final tab in databases) _dbIdOf(tab): tab};
-    if (!byId.containsKey(id) && !dbById.containsKey(id)) return null;
-    final ids = <String>{id};
+    final picked = _agentTabOf(id);
+    final agent = (picked?.isSubAgent ?? true) ? null : picked;
+    if (!byId.containsKey(id) && !dbById.containsKey(id) && agent == null) {
+      return null;
+    }
+    // The agent's own tab first, its sub-agents' after it.
+    final agents = [
+      ?agent,
+      if (agent != null)
+        for (final tab in widget.sessions.agentTabs)
+          if (tab.isSubAgent &&
+              tab.hostId == agent.hostId &&
+              tab.workspaceId == agent.workspaceId &&
+              tab.agentTabId == agent.agentTabId)
+            tab,
+    ];
+    final ids = <String>{id, for (final tab in agents) _agentIdOf(tab)};
     var grew = true;
     while (grew) {
       grew = false;
@@ -430,7 +497,12 @@ class _TabsShellState extends State<TabsShell> {
     // What the tabs that move take along: their titles, and a tag only when
     // every tab of it goes; a tab whose tag stays behind leaves it.
     final sessions = widget.sessions;
-    final keyOf = _keyMap(tabs, databases, sessions.appPages);
+    final keyOf = _keyMap(
+      tabs,
+      databases,
+      sessions.agentTabs,
+      sessions.appPages,
+    );
     final moving = {for (final i in ids) ?keyOf[i]};
     final live = keyOf.values.toSet();
     final whole = {
@@ -445,6 +517,14 @@ class _TabsShellState extends State<TabsShell> {
           tag.id,
     };
     return TabMove(
+      // Edits no draft keeps go along to the editors the other window builds.
+      onLeave: () => carryEdits({
+        for (final tab in tabs)
+          if (tab.kind == TabKind.file &&
+              tab.session.canBrowseFiles &&
+              ids.contains(_idOf(tab)))
+            _idOf(tab),
+      }),
       keys: moving.toList(),
       titles: {for (final key in moving) key: ?sessions.tabTitles[key]},
       tags: [
@@ -467,6 +547,7 @@ class _TabsShellState extends State<TabsShell> {
         for (final tab in databases)
           if (ids.contains(_dbIdOf(tab))) tab,
       ],
+      agents: agents,
       groups: [
         for (final group in {for (final i in ids) ?_groups.of(i)})
           group.copyOnly(ids),
@@ -479,6 +560,9 @@ class _TabsShellState extends State<TabsShell> {
               web: chosen.web,
               db: null,
             )
+          // An agent's tab is showing once it is taken in.
+          : agent != null
+          ? null
           : (
               id: null,
               kind: TabKind.terminal,
@@ -506,7 +590,7 @@ class _TabsShellState extends State<TabsShell> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
           ],
@@ -535,8 +619,50 @@ class _TabsShellState extends State<TabsShell> {
     }
     final move = _moveOf(id);
     if (move == null) return;
+    final left = _leftBehind(move);
+    if (left.isNotEmpty &&
+        (!await confirmDiscardFiles(context, left) || !mounted)) {
+      return;
+    }
     appLog.add('action tab move window');
     await onMove(move, to);
+  }
+
+  /// The files with edits no draft keeps that [move] cannot take along: a tab
+  /// whose connection is down has no editor in the other window, and an agent
+  /// view that goes with its host's last tab is built anew.
+  List<String> _leftBehind(TabMove move) => [
+    ...unkeptFiles(
+      tabs: {
+        for (final tab in _tabs())
+          if (tab.kind == TabKind.file &&
+              !tab.session.canBrowseFiles &&
+              move.sessionIds.contains(tab.session.id))
+            _idOf(tab),
+      },
+    ),
+    for (final host in {for (final tab in move.agents) tab.hostId})
+      ..._agentViewFiles(host, move.agents),
+  ];
+
+  /// The files with edits no draft keeps in [hostId]'s agent view, when
+  /// [leaving] holds the last of its tabs, which takes the view along.
+  List<String> _agentViewFiles(String hostId, List<OpenAgentTab> leaving) {
+    final view = _cardKeys[hostId]?.currentContext;
+    final stays = widget.sessions.agentTabs.any(
+      (tab) => tab.hostId == hostId && !leaving.contains(tab),
+    );
+    return stays || view == null ? const [] : unkeptFiles(under: view);
+  }
+
+  /// Before [paths] close along with [session]'s tab: asks about an edit no
+  /// draft keeps. False when the user would rather keep editing.
+  Future<bool> _mayDropFiles(LiveSession session, List<String> paths) async {
+    for (final path in paths) {
+      final key = '${session.host.id}:$path';
+      if (!await confirmClosingFile(context, key) || !mounted) return false;
+    }
+    return true;
   }
 
   /// Where a pane's New tab can open one: the Local shell, each WSL distro
@@ -571,24 +697,29 @@ class _TabsShellState extends State<TabsShell> {
       );
       return;
     }
-    final saved = await Navigator.of(context).push<HostProfile>(
-      MaterialPageRoute(
-        builder: (_) => HostEditPage(
+    await showHostEditor(
+      context,
+      HostEditPage(
+        repository: widget.repository,
+        secrets: widget.secrets,
+        existing: existing,
+        notifyKeys: widget.sessions.notifyKeys,
+        // Only where there is a connection to put a key on the host over:
+        // Home's editor has none.
+        installKey: session.isConnected && !isLocalHostId(existing.id)
+            ? session.authorizeKey
+            : null,
+        testKey: session.testKeySignIn,
+        agentSession: session,
+        onSaved: widget.sessions.updateHost,
+        onDelete: () => deleteHost(
+          context,
           repository: widget.repository,
-          secrets: widget.secrets,
-          existing: existing,
-          notifyKeys: widget.sessions.notifyKeys,
-          // Only where there is a connection to put a key on the host over:
-          // Home's editor has none.
-          installKey: session.isConnected && !isLocalHostId(existing.id)
-              ? session.authorizeKey
-              : null,
-          testKey: session.testKeySignIn,
-          agentSession: session,
+          sessions: widget.sessions,
+          host: existing,
         ),
       ),
     );
-    if (saved != null) widget.sessions.updateHost(saved);
   }
 
   final _stripKey = GlobalKey<_TabStripState>();
@@ -599,10 +730,12 @@ class _TabsShellState extends State<TabsShell> {
   Map<String, String> _keyMap(
     List<TabRef> tabs,
     List<DbTab> databases,
+    List<OpenAgentTab> agents,
     List<AppPage> appPages,
   ) => uniqueKeys({
     for (final tab in tabs) _idOf(tab): _stableKey(tab),
     for (final tab in databases) _dbIdOf(tab): tab.stableKey,
+    for (final tab in agents) _agentIdOf(tab): tab.stableKey,
     for (final page in appPages) page.name: page.name,
   });
 
@@ -646,10 +779,13 @@ class _TabsShellState extends State<TabsShell> {
         if (now != null && !now.shellInForeground) running = true;
       }
     }
-    if (askBeforeClosing.value || running) {
+    // Settings alone is nothing to ask about (see [_confirmClose]).
+    final always =
+        askBeforeClosing.value && ids.any((id) => id != AppPage.settings.name);
+    if (always || running) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'close tabs',
+        title: 'Close tabs',
         message: ids.length == 1
             ? 'Close this tab?'
             : 'Close ${ids.length} tabs?',
@@ -795,6 +931,7 @@ class _TabsShellState extends State<TabsShell> {
       // By host rather than session: a draft is for after the app was killed,
       // when the session it was typed in is long gone.
       draftKey: '${tab.session.host.id}:${tab.path}',
+      tabId: _idOf(tab),
       onOpenWeb: (url) => widget.sessions.openWeb(tab.session.id, url),
       onOpenHtml: _onOpenHtml(tab),
       host: tab.session.fileTabHost,
@@ -908,6 +1045,10 @@ class _TabsShellState extends State<TabsShell> {
     if (page != null && sessions.appPages.contains(page)) return page.name;
     final db = sessions.activeDb;
     if (db != null && sessions.dbTabs.contains(db)) return _dbIdOf(db);
+    final agent = sessions.activeAgent;
+    if (agent != null && sessions.agentTabs.contains(agent)) {
+      return _agentIdOf(agent);
+    }
     final tab = _tabs()
         .where(
           (tab) =>
@@ -954,7 +1095,11 @@ class _TabsShellState extends State<TabsShell> {
       if (widget.sessions.showRecentTab()) return;
       // Another profile's tabs stay out of sight, and their window with
       // them: closing it would end their shells unasked.
-      if (_tabs().isNotEmpty || widget.sessions.dbTabs.isNotEmpty) return;
+      if (_tabs().isNotEmpty ||
+          widget.sessions.dbTabs.isNotEmpty ||
+          widget.sessions.agentTabs.isNotEmpty) {
+        return;
+      }
       return widget.onCloseWindow?.call();
     }
     final always = askBeforeClosing.value;
@@ -972,16 +1117,30 @@ class _TabsShellState extends State<TabsShell> {
       await _closePaneOf(id, always: always);
       return;
     }
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (!mounted) return;
     await _closeById(id);
   }
+
+  /// Ask before closing's question for the tab [id]: never for Settings,
+  /// which holds nothing to lose.
+  Future<bool> _confirmClose(String id) => id == AppPage.settings.name
+      ? Future.value(true)
+      : confirmCloseTab(context);
 
   /// A tab, a database or one of the app's own tabs by its id, closed as its
   /// close button does. False when the database's tab kept itself open.
   Future<bool> _closeById(String id) async {
     final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
     if (tab != null) {
+      // A file tab, or a shell taking its file tabs with it: an edit no draft
+      // keeps is asked about first.
+      final files = switch (tab.kind) {
+        TabKind.file => [tab.path!],
+        TabKind.terminal => tab.session.openFiles,
+        _ => const <String>[],
+      };
+      if (!await _mayDropFiles(tab.session, files)) return false;
       _closeTab(tab);
       return true;
     }
@@ -989,6 +1148,17 @@ class _TabsShellState extends State<TabsShell> {
         .where((tab) => _dbIdOf(tab) == id)
         .firstOrNull;
     if (db != null) return _closeDatabase(db);
+    final agent = _agentTabOf(id);
+    if (agent != null) {
+      // The host's last agent tab takes its view along, editors in it included.
+      final files = _agentViewFiles(agent.hostId, [agent]);
+      if (files.isNotEmpty &&
+          (!await confirmDiscardFiles(context, files) || !mounted)) {
+        return false;
+      }
+      widget.sessions.closeAgent(agent);
+      return true;
+    }
     final page = _pageOfId(id);
     if (page != null) widget.sessions.closePage(page);
     return true;
@@ -1013,20 +1183,29 @@ class _TabsShellState extends State<TabsShell> {
       widget.sessions.select(null, db: db);
       return;
     }
+    final agent = _agentTabOf(id);
+    if (agent != null) {
+      widget.sessions.select(null, agent: agent);
+      return;
+    }
     final page = _pageOfId(id);
     if (page != null) widget.sessions.showPage(page, select: true);
   }
 
+  OpenAgentTab? _agentTabOf(String id) => widget.sessions.agentTabs
+      .where((tab) => _agentIdOf(tab) == id)
+      .firstOrNull;
+
   /// The same for a tab named by its id: a database's, or the app's own.
   Future<void> _askThenCloseId(String id) async {
-    if (!await confirmCloseTab(context)) return;
+    if (!await _confirmClose(id)) return;
     if (mounted) await _closeById(id);
   }
 
   /// A tab's ✕ or Close tab: asks first when Settings says so.
   Future<void> _askThenCloseTab(TabRef tab) async {
     if (!await confirmCloseTab(context)) return;
-    if (mounted) _closeTab(tab);
+    if (mounted) await _closeById(_idOf(tab));
   }
 
   void _closeTab(TabRef tab) => switch (tab.kind) {
@@ -1061,11 +1240,8 @@ class _TabsShellState extends State<TabsShell> {
       )) {
         return false;
       }
-    } else if (!await confirmClosePane(
-      context,
-      running: false,
-      always: always,
-    )) {
+    } else if (id != AppPage.settings.name &&
+        !await confirmClosePane(context, running: false, always: always)) {
       return false;
     }
     if (!mounted) return false;
@@ -1088,7 +1264,7 @@ class _TabsShellState extends State<TabsShell> {
     if (foreign) {
       showToast(
         context,
-        'Left $name running on $host: Jeansh did not start it, so closing '
+        'Left $name running on $host: $appName did not start it, so closing '
         'its tab does not end it.',
       );
     } else if (kept) {
@@ -1098,6 +1274,8 @@ class _TabsShellState extends State<TabsShell> {
 
   /// Lets a tab go and leaves its tmux session running on the host.
   Future<void> _detachTmux(LiveSession session) async {
+    // Its file tabs go with it.
+    if (!await _mayDropFiles(session, session.openFiles)) return;
     final name = session.tmuxName;
     final host = session.host.displayName;
     await widget.sessions.detach(session.id);
@@ -1146,12 +1324,15 @@ class _TabsShellState extends State<TabsShell> {
   Widget build(BuildContext context) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
+    final agents = widget.sessions.agentTabs;
     final appPages = widget.sessions.appPages;
     final ids = [
       ...tabs.map(_idOf),
       ...databases.map(_dbIdOf),
+      ...agents.map(_agentIdOf),
       for (final page in appPages) page.name,
     ];
+    _agentsDrawn = agents.map(_agentOf).toList();
     _pageKeys.removeWhere((id, _) => !ids.contains(id));
     _filePages.removeWhere((id, _) => !ids.contains(id));
     _menuKeys.removeWhere((id, _) => !ids.contains(id));
@@ -1161,12 +1342,19 @@ class _TabsShellState extends State<TabsShell> {
     final activePath = widget.sessions.activePath;
     final activeWeb = widget.sessions.activeWeb;
     final activeDb = widget.sessions.activeDb;
-    // A database's tab comes after every session's, and the app's own tabs
-    // after them all. A tab that no longer exists falls back to the host list
-    // rather than an out-of-range index.
+    final activeAgent = widget.sessions.activeAgent;
+    // A database's tab comes after every session's, the agents' after those,
+    // and the app's own tabs after them all. A tab that no longer exists falls
+    // back to the host list rather than an out-of-range index.
     final activePage = widget.sessions.activePage;
     final activeIndex = activePage != null && appPages.contains(activePage)
-        ? tabs.length + databases.length + 1 + appPages.indexOf(activePage)
+        ? tabs.length +
+              databases.length +
+              agents.length +
+              1 +
+              appPages.indexOf(activePage)
+        : activeAgent != null && agents.contains(activeAgent)
+        ? tabs.length + databases.length + 1 + agents.indexOf(activeAgent)
         : activeDb != null && databases.contains(activeDb)
         ? tabs.length + 1 + databases.indexOf(activeDb)
         : tabs.indexWhere(
@@ -1189,26 +1377,39 @@ class _TabsShellState extends State<TabsShell> {
       for (final tab in databases)
         if (profileStore.shows(tab.db.profileId)) tab,
     ];
+    final shownAgents = [
+      for (final tab in agents)
+        if (profileStore.shows(tab.host.profileId)) tab,
+    ];
     final shownIds = [
       ...shownTabs.map(_idOf),
       ...shownDbs.map(_dbIdOf),
+      ...shownAgents.map(_agentIdOf),
       for (final page in appPages) page.name,
     ];
     final stripIndex = active == null ? 0 : shownIds.indexOf(active) + 1;
 
     // The tabs as the user dragged them, each named by what survives a
     // restart; two tabs with one name still keep an order apiece.
-    final keys = _keyMap(tabs, databases, appPages);
+    final keys = _keyMap(tabs, databases, agents, appPages);
     final order = applyTabOrder(
       ids,
       (id) => keys[id]!,
       widget.sessions.tabOrder,
     );
 
-    // What the pages are laid out in: a tab on its own, or a group of them.
-    final slots = _groups.slots(order);
+    // What the pages are laid out in: a tab on its own, a group of them, or
+    // the card all of a host's agent tabs share.
+    final cardOf = {
+      for (final tab in agents) _agentIdOf(tab): 'card:${tab.hostId}',
+    };
+    final slots = {
+      for (final slot in _groups.slots(order)) cardOf[slot] ?? slot,
+    }.toList();
+    final shownPage = cardOf[active] ?? active;
     final showing = slots.indexWhere(
-      (slot) => slot == active || slot is TabGroup && slot.ids.contains(active),
+      (slot) =>
+          slot == shownPage || slot is TabGroup && slot.ids.contains(active),
     );
     final group = showing < 0 ? null : slots[showing];
     if (group is TabGroup) group.noteFocus(active);
@@ -1242,6 +1443,13 @@ class _TabsShellState extends State<TabsShell> {
       for (final tab in databases) _dbIdOf(tab): _databasePage(tab),
       for (final page in appPages) page.name: _appPage(page),
     }.map((id, page) => MapEntry(id, _withTabMenu(id, page)));
+    for (final tab in agents) {
+      pages[cardOf[_agentIdOf(tab)]!] = KeyedSubtree(
+        key: _cardKeys.putIfAbsent(tab.hostId, GlobalKey.new),
+        child: widget.agentCard?.call(tab.host) ?? const SizedBox.expand(),
+      );
+    }
+    _cardKeys.removeWhere((host, _) => !agents.any((t) => t.hostId == host));
     // What a tap on each tab's chip does, for a touch on its pane.
     final selects = <String, VoidCallback>{
       for (final tab in tabs)
@@ -1253,6 +1461,8 @@ class _TabsShellState extends State<TabsShell> {
         ),
       for (final tab in databases)
         _dbIdOf(tab): () => widget.sessions.select(null, db: tab),
+      for (final tab in agents)
+        _agentIdOf(tab): () => widget.sessions.select(null, agent: tab),
       for (final page in appPages)
         page.name: () => widget.sessions.showPage(page, select: true),
     };
@@ -1279,10 +1489,17 @@ class _TabsShellState extends State<TabsShell> {
         if (!await confirmCloseTab(context)) return;
         if (mounted) await _closeDatabase(tab);
       },
+      agents: shownAgents,
+      agentOn: _agentOf,
+      onSelectAgent: (tab) => widget.sessions.select(null, agent: tab),
+      onCloseAgent: (tab) => unawaited(_askThenCloseId(_agentIdOf(tab))),
+      onReconnectAgent: (tab) =>
+          unawaited(widget.agents!.connectHost(context, tab.host)),
+      onAgentWindow: widget.onAgentWindow,
       appPages: appPages,
       onSelectPage: (page) => widget.sessions.showPage(page, select: true),
       onClosePage: (page) async {
-        if (!await confirmCloseTab(context)) return;
+        if (!await _confirmClose(page.name)) return;
         widget.sessions.closePage(page);
       },
       // The connect sheet, over the tab, as the terminal page's own
@@ -1326,6 +1543,7 @@ class _TabsShellState extends State<TabsShell> {
               sessions: widget.sessions,
               onOpenHost: widget.onOpenHost,
               onOpenHostTerminal: widget.onOpenHostTerminal,
+              onAddHost: widget.onAddHost,
               onOpenLocal: widget.onOpenLocal,
               onOpenLocalAgent: widget.onOpenLocalAgent,
               onOpenWsl: widget.onOpenWsl,
@@ -1463,6 +1681,10 @@ bool _phoneTabs(BuildContext context) =>
     (tabPosition.value == TabPosition.top ||
         MediaQuery.sizeOf(context).width < TabPositionSetting.narrowBelow);
 
+/// Marks a tab's machine tag, for tests.
+@visibleForTesting
+const machineTagKey = ValueKey('machine tag');
+
 /// Public only so a test can lay the strip out without the pages under it.
 @visibleForTesting
 class TabStrip extends StatefulWidget {
@@ -1486,6 +1708,12 @@ class TabStrip extends StatefulWidget {
     this.onReconnectAwait,
     this.onNewTab,
     this.onEditHost,
+    this.agents = const [],
+    this.agentOn,
+    this.onSelectAgent,
+    this.onCloseAgent,
+    this.onReconnectAgent,
+    this.onAgentWindow,
     this.appPages = const [],
     this.onSelectPage,
     this.onClosePage,
@@ -1527,6 +1755,18 @@ class TabStrip extends StatefulWidget {
 
   /// The databases open in tabs of their own, after every session's tabs.
   final List<DbTab> databases;
+
+  /// The agents open in tabs of their own, after the databases'.
+  final List<OpenAgentTab> agents;
+
+  /// What each one's chip is drawn from; null draws its title alone.
+  final HomeAgent Function(OpenAgentTab tab)? agentOn;
+  final void Function(OpenAgentTab tab)? onSelectAgent;
+  final void Function(OpenAgentTab tab)? onCloseAgent;
+
+  /// Connects the host of an agent's tab again.
+  final void Function(OpenAgentTab tab)? onReconnectAgent;
+  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// The app's own tabs on the strip, after all the others.
   final List<AppPage> appPages;
@@ -1633,6 +1873,9 @@ typedef ShellTab = ({
   bool database,
   bool settings,
 
+  /// Whether Open tabs lists it: a sub-agent's tab it does not.
+  bool listed,
+
   /// The host of a file's tab, and the file.
   String? hostId,
   String? path,
@@ -1649,9 +1892,14 @@ List<ShellTab> shellTabs(SessionManager sessions) {
     for (final tab in sessions.dbTabs)
       if (profileStore.shows(tab.db.profileId)) tab,
   ];
+  final agents = [
+    for (final tab in sessions.agentTabs)
+      if (profileStore.shows(tab.host.profileId)) tab,
+  ];
   final keys = uniqueKeys({
     for (final tab in tabs) _idOf(tab): _TabsShellState._stableKey(tab),
     for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+    for (final tab in agents) _agentIdOf(tab): tab.stableKey,
     for (final page in sessions.appPages) page.name: page.name,
   });
   final byId = <String, ShellTab>{
@@ -1664,6 +1912,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         active:
             sessions.activePage == null &&
             sessions.activeDb == null &&
+            sessions.activeAgent == null &&
             sessions.activeId == tab.session.id &&
             sessions.activeKind == tab.kind &&
             sessions.activePath == tab.path &&
@@ -1671,6 +1920,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: tab.kind == TabKind.terminal,
         database: false,
         settings: false,
+        listed: true,
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
         select: () => sessions.select(
@@ -1689,9 +1939,24 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: true,
         settings: false,
+        listed: true,
         hostId: null,
         path: null,
         select: () => sessions.select(null, db: tab),
+      ),
+    for (final tab in agents)
+      _agentIdOf(tab): (
+        id: _agentIdOf(tab),
+        label: sessions.tabTitles[tab.stableKey] ?? tab.title,
+        icon: Icons.auto_awesome,
+        active: sessions.activeAgent == tab,
+        terminal: false,
+        database: false,
+        settings: false,
+        listed: !tab.isSubAgent,
+        hostId: tab.hostId,
+        path: null,
+        select: () => sessions.select(null, agent: tab),
       ),
     for (final page in sessions.appPages)
       page.name: (
@@ -1702,6 +1967,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: false,
         settings: page == AppPage.settings,
+        listed: true,
         hostId: null,
         path: null,
         select: () => sessions.showPage(page, select: true),
@@ -1777,6 +2043,10 @@ String _nameOf(TabRef tab) => switch (tab.kind) {
 String activeTabName(SessionManager sessions) {
   final db = sessions.activeDb;
   if (db != null) return sessions.tabTitles[db.stableKey] ?? db.title;
+  final agent = sessions.activeAgent;
+  if (agent != null) {
+    return sessions.tabTitles[agent.stableKey] ?? agent.title;
+  }
   final page = sessions.activePage;
   if (page != null) return sessions.tabTitles[page.name] ?? page.label;
   final id = sessions.activeId;
@@ -1795,6 +2065,11 @@ String activeTabName(SessionManager sessions) {
 
 /// The same, for a database's tab.
 String _dbIdOf(DbTab tab) => 'database:${tab.id}';
+
+/// The same, for an agent's.
+String _agentIdOf(OpenAgentTab tab) => 'agent:${tab.id}';
+
+bool _isAgentId(Object? slot) => slot is String && slot.startsWith('agent:');
 
 /// A table's tab is marked as one; the browser and a query as the database.
 IconData _dbIcon(DbTab tab) =>
@@ -2093,6 +2368,8 @@ class _TabStripState extends State<TabStrip> {
           if (slot.tagId != _tagOfSlot(dragged)) intoTag = slot.tagId;
           if (intoTag != null) break;
         } else if (dragged is String &&
+            !_isAgentId(dragged) &&
+            !_isAgentId(slot) &&
             slot != dragged &&
             into > 0.25 &&
             into < 0.75) {
@@ -2388,7 +2665,7 @@ class _TabStripState extends State<TabStrip> {
     // Whether a tab other than the one showing has an agent asking.
     final others = [
       for (final MapEntry(:key, :value) in phoneTabs.entries)
-        if (key != active && value.changes != null) value,
+        if (key != active) value,
     ];
     // A swipe goes through the tabs in Open tabs' order, folded ones too.
     final order = [
@@ -2588,12 +2865,16 @@ class _TabStripState extends State<TabStrip> {
     final ids = [
       ...widget.tabs.map(_idOf),
       ...widget.databases.map(_dbIdOf),
+      ...widget.agents.map(_agentIdOf),
       for (final page in widget.appPages) page.name,
     ];
     final names = [
       ...widget.tabs.map(_nameFor),
       ...widget.databases.map(
         (tab) => widget.tagging?.titles[_dbIdOf(tab)] ?? tab.title,
+      ),
+      ...widget.agents.map(
+        (tab) => widget.tagging?.titles[_agentIdOf(tab)] ?? tab.title,
       ),
       for (final page in widget.appPages)
         widget.tagging?.titles[page.name] ?? page.label,
@@ -2972,7 +3253,7 @@ class _TabStripState extends State<TabStrip> {
             TuiButton(
               label: 'Cancel',
               logName: 'Cancel',
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
               onPressed: () => Navigator.pop(context),
             ),
           ],
@@ -3198,6 +3479,58 @@ class _TabStripState extends State<TabStrip> {
   /// Material's compact breakpoint, which is every phone in portrait.
   static const double _wideStrip = 600;
 
+  /// What each tab's machine tag says, by id; none until the tabs are on two
+  /// machines or more. An app's own tab is on none.
+  Map<String, String> _machineTags() {
+    // Each tab's machine, as its host's id, and that host's name.
+    final on = <String, (String, String)>{
+      for (final tab in widget.tabs)
+        _idOf(tab): (tab.session.host.id, _hostName(tab.session.host)),
+      for (final tab in widget.agents)
+        _agentIdOf(tab): (tab.hostId, _hostName(tab.host)),
+      // A database with no host is dialled from here. Its host's name may be
+      // the `user@address` an unnamed one is shown as.
+      for (final tab in widget.databases)
+        _dbIdOf(tab): (
+          tab.db.direct ? localHostId : tab.db.hostId,
+          tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
+        ),
+    };
+    if ({for (final (machine, _) in on.values) machine}.length < 2) {
+      return const {};
+    }
+    return {
+      for (final MapEntry(key: id, value: (machine, name)) in on.entries)
+        if (machine == localHostId)
+          id: 'local'
+        else if (name.isNotEmpty)
+          id: name.characters.length <= _tagLength
+              ? name
+              : '${name.characters.take(_tagLength - 1)}…',
+    };
+  }
+
+  static const _tagLength = 10;
+
+  /// [tag], unless [label] already says one of the machine's [names] as a word
+  /// of its own: 'work box [work box]' says nothing twice.
+  static String? _unsaid(String? tag, String label, List<String> names) =>
+      names.any(
+        (name) =>
+            name.isNotEmpty &&
+            RegExp(
+              '(?<![\\p{L}\\p{N}])${RegExp.escape(name)}(?![\\p{L}\\p{N}])',
+              caseSensitive: false,
+              unicode: true,
+            ).hasMatch(label),
+      )
+      ? null
+      : tag;
+
+  /// A host's name, or its address where it has none.
+  static String _hostName(HostProfile host) =>
+      host.label.trim().isEmpty ? host.host : host.label.trim();
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -3206,6 +3539,7 @@ class _TabStripState extends State<TabStrip> {
     final ids = [
       ...tabs.map(_idOf),
       ...databases.map(_dbIdOf),
+      ...widget.agents.map(_agentIdOf),
       for (final page in widget.appPages) page.name,
     ];
     _keys.removeWhere((id, _) => !ids.contains(id));
@@ -3244,6 +3578,10 @@ class _TabStripState extends State<TabStrip> {
     final single =
         ids.length == 1 && (tagging == null || tagging.tagOf.isEmpty);
 
+    // Beside the sidebar the top row is tabs alone, each at its own width:
+    // the sidebar has Hosts, and Settings reports a bug.
+    final beside = ShellScope.besideSidebar(context);
+    final stretched = single && !beside;
     // + and then the bug button, both at the strip's left, as one unit.
     final addTab = Row(
       mainAxisSize: MainAxisSize.min,
@@ -3258,11 +3596,17 @@ class _TabStripState extends State<TabStrip> {
     final chips = <String, Widget>{};
     final names = <String, String>{};
     final selects = <String, VoidCallback>{};
+    // An agent's tab goes in no split: its host's agents share one view.
+    final splittable = [
+      for (final slot in slots)
+        if (!_isAgentId(slot)) slot,
+    ];
     List<(String, VoidCallback)> grouping(String id) =>
-        _groupMenu(id, slots, names, selects);
+        _groupMenu(id, splittable, names, selects);
     menus.clear();
     actions.clear();
     _activeOps = null;
+    final machines = _machineTags();
     final phoneTabs = <String, PhoneTab>{};
 
     for (final tab in tabs) {
@@ -3282,6 +3626,11 @@ class _TabStripState extends State<TabStrip> {
         split: widget.groups?.of(id) != null,
         icon: _iconOf(tab),
         label: name,
+        // A file or a chat says the machine's own name, a shell the list's.
+        machine: _unsaid(machines[id], name, [
+          _hostName(tab.session.host),
+          tab.session.fileTabHost,
+        ]),
         cutFirst:
             (tab.kind == TabKind.file ||
                     tab.kind == TabKind.chat ||
@@ -3291,7 +3640,7 @@ class _TabStripState extends State<TabStrip> {
             : null,
         selected: id == active,
         connected: tab.kind == TabKind.terminal && tab.session.isConnected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, auto),
         onClose: () => widget.onClose(tab),
         onReconnect: _lost(tab) ? () => widget.onReconnect(tab.session) : null,
@@ -3308,7 +3657,7 @@ class _TabStripState extends State<TabStrip> {
         ],
       );
       if (tab.kind == TabKind.terminal) {
-        actions[id] = _actionsFor(tab, id, slots, names, selects, ops);
+        actions[id] = _actionsFor(tab, id, splittable, names, selects, ops);
       }
       phoneTabs[id] = PhoneTab(
         icon: _iconOf(tab),
@@ -3350,8 +3699,11 @@ class _TabStripState extends State<TabStrip> {
         icon: _dbIcon(tab),
         mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
+        machine: _unsaid(machines[id], dbName, [
+          tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
+        ]),
         selected: id == active,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
         onClose: () => widget.onCloseDatabase?.call(tab),
         menu: menus[id] = [
@@ -3373,6 +3725,66 @@ class _TabStripState extends State<TabStrip> {
         onClose: () => widget.onCloseDatabase?.call(tab),
       );
     }
+    for (final tab in widget.agents) {
+      final id = _agentIdOf(tab);
+      final name = names[id] = tagging?.titles[id] ?? tab.title;
+      final select = selects[id] = () => widget.onSelectAgent?.call(tab);
+      final now = widget.agentOn?.call(tab);
+      final lost = now?.lost ?? false;
+      // The state known is the agent's, not its sub-agent's.
+      final status = tab.isSubAgent ? null : now?.status;
+      void close() => widget.onCloseAgent?.call(tab);
+      final reconnect = lost ? () => widget.onReconnectAgent?.call(tab) : null;
+      final window = widget.onAgentWindow;
+      final menu = menus[id] = [
+        // A tab still waiting for its agent has none to show elsewhere.
+        // Nor a sub-agent: the window would open on its agent.
+        if (window != null && tab.agentTabId.isNotEmpty && !tab.isSubAgent)
+          ('Open in new window', () => window(tab)),
+        if (lost) ('Close tab', close),
+        ..._tagMenu(id, tab.title),
+        if (tab.agentTabId.isNotEmpty && !tab.isSubAgent) ..._moveMenu(id),
+      ];
+      chips[id] = _TabChip(
+        key: _keys.putIfAbsent(id, GlobalKey.new),
+        icon: Icons.auto_awesome,
+        agent: true,
+        state: lost
+            ? 'Disconnected'
+            : status == HomeAgentStatus.notStarted
+            ? null
+            : status?.label,
+        label: name,
+        machine: _unsaid(machines[id], name, [_hostName(tab.host)]),
+        selected: id == active,
+        expand: stretched,
+        onTap: () => _tapChip(id, select, tab.title),
+        onClose: close,
+        onReconnect: reconnect,
+        menu: menu,
+      );
+      final said = lost ? 'disconnected' : status?.label.toLowerCase();
+      phoneTabs[id] = PhoneTab(
+        icon: Icons.auto_awesome,
+        name: () => name,
+        about: () => (
+          said == null ? 'Agent' : 'Agent · $said',
+          lost
+              ? TabState.disconnected
+              : switch (status) {
+                  HomeAgentStatus.working ||
+                  HomeAgentStatus.running => TabState.working,
+                  HomeAgentStatus.needsYou => TabState.needsYou,
+                  _ => TabState.none,
+                },
+        ),
+        selected: id == active,
+        menu: menu,
+        onTap: select,
+        onClose: close,
+        onReconnect: reconnect,
+      );
+    }
     for (final page in widget.appPages) {
       final id = page.name;
       final name = names[id] = tagging?.titles[id] ?? page.label;
@@ -3390,7 +3802,7 @@ class _TabStripState extends State<TabStrip> {
         label: name,
         selected: id == active,
         connected: connected,
-        expand: single,
+        expand: stretched,
         onTap: () => _tapChip(id, select, page.label),
         onClose: () => widget.onClosePage?.call(page),
         menu: menu,
@@ -3460,7 +3872,6 @@ class _TabStripState extends State<TabStrip> {
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
     // Beside the sidebar the window's buttons are over that, not the strip.
-    final beside = ShellScope.besideSidebar(context);
     // Under the narrow window's header, its buttons are not over the strip.
     final headed = ShellScope.underHeader(context);
     final inset = drawsInTitleBar && !beside && !headed
@@ -3506,7 +3917,7 @@ class _TabStripState extends State<TabStrip> {
                 onTap: () => widget.onSelect(null),
               ),
               Expanded(
-                child: single
+                child: stretched
                     ? strip.single
                     // The room the tabs are shown in, so that no chip is
                     // wider than it: a phone's strip is narrower than a
@@ -3523,13 +3934,16 @@ class _TabStripState extends State<TabStrip> {
                             // the title bar behind the strip on a Mac.
                             hitTestBehavior: HitTestBehavior.translucent,
                             child: Row(
-                              children: [...strip, if (followsTabs) addTab],
+                              children: [
+                                ...strip,
+                                if (followsTabs && !beside) addTab,
+                              ],
                             ),
                           ),
                         ),
                       ),
               ),
-              if (!followsTabs) addTab,
+              if (!followsTabs && !beside) addTab,
             ],
           );
         },
@@ -3623,7 +4037,23 @@ class _TabChip extends StatelessWidget {
     this.cutFirst,
     this.menu = const [],
     this.split = false,
+    this.agent = false,
+    this.state,
+    this.machine,
   });
+
+  /// The machine the tab is on, said in a small tag after its name. Null
+  /// where there is only one to speak of.
+  final String? machine;
+
+  /// An agent's tab. On the strip it is drawn as the boards draw it: a
+  /// rounded rectangle behind the one picked and nothing behind the rest, no
+  /// underline and no state mark.
+  final bool agent;
+
+  /// An agent's state, said to what reads the screen and drawn nowhere here:
+  /// the sidebar's row and the agent's own bar show it.
+  final String? state;
 
   /// Drawn as one part of a split's chip: icon and short title, no close
   /// button of its own until the pointer is over it.
@@ -3680,7 +4110,14 @@ class _TabChip extends StatelessWidget {
   static const double _height = 39;
   static const double _iconSize = 14;
   static const double _inset = 12;
+  static const double _agentIconSize = 16;
+  static const double _agentHeight = 32;
   static const double _closeSize = 32;
+  static const double _tagGap = 8;
+  static const double _tagInset = 7;
+
+  /// The least a name keeps beside a machine tag, which goes first.
+  static const double _tagLeaves = 40;
 
   /// How wide the close button comes out: its compact density takes from
   /// its size, and on a touch screen it is padded out to the tap target
@@ -3700,6 +4137,8 @@ class _TabChip extends StatelessWidget {
     final foreground = selected ? p.accent : p.muted;
     final side = _StripAxis.of(context);
     final vertical = side?.vertical ?? false;
+    final board = agent && !vertical;
+    final iconSize = board ? _agentIconSize : _iconSize;
     // Narrow, a list down the side keeps the icon alone, and the tab's name
     // moves to its tooltip, as the host list's does on a session.
     final icons = side?.iconsOnly ?? false;
@@ -3721,11 +4160,34 @@ class _TabChip extends StatelessWidget {
     // Never wider than the strip shows: besides its name a chip has its
     // insets, its icon and the gap after it, and its close button.
     final strip = _StripRoom.of(context);
-    final rest =
+    var rest =
         _inset +
-        _iconSize +
+        iconSize +
         6 +
         (onEnd == null ? _inset : 4 + _closeWidth(theme));
+    final tagStyle = theme.textTheme.bodySmall!.copyWith(
+      color: p.muted,
+      fontSize: 10,
+      fontWeight: FontWeight.w600,
+    );
+    // A split's parts share a side list's width: no room for a tag each.
+    var tag = name == null || (split && vertical) ? null : machine;
+    if (tag != null) {
+      final painter = TextPainter(
+        text: TextSpan(text: tag, style: tagStyle),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final wide = _tagGap + painter.width + 2 * _tagInset;
+      painter.dispose();
+      // Too narrow for both, as a thin side list is, the name keeps the room.
+      if (strip != null && strip - rest - wide < _tagLeaves) {
+        tag = null;
+      } else {
+        rest += wide;
+      }
+    }
     final room = math.max(
       0.0,
       math.min(
@@ -3739,8 +4201,11 @@ class _TabChip extends StatelessWidget {
       maxLines: 1,
       softWrap: false,
       style: theme.textTheme.bodySmall!.copyWith(
-        color: foreground,
-        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        color: board ? (selected ? p.text : p.muted) : foreground,
+        fontSize: board ? 13 : null,
+        fontWeight: board
+            ? (selected ? FontWeight.w600 : FontWeight.w500)
+            : (selected ? FontWeight.w500 : FontWeight.w400),
       ),
     );
     final title = name == null
@@ -3761,23 +4226,41 @@ class _TabChip extends StatelessWidget {
             ],
           );
 
-    final chip = Material(
+    Widget glyph = Icon(
+      icon,
+      size: iconSize,
+      color: board
+          ? (selected ? p.accent : p.dim)
+          : (connected ? p.accent : foreground),
+    );
+    if (state != null) glyph = Semantics(label: state, child: glyph);
+    final radius = board ? BorderRadius.circular(8) : null;
+
+    Widget chip = Material(
       // termul's tab: the panel's colour and the accent under it mark where
       // you are; the rest sit on the bar with nothing under them.
-      color: selected ? p.panel : Colors.transparent,
-      shape: () {
-        final mark = BorderSide(
-          color: selected ? p.accent : Colors.transparent,
-          width: 2,
-        );
-        return vertical && !split
-            ? Border(
-                left: side!.right ? BorderSide.none : mark,
-                right: side.right ? mark : BorderSide.none,
-              )
-            : Border(bottom: mark);
-      }(),
+      color: !selected
+          ? Colors.transparent
+          : board
+          ? p.surface
+          : p.panel,
+      borderRadius: radius,
+      shape: board
+          ? null
+          : () {
+              final mark = BorderSide(
+                color: selected ? p.accent : Colors.transparent,
+                width: 2,
+              );
+              return vertical && !split
+                  ? Border(
+                      left: side!.right ? BorderSide.none : mark,
+                      right: side.right ? mark : BorderSide.none,
+                    )
+                  : Border(bottom: mark);
+            }(),
       child: InkWell(
+        borderRadius: radius,
         onTap: onTap,
         onSecondaryTapUp: rightClick(
           entries.isEmpty ? null : (at) => _showMenu(context, entries, at),
@@ -3794,12 +4277,7 @@ class _TabChip extends StatelessWidget {
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.start,
             children: [
-              mark ??
-                  Icon(
-                    icon,
-                    size: _iconSize,
-                    color: connected ? p.accent : foreground,
-                  ),
+              mark ?? glyph,
               if (title != null) ...[
                 const SizedBox(width: 6),
                 if (expand)
@@ -3809,6 +4287,19 @@ class _TabChip extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: room),
                     child: title,
                   ),
+              ],
+              if (tag != null) ...[
+                const SizedBox(width: _tagGap),
+                Container(
+                  key: machineTagKey,
+                  padding: const EdgeInsets.symmetric(horizontal: _tagInset),
+                  // Seen on the bar and on the picked tab alike.
+                  decoration: BoxDecoration(
+                    color: p.text.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(tag, maxLines: 1, style: tagStyle),
+                ),
               ],
               if (onEnd != null)
                 IconButton(
@@ -3831,6 +4322,15 @@ class _TabChip extends StatelessWidget {
         ),
       ),
     );
+
+    if (board) {
+      chip = Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: (_height - _agentHeight) / 2,
+        ),
+        child: chip,
+      );
+    }
 
     // Dropped to its icon — the host list while a session is showing — the chip
     // carries no text at all, so a screen reader announces an unnamed button

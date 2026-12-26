@@ -381,12 +381,14 @@ class TabMove {
   const TabMove({
     this.sessionIds = const [],
     this.databases = const [],
+    this.agents = const [],
     this.groups = const [],
     this.titles = const {},
     this.tags = const [],
     this.tagged = const {},
     this.keys = const [],
     this.show,
+    this.onLeave,
   });
 
   /// The stable keys of the tabs that move, which the window they leave
@@ -407,9 +409,17 @@ class TabMove {
   /// The databases' tabs that move.
   final List<DbTab> databases;
 
+  /// The agents' tabs that move. The agents run on their host, so only the
+  /// tab goes: the window it goes to reads the host over its own connection.
+  final List<OpenAgentTab> agents;
+
   /// The groups that move, each made new for the window it goes to, holding
   /// only the tabs that move.
   final List<TabGroup> groups;
+
+  /// Called once the move is sure to be made, right before the tabs leave
+  /// their window: what their pages hold and the sessions do not is taken here.
+  final VoidCallback? onLeave;
 
   /// The tab the user chose, which is the one showing in the other window.
   final ({int? id, TabKind kind, String? path, WebTab? web, DbTab? db})? show;
@@ -542,9 +552,14 @@ class WindowSet extends ChangeNotifier {
   /// it. Left unset, a window closes with no question.
   Future<bool> Function(AppWindow window)? mayClose;
 
-  /// Whether every close asks, the last window's included, which otherwise
-  /// quits the app with no question. Null: never.
-  bool Function()? alwaysAsk;
+  /// Whether a close of [window] asks even when it is the last one, which
+  /// otherwise quits the app with no question. Null: never.
+  bool Function(AppWindow window)? alwaysAsk;
+
+  /// The last window is closing, so the app is quitting: whatever it had to ask
+  /// was asked, and the quit the runner sends next asks nothing.
+  bool get quitting => _quitting;
+  bool _quitting = false;
 
   List<AppWindow> get windows => List.unmodifiable(_windows.values);
 
@@ -633,6 +648,7 @@ class WindowSet extends ChangeNotifier {
     if (target == null) return null;
     _log('moveTabs from id=${from.id} to id=${target.id} $_state');
     target.sessions.beginSaving();
+    move.onLeave?.call();
     for (final id in move.sessionIds) {
       final session = from.sessions.release(id);
       if (session != null) target.sessions.adopt(session);
@@ -641,6 +657,15 @@ class WindowSet extends ChangeNotifier {
       from.sessions.closeDb(tab);
       target.sessions.adoptDb(tab);
     }
+    // Sub-agents' tabs close first: the one left showing would be read, and
+    // its agent started, by the window the agent is leaving.
+    for (final tab in move.agents.reversed) {
+      from.sessions.closeAgent(tab);
+    }
+    for (final tab in move.agents) {
+      target.sessions.adoptAgent(tab, show: false);
+    }
+    if (move.agents case [final agent, ...]) target.sessions.adoptAgent(agent);
     from.sessions.forgetTabs(move.keys);
     target.sessions.adoptTabState(
       titles: move.titles,
@@ -748,12 +773,13 @@ class WindowSet extends ChangeNotifier {
       return null;
     }
     Future<void> Function() quit() => () async {
+      _quitting = true;
       await backend.close(window.id);
       _log('runner close ${window.id} answered');
     };
     // The last window closing is the app quitting, which asks nothing unless
-    // every close is asked.
-    if (_windows.length <= 1 && alwaysAsk?.call() != true) {
+    // this close is one to ask about.
+    if (_windows.length <= 1 && alwaysAsk?.call(window) != true) {
       _log('close of the last window id=${window.id}: the app quits');
       return quit();
     }

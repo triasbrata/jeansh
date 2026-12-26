@@ -33,15 +33,15 @@ void main() {
       title: 'host key',
       message: 'Trust 10.0.0.12?',
       detail: 'First connection.',
-      confirmLabel: 'trust',
+      confirmLabel: 'Trust',
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('HOST KEY'), findsOneWidget);
+    expect(find.text('host key'), findsOneWidget);
     expect(find.text('Trust 10.0.0.12?'), findsOneWidget);
     expect(find.byType(TuiSheetHandle), findsOneWidget);
 
-    await tester.tap(find.text('TRUST'));
+    await tester.tap(find.text('Trust'));
     await tester.pumpAndSettle();
     expect(await result, isTrue);
   });
@@ -53,13 +53,13 @@ void main() {
       hostContext,
       title: 'host key',
       message: 'Host key changed',
-      confirmLabel: 'replace key',
+      confirmLabel: 'Replace key',
       confirmVariant: TuiButtonVariant.danger,
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('REPLACE KEY'), findsOneWidget);
-    await tester.tap(find.text('CANCEL'));
+    expect(find.text('Replace key'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
   });
 
@@ -74,7 +74,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('RETRY'));
+    await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(await result, isTrue);
   });
@@ -133,7 +133,7 @@ void main() {
         title: 'custom',
         message: 'Hello sheet',
         actions: [
-          TuiButton(label: 'done', onPressed: () => Navigator.pop(ctx, 'ok')),
+          TuiButton(label: 'Done', onPressed: () => Navigator.pop(ctx, 'ok')),
         ],
         child: const Text('body-slot'),
       ),
@@ -141,7 +141,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('body-slot'), findsOneWidget);
-    await tester.tap(find.text('DONE'));
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(await result, 'ok');
   });

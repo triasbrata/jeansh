@@ -29,8 +29,8 @@ import 'sidebar_row.dart';
 export 'files_controller.dart';
 
 /// The sidebar's Files mode: the selected project's tree on the host, a
-/// filter on its file names, and a search through every project of the
-/// workspace.
+/// filter on its file names, and a content search: through every project of the
+/// workspace, or on a phone the one its scope line names.
 ///
 /// It draws no padding of its own at the sides: the sidebar gives its mode
 /// body that. The controller holds all of its state, so it may be built and
@@ -116,7 +116,9 @@ class _FilesModeState extends State<FilesMode> {
       ..addListener(_redraw);
     // After the frame: the first read tells its listeners at once.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_files.open());
+      if (!mounted) return;
+      _files.oneProject = widget.phone;
+      unawaited(_files.open());
     });
   }
 
@@ -131,7 +133,15 @@ class _FilesModeState extends State<FilesMode> {
   @override
   void didUpdateWidget(FilesMode oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == widget.controller) return;
+    if (oldWidget.controller == widget.controller) {
+      if (oldWidget.phone != widget.phone) {
+        // After the frame: it tells its listeners at once.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _files.oneProject = widget.phone;
+        });
+      }
+      return;
+    }
     _changes.removeListener(_redraw);
     _listen();
   }
@@ -187,8 +197,12 @@ class _FilesModeState extends State<FilesMode> {
               if (_files.mode == FilesSearchMode.name) ...[
                 _header(),
                 Expanded(child: _tree()),
-              ] else
+              ] else ...[
+                // The phone's scope line: the tree's own header, so the
+                // project and the folder searched are seen and changed there.
+                if (widget.phone) _header(),
                 Expanded(child: _results()),
+              ],
             ],
           ),
   );
@@ -317,8 +331,13 @@ class _FilesModeState extends State<FilesMode> {
     );
   }
 
-  Widget _iconButton(IconData icon, String name, VoidCallback? onTap) {
-    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : _p.dim;
+  Widget _iconButton(
+    IconData icon,
+    String name,
+    VoidCallback? onTap, {
+    Color? ink,
+  }) {
+    final color = onTap == null ? _p.dim.withValues(alpha: 0.4) : ink ?? _p.dim;
     return Tooltip(
       message: name,
       child: InkResponse(
@@ -358,14 +377,14 @@ class _FilesModeState extends State<FilesMode> {
   /// The project's name, which switches project; ‹ while the tree was moved;
   /// and the folder it hangs from, which opens everything about that folder.
   /// The tree's toolbar is under it on a desktop. A phone has none: ⋮ in this
-  /// row opens the same in a sheet.
+  /// row opens the same in a sheet, and the row stays over a content search.
   Widget _header() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
-    final style = _text(
-      10,
-      color: _p.dim,
-    ).copyWith(fontFamily: TermulFonts.mono);
+    // A phone's row reads in the UI's own font, larger than the sidebar's.
+    final style = widget.phone
+        ? _text(12, color: _p.dim)
+        : _text(10, color: _p.dim).copyWith(fontFamily: TermulFonts.mono);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -393,15 +412,18 @@ class _FilesModeState extends State<FilesMode> {
                                   project.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: _text(
-                                    widget.phone ? 14 : 12,
-                                    weight: FontWeight.w700,
-                                  ),
+                                  style: widget.phone
+                                      ? _text(
+                                          13,
+                                          color: _p.muted,
+                                          weight: FontWeight.w600,
+                                        )
+                                      : _text(12, weight: FontWeight.w700),
                                 ),
                               ),
                               Icon(
                                 Icons.keyboard_arrow_down,
-                                size: 14,
+                                size: widget.phone ? 12 : 14,
                                 color: _p.dim,
                               ),
                             ],
@@ -483,6 +505,7 @@ class _FilesModeState extends State<FilesMode> {
                     _files.root == null
                         ? null
                         : () => unawaited(_treeMenu(button, project.name)),
+                    ink: _p.muted,
                   ),
                 ),
               ],
@@ -680,7 +703,11 @@ class _FilesModeState extends State<FilesMode> {
     // Taken now: the view may be gone when the host answers.
     final files = _files;
     final before = files.root;
-    await move(files);
+    final moving = move(files);
+    // The move dropped the results, made against the old folder: the words in
+    // the box are searched for from the new one.
+    if (files.mode == FilesSearchMode.content) unawaited(files.search());
+    await moving;
     final root = files.root;
     if (mounted && root != null && root != before && files.failure == null) {
       _follow(root);
@@ -888,7 +915,7 @@ class _FilesModeState extends State<FilesMode> {
     touch: widget.phone,
     onRetry: () => unawaited(
       job.upload
-          ? _files.upload(job)
+          ? retryUpload(context, _files, job)
           : runDownload(context, _files, job, sheet: widget.phone),
     ),
   );
@@ -898,7 +925,7 @@ class _FilesModeState extends State<FilesMode> {
     // Taken now: the view may be gone when the host answers.
     final open = widget.onOpenFile;
     final renamed = widget.onRenamed;
-    final path = await _files.commitEdit();
+    final path = await commitName(context, _files);
     if (path == null || edit == null) return;
     switch (edit.kind) {
       case FilesEditKind.newFile:
@@ -1027,21 +1054,32 @@ class _FilesModeState extends State<FilesMode> {
     _item(
       Icons.insert_drive_file_outlined,
       'New file…',
-      () => unawaited(_files.startNew(FilesEditKind.newFile, folder)),
+      _inTree(() => unawaited(_files.startNew(FilesEditKind.newFile, folder))),
     ),
     _item(
       Icons.folder_outlined,
       'New folder…',
-      () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+      _inTree(
+        () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+      ),
     ),
     _item(
       Icons.upload_outlined,
       'Upload here…',
-      () => unawaited(
-        pickAndUpload(context, _files, folder, sheet: widget.phone),
+      _inTree(
+        () => unawaited(
+          pickAndUpload(context, _files, folder, sheet: widget.phone),
+        ),
       ),
     ),
   ];
+
+  /// What is made shows in the tree, so a content search gives way to it: the
+  /// name field and the upload's progress are its rows.
+  VoidCallback _inTree(VoidCallback make) => () {
+    _files.setMode(FilesSearchMode.name);
+    make();
+  };
 
   Future<void> _rootMenu(Offset at) async {
     final root = _files.root;
@@ -1207,6 +1245,7 @@ class _FilesModeState extends State<FilesMode> {
     if (_files.searched.isEmpty) return _list(_searchHelp());
     final groups = _files.groups;
     final total = _files.total;
+    final stopped = _files.stopped;
     if (!_files.searching && total == 0) {
       return _list([
         Padding(
@@ -1215,37 +1254,78 @@ class _FilesModeState extends State<FilesMode> {
             children: [
               Icon(Icons.search, size: 15, color: _p.dim),
               const SizedBox(width: 8),
-              Text('No results', style: _text(13, weight: FontWeight.w600)),
+              Text(
+                stopped ? 'Search stopped' : 'No results',
+                style: _text(13, weight: FontWeight.w600),
+              ),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.only(left: 4),
           child: _note(
-            "Nothing matches '${_files.searched}' in "
-            '${_files.loose ? _files.project!.name : 'any project of '
-                      '${_files.workspaceName}'}.',
+            size: stopped && widget.phone ? 12 : 11,
+            stopped
+                ? 'Nothing found before you stopped.'
+                : "Nothing matches '${_files.searched}' in "
+                      '${_files.loose || _files.oneProject ? _files.project!.name : 'any project of '
+                                '${_files.workspaceName}'}.',
           ),
         ),
+        if (stopped)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _link('Search again', _files.retrySearch, _p.accent, 12),
+            ),
+          ),
       ]);
     }
-    final projects = _files.projects.length;
+    final projects = _files.searchedProjects.length;
+    final capNote = _note(
+      'Showing first $searchCap results · refine your search',
+      color: _p.yellow,
+    );
+    final count = '$total ${total == 1 ? 'result' : 'results'}';
     return _list([
       if (_files.searching)
-        _busy(
-          _files.loose
-              ? 'Searching…'
-              : 'Searching $projects ${projects == 1 ? 'project' : 'projects'}…',
+        _status(
+          _busy(
+            _files.loose || _files.oneProject
+                ? 'Searching…'
+                : 'Searching $projects '
+                      '${projects == 1 ? 'project' : 'projects'}…',
+            size: widget.phone ? 13 : 12,
+          ),
+          _link(
+            'Stop',
+            () async => _files.stopSearch(),
+            _p.muted,
+            widget.phone ? 13 : 12,
+          ),
         )
-      else if (_files.capped)
-        _note(
-          'Showing first $searchCap results · refine your search',
-          color: _p.yellow,
-        )
+      else if (stopped) ...[
+        _status(
+          _note(
+            '$count so far · stopped',
+            color: _p.muted,
+            size: widget.phone ? 12 : 11,
+          ),
+          _link(
+            'Search again',
+            _files.retrySearch,
+            _p.accent,
+            widget.phone ? 12 : 11,
+          ),
+        ),
+        if (_files.capped) capNote,
+      ] else if (_files.capped)
+        capNote
       else
         _note(
-          '$total ${total == 1 ? 'result' : 'results'}'
-          '${_files.loose ? '' : ' in ${groups.length} '
+          '$count'
+          '${_files.loose || _files.oneProject ? '' : ' in ${groups.length} '
                     '${groups.length == 1 ? 'project' : 'projects'}'}',
         ),
       for (final group in groups) ...[
@@ -1271,7 +1351,7 @@ class _FilesModeState extends State<FilesMode> {
     final chord = defaultTargetPlatform == TargetPlatform.macOS
         ? '⌘⇧F'
         : 'Ctrl+Shift+F';
-    final names = [for (final p in _files.projects) p.name];
+    final names = [for (final p in _files.searchedProjects) p.name];
     final where = names.length < 2
         ? names.join()
         : '${names.take(names.length - 1).join(', ')} and ${names.last}';
@@ -1343,7 +1423,7 @@ class _FilesModeState extends State<FilesMode> {
   Widget _list(List<Widget> children) =>
       ListView(padding: EdgeInsets.zero, children: children);
 
-  Widget _busy(String text) => Padding(
+  Widget _busy(String text, {double size = 12}) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     child: Row(
       children: [
@@ -1354,10 +1434,46 @@ class _FilesModeState extends State<FilesMode> {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: _text(12, color: _p.dim),
+            style: _text(size, color: _p.dim),
           ),
         ),
       ],
+    ),
+  );
+
+  /// A line about the search, with what can be done about it at its right end.
+  Widget _status(Widget line, Widget action) => Row(
+    children: [
+      Expanded(child: line),
+      action,
+    ],
+  );
+
+  /// A button that reads as its words; a finger's size on a phone.
+  Widget _link(
+    String label,
+    Future<void> Function() onTap,
+    Color color,
+    double size,
+  ) => Semantics(
+    container: true,
+    button: true,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(5),
+      onTap: () {
+        logTap(context, label, 'button');
+        unawaited(onTap());
+      },
+      child: _touch(
+        Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text(label, style: _text(size, color: color)),
+          ),
+        ),
+      ),
     ),
   );
 
@@ -1393,7 +1509,7 @@ class _FilesModeState extends State<FilesMode> {
               TuiButton(
                 label: 'Retry',
                 logName: 'Retry',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 onPressed: () => unawaited(retry()),
               ),
             ),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -378,8 +379,8 @@ void main() {
     await tester.enterText(box, 'KEYS *');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
-    expect(find.text('KEYS BLOCKS THE SERVER'), findsOneWidget);
-    await tester.tap(findTuiButton('cancel'));
+    expect(find.text('KEYS blocks the server'), findsOneWidget);
+    await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
     expect(ops.cliRan, isNot(contains('KEYS *')));
     await tester.enterText(box, 'KEYS *');
@@ -431,7 +432,7 @@ void main() {
       await tester.enterText(box, 'SET a b');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      await tester.tap(findTuiButton('cancel'));
+      await tester.tap(findTuiButton('Cancel'));
       await tester.pumpAndSettle();
       expect(ops.cliRan, isEmpty);
       tester.testTextInput.enterText('SET a c');
@@ -439,7 +440,7 @@ void main() {
       expect(tester.widget<TextField>(box).controller!.text, 'SET a c');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      await tester.tap(findTuiButton('send'));
+      await tester.tap(findTuiButton('Send'));
       await tester.pumpAndSettle();
       expect(ops.cliRan, ['SET a c']);
       tester.testTextInput.enterText('GET a');
@@ -462,9 +463,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete keys matching…'));
     await tester.pumpAndSettle();
-    expect(find.text('DELETE 3 KEYS?'), findsOneWidget);
+    expect(find.text('Delete 3 keys?'), findsOneWidget);
     // Cancel: nothing asked, nothing deleted.
-    await tester.tap(findTuiButton('cancel'));
+    await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
     expect(gate.checked, isEmpty);
     expect(ops.unlinked, isEmpty);
@@ -655,4 +656,90 @@ void main() {
       expect(find.textContaining('unsaved'), findsNothing);
     });
   }
+
+  // Last: the font it loads stays for the rest of the run.
+  testWidgets('Redis page stacks in a narrow card inside a wide window', (
+    tester,
+  ) async {
+    // The test font is far wider than any the app draws with.
+    final font = File('assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf')
+        .readAsBytesSync();
+    await (FontLoader(
+      'monospace',
+    )..addFont(Future.value(ByteData.sublistView(font)))).load();
+    tester.view.physicalSize = const Size(1300, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final card = ValueNotifier<double>(639);
+    addTearDown(card.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: card,
+            builder: (context, width, child) => Center(
+              child: SizedBox(width: width, child: child),
+            ),
+            child: RedisWorkspace(ops: _Ops(), gate: _Gate()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final back = find.byTooltip('Back to keys');
+    Future<void> widen(double width) async {
+      card.value = width;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    bool typingInFirstField() => tester
+        .state<EditableTextState>(find.byType(EditableText).first)
+        .widget
+        .focusNode
+        .hasFocus;
+
+    // Stacked: the list alone. Widening with nothing picked keeps the
+    // pattern box being typed in.
+    expect(find.text('Pick a key.'), findsNothing);
+    await tester.tap(find.byType(TextField).first);
+    await widen(640);
+    expect(find.text('Pick a key.'), findsOneWidget);
+    expect(typingInFirstField(), isTrue);
+    await widen(639);
+
+    // Then the key alone.
+    await tester.tap(find.text('plain'));
+    await tester.pumpAndSettle();
+    expect(find.text('user'), findsNothing);
+    expect(back, findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'bye');
+    await tester.pumpAndSettle();
+
+    // Room for both: the list beside the key, what was typed still there.
+    await widen(640);
+    expect(find.text('user'), findsOneWidget);
+    expect(back, findsNothing);
+    expect(find.text('bye'), findsOneWidget);
+    expect(find.text('1 unsaved change'), findsOneWidget);
+
+    await widen(639);
+    expect(find.text('user'), findsNothing);
+    expect(find.text('bye'), findsOneWidget);
+    expect(find.text('1 unsaved change'), findsOneWidget);
+
+    // A hash and the CLI fit beside the list at the narrowest too.
+    await tester.tap(findTuiButton('Discard'));
+    await tester.pumpAndSettle();
+    await widen(640);
+    await tester.tap(find.text('h'));
+    await tester.pumpAndSettle();
+    await widen(640);
+    await tester.tap(find.text('CLI'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'get plain');
+    await widen(639);
+    await widen(640);
+    expect(find.text('get plain'), findsOneWidget);
+  });
 }

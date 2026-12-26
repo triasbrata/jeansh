@@ -12,6 +12,8 @@ import 'package:re_editor/re_editor.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/draft_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
@@ -25,6 +27,11 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart';
+import 'package:sshbox/src/ui/agent/agent_import.dart';
+import 'package:sshbox/src/ui/agent/agent_launcher.dart';
+import 'package:sshbox/src/ui/agent/agent_palette.dart';
+import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/markdown_rich_editor.dart';
@@ -35,11 +42,17 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/v2/workspace_setup.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
 
@@ -123,6 +136,123 @@ class _Noting extends _FilesShell {
   }
 }
 
+/// [_Shell] whose host has a jeansh-agent with one workspace: [FakeAgentHost]
+/// answers what the agent view runs, and an attach just stays open.
+class _AgentShell extends _Shell implements ChannelCapable {
+  final host = FakeAgentHost()..files['shop'] = _shop();
+
+  /// The attaches left open, newest last, and what was written to them.
+  final attached = <StreamController<Uint8List>>[];
+  final written = StringBuffer();
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final output = StreamController<Uint8List>();
+    final answer = host.run(command);
+    if (command.contains(' attach ')) {
+      attached.add(output);
+    } else {
+      unawaited(
+        answer.then((out) {
+          output.add(utf8.encode(out));
+          return output.close();
+        }),
+      );
+    }
+    return (
+      output: output.stream,
+      write: (Uint8List bytes) => written.write(utf8.decode(bytes)),
+      close: () {},
+    );
+  }
+}
+
+/// [_AgentShell] with files to read, so the card has its panel.
+class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
+  final files = FakeFileBrowser();
+
+  @override
+  FileBrowser openFileBrowser() => files;
+}
+
+/// A workspace with the agents `one` and `two` in one project.
+Map<String, dynamic> _shop() => {
+  'v': 2,
+  'id': 'shop',
+  'name': 'shop',
+  'projects': [
+    {
+      'id': 'api',
+      'name': 'api',
+      'path': '/srv/api',
+      'tabs': [
+        {'id': 'one', 'name': 'one', 'session': 'a'},
+        {'id': 'two', 'name': 'two', 'session': 'b'},
+      ],
+    },
+  ],
+  'updated': 'u0',
+  'by': 'x',
+};
+
+/// The app with [theirs] in Agent mode, its workspace as last read, so the
+/// sidebar lists the agents without connecting.
+Future<_AgentShell> _startAgents(
+  WidgetTester tester, {
+  Map<String, dynamic>? workspace,
+  _AgentShell? as,
+  bool connect = true,
+  bool read = true,
+}) async {
+  FlutterSecureStorage.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    ..._prefs(active: work),
+    'sshbox.hosts.v1': jsonEncode([theirs.copyWith(agentMode: true).toJson()]),
+    HomeStore.key: jsonEncode({
+      'picked': <String, String>{},
+      'hosts': {
+        theirs.id: {
+          'ws': 'shop',
+          'open': <String, String>{},
+          if (read) 'cache': [workspace ?? _shop()],
+        },
+      },
+    }),
+  });
+  final shell = as ?? _AgentShell();
+  if (workspace != null) shell.host.files['shop'] = workspace;
+  await _start(
+    tester,
+    shell,
+    ensure: (_, _) async =>
+        const AgentInstall.installed(path: '/h/jeansh-agent', version: '1.0.1'),
+  );
+  // An agent's rows are drawn over the sidebar's own connection.
+  final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+  if (connect) {
+    unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
+    await _settle(tester);
+  }
+  return shell;
+}
+
+Finder _agentRow(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+);
+
+Future<void> _openRow(WidgetTester tester, String name) async {
+  await tester.tap(_agentRow(name));
+  await _settle(tester);
+}
+
+AgentWorkspaceView _view(WidgetTester tester) =>
+    tester.widget(find.byType(AgentWorkspaceView, skipOffstage: false));
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEh'
+  'QGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 const work = 'work';
@@ -154,7 +284,11 @@ Map<String, Object> _prefs({String active = defaultProfileId}) => {
   }),
 };
 
-Future<void> _start(WidgetTester tester, _Shell shell) async {
+Future<void> _start(
+  WidgetTester tester,
+  _Shell shell, {
+  AgentEnsure? ensure,
+}) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -174,6 +308,7 @@ Future<void> _start(WidgetTester tester, _Shell shell) async {
   await tester.pumpWidget(
     SshboxApp(
       key: UniqueKey(),
+      agentEnsure: ensure,
       transport: (_, banner) {
         if (shell is _Noting) shell.banner = banner;
         return shell;
@@ -229,6 +364,27 @@ List<String> _listed(WidgetTester tester) => [
   for (final tab in shellTabs(_sessions(tester)))
     if (!tab.terminal) tab.label,
 ];
+
+/// The icon button the sidebar or its rail names [tooltip].
+Finder _button(String tooltip) =>
+    find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip);
+
+/// The rail's button for the machine, its tooltip starting with [place].
+Finder _machineButton(String place) => find.byWidgetPredicate(
+  (w) => w is TuiIconButton && w.tooltip.startsWith('$place  '),
+);
+
+String _chordName(String letter) =>
+    defaultTargetPlatform == TargetPlatform.macOS ? '⌘$letter' : 'Ctrl+$letter';
+
+/// The app with its sidebar left folded, the work profile showing.
+Future<void> _startRailed(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({
+    ..._prefs(active: work),
+    V2Shell.collapsedKey: true,
+  });
+  await _start(tester, _Shell());
+}
 
 /// The sidebar's gear.
 Future<void> _gear(WidgetTester tester) async {
@@ -341,6 +497,164 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets(
+    '⌘O opens the picker, once, and Esc closes it; ⌘P is still the palette',
+    (tester) async {
+      await _start(tester, _Shell());
+      final picker = find.byKey(machinePickerKey);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      expect(picker, findsOneWidget);
+      expect(_palette, findsNothing);
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+      expect(picker, findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    "the sidebar's search icon opens the palette",
+    (tester) async {
+      await _start(tester, _Shell());
+      final search = _button('Search ${_chordName('P')}');
+      final toggle = _button('Hide sidebar');
+      expect(tester.getCenter(search).dy, tester.getCenter(toggle).dy);
+      expect(
+        tester.getRect(search).right,
+        lessThanOrEqualTo(tester.getRect(toggle).left),
+      );
+
+      await tester.tap(search);
+      await _settle(tester);
+      expect(_palette, findsOneWidget);
+      expect(tester.widget<TuiIconButton>(search).color, isNotNull);
+      expect(find.byKey(machinePickerKey), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'the rail shows search before the machine button',
+    (tester) async {
+      await _startRailed(tester);
+      final down = [
+        _button('Show sidebar'),
+        _button('Search ${_chordName('P')}'),
+        find.byKey(const ValueKey('rail divider')),
+        _machineButton('work box'),
+        _button('Home'),
+      ].map((f) => tester.getCenter(f).dy).toList();
+      expect(down, [...down]..sort());
+      expect(
+        _button('work box  ${_chordName('O')}'),
+        findsOneWidget,
+        reason: 'no workspace read: the machine alone',
+      );
+
+      await tester.tap(_button('Search ${_chordName('P')}'));
+      await _settle(tester);
+      expect(_palette, findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    "the rail's machine button opens the picker",
+    (tester) async {
+      await _startRailed(tester);
+      final button = _machineButton('work box');
+      final picker = find.byKey(machinePickerKey);
+      void beside() {
+        final at = tester.getRect(button);
+        expect(tester.getTopLeft(picker).dx, greaterThan(at.right));
+        expect(tester.getTopLeft(picker).dy, at.top);
+      }
+
+      await tester.tap(button);
+      await _settle(tester);
+      expect(picker, findsOneWidget);
+      beside();
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      // The chord opens it at the same place.
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      beside();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('the machine button shows a server glyph for a host and a '
+      'computer glyph for this machine', (tester) async {
+    await _startRailed(tester);
+    Finder glyph(String place, IconData icon) =>
+        find.descendant(of: _machineButton(place), matching: find.byIcon(icon));
+    expect(glyph('work box', Icons.dns_outlined), findsOneWidget);
+    expect(glyph('work box', Icons.desktop_windows_outlined), findsNothing);
+    final dot = tester.widget<ProfileDot>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: _machineButton('work box'),
+              matching: find.byType(Stack),
+            )
+            .first,
+        matching: find.byType(ProfileDot),
+      ),
+    );
+    expect(dot.colour, profileStore.active.colour);
+
+    // A terminal on this computer brings the sidebar to it.
+    await _openTerminal(tester);
+    expect(
+      glyph('This machine', Icons.desktop_windows_outlined),
+      findsOneWidget,
+    );
+    expect(glyph('This machine', Icons.dns_outlined), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a short rail, as a phone on its side, scrolls its modes and '
+      'keeps the gear', (tester) async {
+    await _startRailed(tester);
+    tester.view.physicalSize = const Size(800, 360);
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    final updates = _button('Check for updates');
+    expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
+    await tester.ensureVisible(_button('Git'));
+    await _settle(tester);
+    expect(
+      tester.getRect(_button('Git')).bottom,
+      lessThanOrEqualTo(tester.getRect(updates).top),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('on Linux a terminal keeps Ctrl+O', (tester) async {
+    final shell = _Shell();
+    await _start(tester, shell);
+    await _openTerminal(tester);
+    shell.sent.clear();
+    await _chord(tester, LogicalKeyboardKey.keyO);
+    expect(find.byKey(machinePickerKey), findsNothing);
+    expect(shell.sent, ['\x0f']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("a host picked in the palette opens in the window's tabs", (
     tester,
@@ -509,6 +823,35 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('asked for twice before the connection is up, there is one '
+        'connection and one tab', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      // A double-click whose second press lands on "Open full".
+      pick(tester, '/home/me/notes.txt');
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
+      expect(terminals(tester), [false]);
+
+      // Negative: the finished connection is not handed out again.
+      _sessions(
+        tester,
+      ).closeFile(_sessions(tester).sessions.single.id, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false, false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('a diff likewise', (tester) async {
       await _start(tester, _FilesShell());
       diff(tester);
@@ -666,6 +1009,33 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('a file tab opened from the sidebar on a files-only session '
+        'offers Reconnect when the connection is lost', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      // Beside a shell, Reconnect is the shell tab's alone.
+      window(tester).fileActions!.openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      expect(find.byTooltip('Reconnect'), findsOneWidget);
+
+      _sessions(tester).close(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions.single.filesOnly, isTrue);
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      await tester.tap(find.byTooltip('Reconnect'));
+      await _settle(tester);
+      expect(shell.shells, [true, false, false]);
+      expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('on a phone the bar under a file tab offers Reconnect, over '
         'the keyboard too', (tester) async {
       final shell = _Noting();
@@ -684,6 +1054,57 @@ void main() {
       await _settle(tester);
       expect(shell.shells, [false, false]);
       expect(_sessions(tester).sessions.single.isConnected, isTrue);
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('Android Back closes an image tab and the "Connect" '
+        'placeholder', (tester) async {
+      Future<void> phone(_Noting shell) async {
+        await _start(tester, shell);
+        tester.view.physicalSize = const Size(400, 800);
+        await _settle(tester);
+      }
+
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+      }
+
+      // Android's own channel answers once real time runs, below.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/share'),
+        (_) async => null,
+      );
+      await phone(_Noting()..files.binary['/home/me/pic.png'] = _png);
+      pick(tester, '/home/me/pic.png');
+      await _settle(tester);
+      // The image's copy and decode are real file work.
+      for (
+        var i = 0;
+        i < 100 && find.byType(InteractiveViewer).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await back();
+      expect(_sessions(tester).sessions, isEmpty);
+
+      // Brought back with no connection to be had, a file tab is Connect.
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      await phone(_Noting()..refuse = true);
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      // The connect sheet, which failed.
+      await tester.tapAt(const Offset(10, 10));
+      await _settle(tester);
+      expect(find.text('Connect'), findsOneWidget);
+      await back();
+      expect(_sessions(tester).sessions, isEmpty);
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -707,7 +1128,7 @@ void main() {
       expect(find.byType(FileEditorPage), findsNothing);
 
       shell.refuse = false;
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       expect(find.byType(FileEditorPage), findsOneWidget);
       expect(shell.shells, [false]);
@@ -735,7 +1156,7 @@ void main() {
       // Its file's tab says it is waiting, with nothing to press.
       _sessions(tester).openFile(session.id, '/home/me/notes.txt');
       await _settle(tester);
-      expect(find.text('CONNECTING…'), findsOneWidget);
+      expect(find.text('Connecting…'), findsOneWidget);
       _sessions(tester).openWeb(session.id, session.webTabs.single.url);
       await _settle(tester);
 
@@ -754,7 +1175,7 @@ void main() {
       // Its sheet put away, the tab's button asks again.
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
-      await tester.tap(find.text('CONNECT'));
+      await tester.tap(find.text('Connect'));
       await _settle(tester);
       await openLink();
       expect(_sessions(tester).activeKind, TabKind.web);
@@ -875,6 +1296,114 @@ void main() {
       await _settle(tester);
       expect(await made, isNull);
       expect(home.machine!('wsl:Ubuntu')!.label, 'Ubuntu');
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('its menu in the picker says how to reach it, and SSH '
+        'terminal there is a shell of its own', (tester) async {
+      await _start(tester, _Noting());
+      // The ⋯ of the machine's row, which the arrows show.
+      Future<void> machineMenu() async {
+        await tester.tap(find.byType(PlaceField));
+        await _settle(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await _settle(tester);
+        await tester.tap(
+          find.byTooltip(
+            'Actions for ${window(tester).home.host!.displayName}',
+          ),
+        );
+        await _settle(tester);
+      }
+
+      // A saved host has a terminal to offer, and is not this machine.
+      await machineMenu();
+      expect(find.text('SSH terminal'), findsOneWidget);
+      expect(find.text('Reach from other devices…'), findsNothing);
+      // Out of the menu, and out of the picker.
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+      expect(find.byKey(machinePickerKey), findsNothing);
+
+      await _openTerminal(tester);
+      await machineMenu();
+      await tester.tap(find.text('Reach from other devices…'));
+      await _settle(tester);
+      expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
+      expect(find.textContaining('Wren does not turn it on.'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await _settle(tester);
+      expect(find.textContaining('Turn on Remote Login'), findsNothing);
+
+      for (final session in [..._sessions(tester).sessions]) {
+        _sessions(tester).close(session.id);
+      }
+      await _settle(tester);
+      await machineMenu();
+      await tester.tap(find.text('SSH terminal'));
+      await _settle(tester);
+      expect(hosts(tester), [localHostId]);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('tabs carry machine tags only when two machines are open', (
+      tester,
+    ) async {
+      await _start(tester, _Noting());
+      // A shell may be named for its host too, so the tag is found by itself.
+      final tags = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.byKey(machineTagKey),
+      );
+      Finder tag(String text) =>
+          find.descendant(of: tags, matching: find.text(text));
+      Future<int> shellOn(HostProfile host) async {
+        final session = _sessions(tester)
+            .open(host, transport: (_, _) => _Noting());
+        await _settle(tester);
+        return session.id;
+      }
+
+      // Two tabs of one machine, and the app's own, say nothing.
+      await _openTerminal(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      await shellOn(localHost().copyWith(profileId: work));
+      expect(tags, findsNothing);
+
+      Future<void> rename(int id, String title) async {
+        final sessions = _sessions(tester);
+        final name = sessions.sessions.firstWhere((s) => s.id == id).tmuxName;
+        sessions.setTabTitle('t:$name', title);
+        await _settle(tester);
+      }
+
+      // A shell called by its host's name says the machine already, so two
+      // machines open and no tag: 'work box [work box]' says it twice.
+      final far = await shellOn(theirs);
+      expect(tags, findsNothing);
+      // One called something else says it in the tag.
+      await rename(far, 'build');
+      expect(tag('work box'), findsOneWidget);
+      final here = await shellOn(localHost().copyWith(profileId: work));
+      expect(tag('local'), findsNothing);
+      await rename(here, 'logs');
+      expect(tag('local'), findsOneWidget);
+
+      // A long name is cut at ten characters.
+      final long = await shellOn(
+        theirs.copyWith(id: 'long', label: 'production-db-01'),
+      );
+      await rename(long, 'db');
+      expect(tag('productio…'), findsOneWidget);
+      expect(tag('work box'), findsOneWidget);
+
+      // Back on one machine, the tags go.
+      _sessions(tester).close(far);
+      _sessions(tester).close(long);
+      await _settle(tester);
+      expect(tags, findsNothing);
       await end(tester);
     }, variant: mac);
 
@@ -1228,6 +1757,41 @@ void main() {
       await end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+    testWidgets("'Open in browser tab' on a tab-less session closes that "
+        'session afterwards', (tester) async {
+      await _start(tester, _FilesShell());
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (_) async => true,
+      );
+      Future<void> real() => tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      Future<void> shownThenDone() async {
+        actions(tester).openHtml(theirs, '/home/me/index.html');
+        // The connect sheet on the test's clock, the site on the real one.
+        for (var i = 0; i < 4; i++) {
+          await _settle(tester);
+          await real();
+        }
+        await _settle(tester);
+        await tester.tap(find.text('Done'));
+        await real();
+        await _settle(tester);
+      }
+
+      await shownThenDone();
+      expect(_sessions(tester).sessions, isEmpty);
+
+      // A shell has opened no tab either, and is not the page's to close.
+      actions(tester).openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      final shell = _sessions(tester).sessions.single;
+      await shownThenDone();
+      expect(_sessions(tester).sessions.single, same(shell));
+      await end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('show an HTML file outside, where there is no web view', (
       tester,
     ) async {
@@ -1243,7 +1807,7 @@ void main() {
       });
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
@@ -1266,7 +1830,7 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('is shown in your browser'), findsOneWidget);
       expect(_sessions(tester).sessions, hasLength(1));
-      await tester.tap(find.text('DONE'));
+      await tester.tap(find.text('Done'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 500)),
       );
@@ -1698,4 +2262,774 @@ void main() {
     expect(saved['sessions'], isEmpty);
     expect(saved['databases'], isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  group('an agent on a desktop', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('an agent row opens a tab in the card', (tester) async {
+      await _startAgents(tester);
+      expect(find.byType(AgentWorkspaceView), findsNothing);
+      await _openRow(tester, 'one');
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'one');
+      expect(_view(tester).chrome, AgentChrome.card);
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
+      expect(tester.widget<SidebarRow>(_agentRow('two')).selected, isFalse);
+      expect(_listed(tester), ['one']);
+      // Negative: no page over the window, the tabs stay where they were.
+      expect(_navigator(tester).canPop(), isFalse);
+      expect(find.byType(TabStrip), findsOneWidget);
+
+      // A project picked in the sidebar is said to the card, with no agent.
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.logName == 'Project' && w.label == 'api',
+        ),
+      );
+      await _settle(tester);
+      expect(_view(tester).focus!.value!.project, 'api');
+      expect(_view(tester).focus!.value!.tab, isNull);
+
+      // The tab's menu still opens the agent beside, as the second window did.
+      final id = shellTabs(_sessions(tester)).single.id;
+      final strip = tester.widget<TabsShell>(find.byType(TabsShell));
+      strip.controller!
+          .menuOf(id)
+          .firstWhere((e) => e.$1 == 'Open in new window')
+          .$2();
+      await _settle(tester);
+      expect(_navigator(tester).canPop(), isTrue);
+      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+      expect(page.chrome, AgentChrome.window);
+      expect(page.focus!.value!.tab, 'one');
+    }, variant: linux);
+
+    testWidgets("an agent the view goes to by itself gets its tab", (
+      tester,
+    ) async {
+      await _startAgents(tester);
+      await AgentRecent(theirs.id).touch('shop', 'two');
+      await _openRow(tester, 'one');
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      await tester.tap(find.textContaining('shop › api › two'));
+      await _settle(tester);
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'two');
+      expect(_sessions(tester).agentTabs, hasLength(2));
+    }, variant: linux);
+
+    testWidgets(
+      'a project picked with no agent gets one, on a tab of its own',
+      (tester) async {
+        final shop = _shop();
+        (shop['projects'] as List).add({
+          'id': 'web',
+          'name': 'web',
+          'path': '/srv/web',
+          'tabs': <Map<String, dynamic>>[],
+        });
+        await _startAgents(tester, workspace: shop);
+        await _openRow(tester, 'one');
+
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SidebarRow && w.logName == 'Project' && w.label == 'web',
+          ),
+        );
+        await _settle(tester);
+
+        final tabs = _sessions(tester).agentTabs;
+        expect(tabs, hasLength(2));
+        expect(_sessions(tester).activeAgent, tabs.last);
+        expect(tabs.last.agentTabId, isNot(anyOf('', 'one', 'two')));
+      },
+      variant: linux,
+    );
+
+    testWidgets('two agents of a host share one view and both stay alive', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'one');
+      final first = tester.state(find.byType(AgentWorkspaceView));
+      await _openRow(tester, 'two');
+
+      expect(_sessions(tester).agentTabs, hasLength(2));
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(first));
+      expect(_view(tester).focus!.value!.tab, 'two');
+      for (final tab in ['one', 'two']) {
+        expect(
+          shell.host.commands.where(
+            (c) => c.contains(' attach ') && c.contains("--tab '$tab'"),
+          ),
+          hasLength(1),
+        );
+      }
+
+      // Away from them the view is kept, and leaves the keys alone.
+      _sessions(tester).select(null);
+      await _settle(tester);
+      expect(_view(tester).active, isFalse);
+
+      // The strip's way back says which agent to the same view.
+      _sessions(tester).select(null, agent: _sessions(tester).agentTabs.first);
+      await _settle(tester);
+      expect(_view(tester).active, isTrue);
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(first));
+    }, variant: linux);
+
+    testWidgets('✕ leaves the agent running', (tester) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'one');
+      final ran = shell.host.commands.length;
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close one'),
+        ),
+      );
+      await _settle(tester);
+
+      expect(_sessions(tester).agentTabs, isEmpty);
+      expect(
+        find.byType(AgentWorkspaceView, skipOffstage: false),
+        findsNothing,
+      );
+      // Nothing was asked of the host: not to stop it, nor to drop it.
+      expect(
+        shell.host.commands.skip(ran).where((c) => !c.endsWith(' list')),
+        isEmpty,
+      );
+      expect((shell.host.files['shop']!['projects'] as List), hasLength(1));
+    }, variant: linux);
+
+    testWidgets(
+      '⌘P on an agent tab searches the conversation, elsewhere opens the '
+      'palette',
+      (tester) async {
+        await _startAgents(tester);
+        await _openRow(tester, 'one');
+
+        await _chord(tester, LogicalKeyboardKey.keyP);
+        expect(find.byType(AgentPalette), findsOneWidget);
+        expect(_palette, findsNothing);
+        await _escape(tester);
+
+        _sessions(tester).select(null);
+        await _settle(tester);
+        await _chord(tester, LogicalKeyboardKey.keyP);
+        expect(_palette, findsOneWidget);
+        expect(find.byType(AgentPalette), findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets("a host card's Agent mode opens the agent last used there", (
+      tester,
+    ) async {
+      await _startAgents(tester);
+      await AgentRecent(theirs.id).touch('shop', 'two');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('work box'),
+        ),
+      );
+      await _settle(tester);
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'two');
+      expect(_view(tester).chrome, AgentChrome.card);
+      expect(_navigator(tester).canPop(), isFalse);
+    }, variant: linux);
+
+    testWidgets("a sidebar menu's action with no tab open leaves none behind", (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Rename…'));
+      await _settle(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      await _escape(tester);
+
+      expect(_sessions(tester).agentTabs, isEmpty);
+      // Negative: asked about, the agent was never started.
+      expect(shell.host.commands.where((c) => c.contains(' attach ')), isEmpty);
+    }, variant: linux);
+
+    testWidgets('removing an agent from the sidebar closes its tab', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Remove agent…'));
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Remove'));
+      await _settle(tester);
+
+      expect(
+        [for (final t in _sessions(tester).agentTabs) t.agentTabId],
+        ['two'],
+      );
+      expect(_view(tester).focus!.value!.tab, 'two');
+      expect(shell.host.files['shop'].toString(), isNot(contains('id: one')));
+    }, variant: linux);
+
+    testWidgets('a card write right after a sidebar change keeps both', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester, workspace: _shop());
+      // The card is up, and has read the workspace.
+      await _openRow(tester, 'one');
+
+      await tester.tap(find.bySemanticsLabel('New project'));
+      await _settle(tester);
+      final fields = find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.first, 'late');
+      await tester.enterText(fields.last, '/srv/late');
+      await tester.tap(find.bySemanticsLabel('Add project'));
+      await _settle(tester);
+      expect(shell.host.files['shop'].toString(), contains('name: late'));
+
+      // The card writes next, on the copy it read before that. The sidebar
+      // shows the new project, so go back to the agent's.
+      await tester.tap(
+        find.byWidgetPredicate((w) => w is SidebarRow && w.label == 'api'),
+      );
+      await _settle(tester);
+      await tester.tapAt(
+        tester.getCenter(_agentRow('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Rename…'));
+      await _settle(tester);
+      await tester.enterText(fields, 'renamed');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+
+      final kept = shell.host.files['shop'].toString();
+      expect(kept, contains('name: renamed'));
+      expect(kept, contains('name: late'));
+      expect(find.textContaining('changed from another device'), findsNothing);
+    }, variant: linux);
+
+    for (final several in [false, true]) {
+      final how = several ? 'from Import several' : 'picked in the launcher';
+      testWidgets('an imported session appears in the card at once, $how', (
+        tester,
+      ) async {
+        const id = 'dddddddd-0000-4000-8000-000000000004';
+        final shell = await _startAgents(tester);
+        // A folder of no project yet, so the sidebar has to open the new one.
+        shell.host.importGroups = [
+          {
+            'cwd': '/srv/ops',
+            'sessions': [
+              {
+                'id': '',
+                'sessionId': id,
+                'name': 'billing probe',
+                'startedAt': 1700000000000,
+                'state': 'done',
+                'live': false,
+                'busy': false,
+              },
+            ],
+          },
+        ];
+        await _openRow(tester, 'one');
+
+        await tester.tapAt(
+          tester.getCenter(find.byType(PlaceField)),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await _settle(tester);
+        await tester.tap(find.text('Import Claude sessions…'));
+        await _settle(tester);
+        if (several) {
+          for (final key in [
+            'launcher-import-several',
+            'import-session-$id',
+            'import-next',
+            'import-run',
+            'import-done',
+          ]) {
+            await tester.tap(find.byKey(ValueKey(key)));
+            await _settle(tester);
+          }
+        } else {
+          await tester.tap(find.byKey(const ValueKey('launcher-session-$id')));
+          await _settle(tester);
+        }
+
+        final shown = _sessions(tester).activeAgent!;
+        expect(shown.agentTabId, isNot(anyOf('', 'one', 'two')));
+        expect(_sessions(tester).agentTabs, hasLength(2));
+        expect(_view(tester).focus!.value!.tab, shown.agentTabId);
+        expect(
+          shell.host.commands.where(
+            (c) =>
+                c.contains(' attach ') &&
+                c.contains("--tab '${shown.agentTabId}'"),
+          ),
+          hasLength(1),
+          reason: 'its history is read into the card',
+        );
+        // Listed before the sidebar's next poll, under the project made.
+        expect(
+          tester.widget<SidebarRow>(_agentRow('billing probe')).selected,
+          isTrue,
+        );
+      }, variant: linux);
+    }
+
+    testWidgets('an import given up leaves the card and the sidebar be', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester, workspace: _shop());
+      await _openRow(tester, 'one');
+
+      await tester.tapAt(
+        tester.getCenter(find.byType(PlaceField)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Import Claude sessions…'));
+      await _settle(tester);
+      await _escape(tester);
+
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
+      expect(shell.host.files['shop'].toString(), isNot(contains('ops')));
+    }, variant: linux);
+
+    testWidgets("a sub-agent and a file open as tabs of the window's strip", (
+      tester,
+    ) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      var seq = 0;
+      void say(Map<String, dynamic> line) =>
+          shell.attached.single.add(utf8.encode('${jsonEncode(line)}\n'));
+      void ev(Map<String, dynamic> e) => say({'seq': ++seq, 'ev': e});
+      for (final relay in ['attached', 'live']) {
+        say({
+          'seq': 0,
+          'ev': {'relay': relay},
+        });
+      }
+      ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'r1',
+              'name': 'Read',
+              'input': {'file_path': '/home/me/notes.txt'},
+            },
+            {
+              'type': 'tool_use',
+              'id': 'a1',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
+            },
+          ],
+        },
+      });
+      ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
+          ],
+        },
+      });
+      await _settle(tester);
+
+      await tester.tap(find.byKey(const ValueKey('sub-a1')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      await _settle(tester);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      // Its chip, on the strip beside its agent's; Open tabs leaves it out.
+      expect(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close Explore'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        [for (final t in shellTabs(_sessions(tester))) t.label],
+        ['one', 'Explore'],
+      );
+      expect(
+        [
+          for (final row in tester.widgetList<SidebarRow>(
+            find.byWidgetPredicate(
+              (w) => w is SidebarRow && w.logName == 'Open tab',
+            ),
+          ))
+            row.label,
+        ],
+        ['one'],
+      );
+      final menu = tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .controller!
+          .menuOf(shellTabs(_sessions(tester)).last.id);
+      expect(menu.map((e) => e.$1), isNot(contains('Open in new window')));
+
+      // The agent's row is the agent again, and a file of its panel is the
+      // host's own file tab, on a connection of the window's.
+      await _openRow(tester, 'one');
+      expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
+      // The panel is as it was left, on the sub-agent: back to its list.
+      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      await _settle(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('file-row-/home/me/notes.txt')),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.bySemanticsLabel('Open full'));
+      await _settle(tester);
+      expect(_sessions(tester).activeAgent, isNull);
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(_sessions(tester).activePath, '/home/me/notes.txt');
+      expect(_sessions(tester).agentTabs, hasLength(2));
+    }, variant: linux);
+
+    testWidgets('a narrow device still opens the agent page', (tester) async {
+      await _startAgents(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell))
+          .onOpenAgent(theirs, AgentFocus(workspace: 'shop', tab: 'one'));
+      await _settle(tester);
+
+      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
+      expect(page.chrome, AgentChrome.window);
+      expect(_navigator(tester).canPop(), isTrue);
+      expect(
+        tester
+            .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+            .sessions
+            .agentTabs,
+        isEmpty,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
+
+  group('the launcher in the main window', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    final launcher = find.byType(AgentLauncher);
+    Finder row(String id) => find.byKey(ValueKey('launcher-$id'));
+    String? shown(WidgetTester tester) =>
+        _sessions(tester).activeAgent?.agentTabId;
+
+    /// A plain shell on the agents' host, with the keys its.
+    Future<void> terminal(WidgetTester tester) async {
+      tester.widget<V2Shell>(find.byType(V2Shell)).onOpenTerminal!(theirs.id);
+      await _settle(tester);
+      await tester.tap(find.byType(TerminalView));
+      await _settle(tester);
+    }
+
+    testWidgets('the launcher chord opens the launcher in the main window', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      shell.host.states['shop/two'] = 'sleeping';
+      await tester.widget<V2Shell>(find.byType(V2Shell)).home.refresh();
+      await _chord(tester, LogicalKeyboardKey.keyT);
+
+      expect(launcher, findsOneWidget);
+      expect(
+        find.descendant(
+          of: row('agent-shop-two'),
+          matching: find.textContaining('sleeping'),
+        ),
+        findsOneWidget,
+      );
+      expect(row('agent-shop-one'), findsOneWidget);
+      expect(row('agent-shop-two'), findsOneWidget);
+      // Over what showed: no tab until something is picked.
+      expect(_sessions(tester).agentTabs, isEmpty);
+
+      await tester.tap(row('agent-shop-two'));
+      await _settle(tester);
+      expect(launcher, findsNothing);
+      expect(shown(tester), 'two');
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      expect(_view(tester).chrome, AgentChrome.card);
+      expect(_navigator(tester).canPop(), isFalse);
+      // The one picked is the one attached: none other was woken on the way.
+      expect(
+        [
+          for (final c in shell.host.commands)
+            if (c.contains(' attach ')) c.contains("--tab 'two'"),
+        ],
+        [true],
+      );
+
+      // With the view already there and off screen, a shell shown since, the
+      // same: the picked agent takes its tab, not the shell.
+      tester.widget<V2Shell>(find.byType(V2Shell)).onOpenTerminal!(theirs.id);
+      await _settle(tester);
+      _sessions(tester).select(null);
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      await tester.tap(row('agent-shop-one'));
+      await _settle(tester);
+      expect(shown(tester), 'one');
+      expect(_sessions(tester).agentTabs, hasLength(2));
+      // Never run: shown, and left for its Start button, as in the window.
+      expect(
+        shell.host.commands.where((c) => c.contains("--tab 'one'")),
+        isEmpty,
+      );
+    }, variant: linux);
+
+    testWidgets('what is written in it starts an agent in the card', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'fix the build',
+      );
+      await _settle(tester);
+      // Nothing matches, so the composer is up, or the row that opens it is.
+      if (find.byKey(const ValueKey('launcher-send')).evaluate().isEmpty) {
+        await tester.tap(row('new'));
+        await _settle(tester);
+      }
+      await tester.tap(find.byKey(const ValueKey('launcher-send')));
+      await _settle(tester);
+
+      expect(launcher, findsNothing);
+      expect(shown(tester), isNot(anyOf(isNull, '', 'one', 'two')));
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      expect(
+        shell.host.commands.where(
+          (c) =>
+              c.contains(' start ') && c.contains("--tab '${shown(tester)}'"),
+        ),
+        isNotEmpty,
+      );
+      expect(
+        shell.host.commands.where(
+          (c) => c.contains(' attach ') && !c.contains("'${shown(tester)}'"),
+        ),
+        isEmpty,
+      );
+    }, variant: linux);
+
+    /// A new agent with a first message, written in the launcher.
+    Future<void> startNew(WidgetTester tester) async {
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      await tester.enterText(
+        find.byKey(const ValueKey('launcher-field')),
+        'fix the build',
+      );
+      await _settle(tester);
+      if (find.byKey(const ValueKey('launcher-send')).evaluate().isEmpty) {
+        await tester.tap(row('new'));
+        await _settle(tester);
+      }
+      await tester.tap(find.byKey(const ValueKey('launcher-send')));
+      await _settle(tester);
+    }
+
+    Iterable<String> commands(_AgentShell shell, String verb, String tab) =>
+        shell.host.commands.where(
+          (c) => c.contains(' $verb ') && c.contains("--tab '$tab'"),
+        );
+
+    testWidgets('a new agent from the card sends one start', (tester) async {
+      final shell = await _startAgents(tester);
+      // The host takes a while over it, as a real one does.
+      shell.host.startDelay = const Duration(milliseconds: 100);
+      await startNew(tester);
+
+      final made = shown(tester)!;
+      expect(commands(shell, 'start', made), hasLength(1));
+      expect(
+        commands(shell, 'start', made).single,
+        isNot(contains('--resume')),
+      );
+      expect(commands(shell, 'attach', made), hasLength(1));
+      expect(_sessions(tester).agentTabs, hasLength(1));
+
+      // What was typed still reaches it, once, when its relay is live.
+      for (final ev in [
+        {'relay': 'attached', 'protocol': 1},
+        {'relay': 'live', 'upto': 0},
+      ]) {
+        shell.attached.single.add(
+          utf8.encode('${jsonEncode({'seq': 0, 'ev': ev})}\n'),
+        );
+      }
+      await _settle(tester);
+      expect('fix the build'.allMatches('${shell.written}'), hasLength(1));
+    }, variant: linux);
+
+    testWidgets('a new agent the host refuses is not started a second time', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      shell.host.failNextStart = 'start: no such folder';
+      await startNew(tester);
+
+      expect(commands(shell, 'start', shown(tester)!), hasLength(1));
+      // Its own tab, which says why; the one standing in for it is gone.
+      expect(find.byKey(const ValueKey('start-error')), findsOneWidget);
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }, variant: linux);
+
+    testWidgets('Esc returns focus', (tester) async {
+      await _startAgents(tester);
+      await terminal(tester);
+      final had = FocusManager.instance.primaryFocus;
+
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      expect(launcher, findsOneWidget);
+      expect(FocusManager.instance.primaryFocus, isNot(had));
+      await _escape(tester);
+
+      expect(launcher, findsNothing);
+      expect(FocusManager.instance.primaryFocus, had);
+      expect(_sessions(tester).agentTabs, isEmpty);
+    }, variant: mac);
+
+    testWidgets('a terminal keeps Ctrl+T', (tester) async {
+      final shell = await _startAgents(tester);
+      await terminal(tester);
+      shell.sent.clear();
+
+      await _chord(tester, LogicalKeyboardKey.keyT);
+
+      expect(launcher, findsNothing);
+      expect(shell.sent, contains('\x14'));
+    }, variant: linux);
+
+    testWidgets('with no workspace the setup card shows instead', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester);
+      shell.host.files.clear();
+      await tester.widget<V2Shell>(find.byType(V2Shell)).home.refresh();
+      await _settle(tester);
+
+      await _chord(tester, LogicalKeyboardKey.keyT);
+
+      expect(find.byType(SetupCard), findsOneWidget);
+      expect(launcher, findsNothing);
+      expect(_sessions(tester).agentTabs, isEmpty);
+    }, variant: linux);
+
+    testWidgets('a host not connected is connected first', (tester) async {
+      await _startAgents(tester, connect: false);
+      final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+      expect(home.isLive(theirs.id), isFalse);
+
+      await _chord(tester, LogicalKeyboardKey.keyT);
+
+      expect(home.isLive(theirs.id), isTrue);
+      expect(launcher, findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a host with the agent that was never read opens it at once', (
+      tester,
+    ) async {
+      await _startAgents(
+        tester,
+        workspace: _shop(),
+        connect: false,
+        read: false,
+      );
+      await agentConsent.record(theirs.id, '1.0.1');
+      addTearDown(() => agentConsent.record(theirs.id, null));
+
+      await _chord(tester, LogicalKeyboardKey.keyT);
+
+      expect(launcher, findsOneWidget);
+      expect(row('agent-shop-one'), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets("the sidebar's New agent opens it, and Import several closed "
+        'leaves no tab behind', (tester) async {
+      await _startAgents(tester);
+      await tester.tap(find.byTooltip('New agent'));
+      await _settle(tester);
+      expect(launcher, findsOneWidget);
+      expect(_sessions(tester).agentTabs, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('launcher-filter-sessions')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('launcher-import-several')));
+      await _settle(tester);
+      expect(find.byType(ImportSessionsDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('import-cancel')));
+      await _settle(tester);
+
+      expect(_sessions(tester).agentTabs, isEmpty);
+      expect(_sessions(tester).activeAgent, isNull);
+      expect(find.byType(HostsPage), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('on a phone New agent is the launcher as a page, and what is '
+        "picked opens in the agent's", (tester) async {
+      await _startAgents(tester);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell))
+          .onOpenAgent(
+            theirs,
+            AgentFocus(workspace: 'shop', project: 'api', newAgent: true),
+          );
+      await _settle(tester);
+      expect(launcher, findsOneWidget);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      expect(tester.getSize(find.byType(Dialog)), const Size(400, 800));
+
+      await tester.tap(row('agent-shop-two'));
+      await _settle(tester);
+      expect(find.byType(AgentWindowPage), findsOneWidget);
+      expect(_view(tester).focus!.value!.launch, isNotNull);
+      final view = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+      expect(view.selectedForTest, 'shop/two');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 }

@@ -36,7 +36,7 @@ void main() {
       ),
     );
 
-    expect(find.text('JUMP HOST'), findsOneWidget);
+    expect(find.text('Jump host'), findsOneWidget);
     expect(find.text('bastion'), findsOneWidget);
 
     await tester.tap(find.text('bastion'));

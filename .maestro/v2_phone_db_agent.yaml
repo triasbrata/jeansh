@@ -25,6 +25,9 @@ env:
     visible: "Add database"
     timeout: 10000
 - tapOn: "SQLite.*"
+# Host starts empty: the file is on the runner's host, so pick it.
+- tapOn: "(?s)Select….*"
+- tapOn: "(?s)${HOST_LABEL}.*"
 - tapOn: "Name"
 - inputText: "shop"
 - hideKeyboard
@@ -50,13 +53,18 @@ env:
       visible: "(?s)main\n.*"
     commands:
       - tapOn: "(?s)main\n.*"
-# A project with no agent offers one; the launcher's first row starts it empty.
-- runFlow:
-    when:
-      notVisible: "(?s)Message .*"
-    commands:
-      - tapOn: "New agent"
-      - tapOn: "(?s).*An empty agent in .*"
+# A project with no agent offers one. The launcher makes an agent only with a
+# first message, here the first query: nothing matches it, so the panel turns
+# into the new agent's composer, which sends it.
+- tapOn: "New agent"
+- extendedWaitUntil:
+    visible: "(?s)Start a new agent or find a session.*"
+    timeout: 30000
+- inputText: 'MCP jeansh-db query {"connection":"shop","statement":"SELECT name FROM people"}'
+- extendedWaitUntil:
+    visible: "Send"
+    timeout: 30000
+- tapOn: "Send"
 # The first agent of a host asks once to add the hook that wakes sleeping ones.
 - extendedWaitUntil:
     visible: "(?si).*sleeping agent.*"
@@ -67,17 +75,11 @@ env:
       visible: "(?si).*sleeping agent.*"
     commands:
       - tapOn: "(?i)not now"
-- extendedWaitUntil:
-    visible: "(?s)Message .*"
-    timeout: 40000
-# The first query: nothing is allowed yet, so the card asks.
-- tapOn: "(?s)Message .*"
-- inputText: 'MCP jeansh-db query {"connection":"shop","statement":"SELECT name FROM people"}'
-- tapOn: "Send"
+# Nothing is allowed yet, so the card asks. No hideKeyboard: nothing has the
+# focus, the launcher's field having gone with it.
 - extendedWaitUntil:
     visible: "Allow"
     timeout: 60000
-- hideKeyboard
 - takeScreenshot: v2-db-agent-picker
 - tapOn: "Allow"
 - extendedWaitUntil:

@@ -45,6 +45,7 @@ Future<void> startApp({Future<void> Function()? seed}) async {
   await uiTextSize.load();
   await keyBarSettings.load();
   await appTheme.load();
+  await uiFont.load();
   await gitInDrawer.load();
   await tabPosition.load();
   await duplicateTab.load();

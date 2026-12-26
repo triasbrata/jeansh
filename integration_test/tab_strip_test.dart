@@ -19,6 +19,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -237,6 +238,27 @@ List<List<String>> _chipTexts(WidgetTester tester) {
   ];
 }
 
+/// Pumps until the chips and tag labels stand still. A frame is drawn only
+/// when the test pumps, so a tab's scroll into view (200 ms) is otherwise
+/// still near where it began when the next rectangle is read, and a real click
+/// there can land on the chip beside it. Only a strip wider than its room
+/// scrolls: a shell that titles its tab user@host makes it one.
+Future<void> _settle(WidgetTester tester) async {
+  List<Rect> at() => [
+    ..._chips(tester),
+    for (var i = 0; i < _tagChips.evaluate().length; i++) _labelRect(tester, i),
+  ];
+  var was = at();
+  // Three in a row: the first frame after a tap can be the one that starts
+  // the scroll, and the next is the animation's first, which moves nothing.
+  for (var i = 0, still = 0; i < 30 && still < 3; i++) {
+    await tester.pump(const Duration(milliseconds: 150));
+    final now = at();
+    still = listEquals(now, was) ? still + 1 : 0;
+    was = now;
+  }
+}
+
 bool _isVertical(WidgetTester tester) {
   final r = _chips(tester);
   return r.length > 1 && (r[0].left - r[1].left).abs() < 2;
@@ -259,6 +281,7 @@ Future<List<String?>> _order(WidgetTester tester) async {
       await tester.pump(const Duration(milliseconds: 60));
       await g.up();
       await tester.pump(const Duration(milliseconds: 600));
+      await _settle(tester);
       _trace('order: chip $i tap ${k + 1}: marker ${_marker()}');
     }
     // The page of the tab tapped drawn, then its marker read: the page
@@ -289,7 +312,7 @@ Future<String> _xdo(List<String> args) async {
 }
 
 Future<String> _window() async =>
-    (await _xdo(['search', '--onlyvisible', '--name', r'^Jeansh$']))
+    (await _xdo(['search', '--onlyvisible', '--name', r'^Wren$']))
         .split('\n')
         .first;
 
@@ -322,6 +345,7 @@ Future<void> _click(WidgetTester tester, Offset at) async {
       '1',
     ]);
     await tester.pump(const Duration(milliseconds: 500));
+    await _settle(tester);
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
@@ -356,6 +380,7 @@ Future<void> _drag(
     // The real pointer parked away from what the test taps next.
     await _xdo(['mousemove', '--window', id, '600', '500']);
     await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
   } finally {
     _binding.shouldPropagateDevicePointerEvents = false;
   }
@@ -365,6 +390,8 @@ Future<void> _drag(
 
 Future<void> _threeShells(WidgetTester tester, [int count = 3]) async {
   await _launch(tester);
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   await _until(
     tester,
@@ -563,6 +590,24 @@ Future<void> _noSidebar(WidgetTester tester) async {
   );
   _ok('a wide window: no side list beside the sidebar');
   await _narrow(tester);
+}
+
+/// A window wide enough for the sidebar again.
+Future<void> _widen(WidgetTester tester) async {
+  final id = await _window();
+  final ratio = tester.view.devicePixelRatio;
+  await _xdo([
+    'windowsize',
+    id,
+    '${(1280 * ratio).round()}',
+    '${(700 * ratio).round()}',
+  ]);
+  await _until(
+    tester,
+    () => _logical(tester).width >= 880,
+    'a window wide enough for the sidebar',
+  );
+  await tester.pump(const Duration(seconds: 1));
 }
 
 /// A window narrower than the sidebar needs and wide enough for a side list.
@@ -824,6 +869,7 @@ Future<void> _menuOf(WidgetTester tester, Rect chip, String item) async {
   await tester.pump(const Duration(milliseconds: 600));
   await tester.tap(_label(item));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _newTag(
@@ -849,6 +895,7 @@ Future<void> _newTag(
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(_label('Create'));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _joinTag(WidgetTester tester, int chip, String name) async {
@@ -860,6 +907,7 @@ Future<void> _joinTag(WidgetTester tester, int chip, String name) async {
   await _until(tester, () => option.evaluate().isNotEmpty, 'the tag to pick');
   await tester.tap(option);
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 Future<void> _renameTo(WidgetTester tester, int chip, String title) async {
@@ -872,6 +920,7 @@ Future<void> _renameTo(WidgetTester tester, int chip, String title) async {
   await tester.enterText(field, title);
   await tester.tap(_label('Rename'));
   await tester.pump(const Duration(milliseconds: 800));
+  await _settle(tester);
 }
 
 void _ok(String step) => _trace('✅ $step');
@@ -975,12 +1024,16 @@ Future<void> _g1(WidgetTester tester) async {
   // Fold, with an untagged tab in front.
   await _click(tester, _chips(tester)[0].center);
   await tester.pump(const Duration(seconds: 1));
-  await _click(tester, _labelRect(tester).center);
+  final fold = _labelRect(tester);
+  await _click(tester, fold.center);
   await tester.pump(const Duration(seconds: 1));
   expect(
     _chips(tester),
     hasLength(2),
-    reason: 'folding left ${_chips(tester).length} chips',
+    reason:
+        'folding left ${_chips(tester).length} chips; clicked $fold, the label '
+        'is at ${_labelRect(tester)}, a dialog up: '
+        '${find.byType(TuiDialog).evaluate().isNotEmpty}',
   );
   _ok('g1: a click on the label hides its tabs (2 chips left)');
   await _click(tester, _labelRect(tester).center);
@@ -1269,18 +1322,23 @@ Future<void> _bugFlow(WidgetTester tester, String side) async {
 /// and the bug icon stay in view while the list scrolls under them.
 Future<void> _n1(WidgetTester tester) async {
   await _threeShells(tester, 3);
-  // The top strip first: its + and no New tab row, as before.
+  // The top strip first, beside the sidebar: tabs alone (#859).
   expect(
     _plusButton.evaluate(),
-    isNotEmpty,
-    reason: 'top: no + in the top strip',
+    isEmpty,
+    reason: 'top: a + beside the sidebar',
+  );
+  expect(
+    _bugIcon.evaluate(),
+    isEmpty,
+    reason: 'top: a bug icon beside the sidebar',
   );
   expect(
     _newTabRow.evaluate(),
     isEmpty,
     reason: 'top: a New tab row in the top strip',
   );
-  _ok('n top: the top strip keeps its + and has no New tab row');
+  _ok('n top: beside the sidebar no +, no bug icon and no New tab row');
   await _choose(tester, 'Left');
   await _noSidebar(tester);
   await _until(
@@ -1304,6 +1362,8 @@ Future<void> _n1(WidgetTester tester) async {
   _ok('n left: and makes no tab by itself');
 
   // More tabs than a short window holds.
+  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.pump();
   await tester.tap(_homeCard('Local shell'));
   await _until(
     tester,
@@ -1413,7 +1473,11 @@ Future<void> _n2(WidgetTester tester) async {
   );
   await _sideColumn(tester, 'right');
   await _bugFlow(tester, 'right');
+  // A narrow window's shell tab has no way to Settings: the sidebar of a wide
+  // one does, and the strip is looked at narrow again.
+  await _widen(tester);
   await _choose(tester, 'Top');
+  await _narrow(tester);
   await _until(
     tester,
     () => !_isVertical(tester),
@@ -1423,4 +1487,8 @@ Future<void> _n2(WidgetTester tester) async {
   expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
   expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
   _ok('n top again: the + and the bug icon are back, with no New tab row');
+  await _widen(tester);
+  expect(_plusButton.evaluate(), isEmpty, reason: 'wide again: a +');
+  expect(_bugIcon.evaluate(), isEmpty, reason: 'wide again: a bug icon');
+  _ok('n wide again: beside the sidebar both are gone');
 }

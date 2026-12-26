@@ -12,6 +12,13 @@
 // animating out, and its TextField, rebuilt for the animation, threw "A
 // TextEditingController was used after being disposed". The controller
 // holds nothing but its text and goes with the garbage.
+//
+// TuiFindBar is drawn as Wren's Components page draws its find bar: a boxed
+// field with the search icon and the match count in it, and icon buttons,
+// red round a search that found nothing. It can float as a card ([floating]).
+//
+// TuiCodeEditor's header is in the UI font, its Source and Rich text switch
+// is a widget of its own, and [framed] leaves the border off inside a card.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +63,8 @@ class TuiFindBar extends StatelessWidget {
     this.onReplace,
     this.onReplaceAll,
     this.readOnly = false,
+    this.noMatch = false,
+    this.floating = false,
   });
 
   final TextEditingController findController;
@@ -72,6 +81,16 @@ class TuiFindBar extends StatelessWidget {
   final VoidCallback? onReplaceAll;
   final bool readOnly;
 
+  /// The search found nothing: the field says so in red.
+  final bool noMatch;
+
+  /// A card over the text, bordered all round, rather than a row across it.
+  final bool floating;
+
+  /// One row, and the border of a floating card.
+  static const rowHeight = 44.0;
+  static const border = 1.0;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -82,25 +101,71 @@ class TuiFindBar extends StatelessWidget {
       required TextEditingController controller,
       FocusNode? focus,
       required String hint,
-    }) => TextField(
-      controller: controller,
-      focusNode: focus,
-      autocorrect: false,
-      enableSuggestions: false,
-      style: mono,
-      cursorColor: p.accent,
-      decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: mono.copyWith(color: p.dim),
-        border: InputBorder.none,
-        isDense: true,
-        contentPadding: EdgeInsets.zero,
+      IconData? icon,
+      String count = '',
+      bool wrong = false,
+    }) => Focus(
+      // Not a stop of its own: it only says whether the field has the keys.
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: Builder(
+        builder: (context) => Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: p.bg,
+            borderRadius: _radius,
+            border: Border.all(
+              color: wrong
+                  ? p.red
+                  : Focus.of(context).hasFocus
+                  ? p.accent
+                  : p.border,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: p.dim),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  focusNode: focus,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: mono,
+                  cursorColor: p.accent,
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    hintStyle: mono.copyWith(color: p.dim),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              if (count.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: TuiText(
+                    count,
+                    tone: wrong ? TuiTextTone.red : TuiTextTone.dim,
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
 
     Widget iconBtn({
       required String label,
-      required String glyph,
+      required IconData icon,
       VoidCallback? onPressed,
       bool selected = false,
     }) {
@@ -117,15 +182,10 @@ class TuiFindBar extends StatelessWidget {
             height: 36,
             alignment: Alignment.center,
             color: selected ? p.selection : Colors.transparent,
-            child: ExcludeSemantics(
-              child: Text(
-                glyph,
-                style: TextStyle(
-                  fontFamily: TermulFonts.mono,
-                  fontSize: 14,
-                  color: enabled ? (selected ? p.accent : p.text) : p.dim,
-                ),
-              ),
+            child: Icon(
+              icon,
+              size: 16,
+              color: enabled ? (selected ? p.accent : p.muted) : p.dim,
             ),
           ),
         ),
@@ -133,55 +193,71 @@ class TuiFindBar extends StatelessWidget {
     }
 
     return Material(
-      color: p.surface,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: p.border)),
-        ),
+      color: floating ? p.panel : p.surface,
+      elevation: floating ? 6 : 0,
+      shape: floating
+          ? RoundedRectangleBorder(
+              borderRadius: _radius,
+              side: BorderSide(color: p.border, width: border),
+            )
+          : Border(
+              bottom: BorderSide(color: p.border, width: border),
+            ),
+      child: Padding(
+        padding: floating
+            ? const EdgeInsets.all(border)
+            : const EdgeInsets.only(bottom: border),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              height: 44,
+              height: rowHeight,
               child: Row(
                 children: [
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: field(
                       controller: findController,
                       focus: findFocusNode,
                       hint: 'Find',
+                      icon: Icons.search,
+                      count: matchLabel,
+                      wrong: noMatch,
                     ),
                   ),
-                  if (matchLabel.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: TuiText(matchLabel, tone: TuiTextTone.dim),
-                    ),
+                  const SizedBox(width: 6),
                   iconBtn(
                     label: 'Previous match',
-                    glyph: '▴',
+                    icon: Icons.arrow_upward,
                     onPressed: onPrevious,
                   ),
-                  iconBtn(label: 'Next match', glyph: '▾', onPressed: onNext),
+                  iconBtn(
+                    label: 'Next match',
+                    icon: Icons.arrow_downward,
+                    onPressed: onNext,
+                  ),
                   if (!readOnly)
                     iconBtn(
                       label: 'Replace',
-                      glyph: '⇄',
+                      icon: Icons.find_replace,
                       selected: replaceMode,
                       onPressed: onToggleReplace,
                     ),
-                  iconBtn(label: 'Close find', glyph: '×', onPressed: onClose),
-                  const SizedBox(width: 4),
+                  iconBtn(
+                    label: 'Close find',
+                    icon: Icons.close,
+                    onPressed: onClose,
+                  ),
+                  const SizedBox(width: 6),
                 ],
               ),
             ),
             if (replaceMode && !readOnly && replaceController != null)
               SizedBox(
-                height: 44,
+                height: rowHeight,
                 child: Row(
                   children: [
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: field(
                         controller: replaceController!,
@@ -212,6 +288,30 @@ class TuiFindBar extends StatelessWidget {
       ),
     );
   }
+
+  static const _radius = BorderRadius.all(Radius.circular(8));
+}
+
+/// Source or Rich text for a Markdown file; null [onChanged] disables it.
+class TuiCodeModeToggle extends StatelessWidget {
+  const TuiCodeModeToggle({
+    super.key,
+    required this.mode,
+    required this.onChanged,
+  });
+
+  final TuiCodeViewMode mode;
+  final ValueChanged<TuiCodeViewMode>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => TuiSelect<TuiCodeViewMode>(
+    value: mode,
+    onChanged: onChanged,
+    options: const [
+      (TuiCodeViewMode.source, 'Source'),
+      (TuiCodeViewMode.richText, 'Rich text'),
+    ],
+  );
 }
 
 /// Prompts for a 1-based line number. Returns `null` if cancelled.
@@ -233,12 +333,12 @@ Future<int?> showTuiGoToLineDialog(
         message: max == null ? null : '1 – $max',
         actions: [
           TuiButton(
-            label: 'cancel',
-            variant: TuiButtonVariant.ghost,
+            label: 'Cancel',
+            variant: TuiButtonVariant.secondary,
             onPressed: () => Navigator.pop(ctx),
           ),
           TuiButton(
-            label: 'go',
+            label: 'Go',
             onPressed: () {
               final n = int.tryParse(controller.text);
               if (n != null) Navigator.pop(ctx, n);
@@ -310,7 +410,11 @@ class TuiCodeEditor extends StatelessWidget {
     this.onLineTap,
     this.gutterWidth = 44,
     this.fontSize = 13,
+    this.framed = true,
   });
+
+  /// A border of its own round it all; off inside a card that has one.
+  final bool framed;
 
   final String? path;
 
@@ -347,7 +451,7 @@ class TuiCodeEditor extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: p.panel,
-        border: Border.all(color: p.border),
+        border: framed ? Border.all(color: p.border) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -356,7 +460,7 @@ class TuiCodeEditor extends StatelessWidget {
             Container(
               padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
               decoration: BoxDecoration(
-                color: p.surface,
+                color: p.panel,
                 border: Border(bottom: BorderSide(color: p.border)),
               ),
               child: Row(
@@ -371,9 +475,9 @@ class TuiCodeEditor extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontFamily: TermulFonts.mono,
+                              fontFamily: TermulFonts.ui,
                               fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: FontWeight.w600,
                               color: p.text,
                             ),
                           ),
@@ -383,8 +487,8 @@ class TuiCodeEditor extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontFamily: TermulFonts.mono,
-                              fontSize: 11,
+                              fontFamily: TermulFonts.ui,
+                              fontSize: 12,
                               color: dirty ? p.yellow : p.dim,
                             ),
                           ),
@@ -401,15 +505,11 @@ class TuiCodeEditor extends StatelessWidget {
                     ),
                   ),
                   if (showModeToggle)
-                    TuiSelect<TuiCodeViewMode>(
-                      value: mode,
+                    TuiCodeModeToggle(
+                      mode: mode,
                       onChanged: loading || binary || errorMessage != null
                           ? null
                           : onModeChanged,
-                      options: const [
-                        (TuiCodeViewMode.source, 'source'),
-                        (TuiCodeViewMode.richText, 'rich text'),
-                      ],
                     ),
                 ],
               ),

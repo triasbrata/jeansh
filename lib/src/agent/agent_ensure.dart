@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/known_host_store.dart';
 import '../files/file_browser.dart' show formatBytes;
 import '../models/host_profile.dart';
@@ -471,11 +472,11 @@ Future<bool?> askAgentInstall(
   context: context,
   barrierDismissible: false,
   builder: (ctx) => TuiDialog(
-    title: 'Install jeansh-agent on $hostName?',
+    title: 'Install jeansh-agent on ${local ? 'this machine' : hostName}?',
     maxWidth: 440,
     child: Text(
       'Chat and Agent mode keep Claude Code running on '
-      '${local ? 'this machine, even when Jeansh is closed,' : 'the server'} '
+      '${local ? 'this machine, even when $appName is closed,' : 'the server'} '
       'with a small helper, jeansh-agent.\n\n'
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
@@ -488,7 +489,7 @@ Future<bool?> askAgentInstall(
     actions: [
       TuiButton(
         label: 'Not now',
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
         logName: 'Agent install not now',
         onPressed: () => Navigator.pop(ctx, false),
       ),
@@ -540,7 +541,7 @@ Future<bool> removeAgentFromServer(
         actions: [
           TuiButton(
             label: 'Cancel',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             logName: 'Agent remove cancel',
             onPressed: () => Navigator.pop(ctx, false),
           ),
@@ -626,7 +627,7 @@ class AgentHostRow extends StatelessWidget {
               ),
               TuiButton(
                 label: 'Remove from server',
-                variant: TuiButtonVariant.ghost,
+                variant: TuiButtonVariant.secondary,
                 logName: 'Agent remove from server',
                 onPressed: () {
                   final live = session;

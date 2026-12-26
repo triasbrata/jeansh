@@ -317,17 +317,25 @@ class FilesModeController extends ChangeNotifier {
   Future<void> hangAt(String id, String folder) {
     // Not selectProject: it reads the project's own root, which a read of
     // [folder] would then wait behind.
-    if (id != _projectId) {
+    final switched = id != _projectId;
+    if (switched) {
       _projectId = id;
       nameText.clear();
       selected = focused = null;
       editing = null;
       _changed();
     }
-    if (root != null) return folder == root ? open() : setRoot(folder);
-    _moved[id] = folder;
-    _changed();
-    return open();
+    final Future<void> hung;
+    if (root != null) {
+      hung = folder == root ? open() : setRoot(folder);
+    } else {
+      _moved[id] = folder;
+      _changed();
+      hung = open();
+    }
+    // After the move: it drops the results, so the search starts after it.
+    if (switched && _oneProject) _rescope();
+    return hung;
   }
 
   /// Goes back to the folder the tree hung from before.
@@ -714,8 +722,9 @@ class FilesModeController extends ChangeNotifier {
     _changed();
   }
 
-  /// Sends [job]'s file up, its folder opened so the row is in sight.
-  Future<void> upload(FilesJob job) async {
+  /// Sends [job]'s file up, its folder opened so the row is in sight. True
+  /// once it is on the host.
+  Future<bool> upload(FilesJob job) async {
     // As for a new file: its row and what arrives are to be seen.
     nameText.clear();
     job
@@ -747,6 +756,7 @@ class FilesModeController extends ChangeNotifier {
     final arrived = job.transfer?.state == TransferState.done;
     settle(job);
     if (arrived) await reload(folder);
+    return arrived;
   }
 
   // --- the name filter ------------------------------------------------
@@ -921,6 +931,12 @@ class FilesModeController extends ChangeNotifier {
 
   bool get searching => _pending.isNotEmpty;
 
+  var _stopped = false;
+
+  /// The search was ended by hand: what is listed is what it had found. The
+  /// next search, or the results going, clears it.
+  bool get stopped => _stopped;
+
   /// The result last tapped.
   SearchHit? selectedHit;
 
@@ -965,12 +981,12 @@ class FilesModeController extends ChangeNotifier {
 
   /// ⌘⇧F: shows the content search and puts the caret in its box.
   void searchContent() {
-    setMode(FilesSearchMode.content);
-    focus.requestFocus();
-    // What was in the box is searched again where the results were dropped.
-    if (searched.isEmpty && contentText.text.trim().isNotEmpty) {
-      unawaited(search());
+    if (_mode == FilesSearchMode.content) {
+      _searchDropped();
+    } else {
+      setMode(FilesSearchMode.content);
     }
+    focus.requestFocus();
   }
 
   void setMode(FilesSearchMode mode) {
@@ -979,6 +995,41 @@ class FilesModeController extends ChangeNotifier {
     // A name filter does not carry into the search, which has its own box.
     nameText.clear();
     _changed();
+    if (mode == FilesSearchMode.content) _searchDropped();
+  }
+
+  /// Searches again for what is in the box where its results were dropped.
+  void _searchDropped() {
+    if (searched.isEmpty && contentText.text.trim().isNotEmpty) {
+      unawaited(search());
+    }
+  }
+
+  var _oneProject = false;
+
+  /// Whether a search keeps to the selected project: the phone's, whose scope
+  /// line names that one. The desktop's covers the workspace.
+  bool get oneProject => _oneProject;
+  set oneProject(bool one) {
+    if (one == _oneProject) return;
+    _oneProject = one;
+    _rescope();
+  }
+
+  /// The projects a search looks in.
+  List<AgentProject> get searchedProjects =>
+      _oneProject ? [?project] : _projects;
+
+  /// What is searched changed: the results are of somewhere else.
+  void _rescope() {
+    _wait?.cancel();
+    _stop();
+    searched = '';
+    _results.clear();
+    searchFailure = null;
+    selectedHit = null;
+    _changed();
+    if (_mode == FilesSearchMode.content) _searchDropped();
   }
 
   /// Searches for what is in the box once typing pauses.
@@ -997,6 +1048,7 @@ class FilesModeController extends ChangeNotifier {
 
   void _stop() {
     _generation++;
+    _stopped = false;
     _pending.clear();
     for (final MapEntry(key: run, value: done) in _running.entries.toList()) {
       unawaited(run.cancel());
@@ -1005,8 +1057,18 @@ class FilesModeController extends ChangeNotifier {
     _running.clear();
   }
 
-  /// Searches every project of the workspace for what is in the box, each
-  /// one's matches shown as they come.
+  /// Ends the search under way, on the host too, and any about to start. What
+  /// was found stays listed, and the words stay in the box.
+  void stopSearch() {
+    final stopped = searching || _stopped;
+    _wait?.cancel();
+    _stop();
+    _stopped = stopped;
+    _changed();
+  }
+
+  /// Searches [searchedProjects] for what is in the box, each one's matches
+  /// shown as they come.
   Future<void> search() async {
     _wait?.cancel();
     final query = contentText.text;
@@ -1019,7 +1081,7 @@ class FilesModeController extends ChangeNotifier {
     selectedHit = null;
     _results.clear();
     _folded.clear();
-    final queue = [..._projects];
+    final queue = [...searchedProjects];
     _pending.addAll(queue.map((p) => p.id));
     _changed();
 
@@ -1101,6 +1163,7 @@ class FilesModeController extends ChangeNotifier {
     editing = null;
     _changed();
     unawaited(open());
+    if (_oneProject) _rescope();
   }
 
   /// The workspace's projects as they are now.

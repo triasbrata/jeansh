@@ -71,8 +71,9 @@ class _RestoreCardState extends State<RestoreCard> {
       key: ValueKey('restore-${r.id}'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: p.sidebar,
+        color: p.panel,
         border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -81,6 +82,7 @@ class _RestoreCardState extends State<RestoreCard> {
           if (r.phase == 'counting') ...[
             const SizedBox(height: 8),
             TuiProgressBar(
+              height: 3,
               value: (_left.inMilliseconds / _count.inMilliseconds).clamp(0, 1),
             ),
           ],
@@ -89,7 +91,8 @@ class _RestoreCardState extends State<RestoreCard> {
             const SizedBox(height: 10),
             TuiButton(
               label: "Don't restart any",
-              variant: TuiButtonVariant.ghost,
+              variant: TuiButtonVariant.secondary,
+              size: TuiButtonSize.small,
               logName: 'Agent restore cancel all',
               onPressed: () => widget.onCancel(),
             ),
@@ -114,7 +117,8 @@ class _RestoreCardState extends State<RestoreCard> {
     final Widget end = switch (item.state) {
       'pending' => TuiButton(
         label: "Don't restart",
-        variant: TuiButtonVariant.ghost,
+        variant: TuiButtonVariant.secondary,
+        size: TuiButtonSize.small,
         logName: 'Agent restore cancel',
         onPressed: () => widget.onCancel(item.id),
       ),
@@ -208,7 +212,10 @@ class _AskedRowState extends State<AskedRow> {
     final asked = widget.asked;
     final n = asked.count;
     return Container(
-      color: p.bg,
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        borderRadius: const BorderRadius.all(Radius.circular(8)),
+      ),
       width: double.infinity,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

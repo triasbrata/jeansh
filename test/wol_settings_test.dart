@@ -37,6 +37,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openHostTab(tester, 'Wake-on-LAN');
     return repo;
   }
 
@@ -55,9 +56,8 @@ void main() {
     tester,
   ) async {
     await open(tester, _box);
-    expect(find.text('Wake-on-LAN'.toUpperCase()), findsWidgets);
     expect(
-      find.text('No MAC address yet. Connect once, and Jeansh finds it.'),
+      find.text('No MAC address yet. Connect once, and Wren finds it.'),
       findsOneWidget,
     );
     expect(
@@ -84,7 +84,7 @@ void main() {
     await tapSwitch(tester);
     await tester.pump();
     expect(switchOn(tester), isTrue);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect(
@@ -96,14 +96,14 @@ void main() {
   testWidgets('manual: a typed MAC is validated, any separator, saved '
       'normalised, and enables the option', (tester) async {
     final repo = await open(tester, _box);
-    await tester.tap(find.text('MANUAL', findRichText: true));
+    await tester.tap(find.text('Manual', findRichText: true));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('wol-mac')), findsOneWidget);
     expect(switchEnabled(tester), isFalse);
     await tester.enterText(findTuiField('MAC address'), 'not a mac');
     await tester.pump();
     expect(switchEnabled(tester), isFalse);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     expect(find.text('That is not a MAC address.'), findsOneWidget);
     expect((await repo.load()).single.wolMac, '', reason: 'not saved');
@@ -113,7 +113,7 @@ void main() {
     expect(switchEnabled(tester), isTrue);
     await tapSwitch(tester);
     await tester.pump();
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect(
@@ -131,7 +131,7 @@ void main() {
     await tester.enterText(findTuiField('MAC address'), '');
     await tester.pump();
     expect(switchEnabled(tester), isFalse);
-    await tester.tap(find.byTooltip('Save'));
+    await tester.tap(findTuiButton('Save'));
     await tester.pumpAndSettle();
     final saved = (await repo.load()).single;
     expect((saved.wol, saved.wolMac), (false, ''));

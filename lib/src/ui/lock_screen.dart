@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_name.dart';
 import '../security/app_lock.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
@@ -127,7 +128,9 @@ class LockCover extends StatelessWidget {
     return ColoredBox(
       key: const ValueKey('app-lock-cover'),
       color: p.bg,
-      child: const Center(child: TuiText('JEANSH', bold: true, size: 16)),
+      child: Center(
+        child: TuiText(appName.toUpperCase(), bold: true, size: 16),
+      ),
     );
   }
 }
@@ -280,7 +283,7 @@ class _LockBodyState extends State<_LockBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const TuiText('JEANSH', bold: true, size: 16),
+        TuiText(appName.toUpperCase(), bold: true, size: 16),
         const SizedBox(height: 4),
         const TuiText('Locked', tone: TuiTextTone.muted),
         const SizedBox(height: 24),
@@ -308,7 +311,7 @@ class _LockBodyState extends State<_LockBody> {
           TuiButton(
             label: 'Use biometrics',
             logName: 'Use biometrics',
-            variant: TuiButtonVariant.ghost,
+            variant: TuiButtonVariant.secondary,
             onPressed: _busy ? null : _biometric,
           ),
         ],
@@ -316,7 +319,7 @@ class _LockBodyState extends State<_LockBody> {
         TuiButton(
           label: 'Forgot PIN',
           logName: 'Forgot PIN',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _busy ? null : () => setState(() => _forgot = true),
         ),
       ],
@@ -346,7 +349,7 @@ class _LockBodyState extends State<_LockBody> {
         TuiButton(
           label: 'Back',
           logName: 'Back to lock',
-          variant: TuiButtonVariant.ghost,
+          variant: TuiButtonVariant.secondary,
           onPressed: _busy ? null : () => setState(() => _forgot = false),
         ),
       ],

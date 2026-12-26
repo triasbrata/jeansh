@@ -13,6 +13,7 @@ import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
+import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -212,6 +213,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     copied = [];
+    shownToasts.clear();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -600,6 +602,121 @@ void main() {
       expect(_rowNamed('notes.txt'), findsOneWidget);
       expect(fixture.removed, isEmpty);
       await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
+  group('says it worked', () {
+    testWidgets('a new file, a new folder and a rename are named', (
+      tester,
+    ) async {
+      await _pump(tester);
+
+      await _pick(tester, 'dev', 'New file…');
+      await _name(tester, 'util.dart');
+      await _pick(tester, 'dev', 'New folder…');
+      await _name(tester, 'lib');
+      await _pick(tester, 'notes.txt', 'Rename…');
+      await _name(tester, 'todo.txt');
+
+      expect(shownToasts, [
+        'Created util.dart',
+        'Created lib',
+        'Renamed to todo.txt',
+      ]);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a name refused or left as it was says nothing', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester);
+
+      await _pick(tester, 'notes.txt', 'Rename…');
+      await _name(tester, 'notes.txt');
+      await _pick(tester, 'notes.txt', 'Rename…');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester);
+      fixture.browser.failWriteWith = const FileBrowserException('Read-only.');
+      await _pick(tester, 'dev', 'New file…');
+      await _name(tester, 'x');
+
+      expect(shownToasts, isEmpty);
+    });
+
+    testWidgets('a delete says Deleted', (tester) async {
+      await _pump(tester);
+
+      await _pick(tester, 'notes.txt', 'Delete…');
+      await _tap(tester, findTuiButton('Delete'));
+
+      expect(shownToasts, ['Deleted notes.txt']);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a cancelled delete says nothing', (tester) async {
+      await _pump(tester);
+
+      await _pick(tester, 'notes.txt', 'Delete…');
+      await _tap(tester, findTuiButton('Cancel'));
+
+      expect(shownToasts, isEmpty);
+    });
+
+    testWidgets('an upload says Uploaded', (tester) async {
+      useFakePicker().next = [PhoneFile('report.csv')];
+      final browser = _Browser()..hold = Completer();
+      await _pump(tester, browser: browser);
+
+      await _pick(tester, 'dev', 'Upload here…');
+      expect(shownToasts, isEmpty);
+      browser.hold!.complete();
+      await _frames(tester);
+
+      expect(shownToasts, ['Uploaded report.csv to $_root/dev']);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('several uploads are counted, once', (tester) async {
+      useFakePicker().next = [
+        PhoneFile('a.bin'),
+        PhoneFile('b.bin'),
+        PhoneFile('c.bin'),
+      ];
+      await _pump(tester);
+
+      await _pick(tester, 'dev', 'Upload here…');
+
+      expect(shownToasts, ['Uploaded 3 files to $_root/dev']);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a failed upload says so once a retry lands it', (
+      tester,
+    ) async {
+      useFakePicker().next = [PhoneFile('a.bin')];
+      final browser = _Browser()
+        ..failWriteWith = const FileBrowserException('No space left.');
+      await _pump(tester, browser: browser);
+
+      await _pick(tester, 'dev', 'Upload here…');
+      expect(shownToasts, isEmpty);
+
+      browser.failWriteWith = null;
+      await _tap(tester, findTuiButton('Retry'));
+
+      expect(shownToasts, ['Uploaded a.bin to $_root/dev']);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('an upload stopped with ✕ says nothing', (tester) async {
+      useFakePicker().next = [PhoneFile('a.bin')];
+      final browser = _Browser()..hold = Completer();
+      await _pump(tester, browser: browser);
+
+      await _pick(tester, 'dev', 'Upload here…');
+      await _tap(tester, find.byTooltip('Cancel transfer'));
+
+      expect(shownToasts, isEmpty);
     });
   });
 
@@ -1032,6 +1149,18 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
+
+    testWidgets("a folder's menu offers Download on a narrow desktop window", (
+      tester,
+    ) async {
+      await _pump(tester, phone: screen);
+
+      await tester.tap(_rowNamed('dev'), buttons: kSecondaryButton);
+      await _frames(tester);
+
+      expect(option('Download as zip'), findsOneWidget);
+      expect(option('Download folder'), findsOneWidget);
+    }, variant: TargetPlatformVariant.desktop());
 
     // There is no folder on a phone to put one in.
     testWidgets('a phone has no Download folder', (tester) async {

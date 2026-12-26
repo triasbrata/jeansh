@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Jeansh</string>
+	<string>Wren</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,9 +15,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Jeansh uses Face ID to unlock the app lock.</string>
+	<string>Wren uses Face ID to unlock the app lock.</string>
 	<key>CFBundleName</key>
-	<string>Jeansh</string>
+	<string>Wren</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -69,8 +69,8 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Jeansh listens only while you dictate a message.</string>
+	<string>Wren listens only while you dictate a message.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Jeansh turns what you dictate into text.</string>
+	<string>Wren turns what you dictate into text.</string>
 </dict>
 </plist>

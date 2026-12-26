@@ -12,8 +12,15 @@ env:
 - tapOn: "Show menu"
 - tapOn: "Edit"
 - extendedWaitUntil:
-    visible: "Edit host"
+    visible: "Edit host.*"
     timeout: 10000
+# The switch is on the Session page of Host options.
+- scrollUntilVisible:
+    element:
+      text: "(?s)Host options.*"
+    direction: DOWN
+- tapOn: "(?s)Host options.*"
+- tapOn: "(?s)Session.*"
 - scrollUntilVisible:
     element:
       text: "Use tmux"

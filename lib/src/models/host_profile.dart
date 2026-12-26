@@ -13,6 +13,9 @@ enum SshAuthMethod {
   tailscale,
 }
 
+/// Where a host's work runs: the badge its card carries.
+enum HostEnvironment { dev, staging, production }
+
 /// Whether a host gets the `jeansh` command without being asked to: the one
 /// place to change if the choice is "on, with a toast".
 const installOpenCommandDefault = false;
@@ -41,7 +44,16 @@ class HostProfile {
     this.wolFound = '',
     this.os,
     this.profileId,
+    this.environment,
+    this.spaceColour,
   });
+
+  /// Null where none was chosen, as every host saved before these is.
+  final HostEnvironment? environment;
+
+  /// The colour of this host's card, from the profiles' own palette: what
+  /// each looks like is the UI's.
+  final ProfileColour? spaceColour;
 
   /// The profile this host belongs to, and its keys and pins with it. Null
   /// for Personal's, which is what every host saved before profiles is.
@@ -158,6 +170,8 @@ class HostProfile {
     String? wolFound,
     OsInfo? os,
     String? profileId,
+    HostEnvironment? environment,
+    ProfileColour? spaceColour,
   }) {
     return HostProfile(
       id: id ?? this.id,
@@ -180,6 +194,8 @@ class HostProfile {
       wolFound: wolFound ?? this.wolFound,
       os: os ?? this.os,
       profileId: profileId ?? this.profileId,
+      environment: environment ?? this.environment,
+      spaceColour: spaceColour ?? this.spaceColour,
     );
   }
 
@@ -204,6 +220,8 @@ class HostProfile {
         if (wolFound.isNotEmpty) 'wolFound': wolFound,
         'os': ?os?.toJson(),
         'profileId': ?profileId,
+        'environment': ?environment?.name,
+        'spaceColour': ?spaceColour?.name,
       };
 
   /// A host saved with `localForwards`, from before the Port forwarding page,
@@ -236,6 +254,8 @@ class HostProfile {
       wolMac: json['wolMac'] as String? ?? '',
       wolFound: json['wolFound'] as String? ?? '',
       profileId: json['profileId'] as String?,
+      environment: HostEnvironment.values.asNameMap()[json['environment']],
+      spaceColour: ProfileColour.values.asNameMap()[json['spaceColour']],
       os: switch (json['os']) {
         final Map<String, dynamic> os => OsInfo.fromJson(os),
         _ => null,

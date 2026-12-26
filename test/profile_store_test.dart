@@ -108,7 +108,7 @@ void main() {
         ProfileStore.storageKey: jsonEncode({
           'active': 'gone',
           'profiles': [
-            {'id': 'a', 'name': 'A', 'colour': 'teal'},
+            {'id': 'a', 'name': 'A', 'colour': 'mauve'},
           ],
         }),
       });

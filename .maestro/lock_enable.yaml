@@ -7,14 +7,18 @@ appId: cloud.brata.terminal
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "(Skip|Add)"
+    visible: "(Skip|Add host)"
     timeout: 15000
 - tapOn:
     text: "Skip"
     optional: true
 - extendedWaitUntil:
-    visible: "Add"
+    visible: "Add host"
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
 - tapOn: "Security"
 - scrollUntilVisible:
@@ -44,5 +48,5 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Locked"
     timeout: 20000
-- assertNotVisible: "(?i).*terminal buddy in your pocket.*"
+- assertNotVisible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
 - takeScreenshot: lock_locked

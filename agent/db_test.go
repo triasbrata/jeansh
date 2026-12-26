@@ -249,8 +249,8 @@ func read(l *lines, to map[string]any) {
 func TestDBNotConnected(t *testing.T) {
 	r := newRig(t)
 	m := r.mcp()
-	m.wantError(m.call("list_connections", map[string]any{}), "Jeansh is not connected")
-	m.wantError(m.query("shop", "select 1"), "Jeansh is not connected")
+	m.wantError(m.call("list_connections", map[string]any{}), "Wren is not connected")
+	m.wantError(m.query("shop", "select 1"), "Wren is not connected")
 }
 
 // With nothing allowed, the first use asks every device; the first pick wins
@@ -375,7 +375,7 @@ func TestDBReadOnTheDeviceUsedLast(t *testing.T) {
 	// The device's own refusal and error reach claude.
 	n = m.query("shop", "delete from users")
 	mac.reply(mac.expect("check"), "checked", map[string]any{"class": "write", "refused": "shop is read-only"})
-	m.wantError(n, "Jeansh refused: shop is read-only")
+	m.wantError(n, "Wren refused: shop is read-only")
 	n = m.query("shop", "selec")
 	read(mac, mac.expect("check"))
 	mac.reply(mac.expect("run"), "result", map[string]any{"ok": false, "error": "syntax error at selec"})
@@ -563,12 +563,12 @@ func TestDBNever(t *testing.T) {
 	r.grant("", fpShop, "shop")
 	mac.expect("grants")
 	m := r.mcp()
-	m.wantError(m.query("shop", "select 1"), "Jeansh refused: that database is set to Never for AI access")
+	m.wantError(m.query("shop", "select 1"), "Wren refused: that database is set to Never for AI access")
 	mac.quiet()
 	// Even one that lists it as well is left alone.
 	both := r.device("both", []map[string]any{summary(fpShop, "shop")}, fpShop)
 	r.waitBridges(2)
-	m.wantError(m.query("shop", "select 1"), "Jeansh refused: that database is set to Never for AI access")
+	m.wantError(m.query("shop", "select 1"), "Wren refused: that database is set to Never for AI access")
 	both.quiet()
 	phone := r.device("phone", []map[string]any{summary(fpShop, "shop")})
 	r.waitBridges(3)
@@ -638,7 +638,7 @@ func TestDBSameNameOtherSettings(t *testing.T) {
 		t.Fatalf("ran on the old settings: %v", check)
 	}
 	mac.reply(check, "checked", map[string]any{"class": "read", "refused": "no"})
-	m.wantError(n, "Jeansh refused: no")
+	m.wantError(n, "Wren refused: no")
 }
 
 // claude gives up (Stop): the card is withdrawn and no answer is written.
@@ -672,7 +672,7 @@ func TestDBCardFollowsDevices(t *testing.T) {
 	phone.expect("pick")
 	mac.in.Close()
 	phone.in.Close()
-	m.wantError(n, "Jeansh is not connected")
+	m.wantError(n, "Wren is not connected")
 }
 
 func TestDBProgressWhileWaiting(t *testing.T) {

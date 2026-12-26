@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
@@ -174,7 +175,7 @@ Widget _view(AgentChat chat) {
 }
 
 ScrollPosition _list(WidgetTester tester) => tester
-    .widget<CustomScrollView>(find.byType(CustomScrollView))
+    .widget<CustomScrollView>(find.byType(AnchoredScrollView))
     .controller!
     .position;
 
@@ -204,7 +205,7 @@ List<double> _offsets(WidgetTester tester) {
   tester.binding.addPersistentFrameCallback((_) {
     if (!on) return;
     for (final list in tester.widgetList<CustomScrollView>(
-      find.byType(CustomScrollView),
+      find.byType(AnchoredScrollView),
     )) {
       final c = list.controller!;
       if (c.hasClients && _rows(tester) > 0) seen.add(c.position.pixels);
@@ -230,7 +231,7 @@ int _onScreen(WidgetTester tester) {
 
 /// The first message that starts on show, at least [under] down.
 int _firstOnScreen(WidgetTester tester, {double under = 0}) {
-  final top = tester.getTopLeft(find.byType(CustomScrollView)).dy + under;
+  final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy + under;
   int? best;
   var at = double.infinity;
   for (var i = 0; i < 300; i++) {
@@ -375,7 +376,7 @@ void main() {
     wire.relay('live');
     await _frames(tester);
 
-    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
     expect(tester.getTopLeft(_msg(0)).dy - top, lessThan(40));
     await _end(tester, chat);
   });
@@ -463,7 +464,7 @@ void main() {
           p.jumpTo(p.pixels - 200);
           await tester.pump();
         }
-        final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+        final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
         p.jumpTo(p.pixels + tester.getBottomLeft(built).dy - top + 80);
       } else {
         p.jumpTo(-250);
@@ -547,7 +548,7 @@ void main() {
       p.jumpTo(p.pixels - 200);
       await tester.pump();
     }
-    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
     p.jumpTo(p.pixels + tester.getTopLeft(built).dy - top - 8);
     await _frames(tester);
     final seen = <double>[];
@@ -587,7 +588,7 @@ void main() {
       await _frames(tester);
       final p = _list(tester);
       final built = find.byType(PermissionCard, skipOffstage: false);
-      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
       for (var i = 0; i < 60 && built.evaluate().isEmpty; i++) {
         p.jumpTo(p.pixels - 100);
         await tester.pump();
@@ -683,7 +684,7 @@ void main() {
     // Among what arrived since, the card just over the top of the view.
     p.jumpTo(600);
     await _frames(tester);
-    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final top = tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
     final built = find.byType(PermissionCard, skipOffstage: false);
     p.jumpTo(p.pixels + tester.getBottomLeft(built).dy - top + 2);
     await _frames(tester);

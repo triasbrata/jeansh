@@ -1,21 +1,42 @@
 @TestOn('linux || mac-os')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/project_search.dart';
+import 'package:sshbox/src/session/local_transport.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
 
-/// [command] run by a real sh, as the host would, with [path] as its PATH.
+/// [command] started as a real sh the way the host runs it: stdin open for as
+/// long as the answer is wanted.
+Future<Process> _start(String command, {String? path}) => Process.start(
+  '/bin/sh',
+  ['-c', command],
+  environment: {'PATH': ?path, 'HOME': '/nonexistent'},
+);
+
+/// [command] run to its end, as the host would, with [path] as its PATH.
 Future<List<String>> _run(String command, {String? path}) async {
-  final result = await Process.run(
-    '/bin/sh',
-    ['-c', command],
-    environment: {'PATH': ?path, 'HOME': '/nonexistent'},
-    stdoutEncoding: const Utf8Codec(allowMalformed: true),
-  );
-  return const LineSplitter().convert(result.stdout as String);
+  final process = await _start(command, path: path);
+  unawaited(process.stderr.drain<void>());
+  final lines = await process.stdout
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter())
+      .toList();
+  unawaited(process.stdin.close());
+  return lines;
+}
+
+/// Waits for [done], a few seconds at most.
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 500 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
 }
 
 void main() {
@@ -121,6 +142,74 @@ void main() {
       );
 
       expect(withGrep, usual);
+    });
+
+    group('stopped', () {
+      // A search that never finishes by itself, standing for one over a big
+      // host: it says its pid and sleeps.
+      late String path;
+      late File said;
+
+      setUp(() {
+        write('bin/rg', '#!/bin/sh\necho \$\$ > "\$0.pid"\nexec sleep 60\n');
+        Process.runSync('chmod', ['+x', '${root.path}/bin/rg']);
+        said = File('${root.path}/bin/rg.pid');
+        path = '${root.path}/bin:/usr/bin:/bin';
+      });
+
+      String pid() => said.readAsStringSync().trim();
+      bool alive() =>
+          Process.runSync('/bin/sh', [
+            '-c',
+            'kill -0 ${pid()} 2>/dev/null',
+          ]).exitCode ==
+          0;
+      Future<void> started() async {
+        await _until(
+          () => said.existsSync() && said.readAsStringSync().endsWith('\n'),
+        );
+        addTearDown(() => Process.runSync('/bin/sh', ['-c', 'kill ${pid()}']));
+        expect(alive(), isTrue);
+      }
+
+      test('the end of its stdin ends the searcher on the host', () async {
+        final process = await _start(
+          projectSearchCommand(root.path, 'x'),
+          path: path,
+        );
+        unawaited(process.stdout.drain<void>());
+        unawaited(process.stderr.drain<void>());
+        await started();
+
+        // What a closed channel gives the host.
+        await process.stdin.close();
+
+        await _until(() => !alive());
+        await process.exitCode.timeout(const Duration(seconds: 5));
+      });
+
+      test('cancelling on a Local shell ends the searcher', () async {
+        final transport = LocalTransport(
+          windows: false,
+          environment: {'PATH': path, 'HOME': root.path},
+        );
+        final session = await transport.connect(
+          host: localHost(),
+          secrets: InMemorySecretStore(),
+          columns: 80,
+          rows: 24,
+          shell: false,
+        );
+        addTearDown(session.dispose);
+        final run = (session as CommandCapable)
+            .run(projectSearchCommand(root.path, 'x'))
+            .listen((_) {});
+        await started();
+
+        await run.cancel();
+
+        await _until(() => !alive());
+      });
     });
 
     test('a folder that is not there is missing, not an error', () async {

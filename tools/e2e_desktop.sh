@@ -181,6 +181,10 @@ mw_phases() {
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ')"
         echo "--- the last phase's output, its tail:"
         tail -n 80 "$data/last.log"
+        # An app that died under the test says so to the kernel alone (#779).
+        echo "--- the kernel on a crash, if it saw one:"
+        sudo -n dmesg 2>/dev/null |
+          grep -iE 'segfault|general protection|traps:' | tail -n 5
         rc=1
       fi
     elif [ "$phase" = bisect ]; then
@@ -281,7 +285,7 @@ mw_phases_windows() {
   for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn last}; do
     echo "experiment: windows phase: $phase"
     # No window of a phase before is left on the screen to be counted.
-    taskkill //F //IM Jeansh.exe >/dev/null 2>&1
+    taskkill //F //IM Wren.exe >/dev/null 2>&1
     # The app's saved windows and tabs live in the user's own profile, whatever
     # APPDATA says: a phase that is not the second half of one starts without
     # them.
@@ -306,10 +310,10 @@ mw_phases_windows() {
     echo "--- runner.log after phase $phase:"
     tail -n 80 "$runner_log" 2>&1 | cut -c1-240
     echo "--- end of runner.log"
-    # What Windows says of a Jeansh.exe that crashed in this phase: an
+    # What Windows says of a Wren.exe that crashed in this phase: an
     # Application Error event carries the exception code (0xc0000005 is an
     # access violation); no event means the process left by itself.
-    powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-8)} -ErrorAction SilentlyContinue | Where-Object { \$_.Id -in 1000,1001,1002 -or \$_.Message -match 'Jeansh' } | ForEach-Object { \$m = (\$_.Message -replace '\\s+',' '); 'event: ' + \$_.TimeCreated.ToString('HH:mm:ss') + ' id ' + \$_.Id + ' ' + \$_.ProviderName + ' ' + \$m.Substring(0, [Math]::Min(700, \$m.Length)) }" 2>&1 | head -12
+    powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-8)} -ErrorAction SilentlyContinue | Where-Object { \$_.Id -in 1000,1001,1002 -or \$_.Message -match 'Wren|Jeansh' } | ForEach-Object { \$m = (\$_.Message -replace '\\s+',' '); 'event: ' + \$_.TimeCreated.ToString('HH:mm:ss') + ' id ' + \$_.Id + ' ' + \$_.ProviderName + ' ' + \$m.Substring(0, [Math]::Min(700, \$m.Length)) }" 2>&1 | head -12
     echo "bad state: $(grep "phase $phase .*bad state tolerated" "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -1)"
     echo "trace tail: $(tail -n 14 "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' '|' | cut -c1-1800)"
     case "$phase" in
@@ -490,13 +494,69 @@ cleanup_only_failure() { # LOG
     ! grep -qE '❌|Some tests failed|[0-9]+ tests? passed, [0-9]+ failed|[0-9]+ tests? failed' "$1"
 }
 
+# When the app is lost mid-run, flutter test still lists every test left as ✅
+# but leaves them out of its total: they never ran (runs 51319333281,
+# 51848037656). Prints a ❌ line for each of them, by name where the file's
+# tests print "time: … | name" as they end. Silent when the lists add up.
+never_ran() { # LOG
+  # A listed test is a group of its own or a line of the "Passing tests" group:
+  # a ✅ a test prints among its output is neither.
+  awk '
+    function list(name) {
+      sub(/^(✅|❌) /, "", name)
+      if (name ~ /\(failed after test completion\)$/) return
+      sub(/ \(failed\)$/, "", name)
+      if (name !~ /^loading / && name !~ /^\((setUpAll|tearDownAll)\)$/)
+        listed[++n] = name
+    }
+    { sub(/\r$/, "") }
+    /^time: / { i = index($0, " | "); if (i) { ran[substr($0, i + 3)] = 1; timed = 1 } next }
+    /^(::group::|##\[group\])/ {
+      name = $0
+      sub(/^(::group::|##\[group\])/, "", name)
+      passing = name == "✅ Passing tests"
+      if (!passing && name ~ /^(✅|❌) /) list(name)
+      next
+    }
+    /^(::endgroup::|##\[endgroup\])/ { passing = 0; next }
+    passing && /^✅ / { list($0); next }
+    /^(🎉 |::error::|##\[error\])[0-9]+ tests? passed/ {
+      line = $0
+      sub(/^[^0-9]*/, "", line)
+      total = line + 0
+      if (match(line, /, [0-9]+ failed/)) total += substr(line, RSTART + 2) + 0
+      if (n > total) {
+        named = 0
+        for (i = 1; i <= n && timed; i++)
+          if (!(listed[i] in ran)) { print "❌ never ran: " listed[i]; named = 1 }
+        if (!named) print "❌ never ran: " (n - total) " of " n " tests listed"
+      }
+      for (i in ran) delete ran[i]
+      n = 0; timed = 0
+    }
+  ' "$1"
+}
+
 smoke_run() { # DEVICE TESTS [flutter test arguments...]
-  local device=$1 tests=$2 log status
+  local device=$1 tests=$2 log status lost
   shift 2
   log=$(mktemp)
   status=0
   flutter test "$tests" -d "$device" "$@" 2>&1 | tee "$log" || status=1
-  if [ "$status" != 0 ] && cleanup_only_failure "$log"; then
+  lost=$(never_ran "$log")
+  if [ -n "$lost" ]; then
+    printf '%s\n' "$lost"
+    echo "::error::the app was lost before the end of the run: tests listed as passed never ran"
+    # How far the app got, and how it ended (#779): the Linux runner's own log,
+    # in the data folder this run throws away.
+    local runner_log=${XDG_DATA_HOME:-$HOME/.local/share}/cloud.brata.terminal/runner.log
+    if [ -f "$runner_log" ]; then
+      echo "--- the end of runner.log:"
+      tail -n 40 "$runner_log"
+      echo "--- end of runner.log"
+    fi
+    status=1
+  elif [ "$status" != 0 ] && cleanup_only_failure "$log"; then
     echo "::warning::every test passed; flutter_tools failed only to delete its temporary folder, accepted"
     status=0
   fi
@@ -701,6 +761,15 @@ case "$target" in
         mkdir -p "$XDG_DATA_HOME/keyrings" && printf login >"$XDG_DATA_HOME/keyrings/default"
         printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
         dunst >/dev/null 2>&1 & notifier=$!
+        # Paused: it takes every notification and draws none. A popup sits at
+        # the top right, over the ⋯ button and the pane buttons, and takes the
+        # next click meant for the app, which only closes it: the app then saw
+        # the pointer leave and come back, and no press (run 51810517443).
+        for _ in $(seq 50); do
+          dunstctl set-paused true >/dev/null 2>&1 && break
+          sleep 0.1
+        done
+        [ "$(dunstctl is-paused)" = true ] || { echo "dunst did not pause" >&2; exit 1; }
         tests=$1 && shift
         # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases

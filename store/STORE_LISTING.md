@@ -1,7 +1,7 @@
 # Wren: Play Store listing (en-US)
 
-The app was called Jeansh until December 2026. This claims only what has
-passed the user's test ("UAT passed" in CLAUDE.md, Features). The full
+The app was called Jeansh until December 2026. This claims only what Wren
+2.0 ships, and the owner approves the text before it is published. The full
 description opens And–But–Therefore, then lists the features. Agents are
 named as AI agents, not by product, and the one agent supported today is
 said once, in the subscription section. `.github/workflows/store-listing.yml`
@@ -25,13 +25,13 @@ Therefore Wren puts your AI agents and your terminal in your pocket, on the subs
 
 Bring your own subscription
 • No Wren plan for agents, no API key, no extra bill: agents run on the AI plan you already pay for (today: Claude Pro or Max)
-• They run on your own servers, so your code stays on your machines
+• They run on your own servers, next to your code: your phone reaches them over SSH, with no Wren server in between
 
 AI agents
 • Chat with AI agents running on any server you can SSH into
-• Answer their permission prompts from your phone: allow, or deny with a reason
+• Answer their permission prompts from your phone: allow or deny
 • See at a glance which agents are working, waiting for you, or finished
-• Messages you send are queued on the phone and retried, never sent twice
+• A chat message that doesn't get through is kept on your phone and retried, never sent twice
 
 Terminal
 • Tabs for every session, several per host; long-press a tab to duplicate a session
@@ -63,6 +63,6 @@ Security
 • A new host key is trusted only after you've seen its fingerprint, and a changed one is shown old beside new
 • Known hosts lists every fingerprint you trust, and can forget any of them
 • Passwords, private keys and passphrases are encrypted with the Android Keystore, and none of the app's data goes into Google backups or device transfers
-• No account, no ads, no analytics
+• No account and no ads. Scrubbed crash reports and a daily install count are both turned off by one switch in Settings
 
 Wren is a client: bring your own servers.
