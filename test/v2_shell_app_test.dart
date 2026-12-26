@@ -2530,6 +2530,99 @@ void main() {
       expect(find.textContaining('changed from another device'), findsNothing);
     }, variant: linux);
 
+    for (final several in [false, true]) {
+      final how = several ? 'from Import several' : 'picked in the launcher';
+      testWidgets('an imported session appears in the card at once, $how', (
+        tester,
+      ) async {
+        const id = 'dddddddd-0000-4000-8000-000000000004';
+        final shell = await _startAgents(tester);
+        // A folder of no project yet, so the sidebar has to open the new one.
+        shell.host.importGroups = [
+          {
+            'cwd': '/srv/ops',
+            'sessions': [
+              {
+                'id': '',
+                'sessionId': id,
+                'name': 'billing probe',
+                'startedAt': 1700000000000,
+                'state': 'done',
+                'live': false,
+                'busy': false,
+              },
+            ],
+          },
+        ];
+        await _openRow(tester, 'one');
+
+        await tester.tapAt(
+          tester.getCenter(find.byType(PlaceField)),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await _settle(tester);
+        await tester.tap(find.text('Import Claude sessions…'));
+        await _settle(tester);
+        if (several) {
+          for (final key in [
+            'launcher-import-several',
+            'import-session-$id',
+            'import-next',
+            'import-run',
+            'import-done',
+          ]) {
+            await tester.tap(find.byKey(ValueKey(key)));
+            await _settle(tester);
+          }
+        } else {
+          await tester.tap(find.byKey(const ValueKey('launcher-session-$id')));
+          await _settle(tester);
+        }
+
+        final shown = _sessions(tester).activeAgent!;
+        expect(shown.agentTabId, isNot(anyOf('', 'one', 'two')));
+        expect(_sessions(tester).agentTabs, hasLength(2));
+        expect(_view(tester).focus!.value!.tab, shown.agentTabId);
+        expect(
+          shell.host.commands.where(
+            (c) =>
+                c.contains(' attach ') &&
+                c.contains("--tab '${shown.agentTabId}'"),
+          ),
+          hasLength(1),
+          reason: 'its history is read into the card',
+        );
+        // Listed before the sidebar's next poll, under the project made.
+        expect(
+          tester.widget<SidebarRow>(_agentRow('billing probe')).selected,
+          isTrue,
+        );
+      }, variant: linux);
+    }
+
+    testWidgets('an import given up leaves the card and the sidebar be', (
+      tester,
+    ) async {
+      final shell = await _startAgents(tester, workspace: _shop());
+      await _openRow(tester, 'one');
+
+      await tester.tapAt(
+        tester.getCenter(find.byType(PlaceField)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Import Claude sessions…'));
+      await _settle(tester);
+      await _escape(tester);
+
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      expect(_view(tester).focus!.value!.tab, 'one');
+      expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
+      expect(shell.host.files['shop'].toString(), isNot(contains('ops')));
+    }, variant: linux);
+
     testWidgets("a sub-agent and a file open as tabs of the window's strip", (
       tester,
     ) async {

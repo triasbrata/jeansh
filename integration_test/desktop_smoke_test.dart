@@ -7552,18 +7552,7 @@ touch '${done.path}'
   /// workspace showing and opened.
   Future<void> impImport(WidgetTester tester, List<String> ids) async {
     for (final id in ids) {
-      if (find.byKey(const ValueKey('import-sessions')).evaluate().isEmpty) {
-        // In the card it is New agent's sessions: the workspace menu's
-        // Import Claude sessions… brings one in and does not show it.
-        await adeTap(tester, sidebarNewAgent, 'New agent');
-        await adeTap(
-          tester,
-          find.byKey(const ValueKey('launcher-filter-sessions')),
-          "the launcher's sessions",
-        );
-      } else {
-        await impSessions(tester);
-      }
+      await impSessions(tester);
       await _until(
         tester,
         () =>
@@ -7730,6 +7719,14 @@ touch '${done.path}'
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
       await impImport(tester, [impA, impB, impC]);
+      // The last one in is listed, under the project of its folder, and its
+      // tab is the one on show (#980).
+      await adeWait(
+        tester,
+        sidebarAgent('ui'),
+        'the imported agent in the sidebar',
+      );
+      expect(tester.widget<SidebarRow>(sidebarAgent('ui')).selected, isTrue);
       final file = jsonDecode(
         await adeSh('cat $adeWsDir/alpha.json'),
       ) as Map<String, dynamic>;

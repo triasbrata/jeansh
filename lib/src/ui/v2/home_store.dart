@@ -906,6 +906,27 @@ class HomeStore extends ChangeNotifier {
     }
   }
 
+  /// The window brought the agent [tabId] of [workspaceId] in (an import) and
+  /// shows it: [hostId] is read at once, as a [refresh] already under way may
+  /// have read it before that was written, and the agent's project is opened,
+  /// so that the sidebar lists it.
+  Future<void> showImported(
+    String hostId,
+    String workspaceId,
+    String tabId,
+  ) async {
+    final live = _live[hostId];
+    if (live == null || !live.link.isConnected()) return;
+    await live.model.load();
+    final project = live.model.workspaces
+        .where((w) => w.id == workspaceId)
+        .firstOrNull
+        ?.projectOfTab(tabId);
+    if (_disposed || project == null) return;
+    _memos.putIfAbsent(hostId, _Memo.new).open[workspaceId] = project.id;
+    _changed();
+  }
+
   // ---- changing what is on the host -----------------------------------------
 
   /// Runs a change of the workspaces and says what went wrong.

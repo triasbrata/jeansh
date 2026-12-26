@@ -586,6 +586,8 @@ void _askWindow(
     tab: tab?.id,
     action: action,
     done: () => unawaited(store.refresh()),
+    imported: (workspaceId, tabId) =>
+        unawaited(store.showImported(host.id, workspaceId, tabId)),
   ),
 );
 
