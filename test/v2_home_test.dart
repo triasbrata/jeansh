@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/data/host_repository.dart';
@@ -419,6 +420,16 @@ Future<void> _fieldMenu(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a connection of the sidebar is lent to Settings until the '
+      'sidebar goes', (tester) async {
+    final rig = await _open(tester);
+    await rig.home.connectHost(tester.element(find.byType(V2Shell)), mine);
+    await _settle(tester);
+    expect(AgentWakeHooks.cliFor(mine.id), isNotNull);
+    await rig.end(tester);
+    expect(AgentWakeHooks.cliFor(mine.id), isNull);
+  });
+
   testWidgets('a host never read asks to create a workspace: the button '
       'opens the setup, connects, and what was made shows', (tester) async {
     final rig = await _open(tester, agent: false);

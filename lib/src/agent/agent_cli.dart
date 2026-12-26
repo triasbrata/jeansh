@@ -640,11 +640,15 @@ class AgentCli {
   /// the host's jeansh-agent has no such hooks or the file cannot be read.
   Future<bool?> hookStatus() async {
     try {
-      return _json(await _run(AgentCommands.hookStatus()))['installed'] == true;
+      return await hookState();
     } catch (_) {
       return null;
     }
   }
+
+  /// [hookStatus] that says why it could not tell.
+  Future<bool> hookState() async =>
+      _json(await _run(AgentCommands.hookStatus()))['installed'] == true;
 
   /// Adds the hooks to the host's settings.json, keeping everything else and
   /// the old file as settings.json.jeansh-bak; an [AgentCliException] says why

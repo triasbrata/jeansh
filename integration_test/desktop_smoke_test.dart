@@ -152,6 +152,7 @@ import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_field.dart' show TuiField;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
+import 'package:sshbox/src/ui/tui.dart' show TermulTextAction;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:re_editor/re_editor.dart' show CodeEditor, CodeLineSelection;
 import 'package:xterm2/xterm.dart';
@@ -6164,7 +6165,8 @@ touch '${done.path}'
 
   // #569: the first time Agent mode opens on a host it asks before putting
   // the wake hooks into ~/.claude/settings.json there; Not now writes nothing,
-  // Install merges and keeps the rest and a backup, the top bar removes them.
+  // Install merges and keeps the rest and a backup, Settings › Agents removes
+  // and installs them (#848), and so does the top bar.
   _test(
     'agent mode: the wake hooks are asked once, merged into settings.json '
     'with the rest kept, and removed again from the top bar',
@@ -6213,6 +6215,58 @@ touch '${done.path}'
       await adeAnswer(tester, 'echo: hello');
       await tester.pump(const Duration(seconds: 1));
       expect(ask, findsNothing);
+      // Settings › Agents takes them out, and puts them back, over the
+      // connection that is up.
+      Future<void> toggleSettings() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      await toggleSettings();
+      final agentsSection = find.descendant(
+        of: find.byType(TuiSideList),
+        matching: find.text('Agents'),
+      );
+      await adeWait(tester, agentsSection, 'Settings');
+      await tester.tap(agentsSection);
+      await tester.pump(const Duration(milliseconds: 500));
+      final button = find.byKey(ValueKey('hook-button:$adeHostId'));
+      Future<void> fromSettings(String label, {required bool installed}) async {
+        await _until(
+          tester,
+          () => button.evaluate().any((e) {
+            final action = e.widget as TermulTextAction;
+            return action.text == label && action.onTap != null;
+          }),
+          'the $label button of the host in Settings',
+        );
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TuiDialog),
+            matching: find.text(label),
+          ),
+        );
+        await _until(
+          tester,
+          () async =>
+              (await settingsNow()).contains('hook presend') == installed,
+          'settings.json after $label in Settings',
+        );
+      }
+
+      await fromSettings('Remove', installed: false);
+      final removed = await settingsNow();
+      expect(removed, contains('"theme": "dark"'));
+      expect(removed, contains('say done'));
+      expect(removed, isNot(contains('hook listagents')));
+      await fromSettings('Install', installed: true);
+      await toggleSettings();
       // The workspace's menu takes only ours out.
       await adeWorkspaceMenu(tester, 'Wake sleeping agents…');
       await adeWait(tester, _label('Remove'), 'the question to remove them');
