@@ -1111,7 +1111,7 @@ void main() {
     expect(_named('Profile Work'), findsOneWidget);
     await _tap(tester, _named('Profile Work'));
     expect(profileStore.activeId, work);
-    await _tap(tester, _named('Search'));
+    await _tap(tester, _named('Search Ctrl+P'));
     expect(find.byKey(paletteKey), findsOneWidget);
   });
 

@@ -156,9 +156,9 @@ class PlaceField extends StatelessWidget {
   }
 }
 
-/// Opens the picker under [anchor], the field's place on the screen; null
-/// where there is no field, as beside a rail. Completes with what was picked,
-/// which the caller runs, the picker being closed by then.
+/// Opens the picker under [anchor], the field's place on the screen, or a spot
+/// beside the rail's machine button. Completes with what was picked, which the
+/// caller runs, the picker being closed by then.
 Future<VoidCallback?> showMachinePicker(
   BuildContext context, {
   required HomeStore store,

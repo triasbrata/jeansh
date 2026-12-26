@@ -12,7 +12,9 @@ import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
 import '../../files/file_browser.dart' show RemotePath;
 import '../../models/host_profile.dart';
+import '../../session/local_transport.dart' show isLocalHostId;
 import '../../session/session_manager.dart';
+import '../../telemetry/tap_log.dart';
 import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
@@ -210,8 +212,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   bool _paletteOpen = false;
   bool _picking = false;
 
-  /// The sidebar's field, which the picker opens under.
+  /// The sidebar's field, which the picker opens under, and the rail's button
+  /// for it, which the picker opens beside.
   final _field = GlobalKey();
+  final _machineButton = GlobalKey();
 
   /// On a phone, the tabs cover the mode screen. They do from the start: the
   /// first thing there is to do is to pick a host.
@@ -563,13 +567,24 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
+  /// What the picker opens under: the sidebar's field, or beside a rail an
+  /// empty spot that puts it level with the machine button, at its right.
+  Rect? _pickerAnchor() {
+    final field = _field.currentContext?.findRenderObject() as RenderBox?;
+    if (field != null) return field.localToGlobal(Offset.zero) & field.size;
+    final button =
+        _machineButton.currentContext?.findRenderObject() as RenderBox?;
+    if (button == null) return null;
+    // The picker opens 6 below its anchor; 16 clears the rail's well.
+    return button.localToGlobal(Offset(button.size.width + 16, -6)) & Size.zero;
+  }
+
   Future<void> _openPicker() async {
     setState(() => _picking = true);
-    final box = _field.currentContext?.findRenderObject() as RenderBox?;
     final picked = await showMachinePicker(
       context,
       store: widget.home,
-      anchor: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      anchor: _pickerAnchor(),
       machineMenu: _machineMenu,
       workspaceMenu: _workspaceMenu,
       onPick: (host, ws) =>
@@ -1154,6 +1169,73 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
+  Widget _search(BuildContext context) => _spot(
+    context,
+    icon: Icons.search,
+    tooltip: defaultTargetPlatform == TargetPlatform.macOS
+        ? 'Search ⌘P'
+        : 'Search Ctrl+P',
+    on: _paletteOpen,
+    onPressed: _palette,
+  );
+
+  /// The rail's stand-in for the sidebar's field: the machine's glyph wearing
+  /// the profile's colour.
+  Widget _machine(BuildContext context) => ListenableBuilder(
+    key: _machineButton,
+    listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
+    builder: (context, _) {
+      final p = TermulThemeData.of(context).palette;
+      final host = _noHosts() ? null : widget.home.host;
+      final place = [
+        host?.displayName ?? 'No machine',
+        ?(host == null ? null : widget.home.workspace?.name),
+      ].join(' › ');
+      return Stack(
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            foregroundDecoration: _picking
+                ? BoxDecoration(
+                    border: Border.all(color: p.accent, width: 1.5),
+                    borderRadius: BorderRadius.circular(8),
+                  )
+                : null,
+            child: _spot(
+              context,
+              icon: host == null || isLocalHostId(host.id)
+                  ? Icons.desktop_windows_outlined
+                  : Icons.dns_outlined,
+              tooltip: '$place  $machinePickerChord',
+              on: _picking,
+              onPressed: () {
+                logTap(context, 'Machine button', 'button');
+                _pick();
+              },
+            ),
+          ),
+          Positioned(
+            right: 1,
+            bottom: 1,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.all(1.5),
+                decoration: BoxDecoration(
+                  color: p.sidebar,
+                  shape: BoxShape.circle,
+                ),
+                child: ProfileDot(profileStore.active.colour, size: 8),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
   Widget _toggle(BuildContext context) => _spot(
     context,
     icon: Icons.view_sidebar_outlined,
@@ -1224,7 +1306,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               alignment: Alignment.centerRight,
               child: Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: _toggle(context),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [_search(context), _toggle(context)],
+                ),
               ),
             ),
           ),
@@ -1330,31 +1415,49 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               child: Column(
                 children: [
                   _toggle(context),
-                  _spot(
-                    context,
-                    icon: Icons.search,
-                    tooltip: 'Search',
-                    onPressed: _palette,
+                  _search(context),
+                  Container(
+                    key: const ValueKey('rail divider'),
+                    width: 24,
+                    height: 1,
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    color: TermulThemeData.of(context).palette.border,
                   ),
+                  _machine(context),
                   const SizedBox(height: 8),
-                  for (final mode in SidebarMode.values)
-                    _spot(
-                      context,
-                      icon: mode.icon,
-                      tooltip: mode.label,
-                      on: mode == _mode,
-                      onPressed: () => _show(mode),
-                    ),
+                  // The modes and the dots scroll where the window is short,
+                  // as a phone's on its side.
                   Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SingleChildScrollView(
-                        child: ListenableBuilder(
-                          listenable: widget.home,
-                          builder: (context, _) => ProfileDots(
-                            vertical: true,
-                            onDelete: widget.onDeleteProfile,
-                            waiting: widget.home.waiting,
+                    child: LayoutBuilder(
+                      builder: (context, room) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: room.maxHeight,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                children: [
+                                  for (final mode in SidebarMode.values)
+                                    _spot(
+                                      context,
+                                      icon: mode.icon,
+                                      tooltip: mode.label,
+                                      on: mode == _mode,
+                                      onPressed: () => _show(mode),
+                                    ),
+                                ],
+                              ),
+                              ListenableBuilder(
+                                listenable: widget.home,
+                                builder: (context, _) => ProfileDots(
+                                  vertical: true,
+                                  onDelete: widget.onDeleteProfile,
+                                  waiting: widget.home.waiting,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
