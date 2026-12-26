@@ -43,7 +43,7 @@ void main() {
     await agentDefaults.setModel('default');
     await agentDefaults.setPermission('default');
     await agentDefaults.setIdle('15m');
-    await agentDefaults.setNotify(false);
+    await agentDefaults.setNotify(true);
   });
 
   testWidgets('Agents is a section with the model and the permission '
@@ -127,13 +127,14 @@ void main() {
     final row = find.byType(TuiSwitch);
     expect(find.text('Notify when an agent needs you'), findsOneWidget);
     expect(find.text('Permission requests and questions'), findsOneWidget);
-    expect(tester.widget<TuiSwitch>(row).value, isFalse);
+    // Never touched: on.
+    expect(tester.widget<TuiSwitch>(row).value, isTrue);
     await tester.tap(row);
     await tester.pumpAndSettle();
-    expect(tester.widget<TuiSwitch>(row).value, isTrue);
+    expect(tester.widget<TuiSwitch>(row).value, isFalse);
     final back = AgentDefaults();
     await back.load();
-    expect(back.notify.value, isTrue);
+    expect(back.notify.value, isFalse);
   });
 
   testWidgets('on a phone the notify row is its name alone', (tester) async {
@@ -179,6 +180,11 @@ void main() {
     await _open(tester);
     await tester.pumpAndSettle();
     expect(find.textContaining('Notifications are off for'), findsOneWidget);
+    // On by default, and it can be turned off, but not on again.
+    expect(agentDefaults.notify.value, isTrue);
+    await tester.tap(find.byType(TuiSwitch));
+    await tester.pumpAndSettle();
+    expect(agentDefaults.notify.value, isFalse);
     await tester.tap(find.byType(TuiSwitch));
     await tester.pumpAndSettle();
     expect(agentDefaults.notify.value, isFalse);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -83,9 +85,8 @@ void main() {
   late _Gateway gateway;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({
-      'sshbox.agent.notifyNeedsYou': true,
-    });
+    // Nothing saved: the switch was never touched, so it is on.
+    SharedPreferences.setMockInitialValues({});
     await agentDefaults.load();
     agentNotices.reset();
     gateway = _Gateway();
@@ -93,7 +94,7 @@ void main() {
   });
   tearDown(() async {
     agentNotices.reset();
-    await agentDefaults.setNotify(false);
+    await agentDefaults.setNotify(true);
   });
 
   test('a hidden agent that starts waiting notifies once', () async {
@@ -279,6 +280,114 @@ void main() {
     await home.refresh();
     expect(gateway.shown.single.title, 'ui needs you');
     home.dispose();
+  });
+
+  group('leave to post', () {
+    const plugin = MethodChannel('dexterous.com/flutter/local_notifications');
+    late List<String> calls;
+    // Whether the system takes notices, and what its dialog is answered.
+    late bool enabled;
+    late bool answer;
+    // Held open by a test that answers the dialog later.
+    Completer<void>? dialog;
+
+    setUp(() {
+      calls = [];
+      enabled = false;
+      answer = true;
+      dialog = null;
+      TestWidgetsFlutterBinding.ensureInitialized();
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(plugin, (call) async {
+            if (call.method == 'areNotificationsEnabled') return enabled;
+            if (call.method == 'initialize') return true;
+            calls.add(call.method);
+            if (call.method != 'requestNotificationsPermission') return null;
+            await dialog?.future;
+            return enabled = answer;
+          });
+    });
+    tearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(plugin, null),
+    );
+
+    Future<void> wait(NotificationGateway gateway, int id) =>
+        gateway.showAgentWaiting(
+          id: id,
+          title: 'ui needs you',
+          body: 'On dev box',
+          open: Uri.parse('sshbox://agent/box/shop/ui'),
+        );
+
+    testWidgets('never asked, the first wait asks and then posts', (_) async {
+      final gateway = NotificationGateway(onOpenLink: (_) async {});
+      await wait(gateway, 1);
+      expect(calls, ['requestNotificationsPermission', 'show']);
+      await wait(gateway, 2);
+      expect(calls.skip(2), ['show']);
+    });
+
+    testWidgets('refused, nothing is posted and nobody is asked twice', (
+      _,
+    ) async {
+      answer = false;
+      final gateway = NotificationGateway(onOpenLink: (_) async {});
+      await wait(gateway, 1);
+      await wait(gateway, 2);
+      expect(calls, ['requestNotificationsPermission']);
+    });
+
+    testWidgets('behind another app nothing is asked; the next wait in front '
+        'asks', (tester) async {
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final gateway = NotificationGateway(onOpenLink: (_) async {});
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await wait(gateway, 1);
+      expect(calls, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await wait(gateway, 2);
+      expect(calls, ['requestNotificationsPermission', 'show']);
+    });
+
+    testWidgets('answered while the system asks, it is not posted', (_) async {
+      dialog = Completer<void>();
+      final gateway = NotificationGateway(onOpenLink: (_) async {});
+      final shown = wait(gateway, 1);
+      await gateway.cancelAgentWaiting(1);
+      dialog!.complete();
+      await shown;
+      expect(calls, isNot(contains('show')));
+    });
+
+    testWidgets('asked at start, a wait does not ask again', (tester) async {
+      const share = MethodChannel('sshbox/share');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        share,
+        (_) async => '2131165312',
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          share,
+          null,
+        ),
+      );
+      answer = false;
+      final gateway = NotificationGateway(onOpenLink: (_) async {});
+      await gateway.initialize();
+      expect(calls, contains('requestNotificationsPermission'));
+      await wait(gateway, 1);
+      expect(
+        calls.where((c) => c == 'requestNotificationsPermission'),
+        hasLength(1),
+      );
+      expect(calls, isNot(contains('show')));
+    });
   });
 
   // The tap, as the system hands it to an app it starts and then to one that
