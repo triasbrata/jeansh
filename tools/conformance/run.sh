@@ -30,9 +30,10 @@ cd "$ROOT"
 # Its own bundle id is what gives it its own data folder; signed again for it.
 # The build product, which has the real id, is not left to be opened.
 rm -rf "$APP"
-mv build/macos/Build/Products/Release/Jeansh.app "$APP"
+mv build/macos/Build/Products/Release/Wren.app "$APP"
 plist="$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" -c "Set :CFBundleName Jeansh Conformance" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" -c "Set :CFBundleName Jeansh Conformance" \
+  -c "Set :CFBundleDisplayName Jeansh Conformance" "$plist"
 codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$APP"
 [ "${1:-}" != --no-launch ] || { echo "built $APP"; exit 0; }
 

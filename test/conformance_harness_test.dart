@@ -42,6 +42,17 @@ void main() {
     expect(run.stdout, contains('tools/conformance/app.dart'));
   }, skip: Platform.isWindows);
 
+  test('run.sh takes the app and program the Mac project builds', () {
+    final config = File('macos/Runner/Configs/AppInfo.xcconfig')
+        .readAsStringSync();
+    String setting(String name) =>
+        RegExp('^$name = (.+)\$', multiLine: true).firstMatch(config)![1]!;
+
+    final script = File('tools/conformance/run.sh').readAsStringSync();
+    expect(script, contains('/Release/${setting('PRODUCT_NAME')}.app '));
+    expect(script, contains('/Contents/MacOS/${setting('EXECUTABLE_NAME')}"'));
+  });
+
   test('refuses the real profile, however it is spelled', () async {
     for (final id in [
       _real,
