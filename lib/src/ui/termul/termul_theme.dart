@@ -124,7 +124,7 @@ abstract final class TermulButtons {
       return hsl.withLightness((hsl.lightness + by).clamp(0, 1)).toColor();
     }
 
-    final ink = p.isLight ? p.panel : p.bg;
+    final ink = p.onFill ?? (p.isLight ? p.panel : p.bg);
     return (
       fill: fill,
       hover: shade(p.isLight ? -.07 : .06),
