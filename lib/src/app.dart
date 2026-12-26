@@ -592,19 +592,21 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   final _sidebarKeysTaken = <LogicalKeyboardKey>{};
 
-  /// ⌘P and ⌘K open the palette, ⌘T on a desktop the agent launcher, ⌘⇧F
-  /// searches the files, in the window in front while its sidebar is what
-  /// shows. On Linux and Windows a focused terminal keeps Ctrl+P, Ctrl+K and
-  /// Ctrl+T, a shell's own keys, and Ctrl+Shift+P opens the palette from
-  /// anywhere.
+  /// ⌘P and ⌘K open the palette, ⌘O the machine and workspace picker, ⌘T on
+  /// a desktop the agent launcher, ⌘⇧F searches the files, in the window in
+  /// front while its sidebar is what shows. On Linux and Windows a focused
+  /// terminal keeps Ctrl+P, Ctrl+K, Ctrl+O and Ctrl+T, a shell's own keys,
+  /// and Ctrl+Shift+P opens the palette from anywhere.
   KeyEventResult _onSidebarKey(KeyEvent event) {
     // Locked: the app's chords do nothing; lockKeyGuard takes the key.
     if (appLock.locked) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final search = key == LogicalKeyboardKey.keyF;
     final launch = key == LogicalKeyboardKey.keyT && isDesktop;
+    final place = key == LogicalKeyboardKey.keyO;
     if (!search &&
         !launch &&
+        !place &&
         key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyK) {
       return KeyEventResult.ignored;
@@ -663,6 +665,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       if (host == null) return KeyEventResult.ignored;
       unawaited(_launchAgent(window, host));
       appLog.add('action new agent key');
+    } else if (place) {
+      if (!shell.openPicker()) return KeyEventResult.ignored;
+      appLog.add('action picker key');
     } else {
       if (!(search ? shell.searchFiles() : shell.openPalette())) {
         return KeyEventResult.ignored;
@@ -1660,10 +1665,26 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session != null) window.sessions.openDiff(session.id, diff);
   }
 
+  /// The connections [_sidebarSession] is still making, by window and host.
+  final _sidebarConnecting = <(AppWindow, String), Future<LiveSession?>>{};
+
   /// A connection to [host] for what the sidebar opens: a tab's that is up,
   /// else one brought back from an earlier run, else one for the files alone,
   /// which has no terminal tab. Null when none came up.
-  Future<LiveSession?> _sidebarSession(
+  ///
+  /// Asked again before it is up, as by a double-click whose second press
+  /// lands on "Open full", the same one answers: two would give the file two
+  /// tabs.
+  Future<LiveSession?> _sidebarSession(AppWindow window, HostProfile host) {
+    final key = (window, host.id);
+    // A block body: the future removed is the one this would then wait on.
+    return _sidebarConnecting[key] ??= _connectSidebar(window, host)
+        .whenComplete(() {
+          _sidebarConnecting.remove(key);
+        });
+  }
+
+  Future<LiveSession?> _connectSidebar(
     AppWindow window,
     HostProfile host,
   ) async {

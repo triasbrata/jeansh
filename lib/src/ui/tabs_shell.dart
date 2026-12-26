@@ -1625,6 +1625,10 @@ bool _phoneTabs(BuildContext context) =>
     (tabPosition.value == TabPosition.top ||
         MediaQuery.sizeOf(context).width < TabPositionSetting.narrowBelow);
 
+/// Marks a tab's machine tag, for tests.
+@visibleForTesting
+const machineTagKey = ValueKey('machine tag');
+
 /// Public only so a test can lay the strip out without the pages under it.
 @visibleForTesting
 class TabStrip extends StatefulWidget {
@@ -3419,6 +3423,58 @@ class _TabStripState extends State<TabStrip> {
   /// Material's compact breakpoint, which is every phone in portrait.
   static const double _wideStrip = 600;
 
+  /// What each tab's machine tag says, by id; none until the tabs are on two
+  /// machines or more. An app's own tab is on none.
+  Map<String, String> _machineTags() {
+    // Each tab's machine, as its host's id, and that host's name.
+    final on = <String, (String, String)>{
+      for (final tab in widget.tabs)
+        _idOf(tab): (tab.session.host.id, _hostName(tab.session.host)),
+      for (final tab in widget.agents)
+        _agentIdOf(tab): (tab.hostId, _hostName(tab.host)),
+      // A database with no host is dialled from here. Its host's name may be
+      // the `user@address` an unnamed one is shown as.
+      for (final tab in widget.databases)
+        _dbIdOf(tab): (
+          tab.db.direct ? localHostId : tab.db.hostId,
+          tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
+        ),
+    };
+    if ({for (final (machine, _) in on.values) machine}.length < 2) {
+      return const {};
+    }
+    return {
+      for (final MapEntry(key: id, value: (machine, name)) in on.entries)
+        if (machine == localHostId)
+          id: 'local'
+        else if (name.isNotEmpty)
+          id: name.characters.length <= _tagLength
+              ? name
+              : '${name.characters.take(_tagLength - 1)}…',
+    };
+  }
+
+  static const _tagLength = 10;
+
+  /// [tag], unless [label] already says one of the machine's [names] as a word
+  /// of its own: 'work box [work box]' says nothing twice.
+  static String? _unsaid(String? tag, String label, List<String> names) =>
+      names.any(
+        (name) =>
+            name.isNotEmpty &&
+            RegExp(
+              '(?<![\\p{L}\\p{N}])${RegExp.escape(name)}(?![\\p{L}\\p{N}])',
+              caseSensitive: false,
+              unicode: true,
+            ).hasMatch(label),
+      )
+      ? null
+      : tag;
+
+  /// A host's name, or its address where it has none.
+  static String _hostName(HostProfile host) =>
+      host.label.trim().isEmpty ? host.host : host.label.trim();
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -3494,6 +3550,7 @@ class _TabStripState extends State<TabStrip> {
     menus.clear();
     actions.clear();
     _activeOps = null;
+    final machines = _machineTags();
     final phoneTabs = <String, PhoneTab>{};
 
     for (final tab in tabs) {
@@ -3513,6 +3570,11 @@ class _TabStripState extends State<TabStrip> {
         split: widget.groups?.of(id) != null,
         icon: _iconOf(tab),
         label: name,
+        // A file or a chat says the machine's own name, a shell the list's.
+        machine: _unsaid(machines[id], name, [
+          _hostName(tab.session.host),
+          tab.session.fileTabHost,
+        ]),
         cutFirst:
             (tab.kind == TabKind.file ||
                     tab.kind == TabKind.chat ||
@@ -3581,6 +3643,9 @@ class _TabStripState extends State<TabStrip> {
         icon: _dbIcon(tab),
         mark: mark,
         label: tab.dirty ? '$dbName •' : dbName,
+        machine: _unsaid(machines[id], dbName, [
+          tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
+        ]),
         selected: id == active,
         expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
@@ -3634,6 +3699,7 @@ class _TabStripState extends State<TabStrip> {
             ? null
             : status?.label,
         label: name,
+        machine: _unsaid(machines[id], name, [_hostName(tab.host)]),
         selected: id == active,
         expand: stretched,
         onTap: () => _tapChip(id, select, tab.title),
@@ -3917,7 +3983,12 @@ class _TabChip extends StatelessWidget {
     this.split = false,
     this.agent = false,
     this.state,
+    this.machine,
   });
+
+  /// The machine the tab is on, said in a small tag after its name. Null
+  /// where there is only one to speak of.
+  final String? machine;
 
   /// An agent's tab. On the strip it is drawn as the boards draw it: a
   /// rounded rectangle behind the one picked and nothing behind the rest, no
@@ -3986,6 +4057,11 @@ class _TabChip extends StatelessWidget {
   static const double _agentIconSize = 16;
   static const double _agentHeight = 32;
   static const double _closeSize = 32;
+  static const double _tagGap = 8;
+  static const double _tagInset = 7;
+
+  /// The least a name keeps beside a machine tag, which goes first.
+  static const double _tagLeaves = 40;
 
   /// How wide the close button comes out: its compact density takes from
   /// its size, and on a touch screen it is padded out to the tap target
@@ -4028,11 +4104,34 @@ class _TabChip extends StatelessWidget {
     // Never wider than the strip shows: besides its name a chip has its
     // insets, its icon and the gap after it, and its close button.
     final strip = _StripRoom.of(context);
-    final rest =
+    var rest =
         _inset +
         iconSize +
         6 +
         (onEnd == null ? _inset : 4 + _closeWidth(theme));
+    final tagStyle = theme.textTheme.bodySmall!.copyWith(
+      color: p.muted,
+      fontSize: 10,
+      fontWeight: FontWeight.w600,
+    );
+    // A split's parts share a side list's width: no room for a tag each.
+    var tag = name == null || (split && vertical) ? null : machine;
+    if (tag != null) {
+      final painter = TextPainter(
+        text: TextSpan(text: tag, style: tagStyle),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final wide = _tagGap + painter.width + 2 * _tagInset;
+      painter.dispose();
+      // Too narrow for both, as a thin side list is, the name keeps the room.
+      if (strip != null && strip - rest - wide < _tagLeaves) {
+        tag = null;
+      } else {
+        rest += wide;
+      }
+    }
     final room = math.max(
       0.0,
       math.min(
@@ -4132,6 +4231,19 @@ class _TabChip extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: room),
                     child: title,
                   ),
+              ],
+              if (tag != null) ...[
+                const SizedBox(width: _tagGap),
+                Container(
+                  key: machineTagKey,
+                  padding: const EdgeInsets.symmetric(horizontal: _tagInset),
+                  // Seen on the bar and on the picked tab alike.
+                  decoration: BoxDecoration(
+                    color: p.text.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(tag, maxLines: 1, style: tagStyle),
+                ),
               ],
               if (onEnd != null)
                 IconButton(

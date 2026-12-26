@@ -42,10 +42,11 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
-import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/v2/workspace_setup.dart';
@@ -359,6 +360,27 @@ List<String> _listed(WidgetTester tester) => [
     if (!tab.terminal) tab.label,
 ];
 
+/// The icon button the sidebar or its rail names [tooltip].
+Finder _button(String tooltip) =>
+    find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip);
+
+/// The rail's button for the machine, its tooltip starting with [place].
+Finder _machineButton(String place) => find.byWidgetPredicate(
+  (w) => w is TuiIconButton && w.tooltip.startsWith('$place  '),
+);
+
+String _chordName(String letter) =>
+    defaultTargetPlatform == TargetPlatform.macOS ? '⌘$letter' : 'Ctrl+$letter';
+
+/// The app with its sidebar left folded, the work profile showing.
+Future<void> _startRailed(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({
+    ..._prefs(active: work),
+    V2Shell.collapsedKey: true,
+  });
+  await _start(tester, _Shell());
+}
+
 /// The sidebar's gear.
 Future<void> _gear(WidgetTester tester) async {
   await tester.tap(
@@ -470,6 +492,164 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets(
+    '⌘O opens the picker, once, and Esc closes it; ⌘P is still the palette',
+    (tester) async {
+      await _start(tester, _Shell());
+      final picker = find.byKey(machinePickerKey);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      expect(picker, findsOneWidget);
+      expect(_palette, findsNothing);
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(_palette, findsOneWidget);
+      expect(picker, findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    "the sidebar's search icon opens the palette",
+    (tester) async {
+      await _start(tester, _Shell());
+      final search = _button('Search ${_chordName('P')}');
+      final toggle = _button('Hide sidebar');
+      expect(tester.getCenter(search).dy, tester.getCenter(toggle).dy);
+      expect(
+        tester.getRect(search).right,
+        lessThanOrEqualTo(tester.getRect(toggle).left),
+      );
+
+      await tester.tap(search);
+      await _settle(tester);
+      expect(_palette, findsOneWidget);
+      expect(tester.widget<TuiIconButton>(search).color, isNotNull);
+      expect(find.byKey(machinePickerKey), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'the rail shows search before the machine button',
+    (tester) async {
+      await _startRailed(tester);
+      final down = [
+        _button('Show sidebar'),
+        _button('Search ${_chordName('P')}'),
+        find.byKey(const ValueKey('rail divider')),
+        _machineButton('work box'),
+        _button('Home'),
+      ].map((f) => tester.getCenter(f).dy).toList();
+      expect(down, [...down]..sort());
+      expect(
+        _button('work box  ${_chordName('O')}'),
+        findsOneWidget,
+        reason: 'no workspace read: the machine alone',
+      );
+
+      await tester.tap(_button('Search ${_chordName('P')}'));
+      await _settle(tester);
+      expect(_palette, findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    "the rail's machine button opens the picker",
+    (tester) async {
+      await _startRailed(tester);
+      final button = _machineButton('work box');
+      final picker = find.byKey(machinePickerKey);
+      void beside() {
+        final at = tester.getRect(button);
+        expect(tester.getTopLeft(picker).dx, greaterThan(at.right));
+        expect(tester.getTopLeft(picker).dy, at.top);
+      }
+
+      await tester.tap(button);
+      await _settle(tester);
+      expect(picker, findsOneWidget);
+      beside();
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      // The chord opens it at the same place.
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      beside();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('the machine button shows a server glyph for a host and a '
+      'computer glyph for this machine', (tester) async {
+    await _startRailed(tester);
+    Finder glyph(String place, IconData icon) =>
+        find.descendant(of: _machineButton(place), matching: find.byIcon(icon));
+    expect(glyph('work box', Icons.dns_outlined), findsOneWidget);
+    expect(glyph('work box', Icons.desktop_windows_outlined), findsNothing);
+    final dot = tester.widget<ProfileDot>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: _machineButton('work box'),
+              matching: find.byType(Stack),
+            )
+            .first,
+        matching: find.byType(ProfileDot),
+      ),
+    );
+    expect(dot.colour, profileStore.active.colour);
+
+    // A terminal on this computer brings the sidebar to it.
+    await _openTerminal(tester);
+    expect(
+      glyph('This machine', Icons.desktop_windows_outlined),
+      findsOneWidget,
+    );
+    expect(glyph('This machine', Icons.dns_outlined), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a short rail, as a phone on its side, scrolls its modes and '
+      'keeps the gear', (tester) async {
+    await _startRailed(tester);
+    tester.view.physicalSize = const Size(800, 360);
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    final updates = _button('Check for updates');
+    expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
+    await tester.ensureVisible(_button('Git'));
+    await _settle(tester);
+    expect(
+      tester.getRect(_button('Git')).bottom,
+      lessThanOrEqualTo(tester.getRect(updates).top),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('on Linux a terminal keeps Ctrl+O', (tester) async {
+    final shell = _Shell();
+    await _start(tester, shell);
+    await _openTerminal(tester);
+    shell.sent.clear();
+    await _chord(tester, LogicalKeyboardKey.keyO);
+    expect(find.byKey(machinePickerKey), findsNothing);
+    expect(shell.sent, ['\x0f']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("a host picked in the palette opens in the window's tabs", (
     tester,
@@ -635,6 +815,35 @@ void main() {
       await _settle(tester);
       expect(_sessions(tester).sessions, isEmpty);
       expect(find.byType(FileEditorPage, skipOffstage: false), findsNothing);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('asked for twice before the connection is up, there is one '
+        'connection and one tab', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      // A double-click whose second press lands on "Open full".
+      pick(tester, '/home/me/notes.txt');
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
+      expect(terminals(tester), [false]);
+
+      // Negative: the finished connection is not handed out again.
+      _sessions(
+        tester,
+      ).closeFile(_sessions(tester).sessions.single.id, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false, false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
       await end(tester);
     }, variant: mac);
 
@@ -1085,21 +1294,36 @@ void main() {
       await end(tester);
     }, variant: mac);
 
-    testWidgets('its menu says how to reach it, and SSH terminal there is a '
-        'shell of its own', (tester) async {
+    testWidgets('its menu in the picker says how to reach it, and SSH '
+        'terminal there is a shell of its own', (tester) async {
       await _start(tester, _Noting());
-      final header = find.byType(HostHeader);
+      // The ⋯ of the machine's row, which the arrows show.
+      Future<void> machineMenu() async {
+        await tester.tap(find.byType(PlaceField));
+        await _settle(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await _settle(tester);
+        await tester.tap(
+          find.byTooltip(
+            'Actions for ${window(tester).home.host!.displayName}',
+          ),
+        );
+        await _settle(tester);
+      }
+
       // A saved host has a terminal to offer, and is not this machine.
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       expect(find.text('SSH terminal'), findsOneWidget);
       expect(find.text('Reach from other devices…'), findsNothing);
+      // Out of the menu, and out of the picker.
       await tester.tapAt(const Offset(1100, 700));
       await _settle(tester);
+      await tester.tapAt(const Offset(1100, 700));
+      await _settle(tester);
+      expect(find.byKey(machinePickerKey), findsNothing);
 
       await _openTerminal(tester);
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       await tester.tap(find.text('Reach from other devices…'));
       await _settle(tester);
       expect(find.textContaining('Turn on Remote Login'), findsOneWidget);
@@ -1112,11 +1336,69 @@ void main() {
         _sessions(tester).close(session.id);
       }
       await _settle(tester);
-      await tester.tap(header);
-      await _settle(tester);
+      await machineMenu();
       await tester.tap(find.text('SSH terminal'));
       await _settle(tester);
       expect(hosts(tester), [localHostId]);
+      await end(tester);
+    }, variant: mac);
+
+    testWidgets('tabs carry machine tags only when two machines are open', (
+      tester,
+    ) async {
+      await _start(tester, _Noting());
+      // A shell may be named for its host too, so the tag is found by itself.
+      final tags = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.byKey(machineTagKey),
+      );
+      Finder tag(String text) =>
+          find.descendant(of: tags, matching: find.text(text));
+      Future<int> shellOn(HostProfile host) async {
+        final session = _sessions(tester)
+            .open(host, transport: (_, _) => _Noting());
+        await _settle(tester);
+        return session.id;
+      }
+
+      // Two tabs of one machine, and the app's own, say nothing.
+      await _openTerminal(tester);
+      await _chord(tester, LogicalKeyboardKey.comma);
+      await shellOn(localHost().copyWith(profileId: work));
+      expect(tags, findsNothing);
+
+      Future<void> rename(int id, String title) async {
+        final sessions = _sessions(tester);
+        final name = sessions.sessions.firstWhere((s) => s.id == id).tmuxName;
+        sessions.setTabTitle('t:$name', title);
+        await _settle(tester);
+      }
+
+      // A shell called by its host's name says the machine already, so two
+      // machines open and no tag: 'work box [work box]' says it twice.
+      final far = await shellOn(theirs);
+      expect(tags, findsNothing);
+      // One called something else says it in the tag.
+      await rename(far, 'build');
+      expect(tag('work box'), findsOneWidget);
+      final here = await shellOn(localHost().copyWith(profileId: work));
+      expect(tag('local'), findsNothing);
+      await rename(here, 'logs');
+      expect(tag('local'), findsOneWidget);
+
+      // A long name is cut at ten characters.
+      final long = await shellOn(
+        theirs.copyWith(id: 'long', label: 'production-db-01'),
+      );
+      await rename(long, 'db');
+      expect(tag('productio…'), findsOneWidget);
+      expect(tag('work box'), findsOneWidget);
+
+      // Back on one machine, the tags go.
+      _sessions(tester).close(far);
+      _sessions(tester).close(long);
+      await _settle(tester);
+      expect(tags, findsNothing);
       await end(tester);
     }, variant: mac);
 

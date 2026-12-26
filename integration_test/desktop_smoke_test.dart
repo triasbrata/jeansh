@@ -73,6 +73,7 @@ import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
@@ -528,6 +529,12 @@ Future<void> _addHostEditor(
     await tester.enterText(_hostField('Password'), password);
   }
 }
+
+/// The field at the top of v2's sidebar, naming [machine] and [workspace].
+Finder _place(String machine, String? workspace) => find.byWidgetPredicate(
+  (w) => w is PlaceField && w.machine == machine && w.workspace == workspace,
+  description: 'the field at $machine, $workspace',
+);
 
 Finder _homeCard(String title) =>
     find.ancestor(of: find.text(title), matching: _kind('Card', 'HomeRow'));
@@ -4853,10 +4860,10 @@ touch '${done.path}'
 
   /// The app quit and opened again over the same data: the whole tree goes
   /// first, since a second runApp of the same app keeps the first one's state.
-  Future<void> adeRestart(WidgetTester tester) async {
+  Future<void> adeRestart(WidgetTester tester, {bool card = false}) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 500));
-    await adeLaunch(tester);
+    await adeLaunch(tester, card: card);
   }
 
   Finder adeConsent() => _label('Install jeansh-agent on $adeLabel?');
@@ -5635,8 +5642,11 @@ touch '${done.path}'
       final picker = find.byKey(const ValueKey('db-picker'));
       final choice = adeKeyed('db-choice-');
       final granted = adeKeyed('db-grant-');
+      // The workspace's menu is a right-click on the sidebar's field.
       Future<void> openList() async {
-        await tester.tap(sidebarSwitcher);
+        final field = _place(adeLabel, 'alpha');
+        await adeWait(tester, field, 'the field at the workspace');
+        await tester.tap(field, buttons: kSecondaryButton);
         await tester.pump(const Duration(milliseconds: 500));
         await adeTap(tester, _label('Database access…'), 'the menu item');
         await adeWait(tester, find.text('Database access · alpha'), 'the list');
@@ -8201,7 +8211,7 @@ touch '${done.path}'
     'lists nothing, and the peek shows the change and the whole file',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha|beta|gamma');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -8235,14 +8245,14 @@ touch '${done.path}'
     'output, and Stop process stops it',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'BG 600 watcher');
       await adeAnswer(tester, 'started watcher');
       Finder keyed(String start) =>
           find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'$start"));
       final tab = keyed('process-tab-');
       await adeWait(tester, tab, 'the process tab');
-      expect(_textHas('Processes of main'), findsWidgets);
+      expect(_textHas('Processes of Hello'), findsWidgets);
       await tester.tap(tab);
       final output = find.byKey(const ValueKey('process-output'));
       Finder said(String words) =>
@@ -8276,7 +8286,7 @@ touch '${done.path}'
     'cancelled by asking the agent',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'CRON watch');
       await adeAnswer(tester, 'scheduled watch');
       final tab = find.byKey(const ValueKey('schedules-tab'));
@@ -8320,7 +8330,7 @@ touch '${done.path}'
     '× and comes back from the header',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
       await adeWait(
@@ -8346,14 +8356,20 @@ touch '${done.path}'
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
       await adeWait(tester, crumbs, 'the sub-agent tab');
       expect(
-        find.descendant(of: crumbs, matching: find.text('main')),
+        find.descendant(of: crumbs, matching: find.text('Hello')),
         findsOneWidget,
       );
       expect(
         find.descendant(of: crumbs, matching: find.text('general-purpose')),
         findsOneWidget,
       );
-      await tester.tap(find.byKey(const ValueKey('sub-close')));
+      // Closed on the strip, which shows its agent again.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byTooltip('Close general-purpose'),
+        ),
+      );
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
       // Stop asks first, and the sub-agent ends stopped.
@@ -8380,7 +8396,7 @@ touch '${done.path}'
     'recents get the file and not the folder',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
         'echo second > notes/two.txt',
@@ -8801,7 +8817,8 @@ touch '${done.path}'
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      expect(header('No workspace · $adeLabel'), findsOneWidget);
+      // Beside the sidebar the field names the host, with no workspace.
+      expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
       expect(
         tester.getTopLeft(title).dx,
@@ -8875,6 +8892,103 @@ touch '${done.path}'
         contains('beta'),
         reason: 'the workspace is not on the host',
       );
+    },
+  );
+
+  // #963: from this machine, Ctrl+O and the picker to the host's workspace.
+  // Previewing the host moves nothing; picking the workspace moves the
+  // sidebar to both, and connects.
+  _test(
+    'agent mode: Ctrl+O opens the machine picker, and picking the host\'s '
+    'workspace moves the sidebar there',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeRestart(tester);
+      final picker = find.byKey(machinePickerKey);
+      Finder line(String label) => find.descendant(
+        of: picker,
+        matching: find.widgetWithText(SidebarRow, label),
+      );
+      final field = find.byType(PlaceField);
+      String machine() => tester.widget<PlaceField>(field).machine;
+
+      // A Local shell brings the sidebar to this machine; closed, since a
+      // focused terminal keeps Ctrl+O as its own.
+      await _localShell(tester);
+      await _until(
+        tester,
+        () => machine() == 'This machine',
+        'the field on this machine',
+      );
+      await _closeTabs(tester);
+      expect(machine(), 'This machine');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await adeWait(tester, picker, 'the picker');
+      await adeWait(tester, line(adeLabel), 'the host in the picker');
+      await tester.tap(line(adeLabel));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(machine(), 'This machine', reason: 'a preview switches nothing');
+
+      // Read before, or asked for now with Connect.
+      final connect = find.descendant(of: picker, matching: _label('Connect'));
+      await _until(
+        tester,
+        () {
+          final trust = _label('Trust & connect').hitTestable();
+          if (trust.evaluate().isNotEmpty) {
+            tester.tap(trust.first);
+            return false;
+          }
+          if (line('alpha').evaluate().isNotEmpty) return true;
+          if (connect.hitTestable().evaluate().isNotEmpty) {
+            tester.tap(connect.first);
+          }
+          return false;
+        },
+        'the host\'s workspace in the picker',
+        timeout: const Duration(seconds: 60),
+      );
+      await tester.tap(line('alpha'));
+      await _until(
+        tester,
+        () =>
+            picker.evaluate().isEmpty &&
+            _place(adeLabel, 'alpha').evaluate().isNotEmpty,
+        'the sidebar at the host\'s workspace',
+        timeout: const Duration(seconds: 30),
+      );
+      await adeWait(
+        tester,
+        find.descendant(of: find.byType(HomeMode), matching: _label('main')),
+        'the workspace\'s agent in the sidebar',
+      );
+    },
+  );
+
+  // The chord from a real keyboard, where no terminal has the focus.
+  _test(
+    'Ctrl+O opens the machine and workspace picker, and Esc closes it',
+    skip: Platform.isLinux ? null : 'the key goes through xdotool',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _launch(tester);
+      await _closeTabs(tester);
+      final picker = find.byKey(machinePickerKey);
+      await _xdo(['windowfocus', '--sync', await _window()]);
+      await _xdo(['key', 'ctrl+o']);
+      await _until(tester, () => picker.evaluate().isNotEmpty, 'the picker');
+      expect(
+        find.descendant(of: picker, matching: find.text('MACHINES')),
+        findsOneWidget,
+      );
+      await _escape(tester);
+      await _until(tester, () => picker.evaluate().isEmpty, 'the picker shut');
     },
   );
 
@@ -10065,8 +10179,8 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('edot · $adeLabel').evaluate().isNotEmpty,
-        'the switcher naming the workspace and the host',
+        () => _place(adeLabel, 'edot').evaluate().isNotEmpty,
+        'the field naming the host and the workspace',
       );
       final home = find.byType(HomeMode);
       expect(
@@ -10183,7 +10297,7 @@ touch '${done.path}'
     'the file’s diff',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh("cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt");
       await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
       await tester.tap(find.byTooltip('Refresh'));
@@ -10216,7 +10330,7 @@ touch '${done.path}'
     'section',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh(
         "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt && "
         'echo fresh > fresh.txt',
@@ -10256,26 +10370,19 @@ touch '${done.path}'
       );
       expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
       // A project whose folder is no repository: files only.
-      await tester.tap(adeKeyed('new-project-'));
+      await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
-      await _until(
+      await adeWait(
         tester,
-        () => adeKeyed('project-').evaluate().length == 2,
-        'the second project in the rail',
+        sidebarProject('beta'),
+        'the second project in the sidebar',
       );
-      await tester.tap(adeKeyed('project-').last);
-      await tester.pump(const Duration(milliseconds: 500));
-      await adeNewAgent(tester);
-      await _until(
-        tester,
-        () =>
-            adeChip('Ping, sleeping').evaluate().isNotEmpty ||
-            adeChip('Ping, running').evaluate().isNotEmpty ||
-            adeChip('Ping, not started').evaluate().isNotEmpty,
-        'the plain folder\'s agent',
-      );
+      expect(sidebarProject('alpha'), findsOneWidget);
+      await tester.tap(sidebarProject('beta'));
+      // In the card the project picked gets its first agent by itself.
+      await adeWait(tester, agentTab('Agent 1'), 'the plain folder\'s agent');
       await adeWait(
         tester,
         find.byKey(const ValueKey('section-file')),
@@ -10290,7 +10397,7 @@ touch '${done.path}'
     'Reload shows the new content',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt first-body');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
@@ -10302,7 +10409,7 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
       await adeWait(
         tester,
-        adeChip('main, sleeping'),
+        adeStatus('Sleeping. A message wakes it.'),
         'the agent to sleep before the next message',
       );
       await tester.pump(const Duration(seconds: 1));
@@ -10327,7 +10434,7 @@ touch '${done.path}'
     'and a URL is not',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSh("printf 'l1\\nl2\\nl3\\nl4\\n' > $adeAlpha/linkme.txt");
       await adeSend(tester, 'SAY linkme.txt:3');
       await _until(
@@ -10351,7 +10458,7 @@ touch '${done.path}'
       await adeWait(tester, inPanel('l4'), 'the file read in the peek');
       await adeWait(
         tester,
-        adeChip('main, sleeping'),
+        adeStatus('Sleeping. A message wakes it.'),
         'the agent to sleep before the next message',
       );
       await tester.pump(const Duration(seconds: 1));
@@ -10378,17 +10485,24 @@ touch '${done.path}'
     'the host, and opening the same file again selects that tab',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt original-text');
       await adeAnswer(tester, 'wrote notes.txt');
       final row = find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt'));
       await adeWait(tester, row, 'notes.txt as changed');
       await tester.tap(row);
       await adeWait(tester, _label('Open full'), 'the peek');
-      final tab = find.byKey(const ValueKey('file-tab-$adeAlpha/notes.txt'));
+      final tab = find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.textContaining('notes.txt'),
+      );
       expect(tab, findsNothing);
       await tester.tap(_label('Open full'));
       await adeWait(tester, tab, 'the file tab');
+      // The strip takes the agent's name at the sidebar's next read of the
+      // host, up to five seconds after the card has it.
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
+      expect(agentTab('Hello'), findsOneWidget, reason: 'beside the agent');
       await _until(
         tester,
         () =>
@@ -10415,21 +10529,21 @@ touch '${done.path}'
       }
       expect(onHost, contains('saved-from-the-tab'), reason: 'the host file');
       // The agent's tab again, the peek again, Open full again: one tab.
-      await tester.tap(adeTabs().first);
+      await tester.tap(agentTab('Hello'));
       await tester.pump(const Duration(milliseconds: 600));
       await adeWait(tester, _label('Open full'), 'the peek again');
       await tester.tap(_label('Open full'));
       await tester.pump(const Duration(milliseconds: 600));
+      expect(tab, findsOneWidget, reason: 'a second tab for the same file');
       expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey &&
-              '${(w.key as ValueKey).value}'.startsWith('file-tab-'),
-        ),
-        findsOneWidget,
-        reason: 'a second tab for the same file',
+        tester
+            .widget<TabsShell>(find.byType(TabsShell))
+            .sessions
+            .sessions
+            .expand((s) => s.openFiles),
+        ['$adeAlpha/notes.txt'],
       );
-      expect(find.byType(FileEditorPage), findsOneWidget);
+      expect(find.byType(FileEditorPage), findsOneWidget, reason: 'selected');
     },
   );
 
@@ -10439,7 +10553,7 @@ touch '${done.path}'
     'state and the divider survive a restart',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
+      await adeStart(tester, card: true, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha');
       await adeAnswer(tester, 'wrote notes.txt');
       await adeWait(
@@ -10499,9 +10613,8 @@ touch '${done.path}'
           .getTopLeft(find.byKey(const ValueKey('section-git')))
           .dy;
       expect(moved, lessThan(gitTop - 40), reason: 'the divider did not move');
-      await adeRestart(tester);
+      await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
-      await adeInstall(tester);
       await adeWait(tester, agentPanel, 'the panel after the restart');
       await adeWait(
         tester,

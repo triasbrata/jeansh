@@ -313,10 +313,11 @@ Future<void> _rightClick(WidgetTester tester, Finder finder) async {
 SidebarRow _sidebarRow(WidgetTester tester, String label) =>
     tester.widget<SidebarRow>(_row(label));
 
+/// What the field over the sidebar says.
 String _crumbs(WidgetTester tester) => tester
-    .getSemantics(find.bySemanticsLabel(RegExp('^Search, ')))
+    .getSemantics(find.bySemanticsLabel(RegExp('^Machine and workspace, ')))
     .label
-    .substring('Search, '.length);
+    .substring('Machine and workspace, '.length);
 
 Color _dot(WidgetTester tester) =>
     (tester
@@ -525,7 +526,7 @@ void main() {
     // Two rows is the whole table here, so the total is exact.
     expect(find.text('2 rows'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
-    expect(_crumbs(tester), 'Personal › orders');
+    expect(_crumbs(tester), 'my box');
     expect(_sidebarRow(tester, 'orders').selected, isTrue);
     expect(_sidebarRow(tester, 'customers').selected, isFalse);
     // The one connection serves the tree and the tab.
@@ -777,6 +778,73 @@ void main() {
     expect(session.readOnly.last, !was);
   });
 
+  Finder bar() => find.byType(TuiPendingBar);
+  Finder inBar(Finder f) => find.descendant(of: bar(), matching: f);
+  Finder button(String label) =>
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+  List<String> barButtons(WidgetTester tester) => [
+    for (final b in tester.widgetList<TuiButton>(inBar(find.byType(TuiButton))))
+      b.label,
+  ];
+  Future<void> edit(WidgetTester tester, String cell, String to) async {
+    await _tap(tester, find.text(cell));
+    await tester.enterText(find.byType(TextField).last, to);
+    await _tap(tester, button('OK'));
+  }
+
+  testWidgets('the changes bar shows the count and the designed buttons', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    // The header: each column's type after its name, a key on the primary
+    // one, and numbers set to the right.
+    expect(find.text('bigint'), findsOneWidget);
+    expect(find.byKey(const ValueKey('primary-key')), findsOneWidget);
+    expect(tester.widget<Text>(find.text('first')).textAlign, TextAlign.left);
+    expect(bar(), findsNothing);
+
+    await edit(tester, 'first', 'one');
+    expect(inBar(find.text('1 unsaved change')), findsOneWidget);
+    await edit(tester, 'second', 'two');
+    expect(inBar(find.text('2 unsaved changes')), findsOneWidget);
+    // In the board's order.
+    expect(barButtons(tester), ['Discard', 'Preview SQL', 'Save']);
+    expect(rig.server.engine.runs.where((q) => q.contains('UPDATE')), isEmpty);
+
+    await _tap(tester, button('Discard'));
+    expect(bar(), findsNothing);
+    expect(find.text('first'), findsOneWidget);
+  });
+
+  testWidgets('on a production database the changes bar says where', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      databases: const [
+        DbConnection(
+          id: 'orders',
+          kind: DbKind.postgres,
+          hostId: 'mine',
+          port: 5432,
+          name: 'orders',
+          database: 'shop',
+          safety: DbSafety(env: DbEnvironment.production, level: 3),
+        ),
+      ],
+    );
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    await edit(tester, 'first', 'one');
+    expect(
+      inBar(find.text('1 unsaved change on my box (PRODUCTION)')),
+      findsOneWidget,
+    );
+    expect(barButtons(tester), ['Discard', 'Preview SQL', 'Save…']);
+  });
+
   testWidgets('a closed tab lets go of the write switch it held on the shared '
       'connection', (tester) async {
     final rig = await _open(tester);
@@ -1024,7 +1092,7 @@ void main() {
     expect(_row('slow orders'), findsOneWidget);
     expect(_sidebarRow(tester, 'slow orders').selected, isTrue);
     expect(find.byKey(const ValueKey('unsaved-dot')), findsNothing);
-    expect(_crumbs(tester), 'Personal › slow orders');
+    expect(_crumbs(tester), 'my box');
 
     await _type(tester, 'SELECT 2');
     expect(find.text('slow orders •'), findsOneWidget);
@@ -1519,11 +1587,11 @@ void main() {
     await PrefsFavoriteQueries().rename('orders', favorite.id, 'slowest');
     await _settle(tester);
     expect(rig.sessions.dbTabs.single.title, 'slowest');
-    expect(_crumbs(tester), 'Personal › slowest');
+    expect(_crumbs(tester), 'my box');
     expect(activeTabName(rig.sessions), 'slowest');
     rig.sessions.setTabTitle(rig.sessions.dbTabs.single.stableKey, 'mine');
     await _settle(tester);
-    expect(_crumbs(tester), 'Personal › mine');
+    expect(_crumbs(tester), 'my box');
     expect(activeTabName(rig.sessions), 'mine');
   });
 
@@ -1722,7 +1790,10 @@ void main() {
       await _tap(tester, _row('t20'));
       expect(_sidebar, findsNothing);
       expect(find.byType(DbTablePage), findsOneWidget);
-      expect(find.text('postgres · my box'), findsOneWidget);
+      // The place under the name, with the count, and the grid, not cards.
+      expect(find.text('my box · 2 rows'), findsOneWidget);
+      expect(find.byType(TuiDataGrid), findsOneWidget);
+      expect(find.byKey(const ValueKey('row-cards')), findsNothing);
       expect(tester.takeException(), isNull);
       expect(
         height(tester, find.byTooltip('Refresh')),
@@ -1736,6 +1807,26 @@ void main() {
       await _tap(tester, _row('t20'));
       expect(find.byType(DbTablePage), findsOneWidget);
       expect(rig.sessions.dbTabs, hasLength(1));
+    });
+
+    testWidgets('a tap on a row of the grid opens its detail, and a field '
+        'there edits it', (tester) async {
+      await _open(tester, size: phone);
+      await _tap(tester, _row('orders · postgres'));
+      await _tap(tester, _row('orders'));
+
+      await _tap(tester, find.text('first'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(find.byKey(const ValueKey('detail-drawer')), findsOneWidget);
+      expect(find.byType(TuiPendingBar), findsNothing);
+
+      await _tap(tester, find.byKey(const ValueKey('detail-value-name')));
+      await tester.enterText(find.byType(TextField).last, 'one');
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'OK'),
+      );
+      expect(find.text('1 unsaved change'), findsOneWidget);
     });
 
     testWidgets('a long press opens a sheet, and removing asks in one', (

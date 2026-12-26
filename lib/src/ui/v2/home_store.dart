@@ -442,12 +442,63 @@ class HomeStore extends ChangeNotifier {
     ];
   }
 
+  /// What the picker lists: this computer first, set up or not, then the
+  /// profile's hosts, and what else is showing.
+  List<HostProfile> get machines {
+    final mine = _extra[localHostId] ?? machine?.call(localHostId);
+    final shown = host;
+    return [
+      ?mine,
+      for (final h in _all)
+        if (h.id != localHostId) h,
+      if (shown != null &&
+          shown.id != localHostId &&
+          !_all.any((h) => h.id == shown.id))
+        shown,
+    ];
+  }
+
+  /// [hostId]'s workspaces, as last read: nothing is asked of it.
+  List<Workspace> workspacesOf(String hostId) =>
+      _memos[hostId]?.cache ?? const [];
+
+  bool connectingTo(String hostId) => _connecting.contains(hostId);
+
+  /// Why [hostId]'s last reading failed; null when it did not.
+  String? errorOf(String hostId) => _live[hostId]?.model.error;
+
+  /// The picker's choice: the sidebar moves to [hostId] and [workspaceId],
+  /// and connects as [pickHost] does.
+  Future<void> pickPlace(
+    BuildContext context,
+    String hostId,
+    String workspaceId,
+  ) {
+    _memos.putIfAbsent(hostId, _Memo.new).workspace = workspaceId;
+    return pickHost(context, hostId);
+  }
+
+  /// The sidebar is where the tab showing is: on its machine, and on its
+  /// workspace where the tab says which. Nothing is connected.
+  void follow(String hostId, [String? workspaceId]) {
+    if (!machines.any((h) => h.id == hostId)) return;
+    final memo = workspaceId == null
+        ? null
+        : _memos.putIfAbsent(hostId, _Memo.new);
+    if (_picked[_profile] == hostId && memo?.workspace == workspaceId) return;
+    if (host?.id != hostId) _followed = hostId;
+    _picked[_profile] = hostId;
+    memo?.workspace = workspaceId;
+    _changed();
+  }
+
   /// The profile's saved hosts, for the setup card's other machines.
   List<HostProfile> get hosts => List.unmodifiable(_hosts);
 
   /// A shell was opened on [id]: this computer's brings its sidebar up, and
   /// while that shows, another host's takes its place. Nothing is connected.
   void opened(String id) {
+    if (id == _followed) _followed = null;
     if (!isLocalHostId(id) && !onMachine) return;
     if (_picked[_profile] == id) return;
     _picked[_profile] = id;
@@ -455,8 +506,13 @@ class HomeStore extends ChangeNotifier {
   }
 
   /// Whether a mode may connect the host showing without being asked. This
-  /// computer is connected only for its workspaces, once it has been.
-  bool get connectsUnasked => !onMachine || known;
+  /// computer is connected only for its workspaces, once it has been, and so
+  /// is a host the sidebar only followed a tab to: connecting a new one can
+  /// ask to install jeansh-agent, which changing tabs must not.
+  bool get connectsUnasked => known || (!onMachine && host?.id != _followed);
+
+  /// The host a tab brought the sidebar to, until it is picked.
+  String? _followed;
 
   _Memo get _memo => _memos.putIfAbsent(host?.id ?? '', _Memo.new);
   _Live? get _here => _live[host?.id];
@@ -547,6 +603,7 @@ class HomeStore extends ChangeNotifier {
 
   /// Shows [hostId], on the project at [place], without connecting.
   void showPlace(String hostId, [({String workspace, String project})? place]) {
+    _followed = null;
     _picked[_profile] = hostId;
     if (place != null) {
       final memo = _memos[hostId]!;
@@ -736,12 +793,14 @@ class HomeStore extends ChangeNotifier {
 
   /// Picks another host, connecting nothing.
   void reveal(String id) {
+    _followed = null;
     _picked[_profile] = id;
     _changed();
   }
 
   /// Picks another host and connects it.
   Future<void> pickHost(BuildContext context, String id) async {
+    _followed = null;
     _picked[_profile] = id;
     _changed();
     if (connectsUnasked) await ensureConnected(context);
@@ -858,6 +917,9 @@ class HomeStore extends ChangeNotifier {
     String? why;
     T? made;
     try {
+      // The agent window writes the same files between two reads here, and a
+      // change made on an old copy is refused as another device's.
+      await live.model.reread();
       made = await change();
       why = live.model.notice;
       live.model.notice = null;
