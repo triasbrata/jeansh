@@ -1237,34 +1237,47 @@ class TerminalPaneViewState extends State<TerminalPaneView>
             behavior: const MaterialScrollBehavior(),
             child: ListenableBuilder(
               listenable: Listenable.merge([terminalCursor, terminalLigatures]),
-              builder: (context, _) => TerminalView(
-                widget.terminal,
-                key: _viewKey,
-                controller: selection,
-                focusNode: _focusNode,
-                scrollController: _scrollController,
-                autofocus: widget.focused && widget.grabsFocus,
-                autoResize: widget.autoResize,
-                // The soft keyboard belongs to TerminalTextInput; xterm2 keeps
-                // hardware keys, shortcuts and mouse selection.
-                hardwareKeyboardOnly: true,
-                // Asked before xterm2's own shortcuts, and it claims the copy and
-                // paste chords alone.
-                onKeyEvent: _onCopyChord,
-                // Tapping a terminal that already has focus is how you ask for the
-                // keyboard back, and focus alone will not raise it.
-                onTapUp: (details, cell) {
-                  _click(TerminalMouseButton.left, details.globalPosition);
-                  widget.onTap(this, cell);
-                },
-                onSecondaryTapUp: isDesktop ? _contextMenu : null,
-                padding: widget.padding,
-                textStyle: widget.textStyle,
-                // The theme picked in Settings: a new pick repaints the shell at
-                // once, with no reconnect.
-                theme: terminalThemeOf(context),
-                cursorType: terminalCursor.value,
-                ligatures: terminalLigatures.value,
+              // A pane is where its page put it, never under the screen's
+              // insets. xterm2 takes the MediaQuery's padding for padding
+              // of its own, which its mouse reports do not allow for: the
+              // Mac's title bar band, left in the Agent window, told a
+              // program of a cell rows above the pointer and hid the top
+              // rows of a tmux pane (#996).
+              builder: (context, _) => MediaQuery.removePadding(
+                context: context,
+                removeLeft: true,
+                removeTop: true,
+                removeRight: true,
+                removeBottom: true,
+                child: TerminalView(
+                  widget.terminal,
+                  key: _viewKey,
+                  controller: selection,
+                  focusNode: _focusNode,
+                  scrollController: _scrollController,
+                  autofocus: widget.focused && widget.grabsFocus,
+                  autoResize: widget.autoResize,
+                  // The soft keyboard belongs to TerminalTextInput; xterm2
+                  // keeps hardware keys, shortcuts and mouse selection.
+                  hardwareKeyboardOnly: true,
+                  // Asked before xterm2's own shortcuts, and it claims the
+                  // copy and paste chords alone.
+                  onKeyEvent: _onCopyChord,
+                  // Tapping a terminal that already has focus is how you ask
+                  // for the keyboard back, and focus alone will not raise it.
+                  onTapUp: (details, cell) {
+                    _click(TerminalMouseButton.left, details.globalPosition);
+                    widget.onTap(this, cell);
+                  },
+                  onSecondaryTapUp: isDesktop ? _contextMenu : null,
+                  padding: widget.padding,
+                  textStyle: widget.textStyle,
+                  // The theme picked in Settings: a new pick repaints the
+                  // shell at once, with no reconnect.
+                  theme: terminalThemeOf(context),
+                  cursorType: terminalCursor.value,
+                  ligatures: terminalLigatures.value,
+                ),
               ),
             ),
           ),
