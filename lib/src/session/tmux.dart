@@ -455,6 +455,7 @@ class TmuxSession {
     this.onPasteFailed,
     this._size,
     this.record = false,
+    this._now = DateTime.now,
   }) {
     _client = TmuxClient(
       write: _channel.write,
@@ -1495,6 +1496,10 @@ class TmuxSession {
   final _resyncAsked = <int, DateTime>{};
   final _resyncAgreed = <int, DateTime>{};
 
+  /// The time [resyncModes] counts by: a widget test gives its own, or how
+  /// loaded the machine is would decide which taps ask tmux.
+  final DateTime Function() _now;
+
   /// Asks tmux what mouse modes it holds for [pane] and puts the local
   /// terminal right if it differs, for a tap on the pane to call.
   ///
@@ -1511,7 +1516,7 @@ class TmuxSession {
   /// that comes back can be told from one that was never reached. A check
   /// that finds nothing wrong is logged once in a while, not at every tap.
   Future<void> resyncModes(TmuxPane pane, {String why = 'tap'}) async {
-    final now = DateTime.now();
+    final now = _now();
     final last = _resyncAsked[pane.id];
     if (last != null && now.difference(last) < resyncEvery) return;
     _resyncAsked[pane.id] = now;
