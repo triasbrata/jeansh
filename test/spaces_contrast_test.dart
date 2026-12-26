@@ -86,12 +86,8 @@ List<String> _faint(Brightness brightness) {
 
   // A button's word on its fill, at rest, under the pointer and held down.
   for (final (name, button) in [
-    // Spaces dark's filled buttons are left to their board (#935), which
-    // draws white on them, under these bars.
-    if (brightness == Brightness.light) ...[
-      ('primary', TermulButtons.primary(p)),
-      ('danger', TermulButtons.danger(p)),
-    ],
+    ('primary', TermulButtons.primary(p)),
+    ('danger', TermulButtons.danger(p)),
     ('secondary', TermulButtons.secondary(p)),
     ('ghost', TermulButtons.ghost(p)),
   ]) {

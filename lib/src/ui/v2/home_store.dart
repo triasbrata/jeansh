@@ -15,6 +15,7 @@ import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
@@ -217,6 +218,10 @@ class _Memo {
   /// By workspace id.
   final Map<String, String> open = {};
 
+  /// The projects unfolded in the sidebar, by workspace id. A workspace with
+  /// nothing kept has its open project unfolded.
+  final Map<String, Set<String>> unfolded = {};
+
   /// The host's defaults and archived projects, as last read.
   WorkspacePrefs prefs = const WorkspacePrefs();
 
@@ -226,6 +231,10 @@ class _Memo {
   Map<String, dynamic> toJson() => {
     'ws': ?workspace,
     'open': open,
+    if (unfolded.isNotEmpty)
+      'unfolded': {
+        for (final e in unfolded.entries) e.key: [...e.value],
+      },
     'prefs': prefs.toJson(),
     if (cache != null) 'cache': [for (final w in cache!) w.toJson()],
   };
@@ -242,6 +251,13 @@ class _Memo {
     }
 
     strings(json['open'], memo.open);
+    if (json['unfolded'] case final Map unfolded) {
+      for (final e in unfolded.entries) {
+        if (e.value case final List ids) {
+          memo.unfolded['${e.key}'] = {...ids.whereType<String>()};
+        }
+      }
+    }
     memo.prefs = WorkspacePrefs.fromJson(json['prefs']);
     if (json['cache'] case final List cache) {
       memo.cache = [for (final w in cache) ?Workspace.fromJson(w)];
@@ -266,6 +282,7 @@ class _Live {
 
   void dispose() {
     link.changes.removeListener(listener);
+    model.onStates = null;
     for (final t in terminals.values) {
       t.dispose();
     }
@@ -608,32 +625,54 @@ class HomeStore extends ChangeNotifier {
     if (place != null) {
       final memo = _memos[hostId]!;
       memo.workspace = place.workspace;
-      memo.open[place.workspace] = place.project;
+      _open(memo, place.workspace, place.project);
     }
     _changed();
   }
 
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
-  /// The one project open: the one opened last, else the default, else the
-  /// first.
-  AgentProject? get project {
-    final all = projects;
-    final ws = workspace?.id;
-    return all.where((p) => p.id == _memo.open[ws]).firstOrNull ??
-        all.where((p) => p.id == defaultProject).firstOrNull ??
+  /// The project Files and Git are on: the one opened last, else the default,
+  /// else the first.
+  AgentProject? get project => _projectOf(_memo, workspace);
+
+  static AgentProject? _projectOf(_Memo memo, Workspace? ws) {
+    final hidden = memo.prefs.archived[ws?.id] ?? const {};
+    final all = [
+      for (final p in ws?.projects ?? const <AgentProject>[])
+        if (!hidden.contains(p.id)) p,
+    ];
+    return all.where((p) => p.id == memo.open[ws?.id]).firstOrNull ??
+        all
+            .where((p) => p.id == memo.prefs.defaultProject[ws?.id])
+            .firstOrNull ??
         all.firstOrNull;
+  }
+
+  Set<String> _unfoldedIn(_Memo memo, String ws) =>
+      memo.unfolded[ws] ??
+      {?_projectOf(memo, memo.cache?.where((w) => w.id == ws).firstOrNull)?.id};
+
+  /// The projects showing their agents and terminals, in the order listed.
+  List<AgentProject> get unfolded {
+    final ws = workspace?.id;
+    if (ws == null) return const [];
+    final ids = _unfoldedIn(_memo, ws);
+    return [
+      for (final p in projects)
+        if (ids.contains(p.id)) p,
+    ];
   }
 
   bool get tmux => _here?.link.tmux ?? true;
 
-  /// The open project's terminals; empty until read.
-  List<TerminalTab> get terminals => _terminalsOf()?.tabs ?? const [];
+  /// The terminals of [project]; empty until read.
+  List<TerminalTab> terminalsOf(AgentProject project) =>
+      _terminalsFor(project)?.tabs ?? const [];
 
-  AgentTerminals? _terminalsOf() {
+  AgentTerminals? _terminalsFor(AgentProject? p) {
     final live = _here;
     final ws = workspace;
-    final p = project;
     if (live == null || ws == null || p == null || !live.link.tmux) return null;
     return live.terminals.putIfAbsent('${ws.id}/${p.id}', () {
       final made = AgentTerminals(live.link.run, ws.id, p.id, p.path)
@@ -745,11 +784,28 @@ class HomeStore extends ChangeNotifier {
     _changed();
   }
 
+  /// Makes [id] the project Files and Git are on, and unfolds it; the others
+  /// stay as they are.
   void openProject(String id) {
     final ws = workspace?.id;
     if (ws == null) return;
-    _memo.open[ws] = id;
+    _open(_memo, ws, id);
     _changed();
+  }
+
+  void toggleUnfolded(String id) {
+    final ws = workspace?.id;
+    if (ws == null) return;
+    final ids = {..._unfoldedIn(_memo, ws)};
+    if (!ids.remove(id)) ids.add(id);
+    _memo.unfolded[ws] = ids;
+    _changed();
+  }
+
+  void _open(_Memo memo, String ws, String id) {
+    // Read before the open one changes, which may be all that is unfolded.
+    memo.unfolded[ws] = {..._unfoldedIn(memo, ws), id};
+    memo.open[ws] = id;
   }
 
   /// For every device: [id] is the project its workspace opens on, and that
@@ -861,6 +917,8 @@ class HomeStore extends ChangeNotifier {
       live.listener = () => _linkChanged(live);
       link.changes.addListener(live.listener);
       live.model.addListener(() => _read(live));
+      live.model.onStates = (reading) =>
+          agentNotices.read(live.host, live.model, reading);
       _live[host.id] = live;
       _poll ??= Timer.periodic(pollEvery, (_) => unawaited(refresh()));
       await live.model.load();
@@ -900,7 +958,11 @@ class HomeStore extends ChangeNotifier {
       for (final live in [..._live.values]) {
         if (live.link.isConnected()) await live.model.load();
       }
-      if (!_disposed && connected) await _terminalsOf()?.refresh();
+      if (!_disposed && connected) {
+        for (final p in unfolded) {
+          await _terminalsFor(p)?.refresh();
+        }
+      }
     } finally {
       _polling = false;
     }
@@ -923,7 +985,7 @@ class HomeStore extends ChangeNotifier {
         .firstOrNull
         ?.projectOfTab(tabId);
     if (_disposed || project == null) return;
-    _memos.putIfAbsent(hostId, _Memo.new).open[workspaceId] = project.id;
+    _open(_memos.putIfAbsent(hostId, _Memo.new), workspaceId, project.id);
     _changed();
   }
 
@@ -1126,7 +1188,7 @@ class HomeStore extends ChangeNotifier {
   /// A new terminal on the open project; its number, or null.
   Future<int?> newTerminal(BuildContext context) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
-    final terminals = _terminalsOf();
+    final terminals = _terminalsFor(project);
     if (terminals == null) return null;
     await terminals.refresh();
     final made = await terminals.add();

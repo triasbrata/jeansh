@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_name.dart';
 import '../files/file_browser.dart';
@@ -51,7 +53,7 @@ class NotificationGateway {
     final icon = defaultTargetPlatform == TargetPlatform.android
         ? await _androidIcon()
         : '';
-    await _plugin.initialize(
+    final started = _plugin.initialize(
       // Every platform the app is built for has to be named here, or the
       // plugin throws "settings must be set when targeting <platform>" as it
       // starts — which is what the Mac did, before the shell was even drawn.
@@ -72,6 +74,12 @@ class NotificationGateway {
       ),
       onDidReceiveNotificationResponse: _onTap,
     );
+    // macOS and iOS ask for leave to post as the plugin starts.
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      _asking = started;
+    }
+    await started;
 
     // Cold start: the tap is what launched the app, so the response is waiting
     // here rather than arriving through the callback above. Not on Linux,
@@ -86,11 +94,49 @@ class NotificationGateway {
     }
 
     // Android 13+ refuses to post anything without this.
-    await _plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.requestNotificationsPermission();
+    await (_asking ??= _ask());
+  }
+
+  /// The system being asked for leave to post, or having been; null until
+  /// this run has asked.
+  Future<void>? _asking;
+
+  Future<void> _ask() async {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >()
+            ?.requestNotificationsPermission();
+      case TargetPlatform.macOS:
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+              MacOSFlutterLocalNotificationsPlugin
+            >()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      case TargetPlatform.iOS:
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin
+            >()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      default:
+        break;
+    }
+  }
+
+  /// Whether a notice can be posted, asking first if nobody has. The system's
+  /// dialog needs the app in front: behind it, nothing is asked or posted, and
+  /// the next notice tries again.
+  Future<bool> _mayPost() async {
+    if (!await refused()) return true;
+    final state = WidgetsBinding.instance.lifecycleState;
+    final inFront = state == null || state == AppLifecycleState.resumed;
+    final asking = _asking ??= inFront ? _ask() : null;
+    if (asking == null) return false;
+    await asking;
+    return !await refused();
   }
 
   /// The small icon's resource id from MainActivity, as the decimal string
@@ -162,6 +208,104 @@ class NotificationGateway {
       payload: 'sshbox://host/$hostId',
     ),
   );
+
+  static const _agentsChannelId = 'sshbox.agents';
+
+  /// The agent notices still wanted: one answered while the system was asked
+  /// for leave to post is not posted after all.
+  final _agentsWanted = <int>{};
+
+  /// Says that an agent waits, on a channel of its own; a tap goes to [open].
+  /// Nothing is said where the system takes no notification from the app.
+  Future<void> showAgentWaiting({
+    required int id,
+    required String title,
+    required String body,
+    required Uri open,
+  }) {
+    _agentsWanted.add(id);
+    return _quietly(() async {
+      if (!await _mayPost() || !_agentsWanted.contains(id)) return;
+      await _plugin.show(
+        id: id,
+        title: contentHidden() ? lockedTitle : title,
+        body: contentHidden() ? lockedBody : body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _agentsChannelId,
+            'Agents',
+            channelDescription: 'An agent waits for a permission or an answer',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
+        payload: '$open',
+      );
+    });
+  }
+
+  Future<void> cancelAgentWaiting(int id) {
+    _agentsWanted.remove(id);
+    return _quietly(() => _plugin.cancel(id: id));
+  }
+
+  /// Whether the system takes no notification from the app. Android, macOS and
+  /// iOS have a say and are asked; elsewhere, and where it cannot be asked,
+  /// false.
+  static Future<bool> refused() async {
+    try {
+      final plugin = FlutterLocalNotificationsPlugin();
+      final enabled = switch (defaultTargetPlatform) {
+        TargetPlatform.android =>
+          await plugin
+              .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin
+              >()
+              ?.areNotificationsEnabled(),
+        TargetPlatform.macOS =>
+          (await plugin
+                  .resolvePlatformSpecificImplementation<
+                    MacOSFlutterLocalNotificationsPlugin
+                  >()
+                  ?.checkPermissions())
+              ?.isEnabled,
+        TargetPlatform.iOS =>
+          (await plugin
+                  .resolvePlatformSpecificImplementation<
+                    IOSFlutterLocalNotificationsPlugin
+                  >()
+                  ?.checkPermissions())
+              ?.isEnabled,
+        _ => null,
+      };
+      return enabled == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The system's own notification settings, where [refused] can be true.
+  static Future<void> openSystemSettings() async {
+    try {
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.android:
+          await const MethodChannel('sshbox/share')
+              .invokeMethod<void>('openNotificationSettings');
+        case TargetPlatform.macOS:
+          await launchUrl(
+            Uri.parse(
+              'x-apple.systempreferences:com.apple.preference.notifications',
+            ),
+          );
+        case TargetPlatform.iOS:
+          await launchUrl(Uri.parse('app-settings:'));
+        default:
+          break;
+      }
+    } catch (error) {
+      debugPrint('The notification settings did not open: $error');
+    }
+  }
 
   static bool _saidUnavailable = false;
 

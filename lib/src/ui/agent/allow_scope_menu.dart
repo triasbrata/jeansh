@@ -19,7 +19,6 @@ Future<AllowScope?> pickAllowScope(
   return showTuiMenu<AllowScope>(
     anchor,
     anchor: anchor,
-    minWidth: 220,
     entries: [
       if (withOnce)
         TuiMenuItem(

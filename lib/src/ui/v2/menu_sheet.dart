@@ -13,6 +13,8 @@ Future<T?> showMenuSheet<T>(
 }) {
   final app = Navigator.of(context, rootNavigator: true).context;
   final p = TermulThemeData.of(context).palette;
+  // A divider starts where the rows' words do: past the icons, if any.
+  final icons = entries.any((e) => e is TuiMenuItem<T> && e.leading != null);
   return showTuiSheet<T>(
     app,
     builder: (sheet) => Flexible(
@@ -23,7 +25,7 @@ Future<T?> showMenuSheet<T>(
         children: [
           if (title != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
               child: Semantics(
                 header: true,
                 child: Text(
@@ -42,7 +44,7 @@ Future<T?> showMenuSheet<T>(
           for (final entry in entries)
             switch (entry) {
               TuiMenuHeader(:final label) => Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
                 child: Text(
                   label.toUpperCase(),
                   style: Theme.of(sheet).textTheme.labelSmall!
@@ -63,17 +65,22 @@ Future<T?> showMenuSheet<T>(
                   label: label,
                   leading: leading,
                   selected: checked ?? false,
-                  mark: shortcut ?? '▸',
+                  mark: shortcut ?? '✓',
                   destructive: destructive,
                   enabled: enabled,
-                  minHeight: 48,
+                  inset: 12,
                   onTap: () {
                     logTap(context, logName, 'sheet item');
                     Navigator.of(sheet).pop(value);
                   },
                 ),
               // The divider, the one other entry these menus hold.
-              _ => Divider(height: 9, color: p.border),
+              _ => Divider(
+                height: 9,
+                indent: icons ? 54 : 20,
+                endIndent: 20,
+                color: p.border,
+              ),
             },
         ],
       ),

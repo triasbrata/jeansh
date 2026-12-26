@@ -553,6 +553,96 @@ void main() {
     await rig.end(tester);
   });
 
+  testWidgets('two projects unfolded both show their agents, and a restart '
+      'keeps them', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        final shop = _workspace('shop');
+        (shop['projects'] as List)[1]['tabs'] = [
+          {'id': 'web-lint', 'name': 'lint'},
+        ];
+        rig.box.agent.files['shop'] = shop;
+        _agents(rig.box.agent, 'shop');
+        rig.box.agent.states['shop/web-lint'] = 'running';
+        rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
+        rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · WEB'), findsNothing);
+    expect(_row('lint'), findsNothing);
+
+    // The chevron unfolds a project beside the open one, which stays.
+    await _tap(tester, _named('Unfold web'));
+    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_under('asks', 'Needs you'), findsOneWidget);
+    expect(_under('lint', 'Needs you'), findsOneWidget);
+    expect(_in('TERMINALS · API'), findsOneWidget);
+    expect(_in('TERMINALS · WEB'), findsOneWidget);
+    expect(_row('server'), findsOneWidget);
+    expect(_row('vite'), findsOneWidget);
+    expect(
+      tester.getTopLeft(_in('AGENTS · API')).dy,
+      lessThan(tester.getTopLeft(_in('AGENTS · WEB')).dy),
+      reason: 'in the order of the projects',
+    );
+    expect(rig.home.project?.id, 'api', reason: 'the chevron opens nothing');
+
+    rig.box.tmux.add('ade_shop_web_2 logs');
+    await rig.home.refresh();
+    await _settle(tester);
+    expect(_row('logs'), findsOneWidget);
+    expect((await _kept())['hosts']['mine']['unfolded'], {
+      'shop': ['api', 'web'],
+    });
+
+    await rig.end(tester);
+    rig.home = rig.newStore();
+    await rig.show(tester);
+    await _tap(tester, _in('Reconnect'));
+    expect(_row('busy'), findsOneWidget);
+    expect(_row('lint'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets(
+    'a project row opens beside the others, its chevron folds it, and '
+    'a tap under a project opens that project',
+    (tester) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      await _tap(tester, _in('Reconnect'));
+
+      await _tap(tester, _row('web'));
+      expect(rig.home.project?.id, 'web');
+      expect(_in('AGENTS · API'), findsOneWidget);
+      expect(_in('AGENTS · WEB'), findsOneWidget);
+
+      await _tap(tester, _row('busy'));
+      expect(rig.home.project?.id, 'api');
+
+      // Folding one leaves the other.
+      await _tap(tester, _named('Fold api'));
+      expect(_in('AGENTS · API'), findsNothing);
+      expect(_in('AGENTS · WEB'), findsOneWidget);
+      await _tap(tester, _named('Fold web'));
+      expect(_in('AGENTS · WEB'), findsNothing);
+      expect(_in('TERMINALS · WEB'), findsNothing);
+      expect((await _kept())['hosts']['mine']['unfolded'], {
+        'shop': <String>[],
+      });
+
+      // The row of the open one brings its sections back.
+      await _tap(tester, _row('api'));
+      expect(_in('AGENTS · API'), findsOneWidget);
+      expect(_in('AGENTS · WEB'), findsNothing);
+      await rig.end(tester);
+    },
+  );
+
   testWidgets('a project with no agent has a full-width New agent button on a '
       'phone alone', (tester) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
@@ -586,7 +676,7 @@ void main() {
     await _tap(tester, _row('web'));
     expect(_in('AGENTS · WEB'), findsOneWidget);
     expect(_in('No agents yet'), findsOneWidget);
-    expect(_row('busy'), findsNothing);
+    expect(_row('busy'), findsOneWidget, reason: 'api stays unfolded');
 
     await _menu(tester, 'api', 'Open');
     expect(_in('AGENTS · API'), findsOneWidget);
