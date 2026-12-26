@@ -148,15 +148,20 @@ String formatBytes(int bytes) {
   return '$rounded ${units[unit]}';
 }
 
-/// [name] as `name (1).ext`, counting up past every name in [taken]: the
-/// name "Keep both" gives an upload.
-String keepBothName(String name, Set<String> taken) {
+/// [name] as `name (n).ext`.
+String numberedName(String name, int n) {
   // A leading dot starts a dotfile's name, not an extension.
   final dot = name.lastIndexOf('.');
   final stem = dot > 0 ? name.substring(0, dot) : name;
   final extension = dot > 0 ? name.substring(dot) : '';
+  return '$stem ($n)$extension';
+}
+
+/// [name] as `name (1).ext`, counting up past every name in [taken]: the
+/// name "Keep both" gives an upload.
+String keepBothName(String name, Set<String> taken) {
   for (var n = 1; ; n++) {
-    final candidate = '$stem ($n)$extension';
+    final candidate = numberedName(name, n);
     if (!taken.contains(candidate)) return candidate;
   }
 }
