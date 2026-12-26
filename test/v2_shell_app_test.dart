@@ -818,6 +818,35 @@ void main() {
       await end(tester);
     }, variant: mac);
 
+    testWidgets('asked for twice before the connection is up, there is one '
+        'connection and one tab', (tester) async {
+      final shell = _Noting();
+      await _start(tester, shell);
+      // A double-click whose second press lands on "Open full".
+      pick(tester, '/home/me/notes.txt');
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
+      expect(terminals(tester), [false]);
+
+      // Negative: the finished connection is not handed out again.
+      _sessions(
+        tester,
+      ).closeFile(_sessions(tester).sessions.single.id, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(_sessions(tester).sessions, isEmpty);
+      pick(tester, '/home/me/notes.txt');
+      await _settle(tester);
+      expect(shell.shells, [false, false]);
+      expect(_sessions(tester).sessions.single.openFiles, [
+        '/home/me/notes.txt',
+      ]);
+      await end(tester);
+    }, variant: mac);
+
     testWidgets('a diff likewise', (tester) async {
       await _start(tester, _FilesShell());
       diff(tester);

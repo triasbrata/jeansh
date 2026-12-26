@@ -767,6 +767,23 @@ void main() {
     expect(rig.box.closed, isTrue);
   });
 
+  testWidgets('a project added just after the agent window wrote the '
+      'workspace is kept', (tester) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+
+    // The card names a new agent, between two of the sidebar's reads.
+    rig.box.agent.files['shop']!['updated'] = 'by the card';
+    await _tap(tester, _named('New project'));
+    await _fill(tester, 'late', '/srv/late', 'Add project');
+    expect(_row('late'), findsOneWidget);
+    expect(
+      find.text('This workspace was changed from another device. Reloaded.'),
+      findsNothing,
+    );
+    await rig.end(tester);
+  });
+
   testWidgets('a change the host refuses is said, and so is a list that cannot '
       'be read', (tester) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);

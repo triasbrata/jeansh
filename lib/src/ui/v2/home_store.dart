@@ -917,6 +917,9 @@ class HomeStore extends ChangeNotifier {
     String? why;
     T? made;
     try {
+      // The agent window writes the same files between two reads here, and a
+      // change made on an old copy is refused as another device's.
+      await live.model.reread();
       made = await change();
       why = live.model.notice;
       live.model.notice = null;

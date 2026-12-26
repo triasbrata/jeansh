@@ -1665,10 +1665,26 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session != null) window.sessions.openDiff(session.id, diff);
   }
 
+  /// The connections [_sidebarSession] is still making, by window and host.
+  final _sidebarConnecting = <(AppWindow, String), Future<LiveSession?>>{};
+
   /// A connection to [host] for what the sidebar opens: a tab's that is up,
   /// else one brought back from an earlier run, else one for the files alone,
   /// which has no terminal tab. Null when none came up.
-  Future<LiveSession?> _sidebarSession(
+  ///
+  /// Asked again before it is up, as by a double-click whose second press
+  /// lands on "Open full", the same one answers: two would give the file two
+  /// tabs.
+  Future<LiveSession?> _sidebarSession(AppWindow window, HostProfile host) {
+    final key = (window, host.id);
+    // A block body: the future removed is the one this would then wait on.
+    return _sidebarConnecting[key] ??= _connectSidebar(window, host)
+        .whenComplete(() {
+          _sidebarConnecting.remove(key);
+        });
+  }
+
+  Future<LiveSession?> _connectSidebar(
     AppWindow window,
     HostProfile host,
   ) async {

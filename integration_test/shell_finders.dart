@@ -75,6 +75,11 @@ Finder sidebarProject(String name) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'Project' && w.label == name,
 );
 
+/// The sidebar's "New project", the + of its PROJECTS list.
+final sidebarNewProject = find.byWidgetPredicate(
+  (w) => w is SidebarAction && w.tooltip == 'New project',
+);
+
 /// The sidebar's "New agent", the + of its AGENTS list.
 final sidebarNewAgent = find.byWidgetPredicate(
   (w) => w is SidebarAction && w.tooltip == 'New agent',
