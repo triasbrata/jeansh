@@ -15,6 +15,7 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
 import 'package:sshbox/src/ui/db_browser_page.dart' show DbOpener;
 import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
@@ -110,6 +111,7 @@ void main() {
     DbOpener? openDatabase,
     TabsShellController? controller,
     FakeFileBrowser Function() newBrowser = FakeFileBrowser.new,
+    Widget Function(HostProfile host)? agentCard,
   }) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -142,6 +144,7 @@ void main() {
           openDatabase: openDatabase,
           onCloseWindow: () async => windowCloses++,
           controller: controller,
+          agentCard: agentCard,
         ),
       ),
     );
@@ -350,6 +353,48 @@ void main() {
       expect(files(), [path]);
     }, variant: _linux);
   });
+
+  testWidgets('closing an agent tab asks', (tester) async {
+    DraftStore.shared = DraftStore(InMemorySecretStore());
+    // The page a host's agent tabs share, with a file edited in it.
+    await pump(
+      tester,
+      agentCard: (host) => FileEditorPage(
+        browser: FakeFileBrowser(),
+        path: '/home/me/notes.txt',
+        draftKey: '${host.id}:/home/me/notes.txt',
+        onClose: () {},
+      ),
+    );
+    final host = manager.sessions.single.host;
+    for (final name in ['one', 'two']) {
+      manager.openAgent(host, workspaceId: 'w', agentTabId: name, title: name);
+      await tester.pumpAndSettle();
+    }
+    tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text =
+        'x' * (256 * 1024 + 1);
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+
+    // The page stays for the other agent: nothing to lose, nothing asked.
+    await step(tester);
+    expect(find.text('Discard changes?'), findsNothing);
+    expect(manager.agentTabs, hasLength(1));
+
+    var pending = manager.closeSmallest!();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('notes.txt have not been'), findsOneWidget);
+    await tester.tap(button('Keep editing'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(manager.agentTabs, hasLength(1));
+
+    pending = manager.closeSmallest!();
+    await tester.pumpAndSettle();
+    await tester.tap(button('Discard'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(manager.agentTabs, isEmpty);
+  }, variant: _linux);
 
   group('closeChord', () {
     test('Ctrl+Shift+W on Linux and Windows, never Ctrl+W', () {

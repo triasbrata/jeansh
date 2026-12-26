@@ -1102,6 +1102,18 @@ class _TabsShellState extends State<TabsShell> {
     if (db != null) return _closeDatabase(db);
     final agent = _agentTabOf(id);
     if (agent != null) {
+      // The host's last agent tab takes its view along, editors in it included.
+      final last = !widget.sessions.agentTabs.any(
+        (tab) => tab != agent && tab.hostId == agent.hostId,
+      );
+      final view = last ? _cardKeys[agent.hostId]?.currentContext : null;
+      if (view != null) {
+        final files = unkeptFiles(under: view);
+        if (files.isNotEmpty &&
+            (!await confirmDiscardFiles(context, files) || !mounted)) {
+          return false;
+        }
+      }
       widget.sessions.closeAgent(agent);
       return true;
     }
