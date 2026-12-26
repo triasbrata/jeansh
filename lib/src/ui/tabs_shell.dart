@@ -517,6 +517,14 @@ class _TabsShellState extends State<TabsShell> {
           tag.id,
     };
     return TabMove(
+      // Edits no draft keeps go along to the editors the other window builds.
+      onLeave: () => carryEdits({
+        for (final tab in tabs)
+          if (tab.kind == TabKind.file &&
+              tab.session.canBrowseFiles &&
+              ids.contains(_idOf(tab)))
+            _idOf(tab),
+      }),
       keys: moving.toList(),
       titles: {for (final key in moving) key: ?sessions.tabTitles[key]},
       tags: [
@@ -611,8 +619,50 @@ class _TabsShellState extends State<TabsShell> {
     }
     final move = _moveOf(id);
     if (move == null) return;
+    final left = _leftBehind(move);
+    if (left.isNotEmpty &&
+        (!await confirmDiscardFiles(context, left) || !mounted)) {
+      return;
+    }
     appLog.add('action tab move window');
     await onMove(move, to);
+  }
+
+  /// The files with edits no draft keeps that [move] cannot take along: a tab
+  /// whose connection is down has no editor in the other window, and an agent
+  /// view that goes with its host's last tab is built anew.
+  List<String> _leftBehind(TabMove move) => [
+    ...unkeptFiles(
+      tabs: {
+        for (final tab in _tabs())
+          if (tab.kind == TabKind.file &&
+              !tab.session.canBrowseFiles &&
+              move.sessionIds.contains(tab.session.id))
+            _idOf(tab),
+      },
+    ),
+    for (final host in {for (final tab in move.agents) tab.hostId})
+      ..._agentViewFiles(host, move.agents),
+  ];
+
+  /// The files with edits no draft keeps in [hostId]'s agent view, when
+  /// [leaving] holds the last of its tabs, which takes the view along.
+  List<String> _agentViewFiles(String hostId, List<OpenAgentTab> leaving) {
+    final view = _cardKeys[hostId]?.currentContext;
+    final stays = widget.sessions.agentTabs.any(
+      (tab) => tab.hostId == hostId && !leaving.contains(tab),
+    );
+    return stays || view == null ? const [] : unkeptFiles(under: view);
+  }
+
+  /// Before [paths] close along with [session]'s tab: asks about an edit no
+  /// draft keeps. False when the user would rather keep editing.
+  Future<bool> _mayDropFiles(LiveSession session, List<String> paths) async {
+    for (final path in paths) {
+      final key = '${session.host.id}:$path';
+      if (!await confirmClosingFile(context, key) || !mounted) return false;
+    }
+    return true;
   }
 
   /// Where a pane's New tab can open one: the Local shell, each WSL distro
@@ -881,6 +931,7 @@ class _TabsShellState extends State<TabsShell> {
       // By host rather than session: a draft is for after the app was killed,
       // when the session it was typed in is long gone.
       draftKey: '${tab.session.host.id}:${tab.path}',
+      tabId: _idOf(tab),
       onOpenWeb: (url) => widget.sessions.openWeb(tab.session.id, url),
       onOpenHtml: _onOpenHtml(tab),
       host: tab.session.fileTabHost,
@@ -1089,10 +1140,7 @@ class _TabsShellState extends State<TabsShell> {
         TabKind.terminal => tab.session.openFiles,
         _ => const <String>[],
       };
-      for (final path in files) {
-        final key = '${tab.session.host.id}:$path';
-        if (!await confirmClosingFile(context, key) || !mounted) return false;
-      }
+      if (!await _mayDropFiles(tab.session, files)) return false;
       _closeTab(tab);
       return true;
     }
@@ -1103,16 +1151,10 @@ class _TabsShellState extends State<TabsShell> {
     final agent = _agentTabOf(id);
     if (agent != null) {
       // The host's last agent tab takes its view along, editors in it included.
-      final last = !widget.sessions.agentTabs.any(
-        (tab) => tab != agent && tab.hostId == agent.hostId,
-      );
-      final view = last ? _cardKeys[agent.hostId]?.currentContext : null;
-      if (view != null) {
-        final files = unkeptFiles(under: view);
-        if (files.isNotEmpty &&
-            (!await confirmDiscardFiles(context, files) || !mounted)) {
-          return false;
-        }
+      final files = _agentViewFiles(agent.hostId, [agent]);
+      if (files.isNotEmpty &&
+          (!await confirmDiscardFiles(context, files) || !mounted)) {
+        return false;
       }
       widget.sessions.closeAgent(agent);
       return true;
@@ -1232,6 +1274,8 @@ class _TabsShellState extends State<TabsShell> {
 
   /// Lets a tab go and leaves its tmux session running on the host.
   Future<void> _detachTmux(LiveSession session) async {
+    // Its file tabs go with it.
+    if (!await _mayDropFiles(session, session.openFiles)) return;
     final name = session.tmuxName;
     final host = session.host.displayName;
     await widget.sessions.detach(session.id);

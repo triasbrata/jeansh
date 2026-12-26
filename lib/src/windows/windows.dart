@@ -388,6 +388,7 @@ class TabMove {
     this.tagged = const {},
     this.keys = const [],
     this.show,
+    this.onLeave,
   });
 
   /// The stable keys of the tabs that move, which the window they leave
@@ -415,6 +416,10 @@ class TabMove {
   /// The groups that move, each made new for the window it goes to, holding
   /// only the tabs that move.
   final List<TabGroup> groups;
+
+  /// Called once the move is sure to be made, right before the tabs leave
+  /// their window: what their pages hold and the sessions do not is taken here.
+  final VoidCallback? onLeave;
 
   /// The tab the user chose, which is the one showing in the other window.
   final ({int? id, TabKind kind, String? path, WebTab? web, DbTab? db})? show;
@@ -643,6 +648,7 @@ class WindowSet extends ChangeNotifier {
     if (target == null) return null;
     _log('moveTabs from id=${from.id} to id=${target.id} $_state');
     target.sessions.beginSaving();
+    move.onLeave?.call();
     for (final id in move.sessionIds) {
       final session = from.sessions.release(id);
       if (session != null) target.sessions.adopt(session);
