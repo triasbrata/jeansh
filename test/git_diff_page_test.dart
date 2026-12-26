@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
+import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 
 /// Old line 11 replaced by three, between a line kept above and one below.
@@ -181,9 +182,11 @@ void main() {
     // Two fillers, beside the second and third added lines.
     final fillers = find.byKey(const ValueKey('diff-filler'));
     expect(fillers, findsNWidgets(2));
+    // Its box takes in the row's padding, so the code starts just inside it.
     expect(
-      tester.getTopLeft(fillers.first).dy,
-      tester.getTopLeft(_code('new two')).dy,
+      tester.getTopLeft(_code('new two')).dy -
+          tester.getTopLeft(fillers.first).dy,
+      inInclusiveRange(0, 4),
     );
     // And the kept line after them is level on both sides again.
     final tails = _code('tail');
@@ -194,6 +197,96 @@ void main() {
     expect(find.text('src/A.kt'), findsOneWidget);
     expect(find.text('+3'), findsOneWidget);
     expect(find.text('−1'), findsOneWidget);
+  });
+
+  testWidgets('the file header shows counts and the designed actions', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await pump(tester, width: 1400);
+
+    // The name, then what it adds and takes away, then its actions.
+    double left(Finder f) => tester.getTopLeft(f).dx;
+    final name = find.text('src/A.kt');
+    expect(left(find.text('+3')), greaterThan(tester.getTopRight(name).dx));
+    expect(left(find.text('−1')), greaterThan(left(find.text('+3'))));
+    expect(left(find.byTooltip('Hide this file')), lessThan(left(name)));
+    expect(
+      left(find.byTooltip('Copy path')),
+      greaterThan(left(find.text('−1'))),
+    );
+    expect(
+      left(find.byTooltip('File actions')),
+      greaterThan(left(find.byTooltip('Copy path'))),
+    );
+
+    await tester.tap(find.byTooltip('Copy path'));
+    await tester.pumpAndSettle();
+    expect(copied, 'src/A.kt');
+
+    await tester.tap(find.byTooltip('File actions'));
+    await tester.pumpAndSettle();
+    expect(find.text("Copy this file's diff"), findsOneWidget);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Hide this file'));
+    await tester.pumpAndSettle();
+    expect(_code('old line'), findsNothing);
+    expect(find.byTooltip('Show this file'), findsOneWidget);
+  });
+
+  testWidgets('a changed line wears the theme\'s wash, rounded on a desktop '
+      'and edge to edge on a phone', (tester) async {
+    BoxDecoration wash(String text) => tester
+        .widgetList<Container>(
+          find.ancestor(of: _code(text), matching: find.byType(Container)),
+        )
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>()
+        .first;
+
+    for (final phone in [false, true]) {
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, width: phone ? 390 : 600, phone: phone);
+      final p = TermulThemeData.of(tester.element(_code('keep'))).palette;
+      expect(wash('old line').color, TermulDiff.removed(p));
+      expect(wash('new one').color, TermulDiff.added(p));
+      expect(wash('keep').color, isNull);
+      expect(
+        wash('new one').borderRadius,
+        phone ? BorderRadius.zero : TermulDiff.radius,
+      );
+      // The sign in its colour, the number quiet like every other.
+      expect(tester.widget<Text>(find.text('-')).style!.color, p.red);
+      expect(tester.widget<Text>(find.text('14')).style!.color, p.dim);
+      // A hunk's header is quiet words, with no band behind them.
+      final hunk = find.text('@@ -10,3 +10,5 @@ class A {');
+      expect(tester.widget<Text>(hunk).style!.color, TermulDiff.hunk(p));
+      expect(
+        tester
+            .widgetList<Container>(
+              find.ancestor(of: hunk, matching: find.byType(Container)),
+            )
+            .where((box) => box.color == p.selection),
+        isEmpty,
+      );
+    }
   });
 
   testWidgets('the code is coloured by its language', (tester) async {

@@ -3,8 +3,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart'
-    show kDoubleTapSlop, kDoubleTapTimeout;
+import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_files.dart';
@@ -691,8 +690,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
         const head = 32.0;
         const handle = 9.0;
         final h = box.maxHeight;
-        final closed =
-            agentLayout.fileCollapsed && agentLayout.agentsCollapsed;
+        final closed = agentLayout.fileCollapsed && agentLayout.agentsCollapsed;
         final gc = agentLayout.gitCollapsed;
         final double topH;
         if (closed) {
@@ -768,9 +766,7 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
           ),
           if (!agents)
             ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: files ? room : room / 2,
-              ),
+              constraints: BoxConstraints(maxHeight: files ? room : room / 2),
               child: ListView(
                 key: const ValueKey('panel-agents'),
                 shrinkWrap: true,
@@ -1540,23 +1536,19 @@ class _DiffText extends StatelessWidget {
       itemCount: lines.length,
       itemBuilder: (context, i) {
         final l = lines[i];
-        final color = l.startsWith('+') && !l.startsWith('+++')
-            ? p.green
+        // The design's peek: a changed line whole in its colour on its wash,
+        // a hunk's header quiet with none.
+        final (ink, wash) = l.startsWith('+') && !l.startsWith('+++')
+            ? (p.green, TermulDiff.added(p))
             : l.startsWith('-') && !l.startsWith('---')
-            ? p.red
+            ? (p.red, TermulDiff.removed(p))
             : l.startsWith('@@')
-            ? p.cyan
-            : null;
+            ? (TermulDiff.hunk(p), null)
+            : (p.muted, null);
         return Container(
-          color: color?.withValues(alpha: 0.12),
+          color: wash,
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Text(
-            l.isEmpty ? ' ' : l,
-            style: _mono(
-              context,
-              color: color != null && l.startsWith('@@') ? color : null,
-            ),
-          ),
+          child: Text(l.isEmpty ? ' ' : l, style: _mono(context, color: ink)),
         );
       },
     );

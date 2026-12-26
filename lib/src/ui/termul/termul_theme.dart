@@ -8,8 +8,9 @@
 // fonts stay theirs to pick. TermulThemeData.of falls back to Jeansh's own
 // theme where a page is shown without the app's, as in a widget test.
 // TermulButtons holds the shapes and colours of the v2 design's buttons,
-// TermulCards those of its dialogs, sheets, toasts and tooltips, and
-// TermulInputs those of its fields, controls and menus.
+// TermulCards those of its dialogs, sheets, toasts and tooltips,
+// TermulInputs those of its fields, controls and menus, and TermulDiff those
+// of a diff.
 
 import 'package:flutter/material.dart';
 
@@ -276,6 +277,36 @@ abstract final class TermulInputs {
               )
             : OutlineInputBorder(borderRadius: radius, borderSide: side);
       });
+}
+
+/// A diff's colours ("Spaces · Flow S6 · Git"), grown from the theme's own
+/// palette as the rest are.
+abstract final class TermulDiff {
+  /// The wash under an added line, its number and its code alike.
+  static Color added(TermulPalette p) =>
+      p.green.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// The wash under a removed line.
+  static Color removed(TermulPalette p) =>
+      p.red.withValues(alpha: p.isLight ? .12 : .14);
+
+  /// A split row's empty side, a faded wash of what the other side did.
+  static Color filler(TermulPalette p, {required bool old}) =>
+      (old ? removed(p) : added(p)).withValues(
+        alpha: (p.isLight ? .12 : .21) * .35,
+      );
+
+  /// A hunk's `@@` header: quiet words, with no band behind them.
+  static Color hunk(TermulPalette p) => p.dim;
+
+  /// A changed line's tint is rounded on a wide screen; a phone's runs from
+  /// edge to edge.
+  static const radius = BorderRadius.all(Radius.circular(6));
+
+  /// Behind a match of Find, and behind the one gone to: a highlighter's
+  /// amber and orange in every theme.
+  static final match = Colors.amber.withValues(alpha: .35);
+  static final current = Colors.orange.withValues(alpha: .8);
 }
 
 /// An outline with the design's focus ring, 2 wide, 1 clear of it.
