@@ -286,91 +286,12 @@ void main() {
     expect(shell.connected, ['h1']);
   });
 
-  testWidgets('an Agent mode host opens a window of its own, not a tab; a '
-      'plain host does not', (tester) async {
-    SharedPreferences.setMockInitialValues({
-      ..._saved(),
-      'sshbox.hosts.v1': jsonEncode([_host.copyWith(agentMode: true).toJson()]),
-    });
-    final shell = _Shell();
-    final runner = await _start(tester, shell, initialLink: 'sshbox://host/h1');
-    await tester.tap(
-      find.descendant(
-        of: find.byType(TuiDialog),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is TuiButton && widget.label == 'Connect',
-        ),
-      ),
-    );
-    await _settle(tester);
-    expect(runner.opened, hasLength(1));
-    // Negative: nothing connected as a tab of the window the link came in.
-    expect(shell.connected, isEmpty);
-    expect(find.byType(TabStrip), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(TabStrip),
-        matching: find.textContaining('box via tailnet'),
-      ),
-      findsNothing,
-    );
-  });
-
-  testWidgets(
-    'the Agent mode window draws its page, whose Open terminal opens the '
-    'host as a tab of the window it came from',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({
-        ..._saved(),
-        'sshbox.hosts.v1': jsonEncode([
-          _host.copyWith(agentMode: true).toJson(),
-        ]),
-      });
-      // A desktop opens agents in the card: this is the window's page, which
-      // a tab's "Open in new window" still makes.
-      debugAgentWindows = true;
-      addTearDown(() => debugAgentWindows = false);
-      _quiet(tester, initialLink: 'sshbox://host/h1');
-      final runner = _Runner();
-      final extra = _ExtraView(tester.view, viewId: 1);
-      final shell = _Shell();
-      await tester.pumpWidget(
-        SshboxApp(
-          windows: runner,
-          multiWindow: true,
-          transport: (_, banner) => shell..banner = banner,
-          viewOf: (id) => id == 0 ? tester.view : (id == 1 ? extra : null),
-        ),
-        wrapWithView: false,
-      );
-      await _settle(tester);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(TuiDialog),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is TuiButton && widget.label == 'Connect',
-          ),
-        ),
-      );
-      await _settle(tester);
-      runner.say.add(const WindowOpened(1, 1));
-      await _settle(tester);
-      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
-      expect(page.host.id, 'h1');
-      expect(page.focus!.value, isNull);
-
-      page.onOpenTerminal!();
-      await _settle(tester);
-      expect(runner.activated, contains(0));
-      page.onClose();
-      await _settle(tester);
-      expect(runner.closed, [1]);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
-  testWidgets('where the runner has one window, an Agent mode host fills '
-      'the screen with its page, which closes back to Home', (tester) async {
+  testWidgets('on a phone an Agent mode host fills the screen with its page', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({
       ..._saved(),
       'sshbox.hosts.v1': jsonEncode([_host.copyWith(agentMode: true).toJson()]),
@@ -920,11 +841,12 @@ void main() {
       sessions.openFile(session.id, '/home/me/$name');
       await _settle(tester);
       tester
-          .widget<CodeEditor>(
-            find.descendant(of: shell, matching: find.byType(CodeEditor)),
-          )
-          .controller!
-          .text = text;
+              .widget<CodeEditor>(
+                find.descendant(of: shell, matching: find.byType(CodeEditor)),
+              )
+              .controller!
+              .text =
+          text;
       await tester.pump();
       if (!waiting) await tester.pump(const Duration(seconds: 3));
     }
@@ -1050,10 +972,7 @@ void main() {
       await edit(tester, 'notes.txt', 'small edit', waiting: true);
       expect(await DraftStore.shared.read('h1:/home/me/notes.txt'), isNull);
 
-      expect(
-        await tester.binding.handleRequestAppExit(),
-        AppExitResponse.exit,
-      );
+      expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
       expect(find.text('Discard changes?'), findsNothing);
       expect(
         (await DraftStore.shared.read('h1:/home/me/notes.txt'))?.text,

@@ -71,6 +71,9 @@ class _Host extends ChangeNotifier {
   /// The same, for a read of the status.
   Completer<void>? holdStatus;
 
+  /// The same, for a content search.
+  Completer<void>? holdSearch;
+
   /// The folder a terminal's shell says it is in, by terminal; none where the
   /// host cannot say.
   final cwd = <_Term, String>{};
@@ -85,6 +88,7 @@ class _Host extends ChangeNotifier {
     asked.add(command);
     if (command.contains("'push'")) await holdPush?.future;
     if (command.contains("'status'")) await holdStatus?.future;
+    if (command.contains('--exclude=.git')) await holdSearch?.future;
     _running++;
     try {
       final process = await Process.start(
@@ -103,6 +107,11 @@ class _Host extends ChangeNotifier {
 
   void drop() {
     up = false;
+    notifyListeners();
+  }
+
+  void back() {
+    up = true;
     notifyListeners();
   }
 
@@ -371,6 +380,7 @@ class _Rig {
         close: () {},
         device: 'here',
         commands: host.lines,
+        browser: _Disk(host),
       );
     },
   );
@@ -2360,6 +2370,107 @@ void main() {
       await shell(tester, rig, 'web');
       expect(find.text('Could not read ~'), findsNothing);
       expect(_row('page.ts'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    /// What a network that goes takes with it: the terminal's connection and
+    /// the sidebar's.
+    Future<void> dropAll(WidgetTester tester, _Rig rig, _Term term) async {
+      rig.host.drop();
+      (term.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.failed;
+      await _settle(tester);
+    }
+
+    const notConnected =
+        'my box is not connected. Retry reconnects, then reads the folder '
+        'again.';
+
+    testWidgets('a dropped host keeps a card that says so, and Retry connects '
+        'and reads the tree over the sidebar\'s connection', (tester) async {
+      final rig = await open(tester, two);
+      final (session, term) = await shell(tester, rig, 'api');
+      final connects = rig.connects;
+      await dropAll(tester, rig, term);
+
+      expect(noWorkspace, findsNothing);
+      expect(files('Could not read ~'), findsOneWidget);
+      expect(files(notConnected), findsOneWidget);
+      expect(_row('api'), findsNothing);
+      // Another tab, another mode and back: it is still there.
+      rig.sessions.select(null);
+      await _tap(tester, _named('Git').first);
+      await _tap(tester, _named('Files').first);
+      expect(files('Could not read ~'), findsOneWidget);
+
+      await _tap(tester, _named('Retry'));
+      expect(rig.connects, connects + 1);
+      expect(files('Could not read ~'), findsNothing);
+      expect(_row('deep.go'), findsNothing);
+      expect(_row('sub'), findsOneWidget);
+      expect(session.isConnected, isFalse);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a terminal back up is followed again, and one closed while '
+        'down leaves no card', (tester) async {
+      final rig = await open(tester, two);
+      final (session, term) = await shell(tester, rig, 'api');
+      await dropAll(tester, rig, term);
+      expect(files(notConnected), findsOneWidget);
+
+      (term.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.connected;
+      await _settle(tester);
+      expect(files(notConnected), findsNothing);
+      expect(_row('sub'), findsOneWidget);
+      // The terminal's connection alone, the sidebar's still up.
+      rig.host.back();
+      await _settle(tester);
+      final status = term.status as ValueNotifier<SessionStatus>;
+      status.value = SessionStatus.failed;
+      await _settle(tester);
+      expect(files(notConnected), findsOneWidget);
+      status.value = SessionStatus.connected;
+      await _settle(tester);
+      expect(files(notConnected), findsNothing);
+      status.value = SessionStatus.failed;
+      await _settle(tester);
+      expect(files(notConnected), findsOneWidget);
+
+      rig.sessions.close(session.id);
+      await _settle(tester);
+      expect(files(notConnected), findsNothing);
+      expect(noWorkspace, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a drop during a content search says so, and Retry searches '
+        'again', (tester) async {
+      final rig = await open(tester, two);
+      final (_, term) = await shell(tester, rig, 'api');
+      expect(rig.shell.searchFiles(), isTrue);
+      await _settle(tester);
+      final held = rig.host.holdSearch = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'needle');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Searching…'), findsOneWidget);
+
+      await dropAll(tester, rig, term);
+      expect(noWorkspace, findsNothing);
+      expect(files('Search stopped'), findsOneWidget);
+      expect(files('my box dropped during the search.'), findsOneWidget);
+      expect(find.text('Searching…'), findsNothing);
+
+      // The answer of the dropped search changes nothing.
+      held.complete();
+      rig.host.holdSearch = null;
+      await _settle(tester);
+      expect(files('Search stopped'), findsOneWidget);
+
+      await _tap(tester, _named('Retry'));
+      expect(files('Search stopped'), findsNothing);
+      expect(find.text('1 result'), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
 

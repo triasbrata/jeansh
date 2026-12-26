@@ -1207,9 +1207,8 @@ void main() {
       expect(theirs.takeArrived(), isFalse);
     });
 
-    testWidgets('an Agent mode window is no place to move one to', (
-      tester,
-    ) async {
+    testWidgets('Open in new window gives a window like any other, with the '
+        "agent's tab in it", (tester) async {
       final runner = _Runner();
       await _startApp(tester, runner);
       await _openRow(tester, 'one');
@@ -1217,11 +1216,11 @@ void main() {
       runner.say.add(const WindowOpened(1, 1));
       await _settle(tester);
 
-      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
-      final id = 'agent:${_tabsOf(tester, 0).agentTabs.single.id}';
-      final entries = [for (final e in shell.controller!.menuOf(id)) e.$1];
-      expect(entries, contains('Move to new window'));
-      expect(entries, isNot(contains('Move to window…')));
+      expect(find.byType(V2Shell, skipOffstage: false), findsNWidgets(2));
+      expect(_agents(_tabsOf(tester, 1)), ['one']);
+      expect(_tabsOf(tester, 1).activeAgent?.agentTabId, 'one');
+      // Beside it, not moved out of the first.
+      expect(_agents(_tabsOf(tester, 0)), ['one']);
     }, variant: linux);
   });
 }

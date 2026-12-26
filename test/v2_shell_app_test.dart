@@ -669,8 +669,8 @@ void main() {
     expect(find.byType(TerminalView), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets("what the sidebar opens shows in its host's Agent mode window, "
-      'and its connection is one of its own', (tester) async {
+  testWidgets("what the sidebar opens shows in its host's agent page, a tab "
+      'here, and its connection is one of its own', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues(_prefs(active: work));
     await _start(tester, _Shell());
@@ -691,13 +691,13 @@ void main() {
     final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
     expect(page.host.id, 'theirs');
     expect(page.focus!.value, same(focus));
+    // A tab of this window: no page over it.
+    expect(_navigator(tester).canPop(), isFalse);
 
-    // "Open in Git" there, with no window but this one: the page is left for
-    // the sidebar's Git mode.
+    // "Open in Git" there: the sidebar's Git mode.
     page.onOpenGit!('shop', 'api', null);
     await _settle(tester);
     await tester.pump(const Duration(seconds: 6));
-    expect(find.byType(AgentWindowPage), findsNothing);
     expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
 
     // "Open in Database tab" on an agent's card: a query tab holding the
@@ -2272,7 +2272,6 @@ void main() {
       await _openRow(tester, 'one');
 
       expect(_sessions(tester).activeAgent?.agentTabId, 'one');
-      expect(_view(tester).chrome, AgentChrome.card);
       expect(_view(tester).focus!.value!.tab, 'one');
       expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
       expect(tester.widget<SidebarRow>(_agentRow('two')).selected, isFalse);
@@ -2291,18 +2290,13 @@ void main() {
       expect(_view(tester).focus!.value!.project, 'api');
       expect(_view(tester).focus!.value!.tab, isNull);
 
-      // The tab's menu still opens the agent beside, as the second window did.
+      // With no second window to be had the tab's menu offers none.
       final id = shellTabs(_sessions(tester)).single.id;
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
-      strip.controller!
-          .menuOf(id)
-          .firstWhere((e) => e.$1 == 'Open in new window')
-          .$2();
-      await _settle(tester);
-      expect(_navigator(tester).canPop(), isTrue);
-      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
-      expect(page.chrome, AgentChrome.window);
-      expect(page.focus!.value!.tab, 'one');
+      expect(
+        strip.controller!.menuOf(id).map((e) => e.$1),
+        isNot(contains('Open in new window')),
+      );
     }, variant: linux);
 
     testWidgets("an agent the view goes to by itself gets its tab", (
@@ -2442,7 +2436,6 @@ void main() {
       await _settle(tester);
 
       expect(_sessions(tester).activeAgent?.agentTabId, 'two');
-      expect(_view(tester).chrome, AgentChrome.card);
       expect(_navigator(tester).canPop(), isFalse);
     }, variant: linux);
 
@@ -2728,13 +2721,14 @@ void main() {
 
     testWidgets('a narrow device still opens the agent page', (tester) async {
       await _startAgents(tester);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
       tester
           .widget<V2Shell>(find.byType(V2Shell))
           .onOpenAgent(theirs, AgentFocus(workspace: 'shop', tab: 'one'));
       await _settle(tester);
 
-      final page = tester.widget<AgentWindowPage>(find.byType(AgentWindowPage));
-      expect(page.chrome, AgentChrome.window);
+      expect(find.byType(AgentWindowPage), findsOneWidget);
       expect(_navigator(tester).canPop(), isTrue);
       expect(
         tester
@@ -2743,6 +2737,18 @@ void main() {
             .agentTabs,
         isEmpty,
       );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a wide tablet opens the agent as a tab in the card', (
+      tester,
+    ) async {
+      await _startAgents(tester);
+      await _openRow(tester, 'one');
+
+      expect(_sessions(tester).activeAgent?.agentTabId, 'one');
+      expect(find.byType(AgentWindowPage), findsOneWidget);
+      expect(_navigator(tester).canPop(), isFalse);
+      expect(find.byType(TabStrip), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
@@ -2788,7 +2794,6 @@ void main() {
       expect(launcher, findsNothing);
       expect(shown(tester), 'two');
       expect(_sessions(tester).agentTabs, hasLength(1));
-      expect(_view(tester).chrome, AgentChrome.card);
       expect(_navigator(tester).canPop(), isFalse);
       // The one picked is the one attached: none other was woken on the way.
       expect(

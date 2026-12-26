@@ -93,7 +93,7 @@ void main() {
   });
 
   testWidgets('declining the install explains, installs nothing, and the '
-      'only way on is closing the window', (tester) async {
+      'only way on is closing the tab', (tester) async {
     var closed = 0;
     var ensured = 0;
     await tester.pumpWidget(
@@ -115,7 +115,7 @@ void main() {
     // Negative: no workspaces, no body.
     expect(find.text('body'), findsNothing);
     expect(closed, 0);
-    await tester.tap(find.bySemanticsLabel('Close window'));
+    await tester.tap(find.bySemanticsLabel('Close tab'));
     await tester.pump();
     expect(closed, 1);
   });
