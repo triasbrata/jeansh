@@ -69,7 +69,13 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    temp = Directory.systemTemp.createTempSync('jeansh-local-');
+    // Resolved: a Mac's temp folder is a link, and what runs inside it, as
+    // Claude does, names itself by the real path.
+    temp = Directory(
+      Directory.systemTemp
+          .createTempSync('jeansh-local-')
+          .resolveSymbolicLinksSync(),
+    );
     home = Directory('${temp.path}/home')..createSync();
   });
   tearDown(() => temp.deleteSync(recursive: true));
@@ -517,6 +523,12 @@ void main() {
           '  *) exec cat >/dev/null ;;\nesac\n',
         );
       Process.runSync('chmod', ['755', claude.path]);
+      // The same tmux for this test and the app, wherever it is installed: a
+      // Mac's Homebrew one is not on the PATH below.
+      if (hasTmux) {
+        final found = Process.runSync('sh', ['-c', 'command -v tmux']).stdout;
+        Link('${bin.path}/tmux').createSync((found as String).trim());
+      }
       env = {
         'HOME': home.path,
         'SHELL': '/bin/sh',
