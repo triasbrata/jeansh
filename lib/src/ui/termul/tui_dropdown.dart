@@ -6,6 +6,7 @@
 // A control's Semantics is its own node (container: true), so its word is
 // not merged into whatever is around it: a screen reader, an e2e flow and a
 // finder can each reach it by that word.
+// Its label is written and set as [TuiField]'s.
 // A [TuiDropdown.tag] beside the label, and a × that clears what is picked
 // ([TuiDropdown.onClear]), as the database editor's optional Host has.
 
@@ -138,12 +139,9 @@ class TuiDropdown<T> extends StatelessWidget {
               // Flexible, so a narrow box wraps the label as before.
               Flexible(
                 child: Text(
-                  label.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                    color: hasError ? p.red : p.accent,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.4,
-                  ),
+                  label,
+                  style: TermulInputs.label(p)
+                      .copyWith(color: hasError ? p.red : null),
                 ),
               ),
               if (tag case final tag?)
@@ -157,7 +155,7 @@ class TuiDropdown<T> extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Material(
             color: Colors.transparent,
             child: InkWell(
