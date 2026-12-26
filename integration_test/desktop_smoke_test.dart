@@ -8074,6 +8074,25 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: Send now on a queued message interrupts the turn, and the '
+    'message is answered',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester, card: true);
+      await adeSend(tester, 'HANG sendnow');
+      await adeWait(tester, _textHas('sleep 600 sendnow'), 'the command');
+      await adeSend(tester, 'sent now');
+      final line = find.byKey(const ValueKey('send-now'));
+      await adeWait(tester, line, 'Queued · Send now under the message');
+      await tester.tap(line);
+      await adeAnswer(tester, 'echo: sent now');
+      // Selectable, so find.text; the note is the relay's.
+      await adeWait(tester, find.text('Interrupted'), 'the note');
+      expect(find.byKey(const ValueKey('queued-messages')), findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: a file the agent wrote is listed as edited, a refused write '
     'lists nothing, and the peek shows the change and the whole file',
     skip: adeSkip,

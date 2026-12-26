@@ -17,12 +17,21 @@ import (
 	"time"
 )
 
+// Send now is the same request with `send_now` and the queued message's uuid
+// (`message_uuid`), as the terminal's send-now key asks: Claude makes the turn
+// give way to what waits, in queue order, and ends no background task. Its
+// answer says what it did, and only "stopped" ends the turn as a Stop does.
+
 // interruption is a Stop that Claude has not answered with the turn's end.
 type interruption struct {
-	id, by string
-	late   bool // reported as not stopping: another Stop asks again
-	timer  *time.Timer
+	id, by  string
+	sendNow bool
+	late    bool // reported as not stopping: another Stop asks again
+	timer   *time.Timer
 }
+
+// messageUUIDLimit bounds the `message_uuid` a Send now passes on.
+const messageUUIDLimit = 64
 
 // interruptWait is how long Claude gets to end the turn before the devices
 // are told it did not (JEANSH_AGENT_INTERRUPT_WAIT overrides).
@@ -33,9 +42,10 @@ func interruptWait() time.Duration {
 	return 5 * time.Second
 }
 
-// interrupt is a device's Stop. Refusals are never `rejected`: that is what a
-// helper from before Stop answers, and how a device tells it apart.
-func (s *server) interrupt(c *client, rid string) {
+// interrupt is a device's Stop, or its Send now of the message uuid. Refusals
+// are never `rejected`: that is what a helper from before Stop answers, and how
+// a device tells it apart.
+func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 	if rid == "" || len(rid) > 128 {
 		s.sendTo(c, map[string]any{"relay": "interrupt_failed", "reason": "a stop needs a request_id"})
 		return
@@ -47,16 +57,23 @@ func (s *server) interrupt(c *client, rid string) {
 			"reason": "Claude is still waking up: stop it once it is running."})
 	case s.state != "running" || !s.turnActive && len(s.pending) == 0:
 		s.sendToLocked(c, map[string]any{"relay": "interrupt_idle", "request_id": rid})
-	case s.intr != nil && !s.intr.late:
-		// Another device asked first; its answer goes to everyone.
+	case s.intr != nil && !s.intr.late && (sendNow || !s.intr.sendNow):
+		// Another device asked first; its answer goes to everyone. A Stop is
+		// not held back by a Send now, which may leave the turn running.
 	default:
 		s.endInterruptLocked()
-		in := &interruption{id: rid, by: c.label}
+		in := &interruption{id: rid, by: c.label, sendNow: sendNow}
 		s.intr = in
 		in.timer = time.AfterFunc(interruptWait(), func() { s.interruptLate(in) })
 		s.mu.Unlock()
-		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid,
-			"request": map[string]any{"subtype": "interrupt"}})
+		req := map[string]any{"subtype": "interrupt"}
+		if sendNow {
+			req["send_now"] = true
+			if uuid != "" && len(uuid) <= messageUUIDLimit {
+				req["message_uuid"] = uuid
+			}
+		}
+		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": req})
 		s.writeClaude(line)
 		return
 	}
@@ -78,6 +95,20 @@ func (s *server) endInterruptLocked() {
 	if s.intr != nil {
 		s.intr.timer.Stop()
 		s.intr = nil
+	}
+}
+
+// sendNowSparedLocked: Claude answered a Send now without stopping the turn
+// ("nothing_waiting", or "delivering": the turn takes the message in, or it
+// runs when its place comes), so there is no end of a turn to wait for. A
+// Claude from before Send now says neither: it took a plain Stop.
+func (s *server) sendNowSparedLocked(answer json.RawMessage) {
+	var a struct {
+		SendNow string `json:"send_now"`
+	}
+	json.Unmarshal(answer, &a)
+	if a.SendNow == "nothing_waiting" || a.SendNow == "delivering" {
+		s.endInterruptLocked()
 	}
 }
 

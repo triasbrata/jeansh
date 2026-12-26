@@ -163,6 +163,9 @@ func main() {
 				Model    string         `json:"model"`
 				Settings map[string]any `json:"settings"`
 				TaskID   string         `json:"task_id"`
+
+				SendNow     bool   `json:"send_now"`
+				MessageUUID string `json:"message_uuid"`
 			} `json:"request"`
 		}
 		if json.Unmarshal(line, &c) != nil {
@@ -181,7 +184,7 @@ func main() {
 		}
 		switch c.Request.Subtype {
 		case "interrupt":
-			interrupt(c.RequestID)
+			interrupt(c.RequestID, c.Request.SendNow, c.Request.MessageUUID)
 		case "set_permission_mode":
 			if c.Request.Mode == "bypassPermissions" && !launchedBypass {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
@@ -378,7 +381,8 @@ func main() {
 						cmu.Lock()
 						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake", "permissionMode": mode,
 							"slash_commands": []string{"compact", "clear", "login", "model", "deploy-check", "release-notes"},
-							"skills":         []string{"deploy-check", "release-notes"}})
+							"skills":         []string{"deploy-check", "release-notes"},
+							"capabilities":   []string{"interrupt_send_now_v1"}})
 						cmu.Unlock()
 					}
 					remember(text)

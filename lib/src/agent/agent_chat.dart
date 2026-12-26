@@ -354,6 +354,40 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  /// Whether a Send now leaves background sub-agents running: the relay must
+  /// pass it on (`attached`) and Claude must know it (`init`). Where either is
+  /// older it is a plain Stop.
+  bool get sendNowKeepsHelpers => _relaySendNow && _claudeSendNow;
+  bool _relaySendNow = false, _claudeSendNow = false;
+
+  /// Whether [e] still waits for the running turn.
+  bool isQueued(ChatEntry e) => _queuedId(e) != null;
+
+  String? _queuedId(ChatEntry e) {
+    for (final held in _queued.entries) {
+      if (held.value.contains(e)) return held.key;
+    }
+    return null;
+  }
+
+  /// Send now, as ctrl+x ctrl+s in Claude Code's terminal: the running turn
+  /// makes way for what waits, [e] among it, in queue order. Claude says by the
+  /// message's `command_lifecycle` when it takes it up. False when [e] no
+  /// longer waits or there is no live attach.
+  bool sendNow(ChatEntry e) {
+    final uuid = _queuedId(e);
+    if (uuid == null) return false;
+    return _write({
+      'type': 'control_request',
+      'request_id': 'jeansh-$device-send-now-${++_changeCount}',
+      'request': {
+        'subtype': 'interrupt',
+        'send_now': true,
+        'message_uuid': uuid,
+      },
+    });
+  }
+
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
   String? _sleep;
@@ -1395,6 +1429,7 @@ class AgentChat extends ChangeNotifier {
         _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        _relaySendNow = ev['send_now'] == true;
         _tail = ev['tail'] == true;
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
@@ -2431,6 +2466,10 @@ class AgentChat extends ChangeNotifier {
             ChatPermission.reported(ev['permissionMode']) ?? _permission;
         if (ev['subtype'] == 'init') {
           _slashCommands = SlashCommand.fromInit(ev) ?? _slashCommands;
+          final can = ev['capabilities'];
+          if (can is List) {
+            _claudeSendNow = can.contains('interrupt_send_now_v1');
+          }
         }
       case 'assistant':
         final message = ev['message'];
