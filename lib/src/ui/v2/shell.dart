@@ -1425,24 +1425,39 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   ),
                   _machine(context),
                   const SizedBox(height: 8),
-                  for (final mode in SidebarMode.values)
-                    _spot(
-                      context,
-                      icon: mode.icon,
-                      tooltip: mode.label,
-                      on: mode == _mode,
-                      onPressed: () => _show(mode),
-                    ),
+                  // The modes and the dots scroll where the window is short,
+                  // as a phone's on its side.
                   Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SingleChildScrollView(
-                        child: ListenableBuilder(
-                          listenable: widget.home,
-                          builder: (context, _) => ProfileDots(
-                            vertical: true,
-                            onDelete: widget.onDeleteProfile,
-                            waiting: widget.home.waiting,
+                    child: LayoutBuilder(
+                      builder: (context, room) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: room.maxHeight,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                children: [
+                                  for (final mode in SidebarMode.values)
+                                    _spot(
+                                      context,
+                                      icon: mode.icon,
+                                      tooltip: mode.label,
+                                      on: mode == _mode,
+                                      onPressed: () => _show(mode),
+                                    ),
+                                ],
+                              ),
+                              ListenableBuilder(
+                                listenable: widget.home,
+                                builder: (context, _) => ProfileDots(
+                                  vertical: true,
+                                  onDelete: widget.onDeleteProfile,
+                                  waiting: widget.home.waiting,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

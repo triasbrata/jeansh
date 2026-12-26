@@ -625,6 +625,22 @@ void main() {
     expect(glyph('This machine', Icons.dns_outlined), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('a short rail, as a phone on its side, scrolls its modes and '
+      'keeps the gear', (tester) async {
+    await _startRailed(tester);
+    tester.view.physicalSize = const Size(800, 360);
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    final updates = _button('Check for updates');
+    expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
+    await tester.ensureVisible(_button('Git'));
+    await _settle(tester);
+    expect(
+      tester.getRect(_button('Git')).bottom,
+      lessThanOrEqualTo(tester.getRect(updates).top),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('on Linux a terminal keeps Ctrl+O', (tester) async {
     final shell = _Shell();
     await _start(tester, shell);
