@@ -377,6 +377,23 @@ void main() {
       },
     );
 
+    test('a first prompt whose title cannot be written says so and throws '
+        'nothing: nobody waits on it', () async {
+      await ws.create(name: 'w', path: '/a/svc');
+      final tab = (await ws.addTab('w', 'svc'))!;
+      final closing = AgentWorkspaces(
+        AgentCli(
+          (command) async =>
+              command.contains('ws put') ? '' : await host.run(command),
+        ),
+      );
+      await closing.load();
+      expect(
+        await closing.nameFromPrompt('w', tab.id, 'Fix the build'),
+        isFalse,
+      );
+    });
+
     test('a blank name, an unknown agent and an unknown workspace change '
         'nothing', () async {
       await ws.create(name: 'w', path: '/a/svc');

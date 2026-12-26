@@ -6086,6 +6086,9 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, card: true);
+      // The title from the first prompt is written after the answer: quitting
+      // before it lands would leave the agent unnamed.
+      await adeWait(tester, sidebarAgent('Hello'), 'the title');
       // Quit and open again: a new app over the same data.
       await adeRestart(tester, card: true);
       await adeTapCard(tester, adeLabel);
@@ -9590,20 +9593,26 @@ touch '${done.path}'
       );
       expect(inBar('READ-ONLY'), findsOneWidget);
 
-      // Reconnect dials the saved file: marker_two, never marker_one.
+      // Reconnect dials the saved file: marker_two, never marker_one. The
+      // tab's own: the sidebar, which remembers the host and has not dialled
+      // it, has a Reconnect of its own.
+      Finder onTab(String text) => find.descendant(
+        of: _kind('DbLinkGate', 'DbLinkGate'),
+        matching: _label(text),
+      );
       await _until(
         tester,
-        () => _label('Reconnect').evaluate().isNotEmpty,
+        () => onTab('Reconnect').evaluate().isNotEmpty,
         'Reconnect on the tab, its connection let go',
       );
-      await tester.tap(_label('Reconnect').last);
+      await tester.tap(onTab('Reconnect').last);
       await tester.pump(const Duration(milliseconds: 300));
       await _until(
         tester,
         () =>
-            _label('Reconnect').evaluate().isEmpty &&
-            _label('Connecting…').evaluate().isEmpty &&
-            _label('Not connected').evaluate().isEmpty,
+            onTab('Reconnect').evaluate().isEmpty &&
+            onTab('Connecting…').evaluate().isEmpty &&
+            onTab('Not connected').evaluate().isEmpty,
         'the tab connected again',
         timeout: const Duration(seconds: 40),
       );

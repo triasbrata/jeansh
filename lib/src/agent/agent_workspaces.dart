@@ -601,16 +601,22 @@ class AgentWorkspaces extends ChangeNotifier {
     if (ws == null || tab == null || !tab.autoName) return false;
     final title = agentTitleFrom(prompt);
     if (title.isEmpty) return false;
-    final stored = await _mutate(
-      wsId,
-      (w) => w.mapTabs(
-        (t) => t.id == tabId && t.autoName
-            ? t.copyWith(name: title, autoName: false)
-            : t,
-      ),
-      tab: tabId,
-    );
-    return stored != null;
+    try {
+      final stored = await _mutate(
+        wsId,
+        (w) => w.mapTabs(
+          (t) => t.id == tabId && t.autoName
+              ? t.copyWith(name: title, autoName: false)
+              : t,
+        ),
+        tab: tabId,
+      );
+      return stored != null;
+    } catch (_) {
+      // Nobody asked for this and nobody waits on it: a dropped connection or
+      // a closing app leaves the agent to be named another time.
+      return false;
+    }
   }
 
   /// Removes a tab: its agent is stopped first.
