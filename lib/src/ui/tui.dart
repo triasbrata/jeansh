@@ -106,6 +106,7 @@ const spacesDark = TermulPalette(
   cyan: Color(0xFF6FDDE0),
   magenta: Color(0xFFC4A7FF),
   selection: Color(0x299D90FF),
+  onFill: Color(0xFFFFFFFF),
 );
 
 const spacesLight = TermulPalette(
@@ -252,6 +253,7 @@ TermulPalette _readable(TermulPalette p) {
     cyan: ink(p.cyan),
     magenta: ink(p.magenta),
     selection: p.selection,
+    onFill: p.onFill,
   );
 }
 

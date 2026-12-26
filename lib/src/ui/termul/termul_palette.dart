@@ -2,7 +2,7 @@
 // lib/theme/termul_palette.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// As upstream but for one token added for Jeansh, [TermulPalette.onFill].
 
 import 'package:flutter/material.dart';
 
@@ -29,6 +29,7 @@ class TermulPalette {
     required this.cyan,
     required this.magenta,
     required this.selection,
+    this.onFill,
   });
 
   final Color bg;
@@ -48,6 +49,10 @@ class TermulPalette {
   final Color cyan;
   final Color magenta;
   final Color selection;
+
+  /// Jeansh: the ink of a label on a filled button, where a design names one;
+  /// null takes the page's colour, or a light theme's panel.
+  final Color? onFill;
 
   bool get isLight => bg.computeLuminance() > 0.5;
 
