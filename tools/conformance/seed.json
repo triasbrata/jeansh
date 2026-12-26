@@ -1,0 +1,14 @@
+{
+  "hosts": [
+    {"id": "conf-shell", "label": "Demo web", "host": "127.0.0.1", "port": "__PORT_shell__", "username": "demo",
+     "password": "__PASSWORD__", "useTmux": true, "recordPanes": false, "fileRoot": "project"},
+    {"id": "conf-agent", "label": "Demo agent", "host": "127.0.0.1", "port": "__PORT_agent__", "username": "demo",
+     "password": "__PASSWORD__", "useTmux": true, "recordPanes": false, "agentMode": true, "fileRoot": "project"},
+    {"id": "conf-db", "label": "Demo database", "host": "127.0.0.1", "port": "__PORT_db__", "username": "demo",
+     "password": "__PASSWORD__", "recordPanes": false, "fileRoot": "project"}
+  ],
+  "databases": [
+    {"id": "conf-pg", "kind": "postgres", "hostId": "conf-db", "name": "Demo shop", "address": "127.0.0.1",
+     "port": 5432, "user": "postgres", "database": "demo", "password": "__PASSWORD__"}
+  ]
+}
