@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -230,6 +231,9 @@ class MainActivity : FlutterFragmentActivity() {
                 } else if (call.method == "notificationIcon") {
                     // By id, never by name: JEANSH-8, see NotificationIcon.
                     result.success(NotificationIcon.name())
+                } else if (call.method == "openNotificationSettings") {
+                    startActivity(notificationSettings())
+                    result.success(null)
                 } else if (call.method == "isTestLab") {
                     // Firebase Test Lab, which Play's pre-launch robot runs on.
                     result.success(NativeCrashes.isTestLab(this@MainActivity))
@@ -249,6 +253,15 @@ class MainActivity : FlutterFragmentActivity() {
         File(cacheDir, "shared").deleteRecursively()
         pending = sharesIn(intent)
     }
+
+    /** This app's notification page, or before Android 8 its details page. */
+    private fun notificationSettings(): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        }
 
     // A share while we are already running: ShareActivity brings our task
     // forward and, with launchMode singleTop, delivers it here rather than to
