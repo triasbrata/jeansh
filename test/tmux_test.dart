@@ -610,6 +610,7 @@ void main() {
       transform: (data) => data,
       onChanged: () => rebuild(() {}),
       onEnded: () {},
+      now: tester.binding.clock.now,
     );
     addTearDown(tmux.dispose);
 
@@ -662,12 +663,18 @@ void main() {
     expect(tmux.focused?.id, 2);
     expect(fake.commands, contains('select-pane -t %2'));
     // The tap also checks the pane's mouse modes against tmux's.
-    expect(
-      fake.commands.where(
-        (c) => c.startsWith('display -p -t %2 "#{mouse_standard_flag}'),
-      ),
-      hasLength(1),
+    Iterable<String> checks() => fake.commands.where(
+      (c) => c.startsWith('display -p -t %2 "#{mouse_standard_flag}'),
     );
+    expect(checks(), hasLength(1));
+    // Once in a while, not at every tap, counted on the test's clock.
+    await tester.tap(find.byKey(const ValueKey('pane 2')));
+    await tester.pump();
+    expect(checks(), hasLength(1));
+    await tester.pump(TmuxSession.resyncEvery);
+    await tester.tap(find.byKey(const ValueKey('pane 2')));
+    await tester.pump();
+    expect(checks(), hasLength(2));
 
     // A bigger font from Settings: every pane re-measured in the new cells,
     // and tmux told how many of them fit now.
@@ -707,6 +714,9 @@ void main() {
       transform: (data) => data,
       onChanged: () => rebuild(() {}),
       onEnded: () {},
+      // The test's clock, so a slow machine cannot let a later touch of a
+      // pane ask tmux for its mouse modes again and be counted.
+      now: tester.binding.clock.now,
     );
     addTearDown(tmux.dispose);
     await tester.pumpWidget(
