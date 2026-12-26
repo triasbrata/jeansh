@@ -517,6 +517,30 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
     });
 
+    testWidgets('Find from the ⋮ focuses its field, and Ctrl+S there saves', (
+      tester,
+    ) async {
+      final browser = _CountingBrowser();
+      await tester.pumpWidget(card(browser));
+      await tester.pumpAndSettle();
+      _editor(tester).text = 'x';
+      await tester.pump();
+
+      await openMenu(tester);
+      await tester.tap(find.text('Find'));
+      await tester.pumpAndSettle();
+      final bar = tester.widget<TuiFindBar>(find.byType(TuiFindBar));
+      expect(bar.findFocusNode!.hasPrimaryFocus, isTrue);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(browser.writes, 1);
+      expect(bar.findFocusNode!.hasPrimaryFocus, isTrue);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
     testWidgets('tints the line a file was opened at', (tester) async {
       await tester.pumpWidget(card(FakeFileBrowser(), line: 2));
       await tester.pumpAndSettle();

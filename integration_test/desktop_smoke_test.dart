@@ -24339,8 +24339,16 @@ touch '${done.path}'
     await k.edit();
     // Beside the sidebar Find is under the file header's ⋮.
     await tester.tap(k.more);
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.text('Find'));
+    // Waited for, not timed: after a tap the binding draws only a few frames
+    // of its own, so one long pump can leave the menu on its first, at no
+    // size, where a tap falls on the barrier and closes it.
+    final item = find.text('Find').hitTestable();
+    await _until(
+      tester,
+      () => item.evaluate().isNotEmpty,
+      'the ⋮ menu to open with Find',
+    );
+    await tester.tap(item);
     final bar = find.byType(TuiFindBar);
     TuiFindBar findBar() => tester.widget<TuiFindBar>(bar);
     await _until(
