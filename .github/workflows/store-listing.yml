@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   listing:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     if: github.ref == 'refs/heads/main'
     # The Play key lives in the release environment, as for tool/release.sh.
     environment: release

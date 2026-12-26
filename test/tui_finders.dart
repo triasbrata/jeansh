@@ -33,6 +33,17 @@ Finder findTuiSwitchTrack(String label) => find.descendant(
   matching: find.byType(AnimatedContainer),
 );
 
+/// Turns the host editor's dialog to the tab [title].
+Future<void> openHostTab(WidgetTester tester, String title) async {
+  final tab = find.bySemanticsLabel('$title tab');
+  // The test font is wider than a real one: the last tabs may be scrolled
+  // out of the row.
+  await tester.ensureVisible(tab);
+  await tester.pumpAndSettle();
+  await tester.tap(tab);
+  await tester.pumpAndSettle();
+}
+
 /// The termul button labelled [label], whatever its capitals: for a test that
 /// names buttons as it did when they were all drawn in capitals.
 Finder findTuiButtonAnyCase(String label) => find.byWidgetPredicate(

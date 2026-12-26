@@ -129,6 +129,37 @@ const spacesLight = TermulPalette(
   selection: Color(0x1F6C5CE7),
 );
 
+/// The design's `surface.window`: what a v2 window shows behind its sidebar
+/// and round its card in the Spaces look, before the profile's tint.
+const spacesDarkWindow = Color(0xFF16151C);
+const spacesLightWindow = Color(0xFFF4F3F8);
+
+/// That window tinted by [space], the profile's colour: the design's glass,
+/// or with [solid] one flat colour of the same hue. The flat one is the
+/// glass's quietest stop, so every ink reads on it at 4.5:1, and no worse
+/// than anywhere on the glass. A gradient and no blur, so every platform
+/// draws it alike.
+BoxDecoration spacesBackdrop(
+  TermulPalette p,
+  Color space, {
+  required bool solid,
+}) {
+  final window = p.isLight ? spacesLightWindow : spacesDarkWindow;
+  final (top, middle, bottom) = p.isLight ? (.16, .04, .08) : (.26, .07, .14);
+  Color tint(double alpha) =>
+      Color.alphaBlend(space.withValues(alpha: alpha), window);
+  if (solid) return BoxDecoration(color: tint(middle));
+  return BoxDecoration(
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      // The design's (0.35, 1) of the window.
+      end: const Alignment(-.3, 1),
+      stops: const [0, .55, 1],
+      colors: [tint(top), tint(middle), tint(bottom)],
+    ),
+  );
+}
+
 /// termul's palette for [scheme] in [brightness]; Jeansh's own theme when
 /// [scheme] is null.
 ///
@@ -191,6 +222,9 @@ TermulPalette _readable(TermulPalette p) {
     p.surface,
     Color.alphaBlend(p.selection, p.panel),
     Color.alphaBlend(p.selection, p.bg),
+    // The sidebar's selected row: darker than either where the sidebar is not
+    // the page's colour, as in Spaces light.
+    Color.alphaBlend(p.selection, p.sidebar),
   ];
   Color ink(Color c) {
     for (var i = 0; i < 2; i++) {
@@ -280,7 +314,7 @@ ThemeData jeanshTheme(TermulPalette p) {
   const square = RoundedRectangleBorder();
   final edged = RoundedRectangleBorder(side: BorderSide(color: p.border));
   OutlineInputBorder hairline([Color? color]) => OutlineInputBorder(
-    borderRadius: BorderRadius.zero,
+    borderRadius: TermulInputs.radius,
     borderSide: BorderSide(color: color ?? p.border),
   );
   final label = text.labelSmall!.copyWith(
@@ -323,6 +357,8 @@ ThemeData jeanshTheme(TermulPalette p) {
         letterSpacing: 0.4,
       ),
       contentTextStyle: text.bodyMedium,
+      // TuiDialog is shown with a plain showDialog too.
+      barrierColor: TermulCards.scrim(p),
     ),
     // What termul's showTuiSheet leaves to the theme.
     bottomSheetTheme: BottomSheetThemeData(
@@ -331,6 +367,7 @@ ThemeData jeanshTheme(TermulPalette p) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       modalElevation: 0,
+      modalBarrierColor: TermulCards.scrim(p),
       shape: Border(top: BorderSide(color: p.border)),
       dragHandleColor: p.dim,
       dragHandleSize: const Size(28, 3),
@@ -631,6 +668,9 @@ class DropdownField<T> extends FormField<T> {
     String hint = 'Select…',
     bool allowClear = false,
     String emptyLabel = 'None',
+    String? tag,
+    String? clearLabel,
+    bool enabled = true,
   }) : super(
          builder: (state) => Column(
            mainAxisSize: MainAxisSize.min,
@@ -644,6 +684,15 @@ class DropdownField<T> extends FormField<T> {
                allowClear: allowClear,
                emptyLabel: emptyLabel,
                errorText: state.errorText,
+               tag: tag,
+               enabled: enabled,
+               clearLabel: clearLabel,
+               onClear: clearLabel == null || state.value == null
+                   ? null
+                   : () {
+                       state.didChange(null);
+                       onChanged?.call(null);
+                     },
                onChanged: (value) {
                  state.didChange(value);
                  onChanged?.call(value);

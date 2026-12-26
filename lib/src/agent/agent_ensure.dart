@@ -472,7 +472,7 @@ Future<bool?> askAgentInstall(
   context: context,
   barrierDismissible: false,
   builder: (ctx) => TuiDialog(
-    title: 'Install jeansh-agent on $hostName?',
+    title: 'Install jeansh-agent on ${local ? 'this machine' : hostName}?',
     maxWidth: 440,
     child: Text(
       'Chat and Agent mode keep Claude Code running on '

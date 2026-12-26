@@ -3,6 +3,10 @@
 # is locked. Starts from Home.
 appId: cloud.brata.terminal
 ---
+- scrollUntilVisible:
+    element:
+      text: "Settings"
+    direction: DOWN
 - tapOn: "Settings"
 - tapOn: "Security"
 - scrollUntilVisible:

@@ -3894,7 +3894,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(TuiToastCard),
-          matching: find.text('COPY'),
+          matching: find.text('Copy'),
         ),
       );
       await tester.pumpAndSettle();
@@ -9575,11 +9575,11 @@ void main() {
       final process = shell.commands.length;
 
       await chooseMode(tester, 'bypass');
-      expect(find.text('TURN ON BYPASS?'), findsOneWidget);
+      expect(find.text('Turn on Bypass?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pump();
       await _frames(tester);
-      expect(find.text('TURN ON BYPASS?'), findsNothing);
+      expect(find.text('Turn on Bypass?'), findsNothing);
       expect(shell.written.length, written);
       expect(shell.commands.length, process);
       expect(modeLabel(tester), 'Accept edits');

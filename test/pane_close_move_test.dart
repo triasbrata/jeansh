@@ -21,6 +21,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
+import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -606,7 +607,7 @@ void main() {
 
       await tester.tap(find.text('go'));
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Close pane'));
+      await tester.tap(findTuiButton('Close pane'));
       await tester.pumpAndSettle();
       expect(await answer, isTrue);
       // At a prompt, it asks nothing.

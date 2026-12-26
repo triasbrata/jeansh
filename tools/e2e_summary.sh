@@ -6,14 +6,9 @@
 job=$1 rc=$2 log=$3
 
 # The GitHub reporter's totals, over every flutter test of the run, and a ❌
-# line for each test or phase that failed.
+# line for each test or phase that failed. A test listed but not in a total
+# never ran (e2e_desktop.sh's never_ran), so the lists are not counted.
 passed=$(grep -aoE '[0-9]+ tests? passed' "$log" | awk '{ n += $1 } END { print n + 0 }')
-# The reporter lists some passed tests under one "Passing tests" group and
-# leaves them out of its total (run 51319333281: 7 of 63).
-grouped=$(awk '/group.*Passing tests/ { g = 1; next }
-  /::endgroup::|##\[endgroup\]/ { g = 0 }
-  g && /^✅ / { n++ } END { print n + 0 }' "$log")
-passed=$((passed + grouped))
 failed=$(grep -aoE 'tests? passed, [0-9]+ failed' "$log" | awk '{ n += $(NF - 1) } END { print n + 0 }')
 names=$(grep -a '❌' "$log" | sed -e 's/\r$//' -e 's/^.*❌ *//' -e 's/ (failed)$//' | sort -u)
 

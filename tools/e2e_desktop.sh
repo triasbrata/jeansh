@@ -181,6 +181,10 @@ mw_phases() {
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ')"
         echo "--- the last phase's output, its tail:"
         tail -n 80 "$data/last.log"
+        # An app that died under the test says so to the kernel alone (#779).
+        echo "--- the kernel on a crash, if it saw one:"
+        sudo -n dmesg 2>/dev/null |
+          grep -iE 'segfault|general protection|traps:' | tail -n 5
         rc=1
       fi
     elif [ "$phase" = bisect ]; then
@@ -490,13 +494,69 @@ cleanup_only_failure() { # LOG
     ! grep -qE '❌|Some tests failed|[0-9]+ tests? passed, [0-9]+ failed|[0-9]+ tests? failed' "$1"
 }
 
+# When the app is lost mid-run, flutter test still lists every test left as ✅
+# but leaves them out of its total: they never ran (runs 51319333281,
+# 51848037656). Prints a ❌ line for each of them, by name where the file's
+# tests print "time: … | name" as they end. Silent when the lists add up.
+never_ran() { # LOG
+  # A listed test is a group of its own or a line of the "Passing tests" group:
+  # a ✅ a test prints among its output is neither.
+  awk '
+    function list(name) {
+      sub(/^(✅|❌) /, "", name)
+      if (name ~ /\(failed after test completion\)$/) return
+      sub(/ \(failed\)$/, "", name)
+      if (name !~ /^loading / && name !~ /^\((setUpAll|tearDownAll)\)$/)
+        listed[++n] = name
+    }
+    { sub(/\r$/, "") }
+    /^time: / { i = index($0, " | "); if (i) { ran[substr($0, i + 3)] = 1; timed = 1 } next }
+    /^(::group::|##\[group\])/ {
+      name = $0
+      sub(/^(::group::|##\[group\])/, "", name)
+      passing = name == "✅ Passing tests"
+      if (!passing && name ~ /^(✅|❌) /) list(name)
+      next
+    }
+    /^(::endgroup::|##\[endgroup\])/ { passing = 0; next }
+    passing && /^✅ / { list($0); next }
+    /^(🎉 |::error::|##\[error\])[0-9]+ tests? passed/ {
+      line = $0
+      sub(/^[^0-9]*/, "", line)
+      total = line + 0
+      if (match(line, /, [0-9]+ failed/)) total += substr(line, RSTART + 2) + 0
+      if (n > total) {
+        named = 0
+        for (i = 1; i <= n && timed; i++)
+          if (!(listed[i] in ran)) { print "❌ never ran: " listed[i]; named = 1 }
+        if (!named) print "❌ never ran: " (n - total) " of " n " tests listed"
+      }
+      for (i in ran) delete ran[i]
+      n = 0; timed = 0
+    }
+  ' "$1"
+}
+
 smoke_run() { # DEVICE TESTS [flutter test arguments...]
-  local device=$1 tests=$2 log status
+  local device=$1 tests=$2 log status lost
   shift 2
   log=$(mktemp)
   status=0
   flutter test "$tests" -d "$device" "$@" 2>&1 | tee "$log" || status=1
-  if [ "$status" != 0 ] && cleanup_only_failure "$log"; then
+  lost=$(never_ran "$log")
+  if [ -n "$lost" ]; then
+    printf '%s\n' "$lost"
+    echo "::error::the app was lost before the end of the run: tests listed as passed never ran"
+    # How far the app got, and how it ended (#779): the Linux runner's own log,
+    # in the data folder this run throws away.
+    local runner_log=${XDG_DATA_HOME:-$HOME/.local/share}/cloud.brata.terminal/runner.log
+    if [ -f "$runner_log" ]; then
+      echo "--- the end of runner.log:"
+      tail -n 40 "$runner_log"
+      echo "--- end of runner.log"
+    fi
+    status=1
+  elif [ "$status" != 0 ] && cleanup_only_failure "$log"; then
     echo "::warning::every test passed; flutter_tools failed only to delete its temporary folder, accepted"
     status=0
   fi
@@ -701,6 +761,15 @@ case "$target" in
         mkdir -p "$XDG_DATA_HOME/keyrings" && printf login >"$XDG_DATA_HOME/keyrings/default"
         printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
         dunst >/dev/null 2>&1 & notifier=$!
+        # Paused: it takes every notification and draws none. A popup sits at
+        # the top right, over the ⋯ button and the pane buttons, and takes the
+        # next click meant for the app, which only closes it: the app then saw
+        # the pointer leave and come back, and no press (run 51810517443).
+        for _ in $(seq 50); do
+          dunstctl set-paused true >/dev/null 2>&1 && break
+          sleep 0.1
+        done
+        [ "$(dunstctl is-paused)" = true ] || { echo "dunst did not pause" >&2; exit 1; }
         tests=$1 && shift
         # E2E_MW_ONLY=1: the several-windows phases alone, no smoke run.
         [ -z "$E2E_MW_ONLY" ] || exec "$0" mw-phases

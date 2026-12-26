@@ -308,7 +308,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('INSTALL JEANSH-AGENT ON BOX', findRichText: true),
+        find.textContaining('Install jeansh-agent on box', findRichText: true),
         findsOneWidget,
       );
       expect(

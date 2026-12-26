@@ -572,7 +572,7 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
     final isDirectory = entry.kind == RemoteEntryKind.directory;
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: isDirectory ? 'delete folder' : 'delete file',
+      title: isDirectory ? 'Delete folder' : 'Delete file',
       message: 'Delete ${entry.name}?',
       detail: isDirectory
           ? 'The folder and everything inside it is removed from the host. '
@@ -725,7 +725,7 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
   Future<_Clash?> _askClash(String name, String bothName) => showDialog<_Clash>(
     context: context,
     builder: (context) => TuiDialog(
-      title: 'upload',
+      title: 'Upload',
       message: '$name is already there',
       detail:
           'Replace it with the file from the phone, keep both with the '
@@ -1067,7 +1067,7 @@ Future<void> confirmSaveFileRoot(
 ) async {
   final confirmed = await showTuiConfirmDialog(
     context,
-    title: 'file tree root',
+    title: 'File tree root',
     message: 'Update SSH config?',
     detail:
         'The file tree for $title will open at\n\n$root\n\n'

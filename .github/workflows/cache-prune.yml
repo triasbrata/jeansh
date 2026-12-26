@@ -27,7 +27,7 @@ concurrency: cache-prune
 
 jobs:
   prune:
-    runs-on: ubuntu-latest
+    runs-on: namespace-profile-jeansh
     timeout-minutes: 5
     steps:
       - name: Delete all but the newest build cache of each build on main

@@ -86,13 +86,13 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
-  testWidgets('banner uppercases label', (tester) async {
+  testWidgets('banner draws its label as written', (tester) async {
     await pumpHost(
       tester,
       under: const TuiProgressBanner(label: 'Connecting…'),
     );
 
-    expect(find.text('CONNECTING…'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
   });
 
   testWidgets('indeterminate bar paints without value', (tester) async {

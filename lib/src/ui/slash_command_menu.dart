@@ -338,7 +338,7 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
                     size: 11,
                     bold: true,
                   )
-                : TuiSectionLabel(group.label),
+                : TuiSectionLabel(group.label, caps: true),
           ),
           final SlashCommand command => _Row(
             command: command,

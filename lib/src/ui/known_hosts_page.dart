@@ -56,7 +56,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
   Future<void> _forget(KnownHost pin) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'known host',
+      title: 'Known host',
       message: 'Forget this key?',
       detail:
           'The next connection to ${_address(pin)} asks you to trust it '
@@ -91,7 +91,7 @@ class _KnownHostsPageState extends State<KnownHostsPage> {
     await showDialog<void>(
       context: context,
       builder: (context) => TuiDialog(
-        title: 'imported',
+        title: 'Imported',
         actions: [
           TuiButton(label: 'Done', onPressed: () => Navigator.pop(context)),
         ],
@@ -255,7 +255,7 @@ class _ImportDialogState extends State<_ImportDialog> {
   @override
   Widget build(BuildContext context) {
     return TuiDialog(
-      title: 'import known_hosts',
+      title: 'Import known_hosts',
       actions: [
         TuiButton(
           label: 'Cancel',

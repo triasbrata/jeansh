@@ -23,13 +23,18 @@ import 'src/platform.dart';
 import 'src/windows/windows.dart';
 import 'src/telemetry/app_log.dart';
 
-Future<void> main() async {
+Future<void> main() => startApp();
+
+/// [seed] runs before anything reads what is saved: the conformance harness's
+/// entry point (tools/conformance/app.dart) fills its test profile there.
+Future<void> startApp({Future<void> Function()? seed}) async {
   JeanshBinding.ensureInitialized(
     ctrlOpensLinks: () => linkModifier.chosen == LinkModifier.control,
   );
   capImageCache(PaintingBinding.instance.imageCache);
   // termul's notice, which the licences page shows: see tui.dart.
   registerTermulLicense();
+  await seed?.call();
   // First, before anything saves a setting: whether this is a fresh install,
   // which starts on termul's onboarding.
   await onboardingDone.load();

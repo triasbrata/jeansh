@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
@@ -9,7 +11,9 @@ import '../data/host_repository.dart';
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../data/secret_store.dart';
 import '../models/host_profile.dart';
+import '../platform.dart';
 import '../session/isolate_transport.dart';
+import '../session/local_transport.dart' show LocalTransport, localHost;
 import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
 import 'mongo.dart';
@@ -68,9 +72,15 @@ enum DbAiAccess { ask, never }
 /// otherwise.
 const defaultMaskedColumns = ['password', 'token', 'secret', 'email'];
 
+/// What a connection with no host is reached from, as the app names it.
+String get thisMachine => isDesktop ? 'this computer' : 'this device';
+
+/// [thisMachine] as a heading, or a name on its own.
+String get thisMachineTitle => isDesktop ? 'This computer' : 'This device';
+
 /// A database the browser opens, through a saved host's SSH connection as
-/// `ssh -L` would reach it. Its password is kept in the [SecretStore], under
-/// [passwordKey].
+/// `ssh -L` would reach it, or with no host straight from [thisMachine]. Its
+/// password is kept in the [SecretStore], under [passwordKey].
 class DbConnection {
   const DbConnection({
     required this.id,
@@ -93,12 +103,18 @@ class DbConnection {
 
   final String id;
   final DbKind kind;
+
+  /// The saved host it is reached through; empty for none, see [direct].
   final String hostId;
+
+  /// No host: dialled from [thisMachine] itself, with no SSH.
+  bool get direct => hostId.isEmpty;
 
   /// Optional; blank shows the kind and the host's name.
   final String name;
 
-  /// As the host reaches it: localhost is the host itself.
+  /// As the host reaches it, or [thisMachine] when [direct]: localhost is
+  /// that machine itself.
   final String address;
   final int port;
   final String user;
@@ -123,10 +139,14 @@ class DbConnection {
 
   static String passwordKey(String id) => 'sshbox.db.password.$id';
 
+  /// What it is reached through, as a tab or a row names it.
+  String hostName(HostProfile? host) =>
+      direct ? thisMachineTitle : host?.displayName ?? 'a deleted host';
+
   /// [name], or `PostgreSQL on db box`.
   String displayName(HostProfile? host) => name.trim().isNotEmpty
       ? name.trim()
-      : '${kind.label} on ${host?.displayName ?? 'a deleted host'}';
+      : '${kind.label} on ${direct ? thisMachine : hostName(host)}';
 
   /// `postgres@localhost:5432/app`.
   String get summary => kind == DbKind.sqlite
@@ -629,8 +649,9 @@ abstract class DbSession {
 
   /// Opens [db]: its host's SSH connection, with the same host key check,
   /// credentials and jump hosts as a terminal's, a channel through it to
-  /// the database, and the database's sign-in. [onSignIn] hears of a
-  /// Tailscale check to finish. [transport] is a test's.
+  /// the database, and the database's sign-in. One with no host is dialled
+  /// from here, with no SSH. [onSignIn] hears of a Tailscale check to
+  /// finish. [transport] is a test's.
   static Future<DbSession> open(
     DbConnection db, {
     required SecretStore secrets,
@@ -639,6 +660,9 @@ abstract class DbSession {
     SessionTransport? transport,
     bool? readOnly,
   }) async {
+    if (db.direct) {
+      return _openDirect(db, secrets: secrets, readOnly: readOnly);
+    }
     final host = (await HostRepository(
       secrets,
     ).load()).where((host) => host.id == db.hostId).firstOrNull;
@@ -699,18 +723,88 @@ abstract class DbSession {
     }
   }
 
+  /// [open] for a connection with no host: a socket of this machine's own to
+  /// its address, or for SQLite its file, read as the Local shell runs
+  /// commands.
+  static Future<DbSession> _openDirect(
+    DbConnection db, {
+    required SecretStore secrets,
+    bool? readOnly,
+  }) async {
+    if (db.kind == DbKind.sqlite) {
+      final local = await LocalTransport().connect(
+        host: localHost(),
+        secrets: secrets,
+        columns: 80,
+        rows: 24,
+        shell: false,
+      );
+      try {
+        return (await overSqlite(
+          _channelExec(local as ChannelCapable),
+          db,
+          readOnly: readOnly ?? db.safety.readOnly,
+          where: thisMachine,
+        )).._ssh = local;
+      } catch (_) {
+        await local.dispose();
+        rethrow;
+      }
+    }
+    final password = await secrets.read(DbConnection.passwordKey(db.id));
+    Future<Tunnel> dial() => _dial(db.address, db.port);
+    final tunnel = await dial();
+    try {
+      return await over(tunnel, db, password ?? '', redial: dial);
+    } catch (_) {
+      // What refused it may not have let the socket go.
+      unawaited(tunnel.input.close().then<void>((_) {}, onError: (_) {}));
+      rethrow;
+    }
+  }
+
+  /// A connection from this machine to [address]:[port], failing as a
+  /// [DbException], which is all a database's caller catches.
+  static Future<Tunnel> _dial(String address, int port) async {
+    DbException failed(SocketException error) => DbException(
+      'Cannot reach $address:$port: '
+      '${error.message.isEmpty ? error.osError?.message : error.message}',
+    );
+    final Socket socket;
+    try {
+      socket = await Socket.connect(
+        address,
+        port,
+        timeout: const Duration(seconds: 15),
+      );
+    } on SocketException catch (error) {
+      throw failed(error);
+    }
+    // A write that fails is told by the read beside it.
+    socket.done.ignore();
+    return (
+      output: socket.handleError(
+        (Object error) => throw failed(error as SocketException),
+        test: (error) => error is SocketException,
+      ),
+      input: socket,
+    );
+  }
+
   /// The SQLite file [db] names, read through [exec]: [open]'s last step
   /// for SQLite, and a test's way in with a local `sh`.
   static Future<DbSession> overSqlite(
     SqliteExec exec,
     DbConnection db, {
     bool readOnly = true,
+    String where = 'the host',
   }) async => _SqlSession(
     await SqliteEngine.connect(
       exec,
       db.database,
       readOnly: readOnly,
       create: db.createIfMissing,
+      where: where,
     ),
     db.kind,
   );

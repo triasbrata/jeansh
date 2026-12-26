@@ -35,6 +35,7 @@ import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
 import 'agent/restore_card.dart';
+import 'agent/quote_reply.dart';
 import 'chat_ask_card.dart';
 import 'composer_chips.dart';
 export 'composer_chips.dart' show ContextGauge;
@@ -2706,6 +2707,7 @@ Widget drawAgentEntry(
   Widget? header,
   Widget? Function(ChatToolRun run)? ended,
   Widget Function(ChatDbRequest request)? database,
+  void Function(String selected, double near)? onQuote,
 }) => switch (entry) {
   ChatSaid(mine: true) => _Bubble(
     said: entry,
@@ -2714,7 +2716,11 @@ Widget drawAgentEntry(
     onRetry: () {},
     onRemove: () {},
   ),
-  ChatSaid(:final text) => _Answer(text: text, onTapLink: onTapLink),
+  ChatSaid(:final text) => _Answer(
+    text: text,
+    onTapLink: onTapLink,
+    onQuote: onQuote,
+  ),
   final ChatToolRun run => _ToolRow(
     run: run,
     action: run.denied ? refused?.call(run) : ended?.call(run),
@@ -3153,19 +3159,27 @@ final chatMarkdownBuilders = <String, MarkdownElementBuilder>{
 
 /// What Claude said, as Markdown: it writes lists, headings and code.
 class _Answer extends StatelessWidget {
-  const _Answer({required this.text, required this.onTapLink});
+  const _Answer({required this.text, required this.onTapLink, this.onQuote});
 
   final String text;
   final MarkdownTapLinkCallback onTapLink;
+
+  /// Set where a selection in the answer can be quoted: see [QuoteTarget].
+  final void Function(String selected, double near)? onQuote;
 
   // termul's answer, holding the Markdown renderer the preview uses. It is
   // already a SelectionArea: a second one inside it takes the press, and so
   // the focus, and the outer one, with nothing selected in it, then took the
   // copy chord and copied nothing.
   @override
-  Widget build(BuildContext context) => TuiChatAnswer(
-    child: _ChatMarkdown(text: text, onTapLink: onTapLink),
-  );
+  Widget build(BuildContext context) {
+    final markdown = _ChatMarkdown(text: text, onTapLink: onTapLink);
+    return TuiChatAnswer(
+      child: onQuote == null
+          ? markdown
+          : QuoteTarget(onQuote: onQuote!, child: markdown),
+    );
+  }
 }
 
 /// The one Markdown setup a chat draws with, what was asked and what was

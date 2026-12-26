@@ -1349,7 +1349,7 @@ void main() {
       expect(keyBarSettings.customKeys, isEmpty);
       expect(find.text('Deleted LS'), findsOneWidget);
 
-      await tester.tap(find.text('UNDO'));
+      await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(keyBarSettings.value, [ls, ...KeyBarSettings.defaults]);
     });

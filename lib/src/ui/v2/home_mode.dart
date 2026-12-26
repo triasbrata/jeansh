@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
-import '../../app_name.dart';
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
+import '../../app_name.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
@@ -78,7 +78,10 @@ class HomeMode extends StatelessWidget {
     final listed = {for (final (tab, _) in shells) tab.id};
     final others = [
       for (final tab in all)
-        if ((listShells || !tab.terminal) && !listed.contains(tab.id)) tab,
+        if (tab.listed &&
+            (listShells || !tab.terminal) &&
+            !listed.contains(tab.id))
+          tab,
     ];
     final rows = [
       for (final (tab, session) in shells)
@@ -199,107 +202,32 @@ class HomeMode extends StatelessWidget {
     AgentMenuAction action, {
     AgentProject? project,
     AgentTab? tab,
-  }) => onOpenAgent(
+  }) => _askWindow(
+    store,
+    onOpenAgent,
     host,
-    AgentFocus(
-      workspace: ws.id,
-      project: project?.id,
-      tab: tab?.id,
-      action: action,
-      done: () => unawaited(store.refresh()),
-    ),
+    ws,
+    action,
+    project: project,
+    tab: tab,
   );
 
-  /// What the switcher offers of the workspace and its host, from the agent
-  /// window's rail and header.
+  /// What a phone's switcher offers of the workspace and its host.
   List<TuiMenuEntry<VoidCallback>> _hostEntries(
     BuildContext context,
     HostProfile host,
   ) {
     final ws = store.workspace;
-    TuiMenuItem<VoidCallback> item(
-      String label,
-      IconData icon,
-      VoidCallback run, {
-      required String logName,
-      bool destructive = false,
-    }) => TuiMenuItem(
-      value: run,
-      label: label,
-      leading: Icon(icon, size: 14),
-      logName: logName,
-      destructive: destructive,
-    );
+    final workspace = [
+      if (ws != null) ...workspaceActions(store, onOpenAgent, host, ws),
+    ];
     return [
-      if (ws != null) ...[
-        item(
-          'Rename workspace…',
-          Icons.edit_outlined,
-          () => _ask(host, ws, AgentMenuAction.renameWorkspace),
-          logName: 'Rename workspace',
-        ),
-        item(
-          'Database access…',
-          Icons.storage_outlined,
-          () => _ask(host, ws, AgentMenuAction.databaseAccess),
-          logName: 'Database access',
-        ),
-        item(
-          'Import Claude sessions…',
-          Icons.download_outlined,
-          () => _ask(host, ws, AgentMenuAction.importSessions),
-          logName: 'Import Claude sessions',
-        ),
-        item(
-          'Wake sleeping agents…',
-          Icons.alarm,
-          () => _ask(host, ws, AgentMenuAction.wakeHooks),
-          logName: 'Agent wake hooks',
-        ),
-      ],
-      if (onOpenTerminal != null)
-        item(
-          'SSH terminal',
-          Icons.terminal,
-          () => onOpenTerminal!(host.id),
-          logName: 'Agent ssh terminal',
-        ),
-      if (host.id == localHostId)
-        item(
-          'Reach from other devices…',
-          Icons.info_outline,
-          () => unawaited(_reach(context)),
-          logName: 'Other devices',
-        ),
-      if (ws != null)
-        item(
-          'Delete workspace…',
-          Icons.delete_outline,
-          () => _ask(host, ws, AgentMenuAction.deleteWorkspace),
-          logName: 'Delete workspace',
-          destructive: true,
-        ),
+      // Delete stays last, under the host's own.
+      ...workspace.take(ws == null ? 0 : workspace.length - 1),
+      ...machineActions(context, host, onOpenTerminal),
+      if (workspace.isNotEmpty) workspace.last,
     ];
   }
-
-  Future<void> _reach(BuildContext context) => showDialog<void>(
-    context: context,
-    builder: (ctx) => TuiDialog(
-      title: 'Open from other devices',
-      message: [
-        for (var i = 0; i < OtherDevicesInfo.steps.length; i++)
-          '${i + 1}. ${OtherDevicesInfo.steps[i]}',
-        '$appName does not turn it on.',
-      ].join('\n'),
-      actions: [
-        TuiButton(
-          label: 'Close',
-          logName: 'Close',
-          onPressed: () => Navigator.pop(ctx),
-        ),
-      ],
-    ),
-  );
 
   /// The projects, then the open one's agents and terminals; or, with no
   /// workspace to show, the way to make one.
@@ -493,7 +421,16 @@ class HomeMode extends StatelessWidget {
         badge: project.id == store.defaultProject ? 'default' : null,
         bold: open,
         logName: 'Project',
-        onTap: () => store.openProject(project.id),
+        onTap: () {
+          store.openProject(project.id);
+          // An agent's card on show follows to the project.
+          if (sessions.activeAgent?.hostId == host.id) {
+            onOpenAgent(
+              host,
+              AgentFocus(workspace: ws.id, project: project.id),
+            );
+          }
+        },
       ),
     );
   }
@@ -579,12 +516,17 @@ class HomeMode extends StatelessWidget {
         ),
       ]),
     );
+    final showing = sessions.activeAgent;
     return GestureDetector(
       onSecondaryTapUp: (d) => menu(d.globalPosition),
       onLongPressStart: (d) => menu(d.globalPosition),
       child: SidebarRow(
         label: tab.name,
         icon: Icons.auto_awesome,
+        selected:
+            showing?.hostId == host.id &&
+            showing?.workspaceId == ws.id &&
+            showing?.agentTabId == tab.id,
         subtitle: _Under(status.label, dot: colour),
         logName: 'Agent',
         onTap: open,
@@ -626,6 +568,140 @@ class HomeMode extends StatelessWidget {
   }
 }
 
+/// [host]'s agent window, asked to do [action] to [ws], after which the list
+/// is read again.
+void _askWindow(
+  HomeStore store,
+  void Function(HostProfile host, AgentFocus focus) onOpenAgent,
+  HostProfile host,
+  Workspace ws,
+  AgentMenuAction action, {
+  AgentProject? project,
+  AgentTab? tab,
+}) => onOpenAgent(
+  host,
+  AgentFocus(
+    workspace: ws.id,
+    project: project?.id,
+    tab: tab?.id,
+    action: action,
+    done: () => unawaited(store.refresh()),
+    imported: (workspaceId, tabId) =>
+        unawaited(store.showImported(host.id, workspaceId, tabId)),
+  ),
+);
+
+TuiMenuItem<VoidCallback> _action(
+  String label,
+  IconData icon,
+  VoidCallback run, {
+  required String logName,
+  bool destructive = false,
+}) => TuiMenuItem(
+  value: run,
+  label: label,
+  leading: Icon(icon, size: 14),
+  logName: logName,
+  destructive: destructive,
+);
+
+/// What can be done to [ws] of [host], from the agent window's rail and
+/// header; deleting it is last.
+List<TuiMenuItem<VoidCallback>> workspaceActions(
+  HomeStore store,
+  void Function(HostProfile host, AgentFocus focus) onOpenAgent,
+  HostProfile host,
+  Workspace ws,
+) {
+  TuiMenuItem<VoidCallback> ask(
+    String label,
+    IconData icon,
+    AgentMenuAction action, {
+    required String logName,
+    bool destructive = false,
+  }) => _action(
+    label,
+    icon,
+    () => _askWindow(store, onOpenAgent, host, ws, action),
+    logName: logName,
+    destructive: destructive,
+  );
+  return [
+    ask(
+      'Rename workspace…',
+      Icons.edit_outlined,
+      AgentMenuAction.renameWorkspace,
+      logName: 'Rename workspace',
+    ),
+    ask(
+      'Database access…',
+      Icons.storage_outlined,
+      AgentMenuAction.databaseAccess,
+      logName: 'Database access',
+    ),
+    ask(
+      'Import Claude sessions…',
+      Icons.download_outlined,
+      AgentMenuAction.importSessions,
+      logName: 'Import Claude sessions',
+    ),
+    ask(
+      'Wake sleeping agents…',
+      Icons.alarm,
+      AgentMenuAction.wakeHooks,
+      logName: 'Agent wake hooks',
+    ),
+    ask(
+      'Delete workspace…',
+      Icons.delete_outline,
+      AgentMenuAction.deleteWorkspace,
+      logName: 'Delete workspace',
+      destructive: true,
+    ),
+  ];
+}
+
+/// What can be done on [host] itself.
+List<TuiMenuItem<VoidCallback>> machineActions(
+  BuildContext context,
+  HostProfile host,
+  void Function(String hostId)? onOpenTerminal,
+) => [
+  if (onOpenTerminal != null)
+    _action(
+      'SSH terminal',
+      Icons.terminal,
+      () => onOpenTerminal(host.id),
+      logName: 'Agent ssh terminal',
+    ),
+  if (host.id == localHostId)
+    _action(
+      'Reach from other devices…',
+      Icons.info_outline,
+      () => unawaited(_reach(context)),
+      logName: 'Other devices',
+    ),
+];
+
+Future<void> _reach(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (ctx) => TuiDialog(
+    title: 'Open from other devices',
+    message: [
+      for (var i = 0; i < OtherDevicesInfo.steps.length; i++)
+        '${i + 1}. ${OtherDevicesInfo.steps[i]}',
+      '$appName does not turn it on.',
+    ].join('\n'),
+    actions: [
+      TuiButton(
+        label: 'Close',
+        logName: 'Close',
+        onPressed: () => Navigator.pop(ctx),
+      ),
+    ],
+  ),
+);
+
 /// A menu at the pointer, or on a phone a [sheet] from the bottom.
 Future<void> showModeActions(
   BuildContext context,
@@ -652,8 +728,9 @@ Widget forFinger(Widget child, {required bool touch}) => touch
       )
     : child;
 
-/// The head of a mode that reads a host: the workspace and its host, the menu
-/// of others, and what the connection is doing.
+/// The head of a mode that reads a host: what the connection is doing, and on a
+/// phone the workspace and its host with the menu of others. Beside the
+/// sidebar the field above it says where this is, and opens the picker.
 class HostHeader extends StatelessWidget {
   const HostHeader({
     super.key,
@@ -672,7 +749,7 @@ class HostHeader extends StatelessWidget {
 
   final HomeStore store;
 
-  /// Set where a mode found the connection gone: a red dot on the row.
+  /// Set where a mode found the connection gone: a red dot on a phone's row.
   final ValueListenable<bool>? dropped;
 
   /// Set by a mode that says for itself that the host is connecting or
@@ -687,13 +764,14 @@ class HostHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        dropped == null
-            ? _switcher(context, host)
-            : ValueListenableBuilder(
-                valueListenable: dropped,
-                builder: (context, gone, _) =>
-                    _switcher(context, host, gone: gone),
-              ),
+        if (ShellScope.phone(context))
+          dropped == null
+              ? _switcher(context, host)
+              : ValueListenableBuilder(
+                  valueListenable: dropped,
+                  builder: (context, gone, _) =>
+                      _switcher(context, host, gone: gone),
+                ),
         if (store.connecting && !quiet)
           _Line('Connecting to ${host.displayName}…', color: p.dim)
         else if (!store.connected && store.known && !quiet)
@@ -717,15 +795,15 @@ class HostHeader extends StatelessWidget {
     bool gone = false,
   }) {
     final workspace = store.workspace;
-    // Not said until the host has been asked: there may be one. A phone says
-    // it alone, the screen below naming the host.
+    // Not said until the host has been asked: there may be one. It is said
+    // alone, the screen below naming the host.
     // This computer is named alone until it has a workspace.
     final name =
         workspace?.name ??
         (store.known && !store.onMachine ? 'No workspace' : null);
     final label = name == null
         ? host.displayName
-        : workspace == null && ShellScope.phone(context)
+        : workspace == null
         ? name
         : '$name · ${host.displayName}';
     return Builder(

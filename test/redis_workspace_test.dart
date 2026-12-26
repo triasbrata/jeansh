@@ -379,7 +379,7 @@ void main() {
     await tester.enterText(box, 'KEYS *');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
-    expect(find.text('KEYS BLOCKS THE SERVER'), findsOneWidget);
+    expect(find.text('KEYS blocks the server'), findsOneWidget);
     await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();
     expect(ops.cliRan, isNot(contains('KEYS *')));
@@ -463,7 +463,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete keys matching…'));
     await tester.pumpAndSettle();
-    expect(find.text('DELETE 3 KEYS?'), findsOneWidget);
+    expect(find.text('Delete 3 keys?'), findsOneWidget);
     // Cancel: nothing asked, nothing deleted.
     await tester.tap(findTuiButton('Cancel'));
     await tester.pumpAndSettle();

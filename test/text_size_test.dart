@@ -370,6 +370,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _settle(tester);
 
+      await tester.ensureVisible(find.byTooltip('Settings'));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
       final scroll = find.descendant(

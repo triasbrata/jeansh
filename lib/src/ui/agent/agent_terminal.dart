@@ -698,7 +698,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     if (busy) {
       final ok = await showTuiConfirmDialog(
         context,
-        title: 'close terminal',
+        title: 'Close terminal',
         message: 'Close ${tab.label}?',
         detail: 'Something is running in it. Closing ends it.',
         confirmLabel: 'Close',

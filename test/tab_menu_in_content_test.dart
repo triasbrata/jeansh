@@ -275,7 +275,8 @@ void main() {
     "a right-click in a group's other pane focuses it and opens its menu",
     (tester) async {
       await pump(tester, ['one', 'two']);
-      await tester.longPress(find.text('two'));
+      // Each tab's name, then its machine's tag.
+      await tester.longPress(find.text('two').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Group with…'));
       await tester.pumpAndSettle();
@@ -305,7 +306,8 @@ void main() {
     'and a second one on that pane opens one menu that stays open',
     (tester) async {
       await pump(tester, ['one', 'two']);
-      await tester.longPress(find.text('two'));
+      // Each tab's name, then its machine's tag.
+      await tester.longPress(find.text('two').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Group with…'));
       await tester.pumpAndSettle();

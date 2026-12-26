@@ -2539,7 +2539,7 @@ class _KeyBarSettingsPageState extends State<KeyBarSettingsPage> {
   Future<void> _reset() async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'key bar',
+      title: 'Key bar',
       message: 'Reset the key bar?',
       detail:
           'The keys it came with go back in their first places, and custom '
@@ -4048,7 +4048,7 @@ class _NotificationsSection extends StatelessWidget {
   Future<void> _reset(BuildContext context, NotifyKeys notifyKeys) async {
     final confirmed = await showTuiConfirmDialog(
       context,
-      title: 'reset keys',
+      title: 'Reset keys',
       message: 'Reset notification keys?',
       detail:
           "Every host's key is revoked. Servers holding an old key stop "

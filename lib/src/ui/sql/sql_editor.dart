@@ -826,8 +826,9 @@ class SqlEditorState extends State<SqlEditor> {
       );
     }
     final set = r.set!;
+    // The tab's page writes its count in the design's own type.
     final note = TextStyle(
-      fontFamily: TermulFonts.mono,
+      fontFamily: widget.page ? TermulFonts.ui : TermulFonts.mono,
       fontSize: 12,
       color: p.muted,
     );
@@ -942,6 +943,10 @@ class SqlEditorState extends State<SqlEditor> {
                     id: '$c',
                     label: set.columns[c],
                     width: widths[c],
+                    numeric: TuiDataGridColumn.holdsNumbers(
+                      c < set.columnTypes.length ? set.columnTypes[c] : '',
+                      [for (final r in set.rows.take(100)) r[c]],
+                    ),
                   ),
               ],
               rows: [

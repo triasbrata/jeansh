@@ -278,7 +278,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          'INSTALL JEANSH-AGENT ON THIS MACHINE',
+          'Install jeansh-agent on this machine',
           findRichText: true,
         ),
         findsOneWidget,
