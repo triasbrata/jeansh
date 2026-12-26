@@ -141,8 +141,9 @@ class _Noting extends _FilesShell {
 class _AgentShell extends _Shell implements ChannelCapable {
   final host = FakeAgentHost()..files['shop'] = _shop();
 
-  /// The attaches left open, newest last.
+  /// The attaches left open, newest last, and what was written to them.
   final attached = <StreamController<Uint8List>>[];
+  final written = StringBuffer();
 
   @override
   Future<CommandChannel> open(String command) async {
@@ -158,7 +159,11 @@ class _AgentShell extends _Shell implements ChannelCapable {
         }),
       );
     }
-    return (output: output.stream, write: (_) {}, close: () {});
+    return (
+      output: output.stream,
+      write: (Uint8List bytes) => written.write(utf8.decode(bytes)),
+      close: () {},
+    );
   }
 }
 
@@ -2883,6 +2888,18 @@ void main() {
       );
       expect(commands(shell, 'attach', made), hasLength(1));
       expect(_sessions(tester).agentTabs, hasLength(1));
+
+      // What was typed still reaches it, once, when its relay is live.
+      for (final ev in [
+        {'relay': 'attached', 'protocol': 1},
+        {'relay': 'live', 'upto': 0},
+      ]) {
+        shell.attached.single.add(
+          utf8.encode('${jsonEncode({'seq': 0, 'ev': ev})}\n'),
+        );
+      }
+      await _settle(tester);
+      expect('fix the build'.allMatches('${shell.written}'), hasLength(1));
     }, variant: linux);
 
     testWidgets('a new agent the host refuses is not started a second time', (
