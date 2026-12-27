@@ -7184,29 +7184,48 @@ touch '${done.path}'
   );
 
   // A claude that is not signed in: the stream's own error becomes a card
-  // (not the raw line), with Sign in typing `claude` into the project's
-  // terminal on a Linux host, and Retry restarting the agent with --resume once
-  // the person has signed in.
+  // (not the raw line), whose Sign in runs `claude auth login` on the host.
+  // The code goes back through the card, every agent starts claude again (the
+  // busy one when its turn ends), and the message is sent again.
   _test(
-    'agent mode: a claude that is not signed in shows the sign-in card, and '
-    'Retry restarts it',
+    'agent mode: a claude that is not signed in signs in from the card, and '
+    'the agents start again',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      Future<String> relayPid() async => (await adeSh(
-        '$adeHome/.local/share/jeansh/jeansh-agent list | '
-        '''grep -o '"pid": *[0-9]*' | head -1''',
-      )).trim();
+      final hello = adeAgents(await adeWsFile()).single['id'];
+      // A second agent, kept busy through the sign-in.
+      await adeNewAgent(tester, 'HANG other');
+      await adeWait(tester, _textHas('sleep 600 other'), 'the busy agent');
+      await openSidebarAgent(tester, 'Hello');
+      await adeAnswer(tester, 'echo: hello');
+      Future<List<String>> claudes() async =>
+          (await adeSh('pgrep -u e2e -x claude || true'))
+              .split('\n')
+              .map((p) => p.trim())
+              .where((p) => p.isNotEmpty)
+              .toList();
+      // The first agent's relay: the list goes by id, so which is first is
+      // chance. 0 while it has none.
+      Future<int> relayPid() async {
+        final list = await adeSh(
+          '$adeHome/.local/share/jeansh/jeansh-agent list',
+        );
+        final rows = (jsonDecode(list) as Map)['agents'] as List;
+        return rows.cast<Map>().singleWhere((r) => r['tab'] == hello)['pid']
+            as int;
+      }
+
       final card = find.byKey(const ValueKey('login-card'));
       final before = await relayPid();
-      expect(before, isNotEmpty);
+      expect(before, isPositive);
       // The first "Not logged in" is not the card: the app starts the relay
       // again (from tmux where the host has one, the same way where it has
       // not) in case it only lacked the Keychain's session.
       await adeSend(tester, 'NOLOGIN');
       await _until(tester, () async {
         final now = await relayPid();
-        return now.isNotEmpty && now != before;
+        return now > 0 && now != before;
       }, 'the relay to be started again after the first Not logged in');
       expect(card, findsNothing, reason: 'no card for the first one');
       // Still signed out after that: now the card.
@@ -7216,15 +7235,73 @@ touch '${done.path}'
       expect(find.textContaining('Not logged in'), findsNothing);
       expect(_label('Sign in'), findsOneWidget);
       expect(_label('Unlock keychain'), findsNothing, reason: 'a Linux host');
-      // Sign in: claude is typed into the terminal, not run.
-      await tester.tap(_label('Sign in'));
-      await tester.pump(const Duration(seconds: 2));
-      // Signed in at the host's terminal; Retry starts Claude again.
-      await adeSh('touch $adeState/signed-in');
-      await tester.tap(_label('Retry'));
+      // The first agent goes to sleep, which leaves the busy one's claude.
+      await _until(
+        tester,
+        () async => (await claudes()).length == 1,
+        'only the busy claude left',
+        timeout: const Duration(seconds: 40),
+      );
+      final busy = (await claudes()).single;
+      final url = find.byKey(const ValueKey('sign-in-url'));
+      Future<String> logins() async =>
+          (await adeSh("pgrep -u e2e -f 'claude auth [l]ogin' | wc -l")).trim();
+      Future<void> press(String label) async {
+        await tester.ensureVisible(_label(label));
+        await tester.pump();
+        await tester.tap(_label(label));
+        await tester.pump();
+      }
+
+      // Cancel ends the program on the host.
+      await press('Sign in');
+      await adeWait(tester, url, 'the sign-in address');
+      expect(await logins(), isNot('0'));
+      await press('Cancel');
+      expect(url, findsNothing);
+      await _until(tester, () async => await logins() == '0', 'login to end');
+      // Sign in again, and give claude its code.
+      await press('Sign in');
+      await adeWait(tester, url, 'the sign-in address again');
+      await tester.enterText(
+        find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (w) => w is EditableText && w.obscureText,
+          ),
+        ),
+        'good-code',
+      );
+      await press('Send code');
+      // Signed in: the message is sent again by itself, and answered by a
+      // claude started after it. The answer's own line: the card and the toast
+      // say "signed in" too.
+      await _until(
+        tester,
+        () => find.text('signed in', findRichText: true).evaluate().isNotEmpty,
+        'the message sent again and answered',
+        timeout: const Duration(seconds: 40),
+      );
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
-      await adeSend(tester, 'NOLOGIN');
-      await adeAnswer(tester, 'signed in');
+      // The busy agent is left to its turn, and starts again when it ends.
+      expect(await claudes(), contains(busy));
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.logName == 'Agent' && w.label != 'Hello',
+        ),
+      );
+      await adeWait(
+        tester,
+        _textHas('sleep 600 other'),
+        'the busy agent again',
+      );
+      await tester.tap(find.byKey(const ValueKey('composer-stop')));
+      await _until(
+        tester,
+        () async => !(await claudes()).contains(busy),
+        'the busy agent to start claude again',
+        timeout: const Duration(seconds: 40),
+      );
     },
   );
 
@@ -8078,7 +8155,7 @@ touch '${done.path}'
     'message is answered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'HANG sendnow');
       await adeWait(tester, _textHas('sleep 600 sendnow'), 'the command');
       await adeSend(tester, 'sent now');

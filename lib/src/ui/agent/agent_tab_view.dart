@@ -34,6 +34,7 @@ import 'agent_terminal.dart' show AgentTerminalView;
 import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
+import '../../agent/agent_sign_in.dart';
 import '../../agent/agent_permission_rules.dart';
 import '../anchored_scroll_view.dart';
 import '../chat_ask_card.dart';
@@ -57,6 +58,7 @@ import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show shortSpan;
 import 'allow_scope_menu.dart';
 import 'restore_card.dart';
+import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -1959,6 +1961,42 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// stream-json session cannot take.
   bool _loginCard = false;
 
+  /// Runs `claude auth login` on the host for the card. When it goes through,
+  /// the message the card came up for is sent again: the host starts claude
+  /// anew before handing it over.
+  void _signIn(AgentChat chat) {
+    final t = widget.tabContext;
+    final again = chat.notSignedIn ? chat.lastSent : null;
+    final host = t.session.host.displayName;
+    unawaited(
+      signInOf(t.session).start(
+        () {
+          final command = AgentCommands.login();
+          if (t.openChannel != null) return t.openChannel!(command);
+          // A terminal of its own, so claude reads the code as it does in
+          // one; Windows has no such thing for jeansh-agent.
+          return t.session.agentOnWindows
+              ? t.session.openChannel(command)
+              : t.session.openPty(command, columns: 1000);
+        },
+        onSignedIn: (tokenRemoved) {
+          if (again != null) chat.sendAgain(again);
+          if (!mounted) return;
+          setState(() => _loginCard = false);
+          showToast(
+            context,
+            tokenRemoved
+                ? 'Signed in on $host. The token saved there was removed, so '
+                      'the new sign-in is used.'
+                : 'Signed in on $host. Its agents are starting again.',
+            type: TuiToastType.success,
+            duration: const Duration(seconds: 5),
+          );
+        },
+      ),
+    );
+  }
+
   void _send() {
     final chat = _chat;
     // The words are not all in the box yet.
@@ -2709,6 +2747,8 @@ class _AgentTabViewState extends State<AgentTabView> {
             startedVersion: cleanClaudeVersion(chat.claudeVersion),
             onType: t.onTypeInTerminal,
             open: t.openChannel ?? t.session.openChannel,
+            signIn: signInOf(t.session),
+            onSignIn: () => _signIn(chat),
             onRetry: () {
               setState(() => _loginCard = false);
               chat.restart();
@@ -3098,15 +3138,15 @@ class _HoldBanner extends StatelessWidget {
   }
 }
 
-/// The card "Claude isn't signed in on HOST": what to do about it, by the
-/// host's OS. A Mac keeps the sign-in in the login Keychain, which stays out of
-/// reach in an SSH session even unlocked, so the main action there is a
-/// long-lived token: Set up a token types `claude setup-token` into the
-/// project's terminal, the person finishes the sign-in there and pastes the
-/// token below, where it is stored in a 600 file for jeansh-agent. Unlocking the
-/// keychain stays as a lesser hint. Elsewhere, Sign in types `claude`.
-/// Nothing the person types in the terminal, a password included, is seen by
-/// the app; the pasted token is written once and the field emptied.
+/// The card "Claude isn't signed in on HOST": what to do about it. Sign in runs
+/// `claude auth login` on the host, its address and code field here in the
+/// card ([SignInFlow]). A Mac keeps the sign-in in the login Keychain, which
+/// may stay out of reach in an SSH session, so there a long-lived token is
+/// offered too: Set up a token types `claude setup-token` into the project's
+/// terminal, the person finishes the sign-in there and pastes the token below,
+/// where it is stored in a 600 file for jeansh-agent. Unlocking the keychain
+/// stays as a lesser hint. The pasted token and the typed code are written once
+/// and their fields emptied.
 class _SignInCard extends StatefulWidget {
   const _SignInCard({
     super.key,
@@ -3115,6 +3155,8 @@ class _SignInCard extends StatefulWidget {
     required this.onType,
     required this.onRetry,
     required this.open,
+    required this.signIn,
+    required this.onSignIn,
     this.claude = '',
     this.startedVersion,
   });
@@ -3131,6 +3173,10 @@ class _SignInCard extends StatefulWidget {
   final VoidCallback onRetry;
   final Future<CommandChannel> Function(String command) open;
 
+  /// The connection's sign-in, and what starts it.
+  final AgentSignIn signIn;
+  final VoidCallback onSignIn;
+
   @override
   State<_SignInCard> createState() => _SignInCardState();
 }
@@ -3141,9 +3187,14 @@ class _SignInCardState extends State<_SignInCard> {
   bool _saving = false;
   String? _current;
 
+  /// A sign-in had already gone through when this card came up: this agent
+  /// still says it is signed out.
+  late final bool _signedInBefore;
+
   @override
   void initState() {
     super.initState();
+    _signedInBefore = widget.signIn.phase == SignInPhase.done;
     if (widget.startedVersion != null) {
       currentClaudeVersion(widget.open).then((v) {
         if (mounted) setState(() => _current = v);
@@ -3175,9 +3226,24 @@ class _SignInCardState extends State<_SignInCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+    ),
+    child: SingleChildScrollView(
+      child: ListenableBuilder(
+        listenable: widget.signIn,
+        builder: (context, _) => _card(context),
+      ),
+    ),
+  );
+
+  Widget _card(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final mac = widget.kind == LoginHost.mac;
+    final signIn = widget.signIn;
+    final running = signIn.phase == SignInPhase.running;
+    final failed = signIn.phase == SignInPhase.failed;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.all(12),
@@ -3210,33 +3276,58 @@ class _SignInCardState extends State<_SignInCard> {
             ),
           ],
           const SizedBox(height: 4),
-          TuiText(
-            'Sign in opens claude in the terminal below, for its normal '
-            'login. Then Retry.',
-            tone: TuiTextTone.muted,
-            size: 12,
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              TuiButton(
-                label: 'Sign in',
-                logName: 'Agent sign in',
-                onPressed: widget.onType == null
-                    ? null
-                    : () => widget.onType!(loginCommandFor(widget.kind)),
+          if (running) ...[
+            const SizedBox(height: 6),
+            SignInFlow(signIn: signIn),
+          ] else ...[
+            TuiText(
+              'Sign in runs claude auth login on ${widget.host} and shows its '
+              'address here. Every agent on this host then starts again, a '
+              'busy one when its turn ends.',
+              tone: TuiTextTone.muted,
+              size: 12,
+            ),
+            if (failed) ...[
+              const SizedBox(height: 6),
+              TuiText(
+                signIn.stillSignedOut && mac
+                    ? '${signIn.reason} Over SSH a Mac may not be able to '
+                          'reach its Keychain: use a long-lived token, below.'
+                    : signIn.reason!,
+                tone: TuiTextTone.red,
+                size: 12,
               ),
-              TuiButton(
-                label: 'Retry',
-                variant: TuiButtonVariant.secondary,
-                logName: 'Agent retry sign in',
-                onPressed: widget.onRetry,
+              if (signIn.said.isNotEmpty)
+                TuiText(signIn.said, tone: TuiTextTone.dim, size: 11),
+            ] else if (_signedInBefore) ...[
+              const SizedBox(height: 6),
+              const TuiText(
+                'The last sign-in went through, but this agent still says it '
+                'is signed out.',
+                tone: TuiTextTone.yellow,
+                size: 12,
               ),
             ],
-          ),
-          if (mac) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TuiButton(
+                  label: 'Sign in',
+                  logName: 'Agent sign in',
+                  onPressed: widget.onSignIn,
+                ),
+                TuiButton(
+                  label: 'Retry',
+                  variant: TuiButtonVariant.secondary,
+                  logName: 'Agent retry sign in',
+                  onPressed: widget.onRetry,
+                ),
+              ],
+            ),
+          ],
+          if (mac && !running) ...[
             const SizedBox(height: 12),
             Row(
               children: [

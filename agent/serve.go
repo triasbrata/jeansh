@@ -115,6 +115,10 @@ type server struct {
 	restoreList      map[string]bool // claude's CronList calls of the turn that asks
 	restoreBlockedAt uint64          // the log's seq when something could not be restored
 	keptClock        time.Time
+	// The sign-in stamp (login.go) that was there when claude was started, and
+	// whether its next start is a new session rather than --resume.
+	childSignIn string
+	freshStart  bool
 	// A restart for a new permission mode asked for while background tasks or
 	// scheduled jobs hold the agent: kept, and applied once they are gone.
 	restartPend *pendingRestart
@@ -465,6 +469,8 @@ loop:
 			s.restartPend = nil
 			s.applyRestartLocked(p.perm, p.by)
 			s.statusLocked(true)
+		case st == "running" && s.signInDueLocked():
+			s.restartKeepingLocked()
 		case st == "running" && s.idleLocked():
 			s.beginSleepLocked()
 		case s.claudeReloadDueLocked():
@@ -519,6 +525,9 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	perm := m.PermMode
 	s.childPerm = perm
+	// Read before the start: a sign-in that lands while claude comes up is not
+	// taken as read by it.
+	s.childSignIn = signInStamp()
 	s.mu.Unlock()
 	cargs := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--permission-prompt-tool", "stdio"}
@@ -1653,6 +1662,11 @@ func (s *server) userInput(c *client, line []byte) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "claude is not running; start --resume brings it back"})
 		return
 	}
+	// Somebody signed in since this claude started: it is closed first, so the
+	// message goes to one that reads the new sign-in.
+	if s.signInDueLocked() {
+		s.restartKeepingLocked()
+	}
 	s.spoken = true
 	s.emitRelayLocked(ev)
 	s.lastActive = time.Now()
@@ -1874,7 +1888,11 @@ func (s *server) tryWake() map[string]any {
 // wake brings the child back with --resume and hands it the queued messages,
 // each once and in order.
 func (s *server) wake() {
-	if err := s.startChild(true); err != nil {
+	s.mu.Lock()
+	resume := !s.freshStart
+	s.freshStart = false
+	s.mu.Unlock()
+	if err := s.startChild(resume); err != nil {
 		s.mu.Lock()
 		n := len(s.queue)
 		s.queue = nil
