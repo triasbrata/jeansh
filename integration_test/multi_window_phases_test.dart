@@ -2305,6 +2305,10 @@ Future<void> _wfRun(WidgetTester tester) async {
 // ---- #411: Move to window… in a tab's menu: the live tab goes to another
 // window, or to a new one, with its shell, scrollback and group.
 
+/// The ✕ tooltip of a shell's tab: "cat" in tmux, where a tab is named after
+/// what its pane runs, "Local shell" at a prompt and without tmux.
+final _mvShellTab = anyOf('Close Local shell', 'Close cat');
+
 /// The tab chips of [view]: a group's panes have their own Close pane.
 List<String> _mvTabs(int view) => [
   for (final t in _mcTabs(view))
@@ -2377,7 +2381,10 @@ Future<void> _mvMenu(
     'the toasts to go',
     timeout: const Duration(seconds: 40),
   );
-  await _click(tester, xid, view, _mvChip(view, 'Local shell'), button: 3);
+  // In tmux a tab takes its pane's program's name: the live shell, running
+  // `cat -v`, is "cat", and only a shell at its prompt is "Local shell".
+  final name = _in(find.text('cat'), view).isEmpty ? 'Local shell' : 'cat';
+  await _click(tester, xid, view, _mvChip(view, name), button: 3);
   await _until(
     tester,
     () => _in(_mvText(item), view).isNotEmpty,
@@ -2626,7 +2633,7 @@ Future<void> _mvTwoWindows(WidgetTester tester) async {
   // B: the shell, live, and in front.
   await _mvTabsAre(tester, b, 1, 'B to hold the moved tab');
   // A Windows shell names its own tab (PowerShell's path), not the host.
-  if (!Platform.isWindows) expect(_mvTabs(b).single, contains('Local shell'));
+  if (!Platform.isWindows) expect(_mvTabs(b).single, _mvShellTab);
   await _mvAssertLive(tester, b);
   await _mvFront(ids[1]);
   expect(
@@ -2668,8 +2675,8 @@ Future<void> _mvRestored(WidgetTester tester) async {
     () => _mvTabs(views[0]).length == 1 && _mvTabs(views[1]).length == 1,
     'one tab in each window (now ${_mvTabs(views[0])} and ${_mvTabs(views[1])})',
   );
-  expect(_mvTabs(views[1]).single, contains('Local shell'));
-  expect(_mvTabs(views[0]).single, contains('Local shell'));
+  expect(_mvTabs(views[1]).single, _mvShellTab);
+  expect(_mvTabs(views[0]).single, _mvShellTab);
   _trace('mvr: the saved windows list one shell under B and one under A');
 }
 
