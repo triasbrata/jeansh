@@ -795,6 +795,40 @@ void main() {
       });
     }
 
+    // Default has no family: the chat holds the alias until a turn names one.
+    for (final (id, name) in [
+      ('default', 'Default'),
+      ('claude-opus-5-5', 'Opus 5.5'),
+    ]) {
+      testWidgets('Default picked, $id reported', (tester) async {
+        wide(tester);
+        final reported = id != 'default';
+        final info = ComposerInfo(
+          modelId: id,
+          modelName: ChatModel.shortName(id),
+          modelAlias: 'default',
+          contextWindow: 1000000,
+          canPickModel: true,
+        );
+        await tester.pumpWidget(chip(InfoChipPart.model, info));
+        expect(find.text(name), findsOneWidget);
+        await tap(tester, 'model-chip');
+        expect(inRow('default', find.byIcon(Icons.check)), findsOneWidget);
+        expect(
+          inRow('default', find.text('1M context')),
+          reported ? findsOneWidget : findsNothing,
+        );
+        await away(tester);
+        await tester.pumpWidget(chip(InfoChipPart.ring, info));
+        await tap(tester, 'info-chip');
+        expect(find.text(name), findsOneWidget);
+        // The alias is not said twice, as a name and as an id.
+        expect(find.text('default'), findsNothing);
+        expect(find.text(id), reported ? findsOneWidget : findsNothing);
+        await away(tester);
+      });
+    }
+
     // Chat mode after a pick: no id of the new model yet, and the window of
     // the last turn still there.
     testWidgets('no id reported for the pick: no 1M badge', (tester) async {

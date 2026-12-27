@@ -123,12 +123,15 @@ class ComposerInfo {
 
   /// Whether [modelId], [modelName] and [contextWindow] describe the model
   /// picked. After a pick they are still the last turn's, until a turn reports
-  /// the new one. Default is no family: what was reported is what it is.
+  /// the new one. Default is no family: any reported model is what it is, and
+  /// [modelId] is the alias itself until one is.
   bool get _ofPick {
     final pick = ChatModel.known(modelAlias);
-    return pick == null ||
-        pick == ChatModel.defaultAlias ||
-        InfoChip._family(modelId) == pick;
+    if (pick == null) return true;
+    if (pick == ChatModel.defaultAlias) {
+      return modelId != ChatModel.defaultAlias;
+    }
+    return InfoChip._family(modelId) == pick;
   }
 
   /// The model's name to show: the reported one, else the pick's own label.

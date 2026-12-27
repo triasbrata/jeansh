@@ -1603,12 +1603,33 @@ void main() {
     expect(find.text('1M context'), findsNothing);
     await away();
 
-    turn('claude-sonnet-5-6', 200000);
+    turn('claude-sonnet-5-6', 1000000);
     await tester.pump(const Duration(milliseconds: 100));
     expect(onChip('Sonnet 5.6'), findsOneWidget);
     await menu();
     expect(inRow('sonnet', 'Sonnet 5.6'), findsOneWidget);
+    expect(inRow('sonnet', '1M context'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('choice-default')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    wire.relay('settings_changed', {'model': 'default'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Default names no model until a turn does.
+    expect(onChip('Default'), findsOneWidget);
+    await menu();
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
     expect(find.text('1M context'), findsNothing);
+    await away();
+
+    turn('claude-opus-5-5', 200000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.5'), findsOneWidget);
+    await menu();
+    // The row keeps its name: the version is what Default resolved to.
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('default', 'Opus 5.5'), findsNothing);
     await away();
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
