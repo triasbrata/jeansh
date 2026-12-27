@@ -1122,6 +1122,12 @@ jobs:
     timeout-minutes: 40
     continue-on-error: true
     steps:
+      - run: |
+          for t in aws jq gh python3 sha256sum curl; do
+            command -v "$t" || echo "PROBE MISSING $t"
+          done
+          aws --version || true
+          free -g
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
