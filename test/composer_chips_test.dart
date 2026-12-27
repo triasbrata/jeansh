@@ -694,6 +694,129 @@ void main() {
     });
   });
 
+  // After a pick the name and the window Claude reported are still the last
+  // turn's model, until a turn runs on the new one.
+  group('a model picked since the last turn', () {
+    const rows = {
+      'opus': 'Opus',
+      'sonnet': 'Sonnet',
+      'fable': 'Fable',
+      'haiku': 'Haiku',
+    };
+
+    Widget chip(InfoChipPart? part, ComposerInfo info) => _app(
+      InfoChip(
+        key: ValueKey(part),
+        part: part,
+        listenable: ValueNotifier(0),
+        info: () => info,
+        onPickModel: (_) {},
+      ),
+    );
+
+    Finder inRow(String alias, Finder what) => find.descendant(
+      of: find.byKey(ValueKey('choice-$alias')),
+      matching: what,
+    );
+
+    Future<void> tap(WidgetTester tester, String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> away(WidgetTester tester) async {
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+    }
+
+    void wide(WidgetTester tester) {
+      tester.view
+        ..physicalSize = const Size(1280, 720)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    // The pick against the last turn's family, by that turn's window.
+    for (final (pick, window) in [
+      ('sonnet', 1000000),
+      ('sonnet', 200000),
+      ('opus', 1000000),
+      ('opus', 200000),
+    ]) {
+      testWidgets('Opus 5.5 reported with $window, $pick picked', (
+        tester,
+      ) async {
+        wide(tester);
+        final same = pick == 'opus';
+        final name = same ? 'Opus 5.5' : 'Sonnet';
+        final badge = same && window == 1000000 ? findsOneWidget : findsNothing;
+        final info = ComposerInfo(
+          modelId: 'claude-opus-5-5',
+          modelName: 'Opus 5.5',
+          modelAlias: pick,
+          contextWindow: window,
+          canPickModel: true,
+        );
+        // Agent mode's model chip and ring, then Chat mode's one chip.
+        for (final part in [InfoChipPart.model, InfoChipPart.ring, null]) {
+          await tester.pumpWidget(chip(part, info));
+          if (part != InfoChipPart.ring) {
+            expect(find.text(name), findsOneWidget, reason: 'chip $part');
+          }
+          if (part == InfoChipPart.model) {
+            await tap(tester, 'model-chip');
+          } else {
+            await tap(tester, 'info-chip');
+            // The details' Model row: the name, and the id only when its.
+            expect(
+              find.text(name),
+              findsNWidgets(part == null ? 2 : 1),
+              reason: 'details $part',
+            );
+            expect(
+              find.text('claude-opus-5-5'),
+              same ? findsOneWidget : findsNothing,
+              reason: 'details $part',
+            );
+            await tap(tester, 'detail-Model');
+          }
+          for (final row in rows.entries) {
+            expect(
+              inRow(row.key, find.text(row.key == pick ? name : row.value)),
+              findsOneWidget,
+              reason: '${row.key} of $part',
+            );
+          }
+          expect(inRow(pick, find.byIcon(Icons.check)), findsOneWidget);
+          expect(inRow(pick, find.text('1M context')), badge);
+          expect(find.text('1M context'), badge);
+          await away(tester);
+        }
+      });
+    }
+
+    // Chat mode after a pick: no id of the new model yet, and the window of
+    // the last turn still there.
+    testWidgets('no id reported for the pick: no 1M badge', (tester) async {
+      wide(tester);
+      await tester.pumpWidget(
+        chip(
+          null,
+          const ComposerInfo(
+            modelName: 'Sonnet',
+            modelAlias: 'sonnet',
+            contextWindow: 1000000,
+            canPickModel: true,
+          ),
+        ),
+      );
+      await tap(tester, 'info-chip');
+      await tap(tester, 'detail-Model');
+      expect(inRow('sonnet', find.text('Sonnet')), findsOneWidget);
+      expect(find.text('1M context'), findsNothing);
+    });
+  });
+
   group('the mode chip', () {
     testWidgets('shows the mode, tooltip says Shift+Tab, and Bypass is red', (
       tester,
