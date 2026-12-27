@@ -1582,7 +1582,12 @@ class AgentChat extends ChangeNotifier {
         _permission =
             ChatPermission.reported(ev['permission_mode']) ?? _permission;
         final model = ev['model'];
-        if (model is String) _modelAlias = model;
+        if (model is String) {
+          _modelAlias = model;
+          // Default names no model: the one last reported is not it, until a
+          // turn says which it is.
+          if (model == ChatModel.defaultAlias) _modelId = model;
+        }
         final level = ev['effort'];
         // Empty: the pick was taken back.
         if (level is String) _effort = level.isEmpty ? null : level;

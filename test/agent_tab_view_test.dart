@@ -1532,6 +1532,109 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a model picked is named by its pick, with no badge, until a '
+      'turn runs on it', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    void turn(String model, int window) {
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': model,
+        'permissionMode': 'default',
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'id': model,
+          'model': model,
+          'content': [
+            {'type': 'text', 'text': 'ok'},
+          ],
+          'usage': {'input_tokens': 1000, 'output_tokens': 10},
+        },
+      });
+      wire.ev({
+        'type': 'result',
+        'modelUsage': {
+          model: {'contextWindow': window},
+        },
+      });
+    }
+
+    Future<void> menu() async {
+      await tester.tap(find.byKey(const ValueKey('model-chip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    Finder inRow(String alias, String text) => find.descendant(
+      of: find.byKey(ValueKey('choice-$alias')),
+      matching: find.text(text),
+    );
+    Finder onChip(String text) => find.descendant(
+      of: find.byKey(const ValueKey('model-chip')),
+      matching: find.text(text),
+    );
+    Future<void> away() async {
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    turn('claude-opus-5-5', 1000000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.5'), findsOneWidget);
+    await menu();
+    expect(inRow('opus', 'Opus 5.5'), findsOneWidget);
+    expect(inRow('opus', '1M context'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('choice-sonnet')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    wire.relay('settings_changed', {'model': 'sonnet'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(onChip('Sonnet'), findsOneWidget);
+    await menu();
+    expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
+    expect(inRow('opus', 'Opus'), findsOneWidget);
+    expect(find.text('Opus 5.5'), findsNothing);
+    expect(find.text('1M context'), findsNothing);
+    await away();
+
+    turn('claude-sonnet-5-6', 1000000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Sonnet 5.6'), findsOneWidget);
+    await menu();
+    expect(inRow('sonnet', 'Sonnet 5.6'), findsOneWidget);
+    expect(inRow('sonnet', '1M context'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('choice-default')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    wire.relay('settings_changed', {'model': 'default'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Default names no model until a turn does.
+    expect(onChip('Default'), findsOneWidget);
+    await menu();
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
+    expect(find.text('1M context'), findsNothing);
+    await away();
+
+    turn('claude-opus-5-5', 200000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.5'), findsOneWidget);
+    await menu();
+    // The row keeps its name: the version is what Default resolved to.
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('default', 'Opus 5.5'), findsNothing);
+    await away();
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a column under 480 wide leaves the mode its icon and the model '
       'its family', (tester) async {
     _big(tester);
