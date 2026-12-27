@@ -7193,10 +7193,11 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
+      final hello = adeAgents(await adeWsFile()).single['id'];
       // A second agent, kept busy through the sign-in.
       await adeNewAgent(tester, 'HANG other');
       await adeWait(tester, _textHas('sleep 600 other'), 'the busy agent');
-      await tester.tap(sidebarAgent('Hello'));
+      await openSidebarAgent(tester, 'Hello');
       await adeAnswer(tester, 'echo: hello');
       Future<List<String>> claudes() async =>
           (await adeSh('pgrep -u e2e -x claude || true'))
@@ -7204,20 +7205,27 @@ touch '${done.path}'
               .map((p) => p.trim())
               .where((p) => p.isNotEmpty)
               .toList();
-      Future<String> relayPid() async => (await adeSh(
-        '$adeHome/.local/share/jeansh/jeansh-agent list | '
-        '''grep -o '"pid": *[0-9]*' | head -1''',
-      )).trim();
+      // The first agent's relay: the list goes by id, so which is first is
+      // chance. 0 while it has none.
+      Future<int> relayPid() async {
+        final list = await adeSh(
+          '$adeHome/.local/share/jeansh/jeansh-agent list',
+        );
+        final rows = (jsonDecode(list) as Map)['agents'] as List;
+        return rows.cast<Map>().singleWhere((r) => r['tab'] == hello)['pid']
+            as int;
+      }
+
       final card = find.byKey(const ValueKey('login-card'));
       final before = await relayPid();
-      expect(before, isNotEmpty);
+      expect(before, isPositive);
       // The first "Not logged in" is not the card: the app starts the relay
       // again (from tmux where the host has one, the same way where it has
       // not) in case it only lacked the Keychain's session.
       await adeSend(tester, 'NOLOGIN');
       await _until(tester, () async {
         final now = await relayPid();
-        return now.isNotEmpty && now != before;
+        return now > 0 && now != before;
       }, 'the relay to be started again after the first Not logged in');
       expect(card, findsNothing, reason: 'no card for the first one');
       // Still signed out after that: now the card.
@@ -7266,8 +7274,14 @@ touch '${done.path}'
       );
       await press('Send code');
       // Signed in: the message is sent again by itself, and answered by a
-      // claude started after it.
-      await adeAnswer(tester, 'signed in');
+      // claude started after it. The answer's own line: the card and the toast
+      // say "signed in" too.
+      await _until(
+        tester,
+        () => find.text('signed in', findRichText: true).evaluate().isNotEmpty,
+        'the message sent again and answered',
+        timeout: const Duration(seconds: 40),
+      );
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
       // The busy agent is left to its turn, and starts again when it ends.
       expect(await claudes(), contains(busy));
