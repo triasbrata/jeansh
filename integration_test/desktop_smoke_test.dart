@@ -8078,7 +8078,7 @@ touch '${done.path}'
     'message is answered',
     skip: adeSkip,
     (tester) async {
-      await adeStart(tester, card: true);
+      await adeStart(tester);
       await adeSend(tester, 'HANG sendnow');
       await adeWait(tester, _textHas('sleep 600 sendnow'), 'the command');
       await adeSend(tester, 'sent now');
